@@ -144,7 +144,7 @@ $cpu = $p.TotalProcessorTime.TotalMilliseconds
 Start-Sleep -Seconds 3
 $p.Refresh()
 $idle = $p.TotalProcessorTime.TotalMilliseconds - $cpu
-"Working set: {0:N1} MB, CPU while idle for 3 s: {1:N0} ms" -f ($p.WorkingSet64 / 1MB), $idle
+"Working set: {0:N1} MB, private memory: {1:N1} MB, CPU while idle for 3 s: {2:N0} ms" -f ($p.WorkingSet64 / 1MB), ($p.PrivateMemorySize64 / 1MB), $idle
 
 # the settings window: a second start of the exe asks the running one to open it
 Start-Process -FilePath $exe -ArgumentList "--settings" | Out-Null

@@ -121,6 +121,9 @@ static BOOL CALLBACK enum_cb(HWND h, LPARAM lp)
     ScanCtx *c = (ScanCtx *)lp;
     for (int i = 0; i < c->nself; i++)
         if (h == c->self[i]) return TRUE;
+    DWORD owner_pid = 0;                       /* LiteDock's own windows, e.g. its settings */
+    GetWindowThreadProcessId(h, &owner_pid);
+    if (owner_pid == GetCurrentProcessId()) return TRUE;
     if (!is_app_window(h)) return TRUE;
 
     DWORD pid = 0;
