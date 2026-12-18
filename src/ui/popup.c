@@ -1,0 +1,442 @@
+/*
+ * popup.c - glass popups with a small modal loop (see popup.h).
+ *
+ * Input is routed by window: every open popup keeps its own Ui state, so a
+ * submenu and its parent menu both see the pointer. Clicks on any other of
+ * our windows close the popups; clicks on another app deactivate the top
+ * popup, which closes them too.
+ */
+#include "popup.h"
+#include "app/app.h"
+#include "core/platform.h"
+#include <windowsx.h>
+#include <dwmapi.h>
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define MAX_STACK 8
+#define WM_POPUP_DIRTY (WM_APP + 41)
+
+static Popup *g_stack[MAX_STACK];
+static int g_depth;
+static volatile HWND g_notify;
+static bool g_registered;
+
+bool popup_any_open(void) { return g_depth > 0; }
+
+void popup_invalidate(void)
+{
+    HWND h = g_notify;
+    if (h) PostMessageW(h, WM_POPUP_DIRTY, 0, 0);
+}
+
+static Popup *find(HWND h)
+{
+    for (int i = 0; i < g_depth; i++)
+        if (g_stack[i]->hwnd == h) return g_stack[i];
+    return NULL;
+}
+
+void popup_cancel_all(void)
+{
+    for (int i = 0; i < g_depth; i++) g_stack[i]->done = true;
+}
+
+static LRESULT CALLBACK popup_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
+{
+    Popup *p = find(h);
+    switch (msg) {
+    case WM_MOUSEACTIVATE:
+        return (p && p->no_activate) ? MA_NOACTIVATE : MA_ACTIVATE;
+    case WM_ACTIVATE:
+        if (LOWORD(wp) == WA_INACTIVE && p && !find((HWND)lp)) popup_cancel_all();
+        return 0;
+    case WM_POPUP_DIRTY:
+        for (int i = 0; i < g_depth; i++) g_stack[i]->dirty = true;
+        return 0;
+    case WM_CANCELMODE:
+        popup_cancel_all();
+        return 0;
+    case WM_CLOSE:
+        if (p) p->done = true;
+        return 0;
+    }
+    return DefWindowProcW(h, msg, wp, lp);
+}
+
+static void register_class(void)
+{
+    if (g_registered) return;
+    WNDCLASSEXW wc;
+    memset(&wc, 0, sizeof wc);
+    wc.cbSize = sizeof wc;
+    wc.hInstance = app.inst;
+    wc.lpfnWndProc = popup_proc;
+    wc.hCursor = LoadCursorW(NULL, (LPCWSTR)IDC_ARROW);
+    wc.lpszClassName = L"LiteDockPopup";
+    RegisterClassExW(&wc);
+    g_registered = true;
+}
+
+void popup_work_area(const RECT *anchor, RECT *work)
+{
+    HMONITOR mon = MonitorFromRect(anchor, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO mi;
+    memset(&mi, 0, sizeof mi);
+    mi.cbSize = sizeof mi;
+    GetMonitorInfoW(mon, &mi);
+    *work = mi.rcMonitor;
+}
+
+/* where the window goes, from the anchor and the body size */
+static void layout(Popup *p)
+{
+    float s = p->s;
+    float M = p->plain ? 0.f : roundf(30.f * s);
+    int bw = (int)lroundf(p->w * s), bh = (int)lroundf(p->h * s);
+    RECT mon, work;
+    popup_work_area(&p->anchor, &mon);
+    HMONITOR hm = MonitorFromRect(&p->anchor, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO mi;
+    memset(&mi, 0, sizeof mi);
+    mi.cbSize = sizeof mi;
+    GetMonitorInfoW(hm, &mi);
+    work = mi.rcWork;
+    int gap = (int)lroundf(5.f * s);
+    int bx, by;
+    const RECT *a = &p->anchor;
+    switch (p->place) {
+    case POP_BELOW_RIGHT: bx = a->right - bw; by = a->bottom + gap; break;
+    case POP_ABOVE:       bx = (a->left + a->right - bw) / 2; by = a->top - gap - bh; break;
+    case POP_RIGHT:       bx = a->right + gap; by = a->top - (int)lroundf(6.f * s); break;
+    case POP_LEFT:        bx = a->left - gap - bw; by = a->top - (int)lroundf(6.f * s); break;
+    case POP_FULLSCREEN:  bx = mon.left; by = mon.top; bw = mon.right - mon.left; bh = mon.bottom - mon.top;
+                          p->w = (float)bw / s; p->h = (float)bh / s; break;
+    default:              bx = a->left; by = a->bottom + gap; break;
+    }
+    if (p->place != POP_FULLSCREEN) {
+        int edge = (int)lroundf(6.f * s);
+        if (p->place == POP_RIGHT && bx + bw > mon.right - edge) bx = a->left - gap - bw;   /* flip */
+        if (p->place == POP_LEFT && bx < mon.left + edge) bx = a->right + gap;
+        if (bx + bw > mon.right - edge) bx = mon.right - edge - bw;
+        if (bx < mon.left + edge) bx = mon.left + edge;
+        int bottom = (p->place == POP_ABOVE) ? mon.bottom : work.bottom;
+        if (by + bh > bottom - edge) by = bottom - edge - bh;
+        if (by < mon.top + edge) by = mon.top + edge;
+    }
+    p->x = bx - (int)M;
+    p->y = by - (int)M;
+    p->cw = bw + 2 * (int)M;
+    p->ch = bh + 2 * (int)M;
+    p->ox = M;
+    p->oy = M;
+}
+
+static void capture(Popup *p)
+{
+    HWND ex[MAX_STACK + 4];
+    int n = app_windows(ex, 4);
+    for (int i = 0; i < g_depth && n < MAX_STACK + 4; i++)
+        if (g_stack[i]->hwnd) ex[n++] = g_stack[i]->hwnd;
+    RECT rc = { p->x, p->y, p->x + p->cw, p->y + p->ch };
+    int blur = (int)lroundf((p->plain ? 46.f : 30.f) * p->s);
+    glass_capture(&p->glass, rc, blur, ex, n);
+}
+
+bool popup_open(Popup *p)
+{
+    register_class();
+    if (g_depth >= MAX_STACK) return false;
+    if (p->radius <= 0.f) p->radius = 12.f;
+    p->s = (float)win_dpi(NULL) / 96.f;
+    p->done = p->back = false;
+    p->switch_to = -1;
+    p->result = 0;
+    p->t = 0.f;
+    memset(&p->ui, 0, sizeof p->ui);
+    p->ui.mx = p->ui.my = -1e6f;
+    layout(p);
+    capture(p);
+    DWORD ex = WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | (p->no_activate ? WS_EX_NOACTIVATE : 0);
+    p->hwnd = CreateWindowExW(ex, L"LiteDockPopup", L"LiteDock", WS_POPUP, p->x, p->y, p->cw, p->ch,
+                              NULL, NULL, app.inst, NULL);
+    if (!p->hwnd) return false;
+    g_stack[g_depth++] = p;
+    g_notify = p->hwnd;
+    p->dirty = true;
+    QueryPerformanceCounter(&p->last);
+    /* first frame fully transparent, then show and fade in */
+    canvas_resize(&p->cv, p->cw, p->ch);
+    canvas_clear(&p->cv);
+    canvas_present_alpha(&p->cv, p->hwnd, p->x, p->y, 0);
+    ShowWindow(p->hwnd, SW_SHOWNOACTIVATE);
+    if (!p->no_activate) {
+        SetForegroundWindow(p->hwnd);
+        SetFocus(p->hwnd);
+    }
+    return true;
+}
+
+void popup_close(Popup *p)
+{
+    int at = -1;
+    for (int i = 0; i < g_depth; i++)
+        if (g_stack[i] == p) at = i;
+    if (at >= 0) {
+        for (int i = at; i < g_depth - 1; i++) g_stack[i] = g_stack[i + 1];
+        g_depth--;
+    }
+    g_notify = g_depth ? g_stack[g_depth - 1]->hwnd : NULL;
+    if (GetCapture() == p->hwnd) ReleaseCapture();
+    if (p->hwnd) DestroyWindow(p->hwnd);
+    p->hwnd = NULL;
+    canvas_free(&p->cv);
+    glass_free(&p->glass);
+    image_free(&p->body);
+    /* keep the keyboard with the parent */
+    if (g_depth && !g_stack[g_depth - 1]->no_activate) SetForegroundWindow(g_stack[g_depth - 1]->hwnd);
+}
+
+/* ---------- drawing ---------- */
+
+static void render(Popup *p)
+{
+    LARGE_INTEGER now;
+    QueryPerformanceCounter(&now);
+    LARGE_INTEGER f;
+    QueryPerformanceFrequency(&f);
+    float dt = (float)((double)(now.QuadPart - p->last.QuadPart) / (double)f.QuadPart);
+    p->last = now;
+    if (dt > 0.05f) dt = 0.05f;
+    if (p->t < 1.f) p->t = fminf(1.f, p->t + dt / 0.13f);
+
+    float w0 = p->w, h0 = p->h;
+    for (int pass = 0; pass < 2; pass++) {
+        if (!canvas_resize(&p->cv, p->cw, p->ch)) return;
+        Canvas *c = &p->cv;
+        size_t bytes = (size_t)p->cw * (size_t)p->ch * 4u;
+        if (p->body.px && p->body.w == p->cw && p->body.h == p->ch) {
+            GdiFlush();
+            memcpy(c->px, p->body.px, bytes);
+        } else {
+            canvas_clear(c);
+            if (!p->plain)
+                ui_panel(c, &p->glass, p->x, p->y, p->ox, p->oy, p->w * p->s, p->h * p->s,
+                         p->radius * p->s, p->s, app.dark, app.cfg.style == 4 ? 4 : 0);
+            else if (p->body_draw)
+                p->body_draw(p, c);
+            image_free(&p->body);
+            if (image_alloc(&p->body, p->cw, p->ch)) memcpy(p->body.px, c->px, bytes);
+        }
+        Ui *u = &p->ui;
+        u->c = c;
+        u->s = p->s;
+        ui_theme(&u->th, app.dark);
+        u->hot = 0;
+        u->again = false;
+        u->consumed = false;
+        p->draw(p, u);
+        if (fabsf(p->w - w0) < 0.5f && fabsf(p->h - h0) < 0.5f) break;
+        /* the content asked for another size: move, re-capture, draw again */
+        layout(p);
+        image_free(&p->body);
+        capture(p);
+        w0 = p->w;
+        h0 = p->h;
+        u->pressed = u->released = false;
+    }
+    Ui *u = &p->ui;
+    u->pressed = u->released = false;
+    u->wheel = 0.f;
+    u->key = 0;
+    u->nchars = 0;
+    float e = 1.f - (1.f - p->t) * (1.f - p->t);
+    canvas_present_alpha(&p->cv, p->hwnd, p->x, p->y, (int)lroundf(255.f * e));
+    p->dirty = false;
+}
+
+/* ---------- input ---------- */
+
+static void paste(Ui *u)
+{
+    if (!OpenClipboard(NULL)) return;
+    HANDLE h = GetClipboardData(CF_UNICODETEXT);
+    const wchar_t *t = h ? (const wchar_t *)GlobalLock(h) : NULL;
+    for (int i = 0; t && t[i] && u->nchars < 63; i++)
+        if (t[i] >= 32) u->chars[u->nchars++] = t[i];
+    if (h) GlobalUnlock(h);
+    CloseClipboard();
+}
+
+static void feed(Popup *p, const MSG *m)
+{
+    Ui *u = &p->ui;
+    switch (m->message) {
+    case WM_MOUSEMOVE:
+        u->mx = (float)GET_X_LPARAM(m->lParam);
+        u->my = (float)GET_Y_LPARAM(m->lParam);
+        if (!p->tracking) {
+            TRACKMOUSEEVENT tme = { sizeof tme, TME_LEAVE, p->hwnd, 0 };
+            TrackMouseEvent(&tme);
+            p->tracking = true;
+        }
+        break;
+    case WM_MOUSELEAVE:
+        p->tracking = false;
+        if (!u->down) u->mx = u->my = -1e6f;
+        break;
+    case WM_LBUTTONDOWN:
+    case WM_LBUTTONDBLCLK:
+        u->mx = (float)GET_X_LPARAM(m->lParam);
+        u->my = (float)GET_Y_LPARAM(m->lParam);
+        u->down = u->pressed = true;
+        SetCapture(p->hwnd);
+        break;
+    case WM_LBUTTONUP:
+        u->mx = (float)GET_X_LPARAM(m->lParam);
+        u->my = (float)GET_Y_LPARAM(m->lParam);
+        u->down = false;
+        u->released = true;
+        if (GetCapture() == p->hwnd) ReleaseCapture();
+        break;
+    case WM_RBUTTONUP:
+        u->pressed = u->released = true;
+        break;
+    case WM_MOUSEWHEEL:
+        u->wheel += (float)GET_WHEEL_DELTA_WPARAM(m->wParam) / 120.f;
+        break;
+    case WM_KEYDOWN:
+    case WM_SYSKEYDOWN:
+        u->key = (int)m->wParam;
+        break;
+    case WM_CHAR:
+        if (m->wParam == 22) paste(u);
+        else if (u->nchars < 63) u->chars[u->nchars++] = (wchar_t)m->wParam;
+        break;
+    default:
+        return;
+    }
+    p->dirty = true;
+}
+
+static bool is_button_down(UINT m)
+{
+    return m == WM_LBUTTONDOWN || m == WM_RBUTTONDOWN || m == WM_MBUTTONDOWN ||
+           m == WM_NCLBUTTONDOWN || m == WM_NCRBUTTONDOWN || m == WM_NCMBUTTONDOWN;
+}
+
+static bool is_mouse(UINT m)
+{
+    return (m >= WM_MOUSEFIRST && m <= WM_MOUSELAST) || m == WM_MOUSELEAVE;
+}
+
+static void bar_switch(const MSG *m, bool click)
+{
+    Popup *root = g_stack[0];
+    if (!root->bar || m->hwnd != root->bar || !root->bar_hit) {
+        if (click) popup_cancel_all();
+        return;
+    }
+    POINT pt = { GET_X_LPARAM(m->lParam), GET_Y_LPARAM(m->lParam) };
+    ClientToScreen(m->hwnd, &pt);
+    int el = root->bar_hit(pt, root->bar_ctx);
+    if (el >= 0 && el != root->bar_current) {
+        root->switch_to = el;
+        popup_cancel_all();
+    } else if (click) {
+        popup_cancel_all();          /* the same item again closes it */
+    }
+}
+
+static void pump(void)
+{
+    MSG m;
+    while (g_depth && PeekMessageW(&m, NULL, 0, 0, PM_REMOVE)) {
+        if (m.message == WM_QUIT) {
+            PostQuitMessage((int)m.wParam);
+            popup_cancel_all();
+            return;
+        }
+        Popup *top = g_stack[g_depth - 1];
+        Popup *tgt = find(m.hwnd);
+        if (is_button_down(m.message)) {
+            if (!tgt) {
+                bar_switch(&m, true);
+                continue;                    /* the click only closes the popups */
+            }
+            for (int i = g_depth - 1; i >= 0 && g_stack[i] != tgt; i--) {
+                g_stack[i]->done = true;     /* a click in a parent closes its children */
+                g_stack[i]->back = true;
+            }
+        }
+        if (is_mouse(m.message)) {
+            if (tgt) {
+                feed(tgt, &m);
+                continue;
+            }
+            if (m.message == WM_MOUSEMOVE) bar_switch(&m, false);
+            if (m.message == WM_MOUSEWHEEL) { feed(top, &m); continue; }
+        } else if (m.message == WM_KEYDOWN || m.message == WM_SYSKEYDOWN) {
+            if (m.wParam == VK_ESCAPE) {
+                top->done = true;
+                top->back = g_depth > 1;
+                continue;
+            }
+            TranslateMessage(&m);
+            feed(top, &m);
+            continue;
+        } else if (m.message == WM_CHAR || m.message == WM_SYSCHAR) {
+            feed(top, &m);
+            continue;
+        } else if (m.message == WM_KEYUP || m.message == WM_SYSKEYUP) {
+            continue;
+        }
+        TranslateMessage(&m);
+        DispatchMessageW(&m);
+    }
+}
+
+bool popup_step(Popup *p)
+{
+    if (p->done || !p->hwnd) return false;
+    if (p->dirty || p->t < 1.f) render(p);
+    if (p->done) return false;
+
+    /* a submenu closes when the pointer rests on another row of its parent */
+    if (p->parent && p->parent->hwnd) {
+        static ULONGLONG away_since;
+        POINT pt;
+        GetCursorPos(&pt);
+        RECT mine = { p->x + (int)p->ox, p->y + (int)p->oy, p->x + p->cw - (int)p->ox, p->y + p->ch - (int)p->oy };
+        RECT par = { p->parent->x, p->parent->y, p->parent->x + p->parent->cw, p->parent->y + p->parent->ch };
+        if (!PtInRect(&mine, pt) && PtInRect(&par, pt) && !PtInRect(&p->keep, pt)) {
+            if (!away_since) away_since = GetTickCount64();
+            else if (GetTickCount64() - away_since > 280) { p->done = p->back = true; away_since = 0; return false; }
+        } else {
+            away_since = 0;
+        }
+    }
+
+    bool anim = p->t < 1.f || app_busy();
+    if (anim) {
+        app_frame_now();
+        if (FAILED(DwmFlush())) Sleep(8);
+    } else {
+        DWORD timeout = p->ui.again ? 33u : p->tick_ms > 0 ? (DWORD)p->tick_ms : INFINITE;
+        if (p->parent && timeout > 60u) timeout = 60u;
+        DWORD r = MsgWaitForMultipleObjectsEx(0, NULL, timeout, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+        if (r == WAIT_TIMEOUT) p->dirty = true;
+    }
+    if (p->ui.again) p->dirty = true;
+    pump();
+    return !p->done;
+}
+
+int popup_run(Popup *p)
+{
+    if (!popup_open(p)) return 0;
+    while (popup_step(p)) {}
+    popup_close(p);
+    return p->result;
+}

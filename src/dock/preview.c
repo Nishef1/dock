@@ -1,0 +1,373 @@
+/*
+ * preview.c - live window previews above a dock icon.
+ *
+ * The previews are DWM thumbnails (DwmRegisterThumbnail): the compositor
+ * draws each window's live image into our window, so a preview costs no
+ * copying on our side and keeps playing video. LiteDock draws the glass
+ * body, the titles and the close buttons around them.
+ *
+ * It is not a modal popup, so the dock keeps magnifying and moving between
+ * icons switches the preview at once. It closes itself a moment after the
+ * pointer leaves both the icon and the preview.
+ */
+#include "preview.h"
+#include "app/app.h"
+#include "core/platform.h"
+#include "shell/shell.h"
+#include "ui/popup.h"
+#include <dwmapi.h>
+#include <windowsx.h>
+#include <math.h>
+#include <string.h>
+#include <wchar.h>
+
+#define MAX_PREV    8
+#define TIMER_WATCH 1
+
+typedef struct Box {
+    HWND     win;
+    HTHUMBNAIL thumb;
+    float    x, y, w, h;          /* box in canvas pixels */
+    RECT     dest;                /* thumbnail rectangle in client pixels */
+} Box;
+
+static struct {
+    HWND    hwnd;
+    Canvas  cv;
+    Glass   glass;
+    bool    visible, tracking;
+    float   s;
+    int     x, y, cw, ch;
+    float   ox, oy, bw, bh;       /* body in canvas pixels */
+    RECT    anchor, keep;
+    int     place;
+    wchar_t owner[PATH_CAP];
+    Box     box[MAX_PREV];
+    int     n;
+    int     hot, hot_close, pressed;
+    float   mx, my;
+    ULONGLONG away_since;
+} P;
+
+HWND preview_hwnd(void) { return P.visible ? P.hwnd : NULL; }
+bool preview_visible(void) { return P.visible; }
+bool preview_is_for(const Item *it) { return P.visible && it && !_wcsicmp(P.owner, it->path); }
+
+static void unregister_thumbs(void)
+{
+    for (int i = 0; i < P.n; i++)
+        if (P.box[i].thumb) { DwmUnregisterThumbnail(P.box[i].thumb); P.box[i].thumb = 0; }
+}
+
+void preview_hide(void)
+{
+    if (!P.visible) return;
+    P.visible = false;
+    KillTimer(P.hwnd, TIMER_WATCH);
+    unregister_thumbs();
+    ShowWindow(P.hwnd, SW_HIDE);
+    glass_free(&P.glass);
+    P.n = 0;
+    app_wake();
+}
+
+/* ---------- layout ---------- */
+
+static void layout(void)
+{
+    float s = P.s, pad = 10.f * s, gap = 8.f * s, title = 26.f * s;
+    float maxw = 220.f * s, maxh = 136.f * s;
+    bool column = P.place == POP_RIGHT || P.place == POP_LEFT;
+    float cx = pad, cy = pad, extent = 0.f;
+    for (int i = 0; i < P.n; i++) {
+        Box *b = &P.box[i];
+        SIZE src = { 16, 10 };
+        if (b->thumb) DwmQueryThumbnailSourceSize(b->thumb, &src);
+        float aspect = src.cy > 0 ? (float)src.cx / (float)src.cy : 1.6f;
+        aspect = fmaxf(0.5f, fminf(aspect, 3.f));
+        float tw = maxw, th = maxw / aspect;
+        if (th > maxh) { th = maxh; tw = maxh * aspect; }
+        tw = fmaxf(tw, 120.f * s);
+        b->w = roundf(tw + 12.f * s);
+        b->h = roundf(title + th + 8.f * s);
+        if (column) {
+            b->x = cx;
+            b->y = cy;
+            cy += b->h + gap;
+            extent = fmaxf(extent, b->w);
+        } else {
+            b->x = cx;
+            b->y = cy;
+            cx += b->w + gap;
+            extent = fmaxf(extent, b->h);
+        }
+    }
+    /* boxes of a row share one height, of a column one width */
+    for (int i = 0; i < P.n; i++) {
+        if (column) P.box[i].w = extent;
+        else P.box[i].h = extent;
+    }
+    P.bw = column ? extent + 2.f * pad : cx - gap + pad;
+    P.bh = column ? cy - gap + pad : extent + 2.f * pad;
+
+    float M = roundf(28.f * s);
+    int bw = (int)P.bw, bh = (int)P.bh;
+    RECT mon;
+    popup_work_area(&P.anchor, &mon);
+    int edge = (int)(6.f * s), g = (int)(4.f * s);
+    int bx, by;
+    const RECT *a = &P.anchor;
+    if (P.place == POP_RIGHT) { bx = a->right + g; by = (a->top + a->bottom - bh) / 2; }
+    else if (P.place == POP_LEFT) { bx = a->left - g - bw; by = (a->top + a->bottom - bh) / 2; }
+    else { bx = (a->left + a->right - bw) / 2; by = a->top - g - bh; }
+    if (bx + bw > mon.right - edge) bx = mon.right - edge - bw;
+    if (bx < mon.left + edge) bx = mon.left + edge;
+    if (by + bh > mon.bottom - edge) by = mon.bottom - edge - bh;
+    if (by < mon.top + edge) by = mon.top + edge;
+    P.x = bx - (int)M;
+    P.y = by - (int)M;
+    P.cw = bw + 2 * (int)M;
+    P.ch = bh + 2 * (int)M;
+    P.ox = M;
+    P.oy = M;
+    for (int i = 0; i < P.n; i++) {
+        Box *b = &P.box[i];
+        b->x += P.ox;
+        b->y += P.oy;
+        b->dest.left = (LONG)(b->x + 6.f * s);
+        b->dest.top = (LONG)(b->y + title);
+        b->dest.right = (LONG)(b->x + b->w - 6.f * s);
+        b->dest.bottom = (LONG)(b->y + b->h - 8.f * s);
+    }
+    /* the area that keeps the preview open: icon, gap and body */
+    RECT body = { bx, by, bx + bw, by + bh };
+    UnionRect(&P.keep, &body, &P.anchor);
+}
+
+static void place_thumbs(void)
+{
+    for (int i = 0; i < P.n; i++) {
+        Box *b = &P.box[i];
+        if (!b->thumb) continue;
+        SIZE src = { 0, 0 };
+        DwmQueryThumbnailSourceSize(b->thumb, &src);
+        RECT r = b->dest;
+        /* keep the window's shape inside the box */
+        if (src.cx > 0 && src.cy > 0) {
+            float bw = (float)(r.right - r.left), bh = (float)(r.bottom - r.top);
+            float k = fminf(bw / (float)src.cx, bh / (float)src.cy);
+            int w = (int)((float)src.cx * k), h = (int)((float)src.cy * k);
+            r.left += (LONG)((bw - (float)w) * 0.5f);
+            r.top += (LONG)((bh - (float)h) * 0.5f);
+            r.right = r.left + w;
+            r.bottom = r.top + h;
+        }
+        DWM_THUMBNAIL_PROPERTIES tp;
+        memset(&tp, 0, sizeof tp);
+        tp.dwFlags = DWM_TNP_RECTDESTINATION | DWM_TNP_VISIBLE | DWM_TNP_OPACITY | DWM_TNP_SOURCECLIENTAREAONLY;
+        tp.rcDestination = r;
+        tp.fVisible = TRUE;
+        tp.opacity = 255;
+        tp.fSourceClientAreaOnly = FALSE;
+        DwmUpdateThumbnailProperties(b->thumb, &tp);
+    }
+}
+
+/* ---------- drawing ---------- */
+
+static void capture(void)
+{
+    HWND ex[12];
+    int n = app_windows(ex, 11);
+    ex[n++] = P.hwnd;
+    RECT rc = { P.x, P.y, P.x + P.cw, P.y + P.ch };
+    glass_capture(&P.glass, rc, (int)lroundf(30.f * P.s), ex, n);
+}
+
+static void render(void)
+{
+    Canvas *c = &P.cv;
+    if (!canvas_resize(c, P.cw, P.ch)) return;
+    canvas_clear(c);
+    float s = P.s;
+    UiTheme th;
+    ui_theme(&th, app.dark);
+    ui_panel(c, &P.glass, P.x, P.y, P.ox, P.oy, P.bw, P.bh, 14.f * s, s, app.dark, app.cfg.style == 4 ? 4 : 0);
+    int px = (int)roundf(12.5f * s);
+    for (int i = 0; i < P.n; i++) {
+        Box *b = &P.box[i];
+        bool hot = i == P.hot;
+        if (hot) {
+            Rgba col = P.pressed == i ? th.pressed : th.hover;
+            canvas_rrect(c, b->x, b->y, b->w, b->h, 9.f * s, col, col, 0.f);
+        }
+        wchar_t title[160] = L"";
+        GetWindowTextW(b->win, title, 160);
+        if (!title[0]) wcscpy(title, L"Window");
+        float close_w = hot ? 26.f * s : 0.f;
+        ui_draw_text(c, title, b->x + 9.f * s, b->y + 13.f * s, px, FW_MEDIUM, th.text, UI_LEFT,
+                     b->w - 18.f * s - close_w);
+        if (hot) {
+            float r = 10.f * s, cx = b->x + b->w - 15.f * s, cy = b->y + 13.f * s;
+            if (P.hot_close) {
+                Rgba red = { 0.91f, 0.25f, 0.22f, 1.f };
+                canvas_rrect(c, cx - r, cy - r, 2.f * r, 2.f * r, r, red, red, 0.f);
+            }
+            ui_draw_glyph(c, GL_CLOSE, cx, cy, (int)roundf(9.f * s),
+                          P.hot_close ? (Rgba){ 1.f, 1.f, 1.f, 1.f } : th.text2);
+        }
+        if (!b->thumb) {                       /* no live image: say so */
+            Rgba ph = th.tile;
+            canvas_rrect(c, (float)b->dest.left, (float)b->dest.top, (float)(b->dest.right - b->dest.left),
+                         (float)(b->dest.bottom - b->dest.top), 6.f * s, ph, ph, 0.f);
+        }
+    }
+    canvas_present(c, P.hwnd, P.x, P.y);
+}
+
+/* ---------- input ---------- */
+
+static void update_hot(void)
+{
+    int hot = -1;
+    bool on_close = false;
+    for (int i = 0; i < P.n; i++) {
+        Box *b = &P.box[i];
+        if (P.mx >= b->x && P.mx < b->x + b->w && P.my >= b->y && P.my < b->y + b->h) {
+            hot = i;
+            float cx = b->x + b->w - 15.f * P.s, cy = b->y + 13.f * P.s;
+            on_close = hypotf(P.mx - cx, P.my - cy) <= 11.f * P.s;
+        }
+    }
+    if (hot != P.hot || on_close != (P.hot_close != 0)) {
+        P.hot = hot;
+        P.hot_close = on_close;
+        render();
+    }
+}
+
+static void remove_box(int i)
+{
+    if (P.box[i].thumb) DwmUnregisterThumbnail(P.box[i].thumb);
+    memmove(&P.box[i], &P.box[i + 1], sizeof(Box) * (size_t)(P.n - i - 1));
+    P.n--;
+    if (!P.n) { preview_hide(); return; }
+    layout();
+    capture();
+    SetWindowPos(P.hwnd, HWND_TOPMOST, P.x, P.y, P.cw, P.ch, SWP_NOACTIVATE);
+    place_thumbs();
+    P.hot = -1;
+    render();
+}
+
+static void click(bool close)
+{
+    if (P.hot < 0 || P.hot >= P.n) return;
+    HWND w = P.box[P.hot].win;
+    if (close || P.hot_close) {
+        PostMessageW(w, WM_CLOSE, 0, 0);
+        remove_box(P.hot);
+        return;
+    }
+    preview_hide();
+    apps_activate(w);
+}
+
+static void watch(void)
+{
+    POINT pt;
+    GetCursorPos(&pt);
+    RECT keep = P.keep;
+    InflateRect(&keep, (int)(4.f * P.s), (int)(4.f * P.s));
+    if (PtInRect(&keep, pt) || popup_any_open()) { P.away_since = 0; return; }
+    ULONGLONG now = GetTickCount64();
+    if (!P.away_since) P.away_since = now;
+    else if (now - P.away_since > 320) preview_hide();
+}
+
+static LRESULT CALLBACK preview_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
+{
+    switch (msg) {
+    case WM_MOUSEACTIVATE:
+        return MA_NOACTIVATE;
+    case WM_MOUSEMOVE:
+        if (!P.tracking) {
+            TRACKMOUSEEVENT tme = { sizeof tme, TME_LEAVE, h, 0 };
+            TrackMouseEvent(&tme);
+            P.tracking = true;
+        }
+        P.mx = (float)GET_X_LPARAM(lp);
+        P.my = (float)GET_Y_LPARAM(lp);
+        update_hot();
+        return 0;
+    case WM_MOUSELEAVE:
+        P.tracking = false;
+        P.mx = P.my = -1e6f;
+        P.pressed = -1;
+        update_hot();
+        return 0;
+    case WM_LBUTTONDOWN:
+        P.pressed = P.hot;
+        render();
+        return 0;
+    case WM_LBUTTONUP:
+        if (P.pressed >= 0 && P.pressed == P.hot) { P.pressed = -1; click(false); }
+        else { P.pressed = -1; render(); }
+        return 0;
+    case WM_MBUTTONUP:
+        click(true);
+        return 0;
+    case WM_TIMER:
+        if (wp == TIMER_WATCH) watch();
+        return 0;
+    }
+    return DefWindowProcW(h, msg, wp, lp);
+}
+
+/* ---------- public ---------- */
+
+void preview_show(const Item *it, RECT anchor, int place)
+{
+    if (!it || it->nwin <= 0) { preview_hide(); return; }
+    if (!P.hwnd) {
+        WNDCLASSEXW wc;
+        memset(&wc, 0, sizeof wc);
+        wc.cbSize = sizeof wc;
+        wc.hInstance = app.inst;
+        wc.hCursor = LoadCursorW(NULL, (LPCWSTR)IDC_ARROW);
+        wc.lpfnWndProc = preview_proc;
+        wc.lpszClassName = L"LiteDockPreview";
+        RegisterClassExW(&wc);
+        P.hwnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
+                                 L"LiteDockPreview", L"LiteDock", WS_POPUP, 0, 0, 1, 1, NULL, NULL, app.inst, NULL);
+        if (!P.hwnd) return;
+    }
+    unregister_thumbs();
+    P.n = 0;
+    for (int i = 0; i < it->nwin && P.n < MAX_PREV; i++) {
+        HWND w = it->wins[i];
+        if (!IsWindow(w)) continue;
+        Box *b = &P.box[P.n++];
+        memset(b, 0, sizeof *b);
+        b->win = w;
+        if (FAILED(DwmRegisterThumbnail(P.hwnd, w, &b->thumb))) b->thumb = 0;
+    }
+    if (!P.n) { preview_hide(); return; }
+    wcsncpy(P.owner, it->path, PATH_CAP - 1);
+    P.anchor = anchor;
+    P.place = place;
+    P.s = (float)win_dpi(NULL) / 96.f;
+    P.hot = P.pressed = -1;
+    P.hot_close = 0;
+    P.mx = P.my = -1e6f;
+    P.away_since = 0;
+    layout();
+    capture();
+    SetWindowPos(P.hwnd, HWND_TOPMOST, P.x, P.y, P.cw, P.ch, SWP_NOACTIVATE);
+    render();
+    place_thumbs();
+    ShowWindow(P.hwnd, SW_SHOWNOACTIVATE);
+    P.visible = true;
+    SetTimer(P.hwnd, TIMER_WATCH, 100, NULL);
+    trace("preview: %d windows of %ls", P.n, it->label);
+}

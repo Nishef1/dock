@@ -10,5 +10,7 @@ void settings_open(void);
 /* dock.ini was reloaded: refresh the controls */
 void settings_sync(void);
 HWND settings_hwnd(void);
+/* a backend has new data (the city search) */
+void settings_system_changed(void);
 
 #endif

@@ -10,6 +10,10 @@
 #include "dock/dock.h"
 #include "menubar/menubar.h"
 #include "settings/settings.h"
+#include "system/system.h"
+#include "ui/popup.h"
+#include "dock/preview.h"
+#include "edges.h"
 #include <shellapi.h>
 #include <shlobj.h>
 #include <dwmapi.h>
@@ -36,6 +40,14 @@ static struct {
 
 void app_wake(void) { m.wake = true; }
 
+#define WM_SYSTEM_CHANGED (WM_APP + 50)
+
+/* worker threads in system/ call this when they have new data */
+void system_changed(void)
+{
+    if (m.wnd) PostMessageW(m.wnd, WM_SYSTEM_CHANGED, 0, 0);
+}
+
 bool app_owns(HWND h)
 {
     if (!h) return false;
@@ -47,9 +59,14 @@ bool app_owns(HWND h)
 int app_windows(HWND *out, int cap)
 {
     int n = 0;
-    HWND all[3] = { dock_hwnd(), menubar_hwnd(), NULL };
-    for (int i = 0; i < 3 && n < cap; i++)
+    HWND all[2] = { dock_hwnd(), menubar_hwnd() };
+    for (int i = 0; i < 2 && n < cap; i++)
         if (all[i]) out[n++] = all[i];
+    for (HWND h = FindWindowExW(NULL, NULL, L"LiteDockPopup", NULL); h && n < cap;
+         h = FindWindowExW(NULL, h, L"LiteDockPopup", NULL))
+        if (app_owns(h)) out[n++] = h;
+    HWND pv = preview_hwnd();
+    if (pv && n < cap) out[n++] = pv;
     return n;
 }
 
@@ -91,6 +108,11 @@ static bool load_config(void)
     if (!config_load(app.cfg_path, &c, app.apps, &n, APP_MAX_ITEMS)) return false;
     app.cfg = c;
     app.napps = n;
+    if (c.legacy_file) {                 /* version 1 file: rewrite its keys once */
+        app.cfg.legacy_file = false;
+        config_save(app.cfg_path, &app.cfg);
+        trace("dock.ini: upgraded old key names");
+    }
     file_time(app.cfg_path, &m.cfg_time);
     return true;
 }
@@ -111,6 +133,7 @@ void app_reload(void)
     resolve_theme();
     dock_apply(true);
     menubar_apply();
+    edges_apply();
     settings_sync();
     restart_glass_timer();
     app_wake();
@@ -123,6 +146,7 @@ void app_set_config(const Config *c)
     if (theme) resolve_theme();
     dock_apply(false);
     menubar_apply();
+    edges_apply();
     restart_glass_timer();
     SetTimer(m.wnd, T_SAVE, 400, NULL);
     app_wake();
@@ -236,6 +260,11 @@ static LRESULT CALLBACK app_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     }
     switch (msg) {
+    case WM_SYSTEM_CHANGED:
+        menubar_system_changed();
+        settings_system_changed();
+        popup_invalidate();
+        return 0;
     case WM_TIMER:
         if (wp != T_GLASS) KillTimer(h, wp);
         if (wp == T_SAVE) save_now();
@@ -298,6 +327,9 @@ static void frame(void)
     menubar_frame(dt);
 }
 
+void app_frame_now(void) { frame(); }
+bool app_busy(void) { return busy(); }
+
 static bool pump(void)
 {
     MSG msg;
@@ -358,6 +390,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
     trace("menu bar created: %d", (int)mb);
     if (!dock_create()) { trace("dock_create failed"); return 1; }
     trace("dock created");
+    edges_apply();
     restart_glass_timer();
 
     m.hook_fg = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, NULL,
@@ -404,6 +437,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
     }
 
     save_now();
+    edges_stop();
+    preview_hide();
+    system_shutdown();
     UnregisterHotKey(m.wnd, HOTKEY_AUTOHIDE);
     if (m.hook_loc) UnhookWinEvent(m.hook_loc);
     if (m.hook_fg) UnhookWinEvent(m.hook_fg);

@@ -15,6 +15,7 @@ enum { THEME_AUTO = 0, THEME_LIGHT, THEME_DARK };
 enum { POS_BOTTOM = 0, POS_LEFT, POS_RIGHT };
 enum { CURVE_COSINE = 0, CURVE_GAUSSIAN, CURVE_LINEAR };
 enum { EASE_SMOOTH = 0, EASE_SPRING };
+enum { CORNER_NONE = 0, CORNER_LAUNCHPAD, CORNER_DESKTOP, CORNER_TASKVIEW, CORNER_CONTROL, CORNER_LOCK, CORNER_SCREENSAVER };
 
 typedef struct Config {
     /* appearance */
@@ -36,11 +37,29 @@ typedef struct Config {
     bool  mb_enabled, mb_seconds, mb_date, mb_battery, mb_app_menus;
     float mb_height;
     int   mb_style;
+    float mb_text;           /* menu bar text size, px at 100% */
+    bool  mb_autohide;
+    /* text */
+    wchar_t font[64];        /* "auto" or a font family */
+    /* menu bar extras */
+    bool  weather;
+    wchar_t weather_place[96];
+    float weather_lat, weather_lon;
+    int   weather_units;     /* 0 celsius, 1 fahrenheit */
+    int   calendar2;         /* second calendar in the clock panel: 0 none, 1 Persian */
+    /* dock extras */
+    bool  previews, scroll_cycle, launchpad_icon;
+    float preview_delay;
+    int   corner_tl, corner_tr, corner_bl, corner_br;   /* hot corner actions */
+    wchar_t lp_folders[1024];/* Launchpad: extra folders, ';' separated */
+    /* not a setting: the file used old key names and should be rewritten */
+    bool  legacy_file;
 } Config;
 
 /* ---------- schema ---------- */
 
-typedef enum { SET_FLOAT, SET_BOOL, SET_ENUM } SettingType;
+typedef enum { SET_FLOAT, SET_BOOL, SET_ENUM, SET_TEXT } SettingType;
+/* SET_TEXT: offset is a wchar_t array, `hi` its capacity in characters */
 
 typedef struct Setting {
     const char    *section;   /* "dock" or "menubar"                       */
@@ -56,7 +75,8 @@ typedef struct Setting {
     int            group;     /* settings window section                   */
 } Setting;
 
-enum { GROUP_LOOK = 0, GROUP_GLASS, GROUP_MAGNIFY, GROUP_ANIM, GROUP_BEHAVIOUR, GROUP_MENUBAR, GROUP_COUNT };
+enum { GROUP_LOOK = 0, GROUP_GLASS, GROUP_MAGNIFY, GROUP_ANIM, GROUP_BEHAVIOUR, GROUP_MENUBAR, GROUP_WEATHER,
+       GROUP_CORNERS, GROUP_APPS, GROUP_LAUNCHPAD, GROUP_COUNT };
 extern const wchar_t *const kGroupTitles[GROUP_COUNT];
 
 extern const Setting kSettings[];
@@ -65,6 +85,9 @@ extern const int     kSettingCount;
 float setting_get(const Config *c, const Setting *s);
 void  setting_put(Config *c, const Setting *s, float v);
 /* value as written to dock.ini */
+/* SET_TEXT values */
+const wchar_t *setting_text(const Config *c, const Setting *s);
+void  setting_put_text(Config *c, const Setting *s, const wchar_t *v);
 void  setting_format(const Config *c, const Setting *s, wchar_t *out, int cap);
 
 /* ---------- apps ---------- */

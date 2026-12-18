@@ -13,6 +13,7 @@
    least max_px, plus a soft shadow silhouette */
 bool icon_load(const wchar_t *path, int max_px, IconMips *out);
 void icon_free(IconMips *m);
+bool icon_from_image(Image *base, IconMips *out);
 const Image *icon_pick(const IconMips *m, float size);
 bool exe_description(const wchar_t *exe, wchar_t *out, int cap);
 /* fill label and match keys of an item from its path */

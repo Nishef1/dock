@@ -1,0 +1,32 @@
+/*
+ * panels.h - the popups the menu bar opens: Control Center and its Wi-Fi,
+ * sound and Bluetooth pages, battery, keyboard, calendar and weather.
+ * Every one is LiteDock's own glass popup, never a Windows flyout.
+ */
+#ifndef LITEDOCK_PANELS_H
+#define LITEDOCK_PANELS_H
+
+#include "ui/popup.h"
+
+enum {
+    PANEL_CONTROL, PANEL_WIFI, PANEL_SOUND, PANEL_BLUETOOTH,
+    PANEL_BATTERY, PANEL_KEYBOARD, PANEL_CALENDAR, PANEL_WEATHER
+};
+
+typedef struct PanelHost {
+    RECT  anchor;                 /* the menu bar item, in screen pixels */
+    HWND  bar;
+    int (*bar_hit)(POINT pt, void *ctx);
+    void *bar_ctx;
+    int   bar_current;
+    HWND  target;                 /* the app in front (keyboard layouts) */
+} PanelHost;
+
+/* show a panel and wait until it closes; returns the menu bar item to open
+   next (the pointer moved to another item), or -1 */
+int  panel_show(int which, const PanelHost *h);
+
+/* a small weather symbol for a WMO code, drawn with shapes */
+void panel_weather_icon(Canvas *c, float cx, float cy, float size, int code, bool day, Rgba col);
+
+#endif

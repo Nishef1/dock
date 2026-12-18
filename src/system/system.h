@@ -1,0 +1,160 @@
+/*
+ * system.h - the switches and readings behind Control Center and the menu
+ * bar: sound, Wi-Fi and Bluetooth radios, Wi-Fi networks, brightness, Night
+ * Shift, dark mode, battery and power modes, keyboard layouts, media keys and
+ * the weather.
+ *
+ * Everything uses APIs that ship with Windows. Libraries that are missing on
+ * some editions (wlanapi, bluetoothapis, powrprof, WinRT) are loaded at run
+ * time, so LiteDock still starts where they are absent; the matching
+ * controls are then simply hidden. Slow calls (radio changes, Wi-Fi scans,
+ * the weather) run on short-lived worker threads and report back with
+ * system_changed(), which redraws whatever shows them.
+ */
+#ifndef LITEDOCK_SYSTEM_H
+#define LITEDOCK_SYSTEM_H
+
+#include "core/common.h"
+
+/* called from worker threads when something has new data */
+void system_changed(void);
+/* puts back anything LiteDock changed only while it runs (Night Shift) */
+void system_shutdown(void);
+
+/* ---------- audio.c ---------- */
+
+typedef struct AudioDevice {
+    wchar_t id[256];
+    wchar_t name[128];
+    bool    is_default;
+} AudioDevice;
+
+bool audio_get(float *volume, bool *mute);       /* default output, volume 0..1 */
+void audio_set_volume(float v);
+void audio_set_mute(bool mute);
+int  audio_outputs(AudioDevice *out, int cap);
+bool audio_set_default(const wchar_t *id);
+
+/* ---------- radios.c (Windows.Devices.Radios) ---------- */
+
+enum { RADIO_WIFI = 1, RADIO_BLUETOOTH = 3 };
+/* -1: no such radio (or not known yet), 0 off, 1 on */
+int  radio_state(int kind);
+void radio_refresh(void);                         /* async */
+void radio_set(int kind, bool on);                /* async */
+
+/* ---------- wifi.c (Native Wi-Fi) ---------- */
+
+typedef struct WifiNet {
+    wchar_t ssid[64];
+    unsigned char raw[32];
+    int     raw_len;
+    int     signal;                               /* 0..100 */
+    bool    secure, connected, known;
+    char    auth[16];                             /* WPA2PSK, WPA3SAE, open */
+} WifiNet;
+
+bool wifi_available(void);
+bool wifi_current(wchar_t *ssid, int cap, int *signal);
+void wifi_scan(void);                             /* async; wifi_list shows the result */
+int  wifi_list(WifiNet *out, int cap);
+bool wifi_scanning(void);
+/* connect to a network; password may be NULL for open or known networks.
+   async: the result shows up in wifi_current; last error in wifi_error */
+void wifi_connect(const WifiNet *n, const wchar_t *password);
+void wifi_disconnect(void);
+const wchar_t *wifi_status_text(void);
+
+/* ---------- bluetooth (radios.c) ---------- */
+
+typedef struct BtDevice {
+    wchar_t name[128];
+    bool    connected;
+    unsigned cls;                                 /* class of device */
+} BtDevice;
+int  bt_devices(BtDevice *out, int cap);          /* paired devices */
+
+/* ---------- display.c ---------- */
+
+bool display_brightness(float *v);                /* 0..1; false if not adjustable */
+void display_set_brightness(float v);
+float night_shift(void);                          /* 0 off .. 1 warmest */
+void night_shift_set(float strength);
+bool dark_mode(void);
+void dark_mode_set(bool dark);
+
+/* ---------- power.c ---------- */
+
+typedef struct Battery {
+    bool present, charging, plugged, saver;
+    int  percent;
+    int  minutes;                                 /* left, or -1 */
+} Battery;
+
+typedef struct PowerPlan {
+    GUID    guid;
+    wchar_t name[64];
+    bool    active;
+} PowerPlan;
+
+void battery_read(Battery *b);
+int  power_plans(PowerPlan *out, int cap);
+void power_plan_set(const GUID *g);
+
+/* ---------- input.c ---------- */
+
+typedef struct KbLayout {
+    HKL     hkl;
+    wchar_t name[96];
+    wchar_t code[8];                              /* EN, FA, ... */
+} KbLayout;
+
+int  keyboard_layouts(KbLayout *out, int cap);
+HKL  keyboard_current(HWND fg);
+void keyboard_activate(HWND fg, HKL hkl);
+void media_key(WORD vk);
+
+/* ---------- weather.c (Open-Meteo) ---------- */
+
+typedef struct WeatherDay {
+    int   code;
+    float tmin, tmax;
+    int   wday;                                   /* 0 Sunday */
+} WeatherDay;
+
+typedef struct WeatherHour {
+    int   code, hour;
+    bool  day;
+    float temp;
+} WeatherHour;
+
+typedef struct Weather {
+    bool    valid;
+    bool    loading;
+    wchar_t error[96];
+    float   temp, feels, wind;
+    int     humidity, code;
+    bool    is_day;
+    WeatherDay  days[7];
+    int         ndays;
+    WeatherHour hours[6];
+    int         nhours;
+    ULONGLONG   when;
+} Weather;
+
+typedef struct Place {
+    wchar_t name[96];
+    wchar_t detail[128];                          /* region, country */
+    float   lat, lon;
+} Place;
+
+void weather_get(Weather *out);
+/* fetch for lat/lon (async). Celsius or Fahrenheit. */
+void weather_refresh(float lat, float lon, bool fahrenheit);
+/* city search (async); places_get returns the latest result */
+void places_search(const wchar_t *query);
+int  places_get(Place *out, int cap, bool *loading);
+/* one-word description of a WMO weather code */
+const wchar_t *weather_text(int code);
+
+#endif

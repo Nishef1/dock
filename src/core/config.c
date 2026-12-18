@@ -18,9 +18,12 @@
 #include <wctype.h>
 
 #define OFF(f) offsetof(Config, f)
+#define CORNERN "none|launchpad|desktop|taskview|controlcenter|lock|screensaver"
+#define CORNERL L"Nothing|Launchpad|Show the desktop|Task View|Control Center|Lock the screen|Start the screen saver"
 
 const wchar_t *const kGroupTitles[GROUP_COUNT] = {
-    L"Appearance", L"Glass", L"Magnification", L"Animation", L"Behaviour", L"Menu bar"
+    L"Appearance", L"Glass", L"Magnification", L"Animation", L"Behaviour", L"Menu bar",
+    L"Weather and clock", L"Hot corners", L"Dock apps", L"Launchpad"
 };
 
 const Setting kSettings[] = {
@@ -35,7 +38,7 @@ const Setting kSettings[] = {
     { "dock", "icon_size",          NULL,            SET_FLOAT, OFF(icon_size),          50,   24,   128,  1,  "px", NULL, NULL, L"Icon size", GROUP_LOOK },
     { "dock", "spacing",            NULL,            SET_FLOAT, OFF(spacing),            6,    0,    32,   1,  "px", NULL, NULL, L"Space between icons", GROUP_LOOK },
     { "dock", "margin",             "bottom_margin", SET_FLOAT, OFF(margin),             6,    0,    64,   1,  "px", NULL, NULL, L"Distance from the screen edge", GROUP_LOOK },
-    { "dock", "roundness",          NULL,            SET_FLOAT, OFF(roundness),          62,   0,    100,  1,  "%",  NULL, NULL, L"Corner roundness", GROUP_LOOK },
+    { "dock", "roundness",          NULL,            SET_FLOAT, OFF(roundness),          100,  0,    100,  1,  "%",  NULL, NULL, L"Corner roundness", GROUP_LOOK },
     { "dock", "shadow",             NULL,            SET_FLOAT, OFF(shadow),             55,   0,    100,  1,  "%",  NULL, NULL, L"Dock shadow", GROUP_LOOK },
     { "dock", "icon_shadow",        NULL,            SET_BOOL,  OFF(icon_shadow),        1,    0,    1,    1,  "",   NULL, NULL, L"Icon shadows", GROUP_LOOK },
     { "dock", "labels",             NULL,            SET_BOOL,  OFF(labels),             1,    0,    1,    1,  "",   NULL, NULL, L"App name above the hovered icon", GROUP_LOOK },
@@ -43,8 +46,8 @@ const Setting kSettings[] = {
 
     { "dock", "tint",               NULL,            SET_FLOAT, OFF(tint),               22,   0,    100,  1,  "%",  NULL, NULL, L"Tint (how milky)", GROUP_GLASS },
     { "dock", "blur",               NULL,            SET_FLOAT, OFF(blur),               6,    0,    40,   1,  "px", NULL, NULL, L"Blur", GROUP_GLASS },
-    { "dock", "refraction",         NULL,            SET_FLOAT, OFF(refraction),         65,   0,    100,  1,  "%",  NULL, NULL, L"Refraction at the edges", GROUP_GLASS },
-    { "dock", "highlight",          NULL,            SET_FLOAT, OFF(highlight),          75,   0,    100,  1,  "%",  NULL, NULL, L"Specular highlights", GROUP_GLASS },
+    { "dock", "refraction",         NULL,            SET_FLOAT, OFF(refraction),         80,   0,    100,  1,  "%",  NULL, NULL, L"Refraction at the edges", GROUP_GLASS },
+    { "dock", "highlight",          NULL,            SET_FLOAT, OFF(highlight),          85,   0,    100,  1,  "%",  NULL, NULL, L"Specular highlights", GROUP_GLASS },
     { "dock", "glass_refresh",      NULL,            SET_FLOAT, OFF(glass_refresh),      400,  0,    3000, 50, "ms", NULL, NULL, L"Refresh what is behind the glass every", GROUP_GLASS },
 
     { "dock", "magnify",            NULL,            SET_BOOL,  OFF(magnify),            1,    0,    1,    1,  "",   NULL, NULL, L"Magnification", GROUP_MAGNIFY },
@@ -79,15 +82,56 @@ const Setting kSettings[] = {
     { "menubar", "show_date",       NULL,            SET_BOOL,  OFF(mb_date),            1,    0,    1,    1,  "",   NULL, NULL, L"Show the date", GROUP_MENUBAR },
     { "menubar", "show_seconds",    NULL,            SET_BOOL,  OFF(mb_seconds),         0,    0,    1,    1,  "",   NULL, NULL, L"Show seconds", GROUP_MENUBAR },
     { "menubar", "show_battery",    NULL,            SET_BOOL,  OFF(mb_battery),         1,    0,    1,    1,  "",   NULL, NULL, L"Show battery", GROUP_MENUBAR },
+    { "menubar", "text_size",       NULL,            SET_FLOAT, OFF(mb_text),            13,   10,   22,   0.5f, "px", NULL, NULL, L"Text size", GROUP_MENUBAR },
+    { "menubar", "autohide",        NULL,            SET_BOOL,  OFF(mb_autohide),        0,    0,    1,    1,  "",   NULL, NULL, L"Hide the menu bar until the pointer reaches the top", GROUP_MENUBAR },
+    { "dock", "font",               NULL,            SET_TEXT,  OFF(font),               0,    0,    64,   0,  "",   "auto", NULL, L"Font (auto = Segoe UI Variable)", GROUP_LOOK },
+
+    { "menubar", "weather",         NULL,            SET_BOOL,  OFF(weather),            1,    0,    1,    1,  "",   NULL, NULL, L"Show the weather in the menu bar", GROUP_WEATHER },
+    { "menubar", "weather_place",   NULL,            SET_TEXT,  OFF(weather_place),      0,    0,    96,   0,  "",   "", NULL, L"City (search it in the weather panel)", GROUP_WEATHER },
+    { "menubar", "weather_lat",     NULL,            SET_FLOAT, OFF(weather_lat),        0,    -90,  90,   0.0001f, "\xB0", NULL, NULL, L"Latitude", GROUP_WEATHER },
+    { "menubar", "weather_lon",     NULL,            SET_FLOAT, OFF(weather_lon),        0,    -180, 180,  0.0001f, "\xB0", NULL, NULL, L"Longitude", GROUP_WEATHER },
+    { "menubar", "weather_units",   NULL,            SET_ENUM,  OFF(weather_units),      0,    0,    1,    1,  "",
+      "celsius|fahrenheit", L"Celsius|Fahrenheit", L"Units", GROUP_WEATHER },
+    { "menubar", "calendar2",       NULL,            SET_ENUM,  OFF(calendar2),          0,    0,    1,    1,  "",
+      "none|persian", L"None|Persian (Solar Hijri)", L"Second calendar", GROUP_WEATHER },
+
+    { "dock", "previews",           NULL,            SET_BOOL,  OFF(previews),           1,    0,    1,    1,  "",   NULL, NULL, L"Window previews on hover", GROUP_BEHAVIOUR },
+    { "dock", "preview_delay",      NULL,            SET_FLOAT, OFF(preview_delay),      450,  0,    2000, 50, "ms", NULL, NULL, L"Show previews after", GROUP_BEHAVIOUR },
+    { "dock", "scroll_cycle",       NULL,            SET_BOOL,  OFF(scroll_cycle),       1,    0,    1,    1,  "",   NULL, NULL, L"Scroll over an icon to cycle its windows", GROUP_BEHAVIOUR },
+    { "dock", "launchpad_icon",     NULL,            SET_BOOL,  OFF(launchpad_icon),     1,    0,    1,    1,  "",   NULL, NULL, L"Launchpad icon in the dock", GROUP_LAUNCHPAD },
+    { "dock", "launchpad_folders",  NULL,            SET_TEXT,  OFF(lp_folders),         0,    0,    1024, 0,  "",   "", NULL, L"Extra folders to scan, separated by |", GROUP_LAUNCHPAD },
+
+    { "corners", "top_left",        NULL,            SET_ENUM,  OFF(corner_tl),          0,    0,    6,    1,  "", CORNERN, CORNERL, L"Top left", GROUP_CORNERS },
+    { "corners", "top_right",       NULL,            SET_ENUM,  OFF(corner_tr),          0,    0,    6,    1,  "", CORNERN, CORNERL, L"Top right", GROUP_CORNERS },
+    { "corners", "bottom_left",     NULL,            SET_ENUM,  OFF(corner_bl),          0,    0,    6,    1,  "", CORNERN, CORNERL, L"Bottom left", GROUP_CORNERS },
+    { "corners", "bottom_right",    NULL,            SET_ENUM,  OFF(corner_br),          0,    0,    6,    1,  "", CORNERN, CORNERL, L"Bottom right", GROUP_CORNERS },
 };
 const int kSettingCount = (int)(sizeof kSettings / sizeof kSettings[0]);
 
 /* ---------- schema access ---------- */
 
+const wchar_t *setting_text(const Config *c, const Setting *s)
+{
+    return s->type == SET_TEXT ? (const wchar_t *)((const char *)c + s->offset) : L"";
+}
+
+void setting_put_text(Config *c, const Setting *s, const wchar_t *v)
+{
+    if (s->type != SET_TEXT) return;
+    wchar_t *p = (wchar_t *)((char *)c + s->offset);
+    int cap = (int)s->hi;
+    while (*v == L' ' || *v == L'\t') v++;
+    wcsncpy(p, v, (size_t)cap - 1);
+    p[cap - 1] = 0;
+    size_t n = wcslen(p);
+    while (n && (p[n - 1] == L' ' || p[n - 1] == L'\t')) p[--n] = 0;
+}
+
 float setting_get(const Config *c, const Setting *s)
 {
     const char *p = (const char *)c + s->offset;
     switch (s->type) {
+    case SET_TEXT:  return 0.f;
     case SET_FLOAT: return *(const float *)p;
     case SET_BOOL:  return *(const bool *)p ? 1.f : 0.f;
     default:        return (float)*(const int *)p;
@@ -97,6 +141,7 @@ float setting_get(const Config *c, const Setting *s)
 void setting_put(Config *c, const Setting *s, float v)
 {
     char *p = (char *)c + s->offset;
+    if (s->type == SET_TEXT) return;
     v = clampf(v, s->lo, s->hi);
     switch (s->type) {
     case SET_FLOAT: *(float *)p = v; break;
@@ -122,7 +167,10 @@ static bool list_item(const char *list, int n, char *out, int cap)
 void setting_format(const Config *c, const Setting *s, wchar_t *out, int cap)
 {
     float v = setting_get(c, s);
-    if (s->type == SET_BOOL) {
+    if (s->type == SET_TEXT) {
+        wcsncpy(out, setting_text(c, s), (size_t)cap - 1);
+        out[cap - 1] = 0;
+    } else if (s->type == SET_BOOL) {
         swprintf(out, (size_t)cap, L"%d", v >= 0.5f ? 1 : 0);
     } else if (s->type == SET_ENUM) {
         char name[32];
@@ -131,13 +179,21 @@ void setting_format(const Config *c, const Setting *s, wchar_t *out, int cap)
     } else if (fabsf(v - roundf(v)) < 0.001f) {
         swprintf(out, (size_t)cap, L"%d", (int)roundf(v));
     } else {
-        swprintf(out, (size_t)cap, L"%.2g", (double)v);
+        swprintf(out, (size_t)cap, L"%.4f", (double)v);
+        size_t n = wcslen(out);                 /* 2.5000 -> 2.5 */
+        while (n > 1 && out[n - 1] == L'0') out[--n] = 0;
+        if (n && out[n - 1] == L'.') out[--n] = 0;
     }
 }
 
 static void setting_parse(Config *c, const Setting *s, const char *v)
 {
     while (*v == ' ' || *v == '\t') v++;
+    if (s->type == SET_TEXT) {
+        wchar_t w[1100];
+        if (MultiByteToWideChar(CP_UTF8, 0, v, -1, w, 1100)) setting_put_text(c, s, w);
+        return;
+    }
     if (s->type == SET_BOOL) {
         bool b = !_stricmp(v, "1") || !_stricmp(v, "true") || !_stricmp(v, "yes") || !_stricmp(v, "on");
         setting_put(c, s, b ? 1.f : 0.f);
@@ -156,7 +212,16 @@ static void setting_parse(Config *c, const Setting *s, const char *v)
 void config_defaults(Config *c)
 {
     memset(c, 0, sizeof *c);
-    for (int i = 0; i < kSettingCount; i++) setting_put(c, &kSettings[i], kSettings[i].def);
+    for (int i = 0; i < kSettingCount; i++) {
+        const Setting *s = &kSettings[i];
+        if (s->type == SET_TEXT) {
+            wchar_t w[256];
+            MultiByteToWideChar(CP_UTF8, 0, s->names ? s->names : "", -1, w, 256);
+            setting_put_text(c, s, w);
+        } else {
+            setting_put(c, s, s->def);
+        }
+    }
 }
 
 /* ---------- file I/O ---------- */
@@ -226,6 +291,17 @@ static bool write_text(const wchar_t *file, const wchar_t *text)
 
 /* ---------- default file ---------- */
 
+static const char *const kSections[] = { "dock", "menubar", "corners" };
+static const int kSectionCount = 3;
+
+/* is kSettings[i] the first setting of its section? */
+static bool first_of_section(int i)
+{
+    for (int j = 0; j < i; j++)
+        if (!strcmp(kSettings[j].section, kSettings[i].section)) return false;
+    return true;
+}
+
 static const wchar_t *const kDefaultApps[] = {
     L"%windir%\\explorer.exe | File Explorer",
     L"%ProgramFiles(x86)%\\Microsoft\\Edge\\Application\\msedge.exe | Microsoft Edge",
@@ -250,16 +326,14 @@ bool config_write_default(const wchar_t *file)
     PUT(L"; LiteDock settings. Right-click the dock > Dock Settings to change them with a\r\n");
     PUT(L"; live preview, or edit this file: the dock reloads the moment it is saved.\r\n");
     PUT(L"; Sizes are in pixels at 100%% display scaling; times are in milliseconds.\r\n");
-    const char *sec = "";
+    for (int si = 0; si < kSectionCount; si++)
     for (int i = 0; i < kSettingCount; i++) {
         const Setting *s = &kSettings[i];
-        if (strcmp(sec, s->section)) {
-            sec = s->section;
-            PUT(L"\r\n[%hs]\r\n", sec);
-        }
-        wchar_t v[64];
-        setting_format(&c, s, v, 64);
-        if (s->type == SET_ENUM) PUT(L"%-18hs = %-8ls ; %hs\r\n", s->key, v, s->names);
+        if (strcmp(kSections[si], s->section)) continue;
+        if (first_of_section(i)) PUT(L"\r\n[%hs]\r\n", s->section);
+        wchar_t v[1100];
+        setting_format(&c, s, v, 1100);
+        if (s->type == SET_ENUM && strlen(s->names) < 50) PUT(L"%-18hs = %-8ls ; %hs\r\n", s->key, v, s->names);
         else                     PUT(L"%-18hs = %ls\r\n", s->key, v);
     }
     PUT(L"\r\n[apps]\r\n");
@@ -376,8 +450,15 @@ static int on_ini(void *user, const char *section, const char *name, const char 
     for (int i = 0; i < kSettingCount; i++) {
         const Setting *s = &kSettings[i];
         if (_stricmp(section, s->section)) continue;
-        if (!_stricmp(name, s->key) || (s->alias && !_stricmp(name, s->alias))) {
+        if (!_stricmp(name, s->key)) {
             setting_parse(L->c, s, value);
+            break;
+        }
+        if (s->alias && !_stricmp(name, s->alias)) {
+            /* version 1 key. Its "backdrop" picked the Windows blur by default, which
+               is not the new glass look, so that one value is dropped. */
+            if (strcmp(s->key, "style")) setting_parse(L->c, s, value);
+            L->c->legacy_file = true;
             break;
         }
     }
@@ -609,7 +690,19 @@ bool config_reorder(const wchar_t *file, const int *entries, int n)
 }
 
 /* set many keys of one section with a single rewrite */
-static bool set_keys(Lines *L, const char *section, const char *const *keys, wchar_t *const *values, int n)
+static bool line_has_key(const wchar_t *line, const char *key)
+{
+    const wchar_t *s = line;
+    while (*s && iswspace(*s)) s++;
+    size_t kl = strlen(key);
+    for (size_t j = 0; j < kl; j++)
+        if (towlower(s[j]) != (wchar_t)tolower((unsigned char)key[j])) return false;
+    return s[kl] == L'=' || iswspace(s[kl]);
+}
+
+/* aliases[k] (may be NULL) is an older name of keys[k]; such a line is renamed */
+static bool set_keys(Lines *L, const char *section, const char *const *keys, const char *const *aliases,
+                     wchar_t *const *values, int n)
 {
     wchar_t hdr[64];
     section_name(section, hdr, 64);
@@ -628,18 +721,20 @@ static bool set_keys(Lines *L, const char *section, const char *const *keys, wch
         end = at + 1;
     }
     for (int k = 0; k < n; k++) {
-        size_t kl = strlen(keys[k]);
         bool done = false;
         for (int i = sec + 1; i < end; i++) {
-            const wchar_t *s = L->v[i];
-            while (*s && iswspace(*s)) s++;
-            bool match = true;
-            for (size_t j = 0; j < kl && match; j++)
-                if (towlower(s[j]) != (wchar_t)tolower((unsigned char)keys[k][j])) match = false;
-            if (match && (s[kl] == L'=' || iswspace(s[kl]))) {
+            if (line_has_key(L->v[i], keys[k])) {
                 L->v[i] = values[k];
                 done = true;
                 break;
+            }
+        }
+        if (aliases && aliases[k]) {
+            static wchar_t gone[] = L"";
+            for (int i = sec + 1; i < end; i++) {
+                if (!line_has_key(L->v[i], aliases[k])) continue;
+                L->v[i] = done ? gone : values[k];
+                done = true;
             }
         }
         if (!done) {
@@ -660,7 +755,7 @@ bool config_set(const wchar_t *file, const char *section, const char *key, const
     swprintf(line, 512, L"%hs = %ls", key, value);
     wchar_t *vals[1] = { line };
     const char *keys[1] = { key };
-    bool ok = set_keys(&L, section, keys, vals, 1) && lines_write(file, &L);
+    bool ok = set_keys(&L, section, keys, NULL, vals, 1) && lines_write(file, &L);
     lines_free(&L);
     return ok;
 }
@@ -669,25 +764,25 @@ bool config_save(const wchar_t *file, const Config *c)
 {
     Lines L;
     if (!lines_read(file, &L)) return false;
-    static wchar_t lines_buf[64][128];
-    const char *keys[64];
+    static wchar_t lines_buf[64][1200];
+    const char *keys[64], *aliases[64];
     wchar_t *vals[64];
     bool ok = true;
-    const char *sections[2] = { "dock", "menubar" };
-    for (int si = 0; si < 2 && ok; si++) {
+    for (int si = 0; si < kSectionCount && ok; si++) {
         int n = 0;
         for (int i = 0; i < kSettingCount && n < 64; i++) {
             const Setting *s = &kSettings[i];
-            if (strcmp(s->section, sections[si])) continue;
-            wchar_t v[64];
-            setting_format(c, s, v, 64);
-            swprintf(lines_buf[n], 128, L"%-18hs = %ls", s->key, v);
+            if (strcmp(s->section, kSections[si])) continue;
+            wchar_t v[1100];
+            setting_format(c, s, v, 1100);
+            swprintf(lines_buf[n], 1200, L"%-18hs = %ls", s->key, v);
             keys[n] = s->key;
+            aliases[n] = s->alias;
             vals[n] = lines_buf[n];
             n++;
         }
         /* an old alias line (e.g. bottom_margin) would shadow the new key: rename it */
-        ok = set_keys(&L, sections[si], keys, vals, n);
+        ok = set_keys(&L, kSections[si], keys, aliases, vals, n);
     }
     ok = ok && lines_write(file, &L);
     lines_free(&L);

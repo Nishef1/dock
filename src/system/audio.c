@@ -1,0 +1,135 @@
+/*
+ * audio.c - volume, mute and the output device, through Core Audio.
+ *
+ * Choosing the default output uses IPolicyConfig, the interface the Windows
+ * sound settings use themselves; it is undocumented but has kept the same
+ * shape since Windows 7.
+ */
+#include "system.h"
+#include <mmdeviceapi.h>
+#include <endpointvolume.h>
+#include <propsys.h>
+#include <string.h>
+#include <wchar.h>
+
+static const GUID kCLSID_Enum = {0xBCDE0395,0xE52F,0x467C,{0x8E,0x3D,0xC4,0x57,0x92,0x91,0x69,0x2E}};
+static const GUID kIID_Enum   = {0xA95664D2,0x9614,0x4F35,{0xA7,0x46,0xDE,0x8D,0xB6,0x36,0x17,0xE6}};
+static const GUID kIID_Volume = {0x5CDF2C82,0x841E,0x4546,{0x97,0x22,0x0C,0xF7,0x40,0x78,0x22,0x9A}};
+static const GUID kCLSID_Policy = {0x870af99c,0x171d,0x4f9e,{0xaf,0x0d,0xe6,0x3d,0xf4,0x0c,0x2b,0xc9}};
+static const GUID kIID_Policy   = {0xf8679f50,0x850a,0x41cf,{0x9c,0x72,0x43,0x0f,0x29,0x02,0x90,0xc8}};
+static const PROPERTYKEY kFriendlyName = {{0xa45c254e,0xdf1c,0x4efd,{0x80,0x20,0x67,0xd1,0x46,0xa8,0x50,0xe0}}, 14};
+
+static IMMDeviceEnumerator *enumerator(void)
+{
+    IMMDeviceEnumerator *e = NULL;
+    if (FAILED(CoCreateInstance(&kCLSID_Enum, NULL, CLSCTX_ALL, &kIID_Enum, (void **)&e))) return NULL;
+    return e;
+}
+
+static IAudioEndpointVolume *endpoint(void)
+{
+    IMMDeviceEnumerator *e = enumerator();
+    if (!e) return NULL;
+    IMMDevice *dev = NULL;
+    IAudioEndpointVolume *v = NULL;
+    if (SUCCEEDED(IMMDeviceEnumerator_GetDefaultAudioEndpoint(e, eRender, eMultimedia, &dev)) && dev) {
+        IMMDevice_Activate(dev, &kIID_Volume, CLSCTX_ALL, NULL, (void **)&v);
+        IMMDevice_Release(dev);
+    }
+    IMMDeviceEnumerator_Release(e);
+    return v;
+}
+
+bool audio_get(float *volume, bool *mute)
+{
+    IAudioEndpointVolume *v = endpoint();
+    if (!v) return false;
+    float lv = 0.f;
+    BOOL m = FALSE;
+    IAudioEndpointVolume_GetMasterVolumeLevelScalar(v, &lv);
+    IAudioEndpointVolume_GetMute(v, &m);
+    IAudioEndpointVolume_Release(v);
+    if (volume) *volume = lv;
+    if (mute) *mute = m != FALSE;
+    return true;
+}
+
+void audio_set_volume(float level)
+{
+    IAudioEndpointVolume *v = endpoint();
+    if (!v) return;
+    IAudioEndpointVolume_SetMasterVolumeLevelScalar(v, clampf(level, 0.f, 1.f), NULL);
+    if (level > 0.001f) IAudioEndpointVolume_SetMute(v, FALSE, NULL);
+    IAudioEndpointVolume_Release(v);
+}
+
+void audio_set_mute(bool mute)
+{
+    IAudioEndpointVolume *v = endpoint();
+    if (!v) return;
+    IAudioEndpointVolume_SetMute(v, mute ? TRUE : FALSE, NULL);
+    IAudioEndpointVolume_Release(v);
+}
+
+int audio_outputs(AudioDevice *out, int cap)
+{
+    IMMDeviceEnumerator *e = enumerator();
+    if (!e) return 0;
+    wchar_t def[256] = L"";
+    IMMDevice *d = NULL;
+    if (SUCCEEDED(IMMDeviceEnumerator_GetDefaultAudioEndpoint(e, eRender, eMultimedia, &d)) && d) {
+        LPWSTR id = NULL;
+        if (SUCCEEDED(IMMDevice_GetId(d, &id)) && id) {
+            wcsncpy(def, id, 255);
+            CoTaskMemFree(id);
+        }
+        IMMDevice_Release(d);
+    }
+    int n = 0;
+    IMMDeviceCollection *col = NULL;
+    if (SUCCEEDED(IMMDeviceEnumerator_EnumAudioEndpoints(e, eRender, DEVICE_STATE_ACTIVE, &col)) && col) {
+        UINT count = 0;
+        IMMDeviceCollection_GetCount(col, &count);
+        for (UINT i = 0; i < count && n < cap; i++) {
+            IMMDevice *dev = NULL;
+            if (FAILED(IMMDeviceCollection_Item(col, i, &dev)) || !dev) continue;
+            AudioDevice *a = &out[n];
+            memset(a, 0, sizeof *a);
+            LPWSTR id = NULL;
+            if (SUCCEEDED(IMMDevice_GetId(dev, &id)) && id) {
+                wcsncpy(a->id, id, 255);
+                CoTaskMemFree(id);
+            }
+            IPropertyStore *ps = NULL;
+            if (SUCCEEDED(IMMDevice_OpenPropertyStore(dev, STGM_READ, &ps)) && ps) {
+                PROPVARIANT pv;
+                PropVariantInit(&pv);
+                if (SUCCEEDED(IPropertyStore_GetValue(ps, &kFriendlyName, &pv)) && pv.vt == VT_LPWSTR && pv.pwszVal)
+                    wcsncpy(a->name, pv.pwszVal, 127);
+                PropVariantClear(&pv);
+                IPropertyStore_Release(ps);
+            }
+            a->is_default = !wcscmp(a->id, def);
+            if (a->id[0]) n++;
+            IMMDevice_Release(dev);
+        }
+        IMMDeviceCollection_Release(col);
+    }
+    IMMDeviceEnumerator_Release(e);
+    return n;
+}
+
+bool audio_set_default(const wchar_t *id)
+{
+    void *pc = NULL;
+    if (FAILED(CoCreateInstance(&kCLSID_Policy, NULL, CLSCTX_ALL, &kIID_Policy, &pc)) || !pc) return false;
+    typedef HRESULT (STDMETHODCALLTYPE *SetDefaultFn)(void *, LPCWSTR, ERole);
+    typedef ULONG (STDMETHODCALLTYPE *ReleaseFn)(void *);
+    void **vt = *(void ***)pc;
+    SetDefaultFn set = (SetDefaultFn)vt[13];
+    bool ok = SUCCEEDED(set(pc, id, eConsole));
+    set(pc, id, eMultimedia);
+    set(pc, id, eCommunications);
+    ((ReleaseFn)vt[2])(pc);
+    return ok;
+}

@@ -38,6 +38,10 @@ void app_set_startup(bool on);
 
 /* is hwnd one of our own windows? */
 bool app_owns(HWND h);
+/* run one frame of the dock and menu bar now (popups call this from their
+   own loop) and whether anything is animating */
+void app_frame_now(void);
+bool app_busy(void);
 /* our visible windows, for leaving them out of glass captures */
 int  app_windows(HWND *out, int cap);
 

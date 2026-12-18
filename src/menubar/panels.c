@@ -1,0 +1,926 @@
+/*
+ * panels.c - Control Center and the other menu bar popups.
+ *
+ * Each panel is one immediate-mode draw function on a LiteDock popup (see
+ * ui/popup.h). The panel reads the system through the system/ backends, changes it
+ * there, and redraws when a worker thread reports new data. Moving between
+ * Control Center and its Wi-Fi, sound or Bluetooth page happens inside the
+ * same popup, which grows or shrinks to fit.
+ */
+#include "panels.h"
+#include "app/app.h"
+#include "system/system.h"
+#include "core/platform.h"
+#include "settings/settings.h"
+#include <shellapi.h>
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+#include <wchar.h>
+
+static Rgba col4(float r, float g, float b, float a) { Rgba c = { r, g, b, a }; return c; }
+
+#define GL_CAMERA    L"\xE722"
+#define GL_SHIELD    L"\xE83D"
+#define GL_BATTERY   L"\xE83F"
+#define GL_CHARGE    L"\xE945"
+#define GL_GLOBE     L"\xE774"
+#define GL_BACK      L"\xE72B"
+#define GL_LEAF      L"\xEC0A"
+#define GL_SPEED     L"\xEC4A"
+#define GL_BALANCE   L"\xE9F5"
+#define GL_DEVICE    L"\xE772"
+
+/* ---------- state ---------- */
+
+static struct {
+    int        view, root;
+    Popup     *p;
+    ULONGLONG  read_at;
+    /* sound */
+    float      vol;
+    bool       mute, have_audio;
+    AudioDevice outs[12];
+    int        nouts;
+    /* display */
+    float      bright;
+    bool       have_bright, dark;
+    float      warm;
+    /* radios and networks */
+    WifiNet    nets[32];
+    int        nnets;
+    int        pass_for;
+    wchar_t    pass[72];
+    wchar_t    cur_ssid[64];
+    bool       wifi_on_now, wifi_ok;
+    BtDevice   bts[16];
+    int        nbt;
+    /* power */
+    Battery    bat;
+    PowerPlan  plans[6];
+    int        nplans;
+    /* keyboard */
+    KbLayout   kb[16];
+    int        nkb;
+    HKL        kb_cur;
+    HWND       target;
+    /* calendar */
+    int        cal_y, cal_m;
+    /* weather */
+    wchar_t    query[96];
+    wchar_t    lat[24], lon[24];
+    bool       searched, show_coords;
+    float      night_saved;
+} S = { .warm = 0.6f };
+
+static const Config *cfg(void) { return &app.cfg; }
+
+static void read_system(bool all)
+{
+    S.have_audio = audio_get(&S.vol, &S.mute);
+    S.have_bright = display_brightness(&S.bright);
+    S.dark = dark_mode();
+    battery_read(&S.bat);
+    S.cur_ssid[0] = 0;
+    S.wifi_on_now = wifi_current(S.cur_ssid, 64, NULL);
+    S.wifi_ok = S.wifi_on_now || wifi_available();
+    if (all || S.view == PANEL_SOUND) S.nouts = audio_outputs(S.outs, 12);
+    if (all || S.view == PANEL_WIFI) S.nnets = wifi_list(S.nets, 32);
+    if (all || S.view == PANEL_BLUETOOTH || S.view == PANEL_CONTROL) S.nbt = bt_devices(S.bts, 16);
+    if (all || S.view == PANEL_BATTERY) S.nplans = power_plans(S.plans, 6);
+    if (all || S.view == PANEL_KEYBOARD) {
+        S.nkb = keyboard_layouts(S.kb, 16);
+        S.kb_cur = keyboard_current(S.target);
+    }
+    S.read_at = GetTickCount64();
+}
+
+static void open_uri(const wchar_t *u) { ShellExecuteW(NULL, L"open", u, NULL, NULL, SW_SHOWNORMAL); }
+
+static void go(int view)
+{
+    S.view = view;
+    S.pass_for = -1;
+    if (view == PANEL_WIFI) wifi_scan();
+    if (view == PANEL_BLUETOOTH || view == PANEL_CONTROL) radio_refresh();
+    read_system(true);
+    if (S.p) S.p->dirty = true;
+}
+
+/* ---------- small pieces ---------- */
+
+static void card(Ui *u, float x, float y, float w, float h)
+{
+    canvas_rrect(u->c, x, y, w, h, 14.f * u->s, u->th.tile, u->th.tile, 0.f);
+}
+
+/* an iOS-style switch; returns true when flipped */
+static bool pswitch(Ui *u, int id, float x, float cy, bool on, bool enabled)
+{
+    float s = u->s, w = 34.f * s, h = 20.f * s, y = cy - h * 0.5f;
+    bool inside = enabled && ui_inside(u, x, y, w, h);
+    Rgba tr = on ? u->th.accent : u->th.track;
+    if (!enabled) tr.a *= 0.5f;
+    canvas_rrect(u->c, x, y, w, h, h * 0.5f, tr, tr, 0.f);
+    float k = h - 4.f * s, kx = on ? x + w - 2.f * s - k : x + 2.f * s;
+    canvas_rrect_shadow(u->c, kx, y + 2.f * s, k, k, k * 0.5f, 3.f * s, 1.f * s, 0.25f);
+    canvas_rrect(u->c, kx, y + 2.f * s, k, k, k * 0.5f, col4(1, 1, 1, 1), col4(1, 1, 1, 1), 0.f);
+    if (inside && u->pressed && !u->consumed) { u->active = id; u->consumed = true; }
+    if (u->active == id && u->released) {
+        u->active = 0;
+        return inside;
+    }
+    return false;
+}
+
+/* a page header: back arrow (when opened from Control Center), title, switch */
+static bool header(Ui *u, Popup *p, const wchar_t *title, int sw, bool on, bool *flip)
+{
+    float s = u->s, x = p->ox + 14.f * s, cy = p->oy + 26.f * s;
+    bool back = false;
+    if (S.root == PANEL_CONTROL) {
+        if (ui_round_button(u, 9001, x + 11.f * s, cy, 12.f * s, GL_BACK, false, true)) back = true;
+        x += 30.f * s;
+    }
+    ui_draw_text(u->c, title, x, cy, (int)lroundf(15.f * s), FW_SEMIBOLD, u->th.text, UI_LEFT, 0.f);
+    if (sw && flip) *flip = pswitch(u, sw, p->ox + (p->w - 14.f - 34.f) * s, cy, on, true);
+    ui_separator(u, p->ox + 14.f * s, p->oy + 50.f * s, (p->w - 28.f) * s);
+    return back;
+}
+
+static bool footer_link(Ui *u, Popup *p, int id, float y, const wchar_t *text)
+{
+    float s = u->s;
+    ui_separator(u, p->ox + 14.f * s, p->oy + y * s, (p->w - 28.f) * s);
+    return ui_row(u, id, p->ox + 6.f * s, p->oy + (y + 5.f) * s, (p->w - 12.f) * s, 26.f * s,
+                  NULL, text, NULL, false, true, false);
+}
+
+/* signal bars, 0..100 */
+static void signal_bars(Canvas *c, float x, float cy, float s, int signal, Rgba col)
+{
+    for (int i = 0; i < 4; i++) {
+        float h = (4.f + 3.f * (float)i) * s, bx = x + (float)i * 4.f * s;
+        Rgba k = col;
+        if (signal < 15 + i * 22) k.a *= 0.28f;
+        canvas_rrect(c, bx, cy + 7.f * s - h, 2.6f * s, h, 1.f * s, k, k, 0.f);
+    }
+}
+
+/* ---------- weather symbols ---------- */
+
+static void disc(Canvas *c, float cx, float cy, float r, Rgba col)
+{
+    canvas_rrect(c, cx - r, cy - r, 2.f * r, 2.f * r, r, col, col, 0.f);
+}
+
+static void cloud(Canvas *c, float cx, float cy, float z, Rgba col)
+{
+    disc(c, cx - 0.16f * z, cy + 0.02f * z, 0.20f * z, col);
+    disc(c, cx + 0.06f * z, cy - 0.08f * z, 0.26f * z, col);
+    canvas_rrect(c, cx - 0.40f * z, cy + 0.02f * z, 0.78f * z, 0.24f * z, 0.12f * z, col, col, 0.f);
+}
+
+void panel_weather_icon(Canvas *c, float cx, float cy, float z, int code, bool day, Rgba col)
+{
+    Rgba sun = col4(1.f, 0.78f, 0.18f, col.a), dim = col;
+    dim.a *= 0.55f;
+    bool clear = code <= 1, part = code == 2, cloudy = code >= 3;
+    if (clear || part) {
+        float ox = part ? -0.16f * z : 0.f, oy = part ? -0.14f * z : 0.f;
+        if (day) {
+            float r = (part ? 0.17f : 0.22f) * z;
+            disc(c, cx + ox, cy + oy, r, sun);
+            for (int i = 0; i < 8; i++) {
+                float a = (float)i * 0.785398f, d = r + 0.11f * z;
+                disc(c, cx + ox + cosf(a) * d, cy + oy + sinf(a) * d, 0.035f * z, sun);
+            }
+        } else {
+            ui_draw_glyph(c, GL_MOON, cx + ox, cy + oy, (int)lroundf((part ? 0.42f : 0.55f) * z), col);
+        }
+        if (part) cloud(c, cx + 0.08f * z, cy + 0.10f * z, 0.8f * z, col);
+        return;
+    }
+    if (cloudy) cloud(c, cx, cy - 0.08f * z, z, col);
+    bool rain = (code >= 51 && code <= 67) || (code >= 80 && code <= 82);
+    bool snow = (code >= 71 && code <= 77) || code == 85 || code == 86;
+    bool storm = code >= 95;
+    bool fog = code == 45 || code == 48;
+    float by = cy + 0.28f * z;
+    if (rain || storm)
+        for (int i = 0; i < 3; i++)
+            canvas_rrect(c, cx - 0.22f * z + (float)i * 0.2f * z, by, 0.05f * z, 0.16f * z, 0.025f * z,
+                         col4(0.35f, 0.65f, 1.f, col.a), col4(0.35f, 0.65f, 1.f, col.a), 0.f);
+    if (snow)
+        for (int i = 0; i < 3; i++) disc(c, cx - 0.2f * z + (float)i * 0.2f * z, by + 0.07f * z, 0.045f * z, col);
+    if (storm) {
+        Rgba y = col4(1.f, 0.82f, 0.2f, col.a);
+        canvas_rrect(c, cx - 0.02f * z, by - 0.02f * z, 0.07f * z, 0.22f * z, 0.02f * z, y, y, 0.f);
+    }
+    if (fog)
+        for (int i = 0; i < 2; i++)
+            canvas_rrect(c, cx - 0.32f * z, by + (float)i * 0.1f * z, 0.64f * z, 0.05f * z, 0.025f * z, dim, dim, 0.f);
+}
+
+/* ---------- Control Center ---------- */
+
+static void draw_control(Popup *p, Ui *u)
+{
+    float s = u->s, W = 320.f;
+    float ox = p->ox, oy = p->oy;
+#define PX(v) (ox + (v) * s)
+#define PY(v) (oy + (v) * s)
+    int wifi = radio_state(RADIO_WIFI), bt = radio_state(RADIO_BLUETOOTH);
+
+    /* network card: Wi-Fi and Bluetooth */
+    float cw = (W - 36.f) / 2.f;
+    card(u, PX(12), PY(12), cw * s, 128.f * s);
+    for (int row = 0; row < 2; row++) {
+        bool is_wifi = row == 0;
+        int st = is_wifi ? wifi : bt;
+        float cy = 12.f + 34.f + (float)row * 60.f;
+        bool on = st == 1 || (is_wifi && st < 0 && S.wifi_on_now);
+        bool can = st >= 0;
+        if (ui_round_button(u, 10 + row, PX(12 + 14 + 15), PY(cy), 15.f * s, is_wifi ? GL_WIFI : GL_BLUETOOTH, on, can))
+            radio_set(is_wifi ? RADIO_WIFI : RADIO_BLUETOOTH, !on);
+        const wchar_t *status;
+        wchar_t buf[96];
+        if (is_wifi) status = !on ? (st < 0 && !S.wifi_on_now ? L"Not available" : L"Off") : S.cur_ssid[0] ? S.cur_ssid : L"Not connected";
+        else {
+            int conn = 0;
+            for (int i = 0; i < S.nbt; i++) conn += S.bts[i].connected;
+            if (!can) status = L"Not available";
+            else if (!on) status = L"Off";
+            else if (conn) { swprintf(buf, 96, conn == 1 ? L"%d device" : L"%d devices", conn); status = buf; }
+            else status = L"On";
+        }
+        float tx = 12 + 14 + 30 + 9;
+        ui_draw_text(u->c, is_wifi ? L"Wi-Fi" : L"Bluetooth", PX(tx), PY(cy - 7.5f), (int)lroundf(12.5f * s), FW_SEMIBOLD, u->th.text, UI_LEFT, (cw - tx + 4.f) * s);
+        ui_draw_text(u->c, status, PX(tx), PY(cy + 8), (int)lroundf(11.f * s), FW_NORMAL, u->th.text2, UI_LEFT, (cw - tx + 4.f) * s);
+        /* the rest of the row opens its page */
+        float rx = PX(12 + 14 + 32), ry = PY(cy - 22);
+        bool in = ui_inside(u, rx, ry, (cw - 34.f) * s, 44.f * s);
+        if (in) u->hot = 20 + row;
+        if (in && u->pressed && !u->consumed) { u->active = 20 + row; u->consumed = true; }
+        if (u->active == 20 + row && u->released) {
+            u->active = 0;
+            if (in) { go(is_wifi ? PANEL_WIFI : PANEL_BLUETOOTH); return; }
+        }
+    }
+
+    /* dark mode and Night Shift */
+    float rx = 12.f + cw + 12.f;
+    int t = ui_toggle_tile(u, 30, PX(rx), PY(12), cw * s, 59.f * s, GL_MOON, L"Dark Mode", S.dark ? L"On" : L"Off", S.dark, true);
+    if (t) { dark_mode_set(!S.dark); S.dark = !S.dark; }
+    float ns = night_shift();
+    t = ui_toggle_tile(u, 31, PX(rx), PY(81), cw * s, 59.f * s, GL_BRIGHTNESS, L"Night Shift", ns > 0 ? L"On" : L"Off", ns > 0, true);
+    if (t) night_shift_set(ns > 0 ? 0.f : S.warm);
+
+    /* display */
+    float y = 152.f;
+    bool warm_row = night_shift() > 0;
+    float dh = 34.f + (S.have_bright ? 32.f : 0.f) + (warm_row ? 32.f : 0.f) + (!S.have_bright && !warm_row ? 18.f : 0.f);
+    card(u, PX(12), PY(y), (W - 24.f) * s, dh * s);
+    ui_draw_text(u->c, L"Display", PX(26), PY(y + 18), (int)lroundf(12.5f * s), FW_SEMIBOLD, u->th.text, UI_LEFT, 0.f);
+    float sy = y + 32.f;
+    if (S.have_bright) {
+        if (ui_slider(u, 40, PX(24), PY(sy), (W - 48.f) * s, 22.f * s, GL_BRIGHTNESS, &S.bright))
+            display_set_brightness(S.bright);
+        sy += 32.f;
+    }
+    if (warm_row) {
+        if (ui_slider(u, 41, PX(24), PY(sy), (W - 48.f) * s, 22.f * s, GL_MOON, &S.warm)) {
+            if (S.warm < 0.05f) S.warm = 0.05f;
+            night_shift_set(S.warm);
+        }
+        sy += 32.f;
+    }
+    if (!S.have_bright && !warm_row)
+        ui_draw_text(u->c, L"This screen's brightness can't be set from Windows", PX(26), PY(y + 38), (int)lroundf(11.f * s),
+                     FW_NORMAL, u->th.text2, UI_LEFT, (W - 52.f) * s);
+    y += dh + 10.f;
+
+    /* sound */
+    card(u, PX(12), PY(y), (W - 24.f) * s, 70.f * s);
+    if (ui_link(u, 50, PX(18), PY(y + 18), L"Sound", (int)lroundf(12.5f * s), UI_LEFT)) { go(PANEL_SOUND); return; }
+    if (S.have_audio) {
+        if (ui_round_button(u, 51, PX(W - 12 - 22), PY(y + 18), 11.f * s, S.mute ? GL_MUTE : GL_VOLUME, S.mute, true)) {
+            S.mute = !S.mute;
+            audio_set_mute(S.mute);
+        }
+        float v = S.mute ? 0.f : S.vol;
+        if (ui_slider(u, 52, PX(24), PY(y + 36), (W - 48.f) * s, 22.f * s, GL_VOLUME, &v)) {
+            S.vol = v;
+            S.mute = false;
+            audio_set_volume(v);
+        }
+    } else {
+        ui_draw_text(u->c, L"No sound output", PX(26), PY(y + 44), (int)lroundf(11.f * s), FW_NORMAL, u->th.text2, UI_LEFT, 0.f);
+    }
+    y += 80.f;
+
+    /* media keys: work with whatever app is playing */
+    card(u, PX(12), PY(y), (W - 24.f) * s, 52.f * s);
+    ui_draw_glyph(u->c, GL_PLAY, PX(34), PY(y + 26), (int)lroundf(16.f * s), u->th.text2);
+    ui_draw_text(u->c, L"Media", PX(52), PY(y + 26), (int)lroundf(12.5f * s), FW_SEMIBOLD, u->th.text, UI_LEFT, 0.f);
+    if (ui_round_button(u, 60, PX(W - 12 - 106), PY(y + 26), 15.f * s, GL_PREV, false, true)) media_key(VK_MEDIA_PREV_TRACK);
+    if (ui_round_button(u, 61, PX(W - 12 - 68), PY(y + 26), 15.f * s, GL_PLAY, false, true)) media_key(VK_MEDIA_PLAY_PAUSE);
+    if (ui_round_button(u, 62, PX(W - 12 - 30), PY(y + 26), 15.f * s, GL_NEXT, false, true)) media_key(VK_MEDIA_NEXT_TRACK);
+    y += 62.f;
+
+    /* quick actions */
+    struct { const wchar_t *g, *label; } q[4] = {
+        { GL_CAMERA, L"Screenshot" }, { GL_LOCK, L"Lock" }, { GL_BATTERY, L"Battery" }, { GL_SETTINGS, L"LiteDock" } };
+    float qw = (W - 24.f) / 4.f;
+    for (int i = 0; i < 4; i++) {
+        float cx = 12.f + qw * ((float)i + 0.5f);
+        if (ui_round_button(u, 70 + i, PX(cx), PY(y + 20), 18.f * s, q[i].g, false, true)) {
+            p->done = true;
+            if (i == 0) { popup_cancel_all(); Sleep(120); send_chord(VK_LWIN, VK_SHIFT, 'S'); }
+            else if (i == 1) LockWorkStation();
+            else if (i == 2) { p->done = false; go(PANEL_BATTERY); return; }
+            else app_open_settings();
+            return;
+        }
+        ui_draw_text(u->c, q[i].label, PX(cx), PY(y + 48), (int)lroundf(10.5f * s), FW_NORMAL, u->th.text2, UI_CENTER, 0.f);
+    }
+    y += 62.f;
+    p->w = W;
+    p->h = y;
+#undef PX
+#undef PY
+}
+
+/* ---------- Wi-Fi ---------- */
+
+static void draw_wifi(Popup *p, Ui *u)
+{
+    float s = u->s, W = 300.f, ox = p->ox, oy = p->oy;
+    p->w = W;
+    int st = radio_state(RADIO_WIFI);
+    bool on = st == 1 || (st < 0 && S.wifi_on_now);
+    bool flip = false;
+    if (header(u, p, L"Wi-Fi", 100, on, &flip)) { go(PANEL_CONTROL); return; }
+    if (flip) { radio_set(RADIO_WIFI, !on); if (!on) wifi_scan(); }
+    float y = 58.f;
+    const wchar_t *msg = wifi_status_text();
+    if (msg && msg[0]) {
+        ui_draw_text(u->c, msg, ox + 18.f * s, oy + (y + 10.f) * s, (int)lroundf(11.5f * s), FW_NORMAL, u->th.text2, UI_LEFT, (W - 36.f) * s);
+        y += 22.f;
+    }
+    if (!S.wifi_ok) {
+        ui_draw_text(u->c, L"No Wi-Fi adapter found", ox + 18.f * s, oy + (y + 14.f) * s, (int)lroundf(12.f * s), FW_NORMAL, u->th.text2, UI_LEFT, 0.f);
+        y += 30.f;
+    } else if (on) {
+        int shown = 0;
+        for (int pass = 0; pass < 2; pass++) {
+            bool any = false;
+            for (int i = 0; i < S.nnets && shown < 12; i++) {
+                WifiNet *n = &S.nets[i];
+                bool known = n->known || n->connected;
+                if ((pass == 0) != known) continue;
+                if (!any) {
+                    ui_section(u, ox + 18.f * s, oy + (y + 12.f) * s, pass == 0 ? L"Known Networks" : L"Other Networks");
+                    y += 22.f;
+                    any = true;
+                }
+                float rx = ox + 6.f * s, ry = oy + y * s, rw = (W - 12.f) * s, rh = 30.f * s;
+                bool hit = ui_row(u, 200 + i, rx, ry, rw, rh, NULL, n->ssid, NULL, false, true, false);
+                bool hi = ui_inside(u, rx, ry, rw, rh);
+                Rgba ic = hi ? u->th.on_accent : u->th.text;
+                /* round icon at the left: filled accent when connected */
+                float icx = rx + 22.f * s, icy = ry + rh * 0.5f;
+                if (n->connected) disc(u->c, icx, icy, 11.f * s, u->th.accent);
+                ui_draw_glyph(u->c, GL_WIFI, icx, icy, (int)lroundf(12.f * s), n->connected ? u->th.on_accent : ic);
+                if (n->secure) ui_draw_glyph(u->c, GL_LOCK, rx + rw - 40.f * s, icy, (int)lroundf(10.f * s), hi ? ic : u->th.text2);
+                signal_bars(u->c, rx + rw - 26.f * s, icy, s, n->signal, hi ? ic : u->th.text2);
+                y += 31.f;
+                shown++;
+                if (hit) {
+                    if (n->connected) wifi_disconnect();
+                    else if (!n->secure || n->known) wifi_connect(n, NULL);
+                    else { S.pass_for = i; S.pass[0] = 0; u->focus = 300; }
+                }
+                if (S.pass_for == i) {
+                    bool enter = ui_text_field(u, 300, ox + 16.f * s, oy + (y + 2.f) * s, (W - 100.f) * s, 28.f * s,
+                                               S.pass, 72, L"Password", GL_LOCK, true);
+                    bool join = ui_link(u, 301, ox + (W - 16.f) * s, oy + (y + 16.f) * s, L"Join", (int)lroundf(12.5f * s), UI_RIGHT);
+                    if ((enter || join) && S.pass[0]) {
+                        wifi_connect(n, S.pass);
+                        SecureZeroMemory(S.pass, sizeof S.pass);
+                        S.pass_for = -1;
+                    }
+                    y += 36.f;
+                }
+            }
+        }
+        if (shown == 0) {
+            ui_draw_text(u->c, wifi_scanning() ? L"Looking for networks\x2026" : L"No networks found",
+                         ox + 18.f * s, oy + (y + 14.f) * s, (int)lroundf(12.f * s), FW_NORMAL, u->th.text2, UI_LEFT, 0.f);
+            y += 30.f;
+        } else if (wifi_scanning()) {
+            u->again = true;
+        }
+    }
+    y += 6.f;
+    if (footer_link(u, p, 400, y, L"Wi-Fi Settings\x2026")) { open_uri(L"ms-settings:network-wifi"); p->done = true; }
+    p->h = y + 38.f;
+}
+
+/* ---------- sound ---------- */
+
+static void draw_sound(Popup *p, Ui *u)
+{
+    float s = u->s, W = 300.f, ox = p->ox, oy = p->oy;
+    p->w = W;
+    if (header(u, p, L"Sound", 0, false, NULL)) { go(PANEL_CONTROL); return; }
+    float y = 62.f;
+    if (S.have_audio) {
+        float v = S.mute ? 0.f : S.vol;
+        if (ui_slider(u, 500, ox + 16.f * s, oy + y * s, (W - 32.f) * s, 22.f * s, S.mute ? GL_MUTE : GL_VOLUME, &v)) {
+            S.vol = v;
+            S.mute = false;
+            audio_set_volume(v);
+        }
+        y += 34.f;
+    }
+    ui_section(u, ox + 18.f * s, oy + (y + 8.f) * s, L"Output");
+    y += 18.f;
+    for (int i = 0; i < S.nouts; i++) {
+        bool hit = ui_row(u, 510 + i, ox + 6.f * s, oy + y * s, (W - 12.f) * s, 28.f * s, GL_HEADPHONE,
+                          S.outs[i].name, NULL, S.outs[i].is_default, true, false);
+        if (hit && !S.outs[i].is_default && audio_set_default(S.outs[i].id)) {
+            for (int k = 0; k < S.nouts; k++) S.outs[k].is_default = k == i;
+            audio_get(&S.vol, &S.mute);
+        }
+        y += 29.f;
+    }
+    if (!S.nouts) {
+        ui_draw_text(u->c, L"No outputs", ox + 18.f * s, oy + (y + 14.f) * s, (int)lroundf(12.f * s), FW_NORMAL, u->th.text2, UI_LEFT, 0.f);
+        y += 28.f;
+    }
+    y += 6.f;
+    if (footer_link(u, p, 590, y, L"Sound Settings\x2026")) { open_uri(L"ms-settings:sound"); p->done = true; }
+    p->h = y + 38.f;
+}
+
+/* ---------- Bluetooth ---------- */
+
+static void draw_bluetooth(Popup *p, Ui *u)
+{
+    float s = u->s, W = 300.f, ox = p->ox, oy = p->oy;
+    p->w = W;
+    int st = radio_state(RADIO_BLUETOOTH);
+    bool flip = false;
+    if (header(u, p, L"Bluetooth", 600, st == 1, &flip)) { go(PANEL_CONTROL); return; }
+    if (flip && st >= 0) radio_set(RADIO_BLUETOOTH, st != 1);
+    float y = 58.f;
+    if (st < 0) {
+        ui_draw_text(u->c, L"No Bluetooth radio found", ox + 18.f * s, oy + (y + 14.f) * s, (int)lroundf(12.f * s), FW_NORMAL, u->th.text2, UI_LEFT, 0.f);
+        y += 30.f;
+    } else if (st == 1) {
+        ui_section(u, ox + 18.f * s, oy + (y + 10.f) * s, L"My Devices");
+        y += 20.f;
+        for (int i = 0; i < S.nbt; i++) {
+            if (ui_row(u, 610 + i, ox + 6.f * s, oy + y * s, (W - 12.f) * s, 28.f * s, GL_DEVICE, S.bts[i].name,
+                       S.bts[i].connected ? L"Connected" : L"", false, true, false)) {
+                open_uri(L"ms-settings:bluetooth");
+                p->done = true;
+            }
+            y += 29.f;
+        }
+        if (!S.nbt) {
+            ui_draw_text(u->c, L"No paired devices", ox + 18.f * s, oy + (y + 14.f) * s, (int)lroundf(12.f * s), FW_NORMAL, u->th.text2, UI_LEFT, 0.f);
+            y += 28.f;
+        }
+    } else {
+        ui_draw_text(u->c, L"Bluetooth is off", ox + 18.f * s, oy + (y + 14.f) * s, (int)lroundf(12.f * s), FW_NORMAL, u->th.text2, UI_LEFT, 0.f);
+        y += 30.f;
+    }
+    y += 6.f;
+    if (footer_link(u, p, 690, y, L"Bluetooth Settings\x2026")) { open_uri(L"ms-settings:bluetooth"); p->done = true; }
+    p->h = y + 38.f;
+}
+
+/* ---------- battery ---------- */
+
+static void draw_battery(Popup *p, Ui *u)
+{
+    float s = u->s, W = 280.f, ox = p->ox, oy = p->oy;
+    p->w = W;
+    if (header(u, p, L"Battery", 0, false, NULL)) { go(PANEL_CONTROL); return; }
+    float y = 58.f;
+    wchar_t big[32], line[96];
+    if (S.bat.present) {
+        swprintf(big, 32, L"%d%%", S.bat.percent);
+        if (S.bat.charging) wcscpy(line, L"Charging");
+        else if (S.bat.plugged) wcscpy(line, L"Plugged in");
+        else if (S.bat.minutes > 0) swprintf(line, 96, L"%d hr %d min left", S.bat.minutes / 60, S.bat.minutes % 60);
+        else wcscpy(line, L"On battery");
+        if (S.bat.saver) wcscat(line, L" \x00B7 Battery Saver");
+    } else {
+        wcscpy(big, L"AC");
+        wcscpy(line, L"This PC runs on mains power");
+    }
+    ui_draw_text(u->c, big, ox + 18.f * s, oy + (y + 18.f) * s, (int)lroundf(26.f * s), FW_SEMIBOLD, u->th.text, UI_LEFT, 0.f);
+    ui_draw_text(u->c, line, ox + 18.f * s, oy + (y + 44.f) * s, (int)lroundf(12.f * s), FW_NORMAL, u->th.text2, UI_LEFT, (W - 36.f) * s);
+    if (S.bat.present) {
+        float bw = (W - 36.f) * s, bx = ox + 18.f * s, by = oy + (y + 58.f) * s;
+        canvas_rrect(u->c, bx, by, bw, 6.f * s, 3.f * s, u->th.track, u->th.track, 0.f);
+        Rgba f = S.bat.percent <= 15 && !S.bat.charging ? col4(1.f, 0.27f, 0.23f, 1.f) : col4(0.20f, 0.78f, 0.35f, 1.f);
+        canvas_rrect(u->c, bx, by, bw * (float)S.bat.percent / 100.f, 6.f * s, 3.f * s, f, f, 0.f);
+        y += 12.f;
+    }
+    y += 62.f;
+    if (S.nplans) {
+        ui_section(u, ox + 18.f * s, oy + (y + 8.f) * s, L"Power Mode");
+        y += 18.f;
+        for (int i = 0; i < S.nplans; i++) {
+            const wchar_t *g = i == 0 && S.nplans == 3 ? GL_LEAF : i == 2 && S.nplans == 3 ? GL_SPEED : GL_BALANCE;
+            if (ui_row(u, 710 + i, ox + 6.f * s, oy + y * s, (W - 12.f) * s, 28.f * s, g, S.plans[i].name, NULL,
+                       S.plans[i].active, true, false)) {
+                power_plan_set(&S.plans[i].guid);
+                S.nplans = power_plans(S.plans, 6);
+            }
+            y += 29.f;
+        }
+    }
+    y += 6.f;
+    if (footer_link(u, p, 790, y, L"Battery Settings\x2026")) { open_uri(L"ms-settings:batterysaver"); p->done = true; }
+    p->h = y + 38.f;
+}
+
+/* ---------- keyboard ---------- */
+
+static void draw_keyboard(Popup *p, Ui *u)
+{
+    float s = u->s, W = 260.f, ox = p->ox, oy = p->oy;
+    p->w = W;
+    float y = 8.f;
+    for (int i = 0; i < S.nkb; i++) {
+        if (ui_row(u, 800 + i, ox + 5.f * s, oy + y * s, (W - 10.f) * s, 26.f * s, NULL, S.kb[i].name, S.kb[i].code,
+                   S.kb[i].hkl == S.kb_cur, true, false)) {
+            keyboard_activate(S.target, S.kb[i].hkl);
+            p->done = true;
+        }
+        y += 27.f;
+    }
+    y += 4.f;
+    if (footer_link(u, p, 890, y, L"Keyboard Settings\x2026")) { open_uri(L"ms-settings:keyboard"); p->done = true; }
+    p->h = y + 36.f;
+}
+
+/* ---------- calendar ---------- */
+
+static int days_in(int y, int m)
+{
+    static const int d[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    if (m == 2 && ((y % 4 == 0 && y % 100 != 0) || y % 400 == 0)) return 29;
+    return d[(m - 1) % 12];
+}
+
+static int dow(int y, int m, int d)    /* 0 Sunday */
+{
+    static const int t[] = {0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4};
+    if (m < 3) y -= 1;
+    return (y + y / 4 - y / 100 + y / 400 + t[m - 1] + d) % 7;
+}
+
+/* Gregorian to Solar Hijri (the Iranian calendar) */
+static void to_jalali(int gy, int gm, int gd, int *jy, int *jm, int *jd)
+{
+    static const int g_d_m[12] = {0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334};
+    int gy2 = gm > 2 ? gy + 1 : gy;
+    long days = 355666L + 365L * gy + (gy2 + 3) / 4 - (gy2 + 99) / 100 + (gy2 + 399) / 400 + gd + g_d_m[gm - 1];
+    long y = -1595 + 33 * (days / 12053);
+    days %= 12053;
+    y += 4 * (days / 1461);
+    days %= 1461;
+    if (days > 365) { y += (days - 1) / 365; days = (days - 1) % 365; }
+    int m, d;
+    if (days < 186) { m = 1 + (int)days / 31; d = 1 + (int)days % 31; }
+    else { m = 7 + (int)(days - 186) / 30; d = 1 + (int)(days - 186) % 30; }
+    *jy = (int)y; *jm = m; *jd = d;
+}
+
+static void persian_digits(wchar_t *s)
+{
+    for (; *s; s++) if (*s >= L'0' && *s <= L'9') *s = (wchar_t)(0x06F0 + (*s - L'0'));
+}
+
+static void draw_calendar(Popup *p, Ui *u)
+{
+    float s = u->s, W = 280.f, ox = p->ox, oy = p->oy;
+    p->w = W;
+    SYSTEMTIME now;
+    GetLocalTime(&now);
+    if (!S.cal_y) { S.cal_y = now.wYear; S.cal_m = now.wMonth; }
+
+    /* today, in words */
+    wchar_t today[96] = L"";
+    GetDateFormatEx(LOCALE_NAME_USER_DEFAULT, DATE_LONGDATE, &now, NULL, today, 96, NULL);
+    ui_draw_text(u->c, today, ox + 16.f * s, oy + 22.f * s, (int)lroundf(14.f * s), FW_SEMIBOLD, u->th.text, UI_LEFT, (W - 32.f) * s);
+    float y = 36.f;
+    if (cfg()->calendar2 == 1) {
+        static const wchar_t *months[12] = {
+            L"\x0641\x0631\x0648\x0631\x062F\x06CC\x0646", L"\x0627\x0631\x062F\x06CC\x0628\x0647\x0634\x062A",
+            L"\x062E\x0631\x062F\x0627\x062F", L"\x062A\x06CC\x0631", L"\x0645\x0631\x062F\x0627\x062F",
+            L"\x0634\x0647\x0631\x06CC\x0648\x0631", L"\x0645\x0647\x0631", L"\x0622\x0628\x0627\x0646",
+            L"\x0622\x0630\x0631", L"\x062F\x06CC", L"\x0628\x0647\x0645\x0646", L"\x0627\x0633\x0641\x0646\x062F" };
+        int jy, jm, jd;
+        to_jalali(now.wYear, now.wMonth, now.wDay, &jy, &jm, &jd);
+        wchar_t j[96];
+        swprintf(j, 96, L"%d %ls %d", jd, months[jm - 1], jy);
+        persian_digits(j);
+        ui_draw_text(u->c, j, ox + 16.f * s, oy + (y + 8.f) * s, (int)lroundf(12.5f * s), FW_NORMAL, u->th.text2, UI_LEFT, 0.f);
+        y += 20.f;
+    }
+    y += 8.f;
+    ui_separator(u, ox + 14.f * s, oy + y * s, (W - 28.f) * s);
+    y += 6.f;
+
+    /* month header with arrows */
+    SYSTEMTIME first = now;
+    first.wYear = (WORD)S.cal_y; first.wMonth = (WORD)S.cal_m; first.wDay = 1;
+    wchar_t title[64] = L"";
+    GetDateFormatEx(LOCALE_NAME_USER_DEFAULT, 0, &first, L"MMMM yyyy", title, 64, NULL);
+    ui_draw_text(u->c, title, ox + 16.f * s, oy + (y + 16.f) * s, (int)lroundf(13.f * s), FW_SEMIBOLD, u->th.text, UI_LEFT, 0.f);
+    if (ui_round_button(u, 900, ox + (W - 64.f) * s, oy + (y + 16.f) * s, 11.f * s, GL_LEFT, false, true)) {
+        if (--S.cal_m < 1) { S.cal_m = 12; S.cal_y--; }
+    }
+    if (ui_link(u, 902, ox + (W - 46.f) * s, oy + (y + 16.f) * s, L"\x2022", (int)lroundf(12.f * s), UI_CENTER)) {
+        S.cal_y = now.wYear; S.cal_m = now.wMonth;
+    }
+    if (ui_round_button(u, 901, ox + (W - 26.f) * s, oy + (y + 16.f) * s, 11.f * s, GL_RIGHT, false, true)) {
+        if (++S.cal_m > 12) { S.cal_m = 1; S.cal_y++; }
+    }
+    y += 34.f;
+
+    wchar_t fd[4] = L"0";
+    GetLocaleInfoEx(LOCALE_NAME_USER_DEFAULT, LOCALE_IFIRSTDAYOFWEEK, fd, 4);
+    int start = ((fd[0] - L'0') + 1) % 7;          /* LOCALE: 0 Monday; ours: 0 Sunday */
+    static const wchar_t *names[7] = { L"S", L"M", L"T", L"W", L"T", L"F", L"S" };
+    float cw = (W - 24.f) / 7.f;
+    for (int i = 0; i < 7; i++)
+        ui_draw_text(u->c, names[(start + i) % 7], ox + (12.f + cw * ((float)i + 0.5f)) * s, oy + y * s,
+                     (int)lroundf(11.f * s), FW_SEMIBOLD, u->th.text2, UI_CENTER, 0.f);
+    y += 16.f;
+    int lead = (dow(S.cal_y, S.cal_m, 1) - start + 7) % 7;
+    int nd = days_in(S.cal_y, S.cal_m);
+    int rows = (lead + nd + 6) / 7;
+    for (int d = 1; d <= nd; d++) {
+        int cell = lead + d - 1, r = cell / 7, c = cell % 7;
+        float cx = ox + (12.f + cw * ((float)c + 0.5f)) * s, cy = oy + (y + 14.f + 28.f * (float)r) * s;
+        bool is_today = S.cal_y == now.wYear && S.cal_m == now.wMonth && d == now.wDay;
+        if (is_today) disc(u->c, cx, cy, 12.f * s, col4(1.f, 0.27f, 0.23f, 1.f));
+        wchar_t t[4];
+        swprintf(t, 4, L"%d", d);
+        int wd = (start + c) % 7;
+        Rgba tc = is_today ? col4(1, 1, 1, 1) : (wd == 0 || wd == 6) ? u->th.text2 : u->th.text;
+        ui_draw_text(u->c, t, cx, cy, (int)lroundf(12.5f * s), is_today ? FW_SEMIBOLD : FW_NORMAL, tc, UI_CENTER, 0.f);
+    }
+    y += 28.f * (float)rows + 8.f;
+    if (footer_link(u, p, 990, y, L"Date & Time Settings\x2026")) { open_uri(L"ms-settings:dateandtime"); p->done = true; }
+    p->h = y + 38.f;
+}
+
+/* ---------- weather ---------- */
+
+static void set_place(const wchar_t *name, float lat, float lon)
+{
+    Config c = app.cfg;
+    wcsncpy(c.weather_place, name, 95);
+    c.weather_place[95] = 0;
+    c.weather_lat = lat;
+    c.weather_lon = lon;
+    c.weather = true;
+    app_set_config(&c);
+    settings_sync();
+    weather_refresh(lat, lon, c.weather_units == 1);
+}
+
+static bool have_place(void)
+{
+    return cfg()->weather_lat != 0.f || cfg()->weather_lon != 0.f || cfg()->weather_place[0];
+}
+
+static void fmt_temp(wchar_t *out, int cap, float t)
+{
+    swprintf(out, (size_t)cap, L"%d\x00B0", (int)lroundf(t));
+}
+
+static void draw_weather(Popup *p, Ui *u)
+{
+    float s = u->s, W = 320.f, ox = p->ox, oy = p->oy;
+    p->w = W;
+    Weather w;
+    weather_get(&w);
+    float y = 12.f;
+    bool show_search = !have_place() || S.searched || S.show_coords;
+
+    if (have_place() && !S.searched && !S.show_coords) {
+        const wchar_t *name = cfg()->weather_place[0] ? cfg()->weather_place : L"Your location";
+        ui_draw_text(u->c, name, ox + 18.f * s, oy + (y + 12.f) * s, (int)lroundf(14.f * s), FW_SEMIBOLD, u->th.text, UI_LEFT, (W - 120.f) * s);
+        if (ui_link(u, 1000, ox + (W - 12.f) * s, oy + (y + 12.f) * s, L"Change", (int)lroundf(12.f * s), UI_RIGHT)) {
+            S.searched = true; S.query[0] = 0; u->focus = 1010;
+        }
+        y += 30.f;
+        if (w.valid) {
+            wchar_t t[16];
+            fmt_temp(t, 16, w.temp);
+            panel_weather_icon(u->c, ox + 44.f * s, oy + (y + 26.f) * s, 50.f * s, w.code, w.is_day, u->th.text);
+            ui_draw_text(u->c, t, ox + 80.f * s, oy + (y + 22.f) * s, (int)lroundf(36.f * s), FW_LIGHT, u->th.text, UI_LEFT, 0.f);
+            wchar_t l1[96], l2[96], hi[16], lo[16];
+            fmt_temp(hi, 16, w.ndays ? w.days[0].tmax : w.temp);
+            fmt_temp(lo, 16, w.ndays ? w.days[0].tmin : w.temp);
+            swprintf(l1, 96, L"%ls  H:%ls  L:%ls", weather_text(w.code), hi, lo);
+            wchar_t fl[16];
+            fmt_temp(fl, 16, w.feels);
+            swprintf(l2, 96, L"Feels %ls \x00B7 Humidity %d%% \x00B7 Wind %d %ls", fl, w.humidity, (int)lroundf(w.wind),
+                     cfg()->weather_units == 1 ? L"mph" : L"km/h");
+            ui_draw_text(u->c, l1, ox + 160.f * s, oy + (y + 14.f) * s, (int)lroundf(12.f * s), FW_SEMIBOLD, u->th.text, UI_LEFT, (W - 172.f) * s);
+            ui_draw_text(u->c, l2, ox + 18.f * s, oy + (y + 60.f) * s, (int)lroundf(11.f * s), FW_NORMAL, u->th.text2, UI_LEFT, (W - 36.f) * s);
+            y += 76.f;
+            /* next hours */
+            if (w.nhours) {
+                card(u, ox + 12.f * s, oy + y * s, (W - 24.f) * s, 76.f * s);
+                float hw = (W - 24.f) / (float)w.nhours;
+                for (int i = 0; i < w.nhours; i++) {
+                    float cx = ox + (12.f + hw * ((float)i + 0.5f)) * s;
+                    wchar_t h[16], tt[16];
+                    swprintf(h, 16, L"%02d", w.hours[i].hour);
+                    fmt_temp(tt, 16, w.hours[i].temp);
+                    ui_draw_text(u->c, h, cx, oy + (y + 14.f) * s, (int)lroundf(11.f * s), FW_NORMAL, u->th.text2, UI_CENTER, 0.f);
+                    panel_weather_icon(u->c, cx, oy + (y + 38.f) * s, 22.f * s, w.hours[i].code, w.hours[i].day, u->th.text);
+                    ui_draw_text(u->c, tt, cx, oy + (y + 62.f) * s, (int)lroundf(12.f * s), FW_SEMIBOLD, u->th.text, UI_CENTER, 0.f);
+                }
+                y += 86.f;
+            }
+            /* the week, with a range bar like macOS */
+            if (w.ndays) {
+                float lo_all = w.days[0].tmin, hi_all = w.days[0].tmax;
+                for (int i = 1; i < w.ndays; i++) {
+                    lo_all = fminf(lo_all, w.days[i].tmin);
+                    hi_all = fmaxf(hi_all, w.days[i].tmax);
+                }
+                float span = fmaxf(1.f, hi_all - lo_all);
+                static const wchar_t *dn[7] = { L"Sun", L"Mon", L"Tue", L"Wed", L"Thu", L"Fri", L"Sat" };
+                card(u, ox + 12.f * s, oy + y * s, (W - 24.f) * s, (8.f + 26.f * (float)w.ndays) * s);
+                y += 4.f;
+                for (int i = 0; i < w.ndays; i++) {
+                    WeatherDay *d = &w.days[i];
+                    float cy = oy + (y + 13.f) * s;
+                    ui_draw_text(u->c, i == 0 ? L"Today" : dn[d->wday], ox + 24.f * s, cy, (int)lroundf(12.f * s), FW_SEMIBOLD, u->th.text, UI_LEFT, 0.f);
+                    panel_weather_icon(u->c, ox + 94.f * s, cy, 20.f * s, d->code, true, u->th.text);
+                    wchar_t a[16], b2[16];
+                    fmt_temp(a, 16, d->tmin);
+                    fmt_temp(b2, 16, d->tmax);
+                    ui_draw_text(u->c, a, ox + 140.f * s, cy, (int)lroundf(12.f * s), FW_NORMAL, u->th.text2, UI_RIGHT, 0.f);
+                    float bx = ox + 150.f * s, bw = (W - 150.f - 62.f) * s, bh = 4.f * s;
+                    canvas_rrect(u->c, bx, cy - bh * 0.5f, bw, bh, bh * 0.5f, u->th.track, u->th.track, 0.f);
+                    float a0 = (d->tmin - lo_all) / span, a1 = (d->tmax - lo_all) / span;
+                    Rgba band = col4(1.f, 0.62f, 0.22f, 1.f);
+                    canvas_rrect(u->c, bx + bw * a0, cy - bh * 0.5f, fmaxf(bh, bw * (a1 - a0)), bh, bh * 0.5f, band, band, 0.f);
+                    ui_draw_text(u->c, b2, ox + (W - 24.f) * s, cy, (int)lroundf(12.f * s), FW_SEMIBOLD, u->th.text, UI_RIGHT, 0.f);
+                    y += 26.f;
+                }
+                y += 14.f;
+            }
+        } else {
+            ui_draw_text(u->c, w.loading || !w.error[0] ? L"Getting the forecast\x2026" : w.error,
+                         ox + 18.f * s, oy + (y + 12.f) * s, (int)lroundf(12.f * s), FW_NORMAL, u->th.text2, UI_LEFT, (W - 36.f) * s);
+            if (!w.loading && w.error[0] &&
+                ui_link(u, 1001, ox + (W - 12.f) * s, oy + (y + 12.f) * s, L"Try again", (int)lroundf(12.f * s), UI_RIGHT))
+                weather_refresh(cfg()->weather_lat, cfg()->weather_lon, cfg()->weather_units == 1);
+            if (w.loading) u->again = true;
+            y += 32.f;
+        }
+    }
+
+    if (show_search) {
+        ui_draw_text(u->c, L"Choose a place", ox + 18.f * s, oy + (y + 12.f) * s, (int)lroundf(14.f * s), FW_SEMIBOLD, u->th.text, UI_LEFT, 0.f);
+        if (have_place() && ui_link(u, 1002, ox + (W - 12.f) * s, oy + (y + 12.f) * s, L"Done", (int)lroundf(12.f * s), UI_RIGHT)) {
+            S.searched = S.show_coords = false;
+        }
+        y += 30.f;
+        if (ui_text_field(u, 1010, ox + 14.f * s, oy + y * s, (W - 28.f) * s, 28.f * s, S.query, 96,
+                          L"City or country, then Enter", GL_SEARCH, false) && S.query[0]) {
+            places_search(S.query);
+            S.searched = true;
+        }
+        y += 36.f;
+        Place pl[8];
+        bool loading = false;
+        int n = places_get(pl, 8, &loading);
+        if (loading) {
+            ui_draw_text(u->c, L"Searching\x2026", ox + 18.f * s, oy + (y + 10.f) * s, (int)lroundf(12.f * s), FW_NORMAL, u->th.text2, UI_LEFT, 0.f);
+            u->again = true;
+            y += 24.f;
+        } else if (S.searched && S.query[0]) {
+            for (int i = 0; i < n; i++) {
+                wchar_t full[200];
+                swprintf(full, 200, L"%ls%ls%ls", pl[i].name, pl[i].detail[0] ? L", " : L"", pl[i].detail);
+                if (ui_row(u, 1020 + i, ox + 6.f * s, oy + y * s, (W - 12.f) * s, 28.f * s, GL_LOCATION, full, NULL, false, true, false)) {
+                    wchar_t name[96];
+                    swprintf(name, 96, L"%ls", pl[i].name);
+                    set_place(name, pl[i].lat, pl[i].lon);
+                    S.searched = S.show_coords = false;
+                    S.query[0] = 0;
+                }
+                y += 29.f;
+            }
+        }
+        /* exact coordinates */
+        if (!S.show_coords) {
+            if (ui_link(u, 1040, ox + 14.f * s, oy + (y + 12.f) * s, L"Enter latitude and longitude", (int)lroundf(12.f * s), UI_LEFT)) {
+                S.show_coords = true;
+                swprintf(S.lat, 24, L"%.4f", cfg()->weather_lat);
+                swprintf(S.lon, 24, L"%.4f", cfg()->weather_lon);
+            }
+            y += 28.f;
+        } else {
+            float fw = (W - 28.f - 70.f) / 2.f;
+            ui_text_field(u, 1041, ox + 14.f * s, oy + y * s, fw * s, 28.f * s, S.lat, 24, L"Latitude", NULL, false);
+            bool e = ui_text_field(u, 1042, ox + (14.f + fw + 6.f) * s, oy + y * s, fw * s, 28.f * s, S.lon, 24, L"Longitude", NULL, false);
+            bool set = ui_link(u, 1043, ox + (W - 14.f) * s, oy + (y + 14.f) * s, L"Use", (int)lroundf(12.5f * s), UI_RIGHT);
+            if (e || set) {
+                float la = (float)_wtof(S.lat), lo = (float)_wtof(S.lon);
+                if (la >= -90.f && la <= 90.f && lo >= -180.f && lo <= 180.f && (la != 0.f || lo != 0.f)) {
+                    wchar_t name[96];
+                    swprintf(name, 96, L"%.3f, %.3f", la, lo);
+                    set_place(name, la, lo);
+                    S.searched = S.show_coords = false;
+                }
+            }
+            y += 38.f;
+        }
+    }
+    /* units and credit */
+    bool f = cfg()->weather_units == 1;
+    if (ui_link(u, 1050, ox + 14.f * s, oy + (y + 12.f) * s, f ? L"\x00B0" L"F \x2192 \x00B0" L"C" : L"\x00B0" L"C \x2192 \x00B0" L"F",
+                (int)lroundf(11.5f * s), UI_LEFT)) {
+        Config c = app.cfg;
+        c.weather_units = f ? 0 : 1;
+        app_set_config(&c);
+        settings_sync();
+        if (have_place()) weather_refresh(c.weather_lat, c.weather_lon, c.weather_units == 1);
+    }
+    ui_draw_text(u->c, L"Weather data by Open-Meteo.com", ox + (W - 16.f) * s, oy + (y + 12.f) * s,
+                 (int)lroundf(10.5f * s), FW_NORMAL, u->th.text3, UI_RIGHT, 0.f);
+    y += 28.f;
+    p->h = y;
+}
+
+/* ---------- the popup ---------- */
+
+static void draw(Popup *p, Ui *u)
+{
+    S.p = p;
+    if (GetTickCount64() - S.read_at > 1500) read_system(false);
+    switch (S.view) {
+    case PANEL_CONTROL:   draw_control(p, u); break;
+    case PANEL_WIFI:      draw_wifi(p, u); break;
+    case PANEL_SOUND:     draw_sound(p, u); break;
+    case PANEL_BLUETOOTH: draw_bluetooth(p, u); break;
+    case PANEL_BATTERY:   draw_battery(p, u); break;
+    case PANEL_KEYBOARD:  draw_keyboard(p, u); break;
+    case PANEL_CALENDAR:  draw_calendar(p, u); break;
+    case PANEL_WEATHER:   draw_weather(p, u); break;
+    }
+}
+
+int panel_show(int which, const PanelHost *h)
+{
+    S.root = which;
+    S.target = h->target;
+    S.cal_y = S.cal_m = 0;
+    S.searched = S.show_coords = false;
+    S.query[0] = 0;
+    SecureZeroMemory(S.pass, sizeof S.pass);
+    go(which);
+    if (which == PANEL_WEATHER && have_place()) {
+        Weather w;
+        weather_get(&w);
+        if (!w.valid || GetTickCount64() - w.when > 10ull * 60ull * 1000ull)
+            weather_refresh(cfg()->weather_lat, cfg()->weather_lon, cfg()->weather_units == 1);
+    }
+
+    Popup p;
+    memset(&p, 0, sizeof p);
+    p.draw = draw;
+    p.anchor = h->anchor;
+    p.place = POP_BELOW_RIGHT;
+    if (which == PANEL_KEYBOARD) p.place = POP_BELOW;
+    p.w = 300.f;
+    p.h = 200.f;
+    p.radius = 16.f;
+    p.tick_ms = 1000;
+    p.bar = h->bar;
+    p.bar_hit = h->bar_hit;
+    p.bar_ctx = h->bar_ctx;
+    p.bar_current = h->bar_current;
+    popup_run(&p);
+    S.p = NULL;
+    SecureZeroMemory(S.pass, sizeof S.pass);
+    return p.switch_to;
+}

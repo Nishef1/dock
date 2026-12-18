@@ -28,6 +28,7 @@ void canvas_image(Canvas *c, const Image *src, float x, float y, float size,
 void canvas_mask(Canvas *c, const Mask *m, int x, int y, Rgba col);
 /* push the canvas to a layered window at screen position (x, y) */
 void canvas_present(Canvas *c, HWND hwnd, int x, int y);
+void canvas_present_alpha(Canvas *c, HWND hwnd, int x, int y, int alpha);
 
 /* signed distance to a rounded rectangle centred at (cx, cy) */
 float sd_rrect(float px, float py, float cx, float cy, float hw, float hh, float r);

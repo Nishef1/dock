@@ -1,0 +1,400 @@
+/*
+ * ui.c - fonts, cached text and the immediate-mode widgets used by LiteDock's
+ * own menus and panels (see ui.h).
+ */
+#include "ui.h"
+#include "app/app.h"
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+#include <wchar.h>
+
+/* ---------- theme ---------- */
+
+static Rgba rgba(float r, float g, float b, float a) { Rgba c = { r, g, b, a }; return c; }
+
+void ui_theme(UiTheme *t, bool dark)
+{
+    t->dark = dark;
+    t->accent = rgba(0.04f, 0.48f, 1.f, 1.f);
+    t->on_accent = rgba(1.f, 1.f, 1.f, 1.f);
+    if (dark) {
+        t->text = rgba(1.f, 1.f, 1.f, 0.93f);
+        t->text2 = rgba(1.f, 1.f, 1.f, 0.58f);
+        t->text3 = rgba(1.f, 1.f, 1.f, 0.30f);
+        t->hover = rgba(1.f, 1.f, 1.f, 0.10f);
+        t->pressed = rgba(1.f, 1.f, 1.f, 0.18f);
+        t->sep = rgba(1.f, 1.f, 1.f, 0.12f);
+        t->tile = rgba(1.f, 1.f, 1.f, 0.08f);
+        t->tile_on = rgba(1.f, 1.f, 1.f, 0.16f);
+        t->field = rgba(0.f, 0.f, 0.f, 0.28f);
+        t->track = rgba(1.f, 1.f, 1.f, 0.16f);
+    } else {
+        t->text = rgba(0.f, 0.f, 0.f, 0.86f);
+        t->text2 = rgba(0.f, 0.f, 0.f, 0.52f);
+        t->text3 = rgba(0.f, 0.f, 0.f, 0.26f);
+        t->hover = rgba(0.f, 0.f, 0.f, 0.07f);
+        t->pressed = rgba(0.f, 0.f, 0.f, 0.13f);
+        t->sep = rgba(0.f, 0.f, 0.f, 0.10f);
+        t->tile = rgba(1.f, 1.f, 1.f, 0.45f);
+        t->tile_on = rgba(1.f, 1.f, 1.f, 0.75f);
+        t->field = rgba(1.f, 1.f, 1.f, 0.55f);
+        t->track = rgba(0.f, 0.f, 0.f, 0.10f);
+    }
+}
+
+/* ---------- fonts ---------- */
+
+static wchar_t g_font[64], g_icon[64];
+static bool g_resolved;
+
+static int CALLBACK font_found(const LOGFONTW *lf, const TEXTMETRICW *tm, DWORD type, LPARAM lp)
+{
+    (void)lf; (void)tm; (void)type;
+    *(bool *)lp = true;
+    return 0;
+}
+
+bool ui_font_exists(const wchar_t *face)
+{
+    if (!face || !face[0]) return false;
+    LOGFONTW lf;
+    memset(&lf, 0, sizeof lf);
+    lf.lfCharSet = DEFAULT_CHARSET;
+    wcsncpy(lf.lfFaceName, face, LF_FACESIZE - 1);
+    bool found = false;
+    HDC dc = GetDC(NULL);
+    EnumFontFamiliesExW(dc, &lf, font_found, (LPARAM)&found, 0);
+    ReleaseDC(NULL, dc);
+    return found;
+}
+
+static void resolve_fonts(void)
+{
+    if (g_resolved) return;
+    g_resolved = true;
+    const wchar_t *want = app.cfg.font;
+    if (want[0] && _wcsicmp(want, L"auto") && ui_font_exists(want))
+        wcsncpy(g_font, want, 63);
+    else if (ui_font_exists(L"Segoe UI Variable Text"))
+        wcscpy(g_font, L"Segoe UI Variable Text");
+    else
+        wcscpy(g_font, L"Segoe UI");
+    if (ui_font_exists(L"Segoe Fluent Icons")) wcscpy(g_icon, L"Segoe Fluent Icons");
+    else if (ui_font_exists(L"Segoe MDL2 Assets")) wcscpy(g_icon, L"Segoe MDL2 Assets");
+    else g_icon[0] = 0;
+}
+
+const wchar_t *ui_font(void) { resolve_fonts(); return g_font; }
+const wchar_t *ui_icon_font(void) { resolve_fonts(); return g_icon[0] ? g_icon : NULL; }
+
+/* ---------- text cache ---------- */
+
+#define CACHE_N   384
+#define KEY_CAP   160
+
+typedef struct TextEntry {
+    wchar_t   key[KEY_CAP];
+    int       px, weight;
+    bool      icon, used;
+    uint64_t  tick;
+    Mask      m;
+} TextEntry;
+
+static TextEntry g_cache[CACHE_N];
+static uint64_t g_tick;
+
+void ui_fonts_changed(void)
+{
+    g_resolved = false;
+    for (int i = 0; i < CACHE_N; i++) {
+        mask_free(&g_cache[i].m);
+        g_cache[i].used = false;
+    }
+}
+
+const Mask *ui_text(const wchar_t *s, int px, int weight, bool icon)
+{
+    if (!s || !s[0] || px <= 0) return NULL;
+    resolve_fonts();
+    g_tick++;
+    int oldest = 0;
+    for (int i = 0; i < CACHE_N; i++) {
+        TextEntry *e = &g_cache[i];
+        if (!e->used) { oldest = i; continue; }
+        if (e->px == px && e->weight == weight && e->icon == icon && !wcsncmp(e->key, s, KEY_CAP - 1)) {
+            e->tick = g_tick;
+            return e->m.a ? &e->m : NULL;
+        }
+        if (g_cache[oldest].used && e->tick < g_cache[oldest].tick) oldest = i;
+    }
+    TextEntry *e = &g_cache[oldest];
+    mask_free(&e->m);
+    memset(e, 0, sizeof *e);
+    wcsncpy(e->key, s, KEY_CAP - 1);
+    e->px = px;
+    e->weight = weight;
+    e->icon = icon;
+    e->used = true;
+    e->tick = g_tick;
+    const wchar_t *face = icon ? ui_icon_font() : ui_font();
+    if (!face) return NULL;
+    text_mask(e->key, face, px, weight, &e->m);
+    return e->m.a ? &e->m : NULL;
+}
+
+float ui_text_w(const wchar_t *s, int px, int weight)
+{
+    const Mask *m = ui_text(s, px, weight, false);
+    return m ? (float)m->w - 2.f : 0.f;
+}
+
+float ui_draw_text(Canvas *c, const wchar_t *s, float x, float cy, int px, int weight,
+                   Rgba col, int align, float maxw)
+{
+    if (!s || !s[0]) return 0.f;
+    const Mask *m = ui_text(s, px, weight, false);
+    if (!m) return 0.f;
+    float w = (float)m->w - 2.f;
+    if (maxw > 0.f && w > maxw) {
+        /* shorten with an ellipsis until it fits */
+        wchar_t buf[KEY_CAP];
+        int n = (int)wcslen(s);
+        if (n > KEY_CAP - 2) n = KEY_CAP - 2;
+        while (n > 1) {
+            n = n > 8 ? n - (n / 8) : n - 1;
+            wcsncpy(buf, s, (size_t)n);
+            buf[n] = 0x2026;
+            buf[n + 1] = 0;
+            m = ui_text(buf, px, weight, false);
+            if (!m) return 0.f;
+            if ((float)m->w - 2.f <= maxw) break;
+        }
+        w = (float)m->w - 2.f;
+    }
+    float tx = align == UI_CENTER ? x - w * 0.5f : align == UI_RIGHT ? x - w : x;
+    canvas_mask(c, m, (int)lroundf(tx - 1.f), (int)lroundf(cy - (float)m->h * 0.5f), col);
+    return w;
+}
+
+void ui_draw_glyph(Canvas *c, const wchar_t *g, float cx, float cy, int px, Rgba col)
+{
+    const Mask *m = ui_text(g, px, FW_NORMAL, true);
+    if (!m) return;
+    canvas_mask(c, m, (int)lroundf(cx - (float)m->w * 0.5f), (int)lroundf(cy - (float)m->h * 0.5f), col);
+}
+
+/* ---------- panel body ---------- */
+
+void ui_panel(Canvas *c, const Glass *g, int ox, int oy, float x, float y, float w, float h,
+              float r, float s, bool dark, int style)
+{
+    canvas_rrect_shadow(c, x, y, w, h, r, 26.f * s, 8.f * s, dark ? 0.45f : 0.22f);
+    bool glassy = g && g->src.px && g->clean && style != 4;
+    if (glassy) {
+        GlassParams p;
+        p.dark = dark;
+        p.tint = (dark ? 0.40f : 0.48f) + app.cfg.tint / 100.f * 0.25f;
+        p.refraction = app.cfg.refraction / 100.f * 7.f * s;
+        p.highlight = app.cfg.highlight / 100.f * 0.55f;
+        p.saturation = 1.7f;
+        p.scale = s;
+        glass_rrect(c, g, ox, oy, x, y, w, h, r, &p);
+    } else {
+        Rgba fill = dark ? rgba(0.15f, 0.15f, 0.16f, 0.985f) : rgba(0.96f, 0.96f, 0.97f, 0.985f);
+        canvas_rrect(c, x, y, w, h, r, fill, fill, 0.f);
+    }
+    /* a faint outline keeps the edge crisp over busy wallpapers */
+    Rgba none = { 0, 0, 0, 0 };
+    Rgba edge = dark ? rgba(1.f, 1.f, 1.f, 0.10f) : rgba(0.f, 0.f, 0.f, 0.08f);
+    canvas_rrect(c, x, y, w, h, r, none, edge, fmaxf(1.f, 0.75f * s));
+}
+
+/* ---------- widgets ---------- */
+
+static bool clicked(Ui *u, int id, bool inside)
+{
+    if (inside) u->hot = id;
+    if (inside && u->pressed && !u->consumed) u->active = id;
+    if (u->released && u->active == id) {
+        u->active = 0;
+        if (inside && !u->consumed) {
+            u->consumed = true;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool ui_row(Ui *u, int id, float x, float y, float w, float h, const wchar_t *glyph,
+            const wchar_t *text, const wchar_t *right, bool checked, bool enabled, bool selected)
+{
+    float s = u->s;
+    bool inside = ui_inside(u, x, y, w, h);
+    bool hi = enabled && (selected || inside);
+    if (hi) canvas_rrect(u->c, x, y, w, h, 5.f * s, u->th.accent, u->th.accent, 0.f);
+    Rgba col = !enabled ? u->th.text3 : hi ? u->th.on_accent : u->th.text;
+    Rgba col2 = !enabled ? u->th.text3 : hi ? u->th.on_accent : u->th.text2;
+    int px = (int)lroundf(13.f * s);
+    float cy = y + h * 0.5f, tx = x + 22.f * s;
+    if (checked) ui_draw_glyph(u->c, GL_CHECK, x + 11.f * s, cy, (int)lroundf(11.f * s), col);
+    if (glyph) {
+        ui_draw_glyph(u->c, glyph, tx + 7.f * s, cy, (int)lroundf(14.f * s), col);
+        tx += 22.f * s;
+    }
+    float rw = 0.f;
+    if (right && right[0]) {
+        if (!wcscmp(right, L">")) {
+            ui_draw_glyph(u->c, GL_RIGHT, x + w - 14.f * s, cy, (int)lroundf(10.f * s), col2);
+            rw = 24.f * s;
+        } else {
+            rw = ui_draw_text(u->c, right, x + w - 12.f * s, cy, px, FW_NORMAL, col2, UI_RIGHT, 0.f) + 24.f * s;
+        }
+    }
+    ui_draw_text(u->c, text, tx, cy, px, FW_NORMAL, col, UI_LEFT, x + w - tx - rw - 8.f * s);
+    return enabled && clicked(u, id, inside);
+}
+
+bool ui_round_button(Ui *u, int id, float cx, float cy, float r, const wchar_t *glyph, bool on, bool enabled)
+{
+    bool inside = enabled && (u->mx - cx) * (u->mx - cx) + (u->my - cy) * (u->my - cy) <= r * r;
+    Rgba fill = on ? u->th.accent : u->th.tile_on;
+    if (!on && !u->th.dark) fill = rgba(0.f, 0.f, 0.f, 0.08f);
+    if (inside) {
+        fill.a = fminf(1.f, fill.a + 0.08f);
+        if (u->active == id) { fill.r *= 0.85f; fill.g *= 0.85f; fill.b *= 0.85f; }
+    }
+    canvas_rrect(u->c, cx - r, cy - r, 2.f * r, 2.f * r, r, fill, fill, 0.f);
+    Rgba gc = on ? u->th.on_accent : (enabled ? u->th.text : u->th.text3);
+    ui_draw_glyph(u->c, glyph, cx, cy, (int)lroundf(r * 0.95f), gc);
+    return clicked(u, id, inside);
+}
+
+int ui_toggle_tile(Ui *u, int id, float x, float y, float w, float h, const wchar_t *glyph,
+                   const wchar_t *title, const wchar_t *status, bool on, bool enabled)
+{
+    float s = u->s, r = 14.f * s;
+    bool inside = ui_inside(u, x, y, w, h);
+    Rgba bg = u->th.tile;
+    if (inside && enabled) bg.a += 0.05f;
+    canvas_rrect(u->c, x, y, w, h, r, bg, bg, 0.f);
+    float br = fminf(15.f * s, h * 0.36f), bx = x + 10.f * s + br, by = y + h * 0.5f;
+    bool hit_button = ui_round_button(u, id * 4 + 1, bx, by, br, glyph, on, enabled);
+    float tx = bx + br + 9.f * s;
+    int px = (int)lroundf(12.5f * s);
+    float maxw = x + w - tx - 6.f * s;
+    if (status && status[0]) {
+        ui_draw_text(u->c, title, tx, by - 7.5f * s, px, FW_SEMIBOLD, enabled ? u->th.text : u->th.text3, UI_LEFT, maxw);
+        ui_draw_text(u->c, status, tx, by + 8.f * s, (int)lroundf(11.f * s), FW_NORMAL, u->th.text2, UI_LEFT, maxw);
+    } else {
+        ui_draw_text(u->c, title, tx, by, px, FW_SEMIBOLD, enabled ? u->th.text : u->th.text3, UI_LEFT, maxw);
+    }
+    if (hit_button) return 1;
+    if (enabled && clicked(u, id * 4 + 2, inside)) return 2;
+    return 0;
+}
+
+bool ui_slider(Ui *u, int id, float x, float y, float w, float h, const wchar_t *glyph, float *value)
+{
+    float s = u->s;
+    bool inside = ui_inside(u, x, y, w, h);
+    if (inside) u->hot = id;
+    if (inside && u->pressed && !u->consumed) { u->active = id; u->consumed = true; }
+    bool changed = false;
+    float v = clampf(*value, 0.f, 1.f);
+    if (u->active == id && u->down) {
+        float nv = clampf((u->mx - x - h * 0.5f) / fmaxf(1.f, w - h), 0.f, 1.f);
+        if (fabsf(nv - v) > 0.0005f) { v = nv; changed = true; }
+    }
+    if (u->active == id && u->released) { u->active = 0; changed = true; }
+    if (inside && u->wheel != 0.f) {
+        v = clampf(v + u->wheel * 0.05f, 0.f, 1.f);
+        u->wheel = 0.f;
+        changed = true;
+    }
+    /* track: a pill; fill: the part up to the knob; knob: white circle */
+    Rgba tr = u->th.track;
+    canvas_rrect(u->c, x, y, w, h, h * 0.5f, tr, tr, 0.f);
+    float kx = x + h * 0.5f + (w - h) * v;
+    Rgba fill = u->th.dark ? rgba(1.f, 1.f, 1.f, 0.92f) : rgba(1.f, 1.f, 1.f, 1.f);
+    canvas_rrect(u->c, x, y, kx - x + h * 0.5f, h, h * 0.5f, fill, fill, 0.f);
+    Rgba knob = rgba(1.f, 1.f, 1.f, 1.f);
+    canvas_rrect_shadow(u->c, kx - h * 0.5f, y, h, h, h * 0.5f, 4.f * s, 1.f * s, 0.25f);
+    canvas_rrect(u->c, kx - h * 0.5f, y, h, h, h * 0.5f, knob, rgba(0.f, 0.f, 0.f, 0.10f), fmaxf(1.f, 0.6f * s));
+    if (glyph) ui_draw_glyph(u->c, glyph, x + h * 0.5f + 2.f * s, y + h * 0.5f, (int)lroundf(h * 0.55f),
+                             rgba(0.f, 0.f, 0.f, 0.55f));
+    *value = v;
+    return changed;
+}
+
+bool ui_text_field(Ui *u, int id, float x, float y, float w, float h, wchar_t *buf, int cap,
+                   const wchar_t *placeholder, const wchar_t *glyph, bool password)
+{
+    float s = u->s;
+    bool inside = ui_inside(u, x, y, w, h);
+    if (inside && u->pressed && !u->consumed) { u->focus = id; u->consumed = true; }
+    bool focused = u->focus == id;
+    bool enter = false;
+    if (focused) {
+        int n = (int)wcslen(buf);
+        for (int i = 0; i < u->nchars; i++) {
+            wchar_t ch = u->chars[i];
+            if (ch == 8) { if (n > 0) buf[--n] = 0; }
+            else if (ch == 13) enter = true;
+            else if (ch == 27) {}
+            else if (ch == 22) {}                           /* Ctrl+V handled by the caller */
+            else if (ch >= 32 && n < cap - 1) { buf[n++] = ch; buf[n] = 0; }
+        }
+        u->nchars = 0;
+        u->again = true;                                    /* caret blink */
+    }
+    Rgba bg = u->th.field;
+    canvas_rrect(u->c, x, y, w, h, 7.f * s, bg, focused ? u->th.accent : u->th.sep, focused ? fmaxf(1.f, 1.5f * s) : fmaxf(1.f, 0.75f * s));
+    float tx = x + 9.f * s, cy = y + h * 0.5f;
+    if (glyph) {
+        ui_draw_glyph(u->c, glyph, tx + 6.f * s, cy, (int)lroundf(12.f * s), u->th.text2);
+        tx += 20.f * s;
+    }
+    int px = (int)lroundf(13.f * s);
+    float tw = 0.f;
+    if (buf[0]) {
+        wchar_t shown[256];
+        const wchar_t *t = buf;
+        if (password) {
+            int n = (int)wcslen(buf);
+            if (n > 255) n = 255;
+            for (int i = 0; i < n; i++) shown[i] = 0x2022;
+            shown[n] = 0;
+            t = shown;
+        }
+        tw = ui_draw_text(u->c, t, tx, cy, px, FW_NORMAL, u->th.text, UI_LEFT, x + w - tx - 8.f * s);
+    } else if (placeholder) {
+        ui_draw_text(u->c, placeholder, tx, cy, px, FW_NORMAL, u->th.text3, UI_LEFT, x + w - tx - 8.f * s);
+    }
+    if (focused && (GetTickCount() / 530u) % 2u == 0u) {
+        float cx = fminf(tx + tw + 1.f * s, x + w - 8.f * s);
+        canvas_fill_rect(u->c, cx, cy - 8.f * s, fmaxf(1.f, 1.2f * s), 16.f * s, u->th.accent);
+    }
+    return enter;
+}
+
+bool ui_link(Ui *u, int id, float x, float cy, const wchar_t *text, int px, int align)
+{
+    float s = u->s;
+    float w = ui_text_w(text, px, FW_MEDIUM) + 14.f * s, h = (float)px + 10.f * s;
+    float bx = align == UI_RIGHT ? x - w : align == UI_CENTER ? x - w * 0.5f : x;
+    bool inside = ui_inside(u, bx, cy - h * 0.5f, w, h);
+    if (inside) canvas_rrect(u->c, bx, cy - h * 0.5f, w, h, 6.f * s, u->th.hover, u->th.hover, 0.f);
+    ui_draw_text(u->c, text, bx + w * 0.5f, cy, px, FW_MEDIUM, inside ? u->th.text : u->th.text2, UI_CENTER, 0.f);
+    return clicked(u, id, inside);
+}
+
+void ui_separator(Ui *u, float x, float y, float w)
+{
+    canvas_fill_rect(u->c, x, y, w, fmaxf(1.f, 0.75f * u->s), u->th.sep);
+}
+
+void ui_section(Ui *u, float x, float y, const wchar_t *title)
+{
+    ui_draw_text(u->c, title, x, y, (int)lroundf(12.f * u->s), FW_SEMIBOLD, u->th.text2, UI_LEFT, 0.f);
+}

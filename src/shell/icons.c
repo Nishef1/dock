@@ -249,6 +249,24 @@ bool icon_load(const wchar_t *path, int max_px, IconMips *out)
     return true;
 }
 
+/* an icon drawn by LiteDock itself (Launchpad): base is a square image whose
+   side is a power of two; it is taken over */
+bool icon_from_image(Image *base, IconMips *out)
+{
+    memset(out, 0, sizeof *out);
+    if (!base->px) return false;
+    out->lv[0] = *base;
+    base->px = NULL;
+    out->levels = 1;
+    while (out->levels < 8 && out->lv[out->levels - 1].w > 16) {
+        const Image *prev = &out->lv[out->levels - 1];
+        if (!downscale_area(prev, prev->w / 2, &out->lv[out->levels])) break;
+        out->levels++;
+    }
+    make_shadow(out);
+    return true;
+}
+
 void icon_free(IconMips *m)
 {
     for (int i = 0; i < m->levels; i++) image_free(&m->lv[i]);

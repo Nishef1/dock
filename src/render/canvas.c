@@ -375,11 +375,16 @@ void canvas_image(Canvas *c, const Image *src, float x, float y, float size,
 
 void canvas_present(Canvas *c, HWND hwnd, int x, int y)
 {
+    canvas_present_alpha(c, hwnd, x, y, 255);
+}
+
+void canvas_present_alpha(Canvas *c, HWND hwnd, int x, int y, int alpha)
+{
     if (!c->px) return;
     GdiFlush();
     POINT dst = { x, y }, src = { 0, 0 };
     SIZE sz = { c->w, c->h };
-    BLENDFUNCTION bf = { AC_SRC_OVER, 0, 255, AC_SRC_ALPHA };
+    BLENDFUNCTION bf = { AC_SRC_OVER, 0, (BYTE)(alpha < 0 ? 0 : alpha > 255 ? 255 : alpha), AC_SRC_ALPHA };
     UpdateLayeredWindow(hwnd, NULL, &dst, &sz, c->dc, &src, 0, &bf, ULW_ALPHA);
 }
 
@@ -485,12 +490,17 @@ bool text_mask(const wchar_t *text, const wchar_t *face, int px_height, int weig
         GdiFlush();
         out->a = (uint8_t *)malloc((size_t)w * (size_t)h);
         if (out->a) {
+            /* GDI's grey coverage looks thin next to macOS text; a mild gamma
+               curve gives strokes their proper weight */
+            static uint8_t lut[256];
+            if (!lut[255])
+                for (int k = 0; k < 256; k++) lut[k] = (uint8_t)lroundf(powf((float)k / 255.f, 0.78f) * 255.f);
             const uint32_t *p = (const uint32_t *)bits;
             for (int i = 0; i < w * h; i++) {
                 uint32_t v = p[i];
                 unsigned r = (v >> 16) & 255u, g = (v >> 8) & 255u, b = v & 255u;
                 unsigned m = r > g ? r : g;
-                out->a[i] = (uint8_t)(m > b ? m : b);
+                out->a[i] = lut[m > b ? m : b];
             }
             out->w = w;
             out->h = h;

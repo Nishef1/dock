@@ -60,12 +60,15 @@ bool glass_capture(Glass *g, RECT rc, int blur_px, const HWND *exclude, int nexc
                                                              "SetWindowDisplayAffinity");
     }
     bool excluded = false;
-    for (int i = 0; set_affinity && i < nexclude; i++)
-        if (exclude[i] && IsWindowVisible(exclude[i]) && set_affinity(exclude[i], 0x11 /* WDA_EXCLUDEFROMCAPTURE */))
-            excluded = true;
+    int visible = 0;
+    for (int i = 0; i < nexclude; i++) {
+        if (!exclude[i] || !IsWindowVisible(exclude[i])) continue;
+        visible++;
+        if (set_affinity && set_affinity(exclude[i], 0x11 /* WDA_EXCLUDEFROMCAPTURE */)) excluded = true;
+    }
     if (excluded) DwmFlush();
 
-    g->clean = excluded || nexclude == 0;
+    g->clean = excluded || visible == 0;
     HDC screen = GetDC(NULL);
     BOOL ok = BitBlt(g->dc, 0, 0, w, h, screen, rc.left, rc.top, SRCCOPY);   /* no CAPTUREBLT */
     ReleaseDC(NULL, screen);

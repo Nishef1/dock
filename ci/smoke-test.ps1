@@ -19,6 +19,8 @@ public static class W {
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetClassName(IntPtr h, System.Text.StringBuilder s, int n);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, int d, IntPtr e);
+  public static void Click(int x, int y) { SetCursorPos(x, y); System.Threading.Thread.Sleep(80); mouse_event(2, 0, 0, 0, IntPtr.Zero); mouse_event(4, 0, 0, 0, IntPtr.Zero); }
   public static string Windows(uint pid) {
     var sb = new System.Text.StringBuilder();
     EnumWindows((h, l) => {
@@ -146,23 +148,102 @@ $p.Refresh()
 $idle = $p.TotalProcessorTime.TotalMilliseconds - $cpu
 "Working set: {0:N1} MB, private memory: {1:N1} MB, CPU while idle for 3 s: {2:N0} ms" -f ($p.WorkingSet64 / 1MB), ($p.PrivateMemorySize64 / 1MB), $idle
 
+
+# ---- window previews: two Notepad windows, then hover their dock icon ----
+$np1 = Start-Process notepad.exe -PassThru
+$np2 = Start-Process notepad.exe -PassThru
+Start-Sleep -Seconds 3
+$dock = WinRect "LiteDock"
+$preview = $null
+for ($x = $dock.Right - 40; $x -gt $dock.Left + 20 -and -not $preview; $x -= 30) {
+    [W]::SetCursorPos($x, $dock.Bottom - 30) | Out-Null
+    Start-Sleep -Milliseconds 900
+    $preview = WinRect "LiteDockPreview"
+}
+if ($preview) {
+    "Preview window: {0},{1} - {2},{3}" -f $preview.Left, $preview.Top, $preview.Right, $preview.Bottom
+    $area = New-Object System.Drawing.Rectangle 0, ($preview.Top - 10), $screen.Width, ($screen.Height - $preview.Top + 10)
+    Shot "09-preview" $area
+} else { "Preview window: did not open" }
+if ($p.HasExited) { throw "dock.exe crashed while showing previews (code $($p.ExitCode))" }
+[W]::SetCursorPos(400, 300) | Out-Null
+Start-Sleep -Seconds 1
+
+# ---- the menu bar's own menus and panels ----
+function BarItem($kind) {
+    $line = Get-Content $env:LITEDOCK_TRACE | Where-Object { $_ -match "menubar item $kind (\d+) (\d+)" } | Select-Object -Last 1
+    if ($line -match "menubar item $kind (\d+) (\d+)") { return @([int]$Matches[1], [int]$Matches[2]) }
+    return $null
+}
+function OpenBar($kind, $name, $w, $h) {
+    $pt = BarItem $kind
+    if (-not $pt) { "Menu bar item ${kind}: not found"; return }
+    [W]::Click($pt[0], $pt[1])
+    Start-Sleep -Milliseconds 900
+    $x = [Math]::Max(0, $pt[0] - $w / 2)
+    if ($pt[0] + $w / 2 -gt $screen.Width) { $x = $screen.Width - $w }
+    if ($pt[0] -lt $w / 2) { $x = 0 }
+    Shot $name (New-Object System.Drawing.Rectangle ([int]$x), 0, ([int]$w), ([int]$h))
+    [System.Windows.Forms.SendKeys]::SendWait("{ESC}")
+    Start-Sleep -Milliseconds 500
+    if ($p.HasExited) { throw "dock.exe crashed after opening $kind (code $($p.ExitCode))" }
+}
+# Notepad is in front, so the bar shows its own File, Edit, ... menus
+Add-Type -AssemblyName Microsoft.VisualBasic
+[Microsoft.VisualBasic.Interaction]::AppActivate($np2.Id) | Out-Null
+Start-Sleep -Seconds 1
+Shot "10-menubar-notepad" (New-Object System.Drawing.Rectangle 0, 0, $screen.Width, 40)
+OpenBar "menu" "11-app-menu" 420 420
+OpenBar "system" "12-system-menu" 420 520
+OpenBar "clock" "13-calendar" 460 520
+OpenBar "control" "14-control-center" 480 720
+OpenBar "volume" "15-sound" 480 420
+OpenBar "wifi" "16-wifi" 480 420
+OpenBar "input" "17-keyboard" 420 360
+
+# weather for Tehran by latitude and longitude, through dock.ini
+if (Test-Path $ini) {
+    SetIni "weather_lat" "35.6892"
+    SetIni "weather_lon" "51.3890"
+    SetIni "weather_place" "Tehran"
+    Start-Sleep -Seconds 6
+    Shot "18-menubar-weather" (New-Object System.Drawing.Rectangle ($screen.Width - 700), 0, 700, 40)
+    OpenBar "weather" "19-weather" 480 760
+}
+
+# Launchpad, then a search in it
+$pt = BarItem "search"
+if ($pt) {
+    [W]::Click($pt[0], $pt[1])
+    Start-Sleep -Seconds 4
+    Shot "20-launchpad" $null
+    [System.Windows.Forms.SendKeys]::SendWait("note")
+    Start-Sleep -Seconds 1
+    Shot "21-launchpad-search" $null
+    [System.Windows.Forms.SendKeys]::SendWait("{ESC}")
+    Start-Sleep -Milliseconds 600
+    if ($p.HasExited) { throw "dock.exe crashed in Launchpad (code $($p.ExitCode))" }
+}
+Get-Content $env:LITEDOCK_TRACE | Where-Object { $_ -match "launchpad|preview|weather|edges" }
+Stop-Process -Id $np1.Id, $np2.Id -Force -ErrorAction SilentlyContinue
+
 # the settings window: a second start of the exe asks the running one to open it
 Start-Process -FilePath $exe -ArgumentList "--settings" | Out-Null
 Start-Sleep -Seconds 2
 $set = WinRect "LiteDockSettings"
-if ($set) { Shot "5-settings" (Pad $set 8) } else { "Settings window: not visible" }
+if ($set) { Shot "05-settings" (Pad $set 8) } else { "Settings window: not visible" }
 
 # dark theme and the left position, through dock.ini (the dock reloads it live)
 if (Test-Path $ini) {
     SetIni "theme" "dark"
     SetIni "position" "left"
     Start-Sleep -Seconds 3
-    Shot "6-left-dark" (New-Object System.Drawing.Rectangle 0, 0, 300, $screen.Height)
-    Shot "7-menubar-dark" (New-Object System.Drawing.Rectangle 0, 0, $screen.Width, 60)
+    Shot "22-left-dark" (New-Object System.Drawing.Rectangle 0, 0, 300, $screen.Height)
+    Shot "23-menubar-dark" (New-Object System.Drawing.Rectangle 0, 0, $screen.Width, 60)
     SetIni "position" "bottom"
     SetIni "style" "frosted"
     Start-Sleep -Seconds 3
-    Shot "8-frosted-dark" $bottom
+    Shot "24-frosted-dark" $bottom
     if ($p.HasExited) { throw "dock.exe exited after a settings change (code $($p.ExitCode))" }
 }
 

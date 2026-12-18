@@ -30,7 +30,7 @@
 #include <stddef.h>
 
 #define APP_NAME      L"LiteDock"
-#define APP_VERSION   L"2.0.0"
+#define APP_VERSION   L"3.0.0"
 #define PATH_CAP      1024
 
 static inline float clampf(float v, float lo, float hi)

@@ -1,19 +1,29 @@
 /*
  * menubar.c - a macOS-style menu bar across the top of the primary monitor.
  *
- * Left: a system menu, the name of the app in front and its menus (classic
- * Win32 menus are read with GetMenu and opened in the app itself). Right:
- * keyboard layout, battery, network, volume, search and the clock.
+ * Left: the system menu, the name of the app in front and its menus. Classic
+ * Win32 menus are read from the app (GetMenu) and shown as LiteDock menus;
+ * the chosen command is sent back to the app. Apps without a classic menu
+ * get File, Edit, View and Window menus that send the usual shortcuts.
  *
- * It is an app bar (ABE_TOP), so maximised windows stop below it, and it is
- * drawn the same way as the dock: one layered window, glass or blur.
+ * Right: keyboard layout, weather, battery, Wi-Fi, sound, search, Control
+ * Center and the clock. Each opens LiteDock's own panel (panels.c), never a
+ * Windows flyout. Moving the pointer along the bar while a menu or panel is
+ * open switches to the item under it, as on a Mac.
+ *
+ * It is an app bar (ABE_TOP), so maximised windows stop below it, unless it
+ * hides itself; then it slides down when the pointer reaches the top edge.
  */
 #include "menubar.h"
+#include "panels.h"
 #include "app/app.h"
 #include "core/platform.h"
 #include "render/canvas.h"
 #include "render/glass.h"
 #include "shell/shell.h"
+#include "system/system.h"
+#include "ui/menu.h"
+#include "launchpad/launchpad.h"
 #include <windowsx.h>
 #include <shellapi.h>
 #include <math.h>
@@ -23,26 +33,30 @@
 
 #define WM_APP_APPBAR (WM_APP + 2)
 #define TIMER_TICK    1
+#define TIMER_WEATHER 2
+#define TIMER_HIDE    3
 #define MAX_EL        40
 
 typedef enum {
-    EL_SYSTEM, EL_APPNAME, EL_MENU, EL_INPUT, EL_BATTERY, EL_WIFI, EL_VOLUME, EL_SEARCH, EL_CLOCK
+    EL_SYSTEM, EL_APPNAME, EL_MENU, EL_INPUT, EL_WEATHER, EL_BATTERY, EL_WIFI, EL_VOLUME,
+    EL_SEARCH, EL_CONTROL, EL_CLOCK
 } ElKind;
 
 typedef struct El {
     ElKind  kind;
     wchar_t text[96];
-    int     index;          /* menu position for EL_MENU */
-    wchar_t mnemonic;
+    int     index;          /* menu position for EL_MENU; < 0 for the generic menus */
     bool    right;          /* laid out from the right edge */
-    float   x, w;
+    bool    glyph;          /* text is an icon-font glyph */
+    float   x, w, icon_w;
     Mask    mask;
 } El;
 
 enum {
     ID_ABOUT = 100, ID_SYSSETTINGS, ID_DOCKSETTINGS, ID_TASKMGR, ID_SLEEP, ID_RESTART, ID_SHUTDOWN,
-    ID_LOCK, ID_SIGNOUT, ID_QUIT_LITEDOCK,
-    ID_MINIMIZE, ID_ZOOM, ID_CLOSEWIN, ID_QUITAPP
+    ID_LOCK, ID_SIGNOUT, ID_QUIT_LITEDOCK, ID_FORCEQUIT, ID_LAUNCHPAD,
+    ID_MINIMIZE, ID_ZOOM, ID_CLOSEWIN, ID_QUITAPP, ID_HIDE, ID_HIDEOTHERS,
+    ID_GENERIC = 2000
 };
 
 static struct {
@@ -66,35 +80,35 @@ static struct {
     wchar_t lang[16];
     int    battery;         /* -1 none, else percent */
     bool   charging;
-    const wchar_t *icon_font;
+    const wchar_t *vol_glyph;
+    bool   wifi_on;
+    int    ticks;
+    wchar_t weather[24];
+    int    weather_code;
+    bool   weather_day;
+    float  wx_lat, wx_lon;
+    int    wx_units;
+    wchar_t font[64];
+    bool   log_layout;     /* write the item positions to the trace once (the CI test reads them) */
+    /* hiding */
+    float  reveal, reveal_v;
+    bool   reveal_want;
+    int    y_now;
 } b;
 
 HWND menubar_hwnd(void) { return b.shown ? b.hwnd : NULL; }
-bool menubar_busy(void) { return b.shown && (b.dirty || b.need_capture); }
 
 static const Config *cfg(void) { return &app.cfg; }
+static bool hiding(void) { return cfg()->mb_autohide; }
+
+bool menubar_busy(void)
+{
+    if (!b.shown) return false;
+    float target = b.reveal_want ? 1.f : 0.f;
+    return b.dirty || b.need_capture || (hiding() && fabsf(b.reveal - target) > 0.001f);
+}
 
 /* ---------- facts shown in the bar ---------- */
-
-static int CALLBACK font_found(const LOGFONTW *lf, const TEXTMETRICW *tm, DWORD type, LPARAM lp)
-{
-    (void)lf; (void)tm; (void)type;
-    *(bool *)lp = true;
-    return 0;
-}
-
-static bool font_exists(const wchar_t *face)
-{
-    LOGFONTW lf;
-    memset(&lf, 0, sizeof lf);
-    lf.lfCharSet = DEFAULT_CHARSET;
-    wcsncpy(lf.lfFaceName, face, LF_FACESIZE - 1);
-    bool found = false;
-    HDC dc = GetDC(NULL);
-    EnumFontFamiliesExW(dc, &lf, font_found, (LPARAM)&found, 0);
-    ReleaseDC(NULL, dc);
-    return found;
-}
 
 static void process_path(HWND h, wchar_t *out, DWORD cap)
 {
@@ -131,6 +145,14 @@ static void app_name_of(HWND h, wchar_t *out, int cap)
     }
 }
 
+static bool is_desktop(HWND h)
+{
+    wchar_t cls[64] = L"";
+    if (!h) return true;
+    GetClassNameW(h, cls, 64);
+    return h == GetShellWindow() || !wcscmp(cls, L"Progman") || !wcscmp(cls, L"WorkerW");
+}
+
 static void read_clock(wchar_t *out, int cap)
 {
     wchar_t date[48] = L"", time[48] = L"";
@@ -143,7 +165,7 @@ static void read_clock(wchar_t *out, int cap)
 static void read_lang(wchar_t *out, int cap)
 {
     HWND fg = b.fg ? b.fg : GetForegroundWindow();
-    HKL hkl = GetKeyboardLayout(fg ? GetWindowThreadProcessId(fg, NULL) : 0);
+    HKL hkl = keyboard_current(fg);
     LCID lcid = MAKELCID(LOWORD((DWORD_PTR)hkl), SORT_DEFAULT);
     wchar_t name[16] = L"";
     if (!GetLocaleInfoW(lcid, LOCALE_SISO639LANGNAME, name, 16)) wcscpy(name, L"--");
@@ -152,22 +174,41 @@ static void read_lang(wchar_t *out, int cap)
     out[cap - 1] = 0;
 }
 
-static void read_battery(int *pct, bool *charging)
+static const wchar_t *volume_glyph(void)
 {
-    SYSTEM_POWER_STATUS ps;
-    *pct = -1;
-    *charging = false;
-    if (!cfg()->mb_battery || !GetSystemPowerStatus(&ps)) return;
-    if (ps.BatteryFlag == 128 || ps.BatteryFlag == 255 || ps.BatteryLifePercent > 100) return;
-    *pct = ps.BatteryLifePercent;
-    *charging = ps.ACLineStatus == 1;
+    float v = 0.f;
+    bool mute = false;
+    if (!audio_get(&v, &mute)) return L"\xE767";
+    if (mute || v < 0.005f) return L"\xE74F";
+    if (v < 0.34f) return L"\xE993";
+    if (v < 0.67f) return L"\xE994";
+    return L"\xE995";
+}
+
+static bool have_place(void)
+{
+    return cfg()->weather_lat != 0.f || cfg()->weather_lon != 0.f || cfg()->weather_place[0];
+}
+
+static void read_weather(wchar_t *out, int cap, int *code, bool *day)
+{
+    out[0] = 0;
+    *code = -1;
+    *day = true;
+    if (!cfg()->weather || !have_place()) return;
+    Weather w;
+    weather_get(&w);
+    if (!w.valid) return;
+    swprintf(out, (size_t)cap, L"%d\x00B0", (int)lroundf(w.temp));
+    *code = w.code;
+    *day = w.is_day;
 }
 
 /* ---------- elements ---------- */
 
-static float font_px(void) { return roundf((float)b.win_h * 0.47f); }
+static float font_px(void) { return roundf(cfg()->mb_text * b.s); }
 
-static void add(ElKind kind, const wchar_t *text, bool right, int index, wchar_t mn)
+static void add(ElKind kind, const wchar_t *text, bool right, int index, bool glyph)
 {
     if (b.nel >= MAX_EL) return;
     El *e = &b.el[b.nel++];
@@ -175,7 +216,7 @@ static void add(ElKind kind, const wchar_t *text, bool right, int index, wchar_t
     e->kind = kind;
     e->right = right;
     e->index = index;
-    e->mnemonic = mn;
+    e->glyph = glyph;
     wcsncpy(e->text, text, 95);
 }
 
@@ -185,60 +226,77 @@ static void free_elements(void)
     b.nel = 0;
 }
 
+static void clean_menu_text(const wchar_t *raw, wchar_t *clean, int cap)
+{
+    int k = 0;
+    for (int j = 0; raw[j] && k < cap - 1; j++) {
+        if (raw[j] == L'\t') break;
+        if (raw[j] == L'&') {
+            if (raw[j + 1] == L'&') { clean[k++] = L'&'; j++; }
+            continue;
+        }
+        clean[k++] = raw[j];
+    }
+    clean[k] = 0;
+}
+
+static HMENU app_menu(void)
+{
+    if (!cfg()->mb_app_menus || !b.fg || !IsWindow(b.fg)) return NULL;
+    HMENU m = GetMenu(b.fg);
+    return m && IsMenu(m) && GetMenuItemCount(m) > 0 ? m : NULL;
+}
+
 static void rebuild(void)
 {
     free_elements();
     float px = font_px();
-    add(EL_SYSTEM, L"", false, 0, 0);
-    if (b.app_name[0]) add(EL_APPNAME, b.app_name, false, 0, 0);
+    const wchar_t *icons = ui_icon_font();
+    add(EL_SYSTEM, L"", false, 0, false);
+    if (b.app_name[0]) add(EL_APPNAME, b.app_name, false, 0, false);
 
-    HMENU menu = (cfg()->mb_app_menus && b.fg && IsWindow(b.fg)) ? GetMenu(b.fg) : NULL;
-    int n = menu && IsMenu(menu) ? GetMenuItemCount(menu) : 0;
+    HMENU menu = app_menu();
+    int n = menu ? GetMenuItemCount(menu) : 0;
     for (int i = 0; i < n && i < 16; i++) {
         wchar_t raw[96] = L"", clean[96];
         if (GetMenuStringW(menu, (UINT)i, raw, 96, MF_BYPOSITION) <= 0) continue;
-        wchar_t mn = 0;
-        int k = 0;
-        for (int j = 0; raw[j] && k < 95; j++) {
-            if (raw[j] == L'\t') break;
-            if (raw[j] == L'&') {
-                if (raw[j + 1] == L'&') { clean[k++] = L'&'; j++; continue; }
-                if (raw[j + 1]) mn = raw[j + 1];
-                continue;
-            }
-            clean[k++] = raw[j];
-        }
-        clean[k] = 0;
-        if (!clean[0]) continue;
-        add(EL_MENU, clean, false, i, mn ? mn : clean[0]);
+        clean_menu_text(raw, clean, 96);
+        if (clean[0]) add(EL_MENU, clean, false, i, false);
+    }
+    if (!menu && cfg()->mb_app_menus && b.fg && !is_desktop(b.fg)) {
+        static const wchar_t *generic[4] = { L"File", L"Edit", L"View", L"Window" };
+        for (int i = 0; i < 4; i++) add(EL_MENU, generic[i], false, -1 - i, false);
     }
 
-    add(EL_CLOCK, b.clock, true, 0, 0);
-    if (b.icon_font) {
-        add(EL_SEARCH, L"\xE721", true, 0, 0);
-        add(EL_VOLUME, L"\xE767", true, 0, 0);
-        add(EL_WIFI, L"\xE701", true, 0, 0);
+    /* right side, from the right edge inwards */
+    add(EL_CLOCK, b.clock, true, 0, false);
+    if (icons) {
+        add(EL_CONTROL, L"", true, 0, false);
+        add(EL_SEARCH, L"\xE721", true, 0, true);
+        add(EL_VOLUME, b.vol_glyph ? b.vol_glyph : L"\xE767", true, 0, true);
+        add(EL_WIFI, L"\xE701", true, 0, true);
     }
     if (b.battery >= 0) {
         wchar_t t[16];
         swprintf(t, 16, L"%d%%", b.battery);
-        add(EL_BATTERY, t, true, 0, 0);
+        add(EL_BATTERY, t, true, 0, false);
     }
-    add(EL_INPUT, b.lang, true, 0, 0);
+    if (cfg()->weather) add(EL_WEATHER, b.weather[0] ? b.weather : L"", true, 0, false);
+    add(EL_INPUT, b.lang, true, 0, false);
 
     /* text masks and widths */
-    float s = b.s, gap = 10.f * s;
+    float s = b.s, gap = roundf(px * 0.72f);
     for (int i = 0; i < b.nel; i++) {
         El *e = &b.el[i];
-        bool glyph = e->kind == EL_SEARCH || e->kind == EL_VOLUME || e->kind == EL_WIFI;
-        if (e->kind == EL_SYSTEM) {
-            e->w = roundf(px * 1.25f) + 2.f * gap;
-            continue;
-        }
-        text_mask(e->text, glyph ? b.icon_font : L"Segoe UI", (int)(glyph ? roundf(px * 1.05f) : px),
-                  e->kind == EL_APPNAME ? FW_BOLD : (glyph ? FW_NORMAL : FW_MEDIUM), &e->mask);
+        if (e->kind == EL_SYSTEM) { e->w = roundf(px * 1.25f) + 2.f * gap; continue; }
+        if (e->kind == EL_CONTROL) { e->w = roundf(px * 1.3f) + 2.f * gap; continue; }
+        if (e->text[0])
+            text_mask(e->text, e->glyph ? icons : ui_font(), (int)(e->glyph ? roundf(px * 1.08f) : px),
+                      e->kind == EL_APPNAME ? FW_BOLD : (e->glyph ? FW_NORMAL : FW_MEDIUM), &e->mask);
         e->w = (float)e->mask.w + 2.f * gap;
-        if (e->kind == EL_BATTERY) e->w += 30.f * s;
+        if (e->kind == EL_BATTERY) e->icon_w = roundf(px * 2.3f);
+        if (e->kind == EL_WEATHER) e->icon_w = roundf(px * 1.5f) + (e->text[0] ? 2.f * s : 0.f);
+        e->w += e->icon_w;
     }
     float x = 8.f * s;
     for (int i = 0; i < b.nel; i++)
@@ -246,22 +304,44 @@ static void rebuild(void)
     float rx = (float)b.win_w - 8.f * s;
     for (int i = 0; i < b.nel; i++)
         if (b.el[i].right) { rx -= b.el[i].w; b.el[i].x = rx; }
+    /* app menus that would run into the right side are dropped */
+    for (int i = 0; i < b.nel; i++)
+        if (!b.el[i].right && b.el[i].x + b.el[i].w > rx - 12.f * s) { mask_free(&b.el[i].mask); b.el[i].w = 0; }
+    if (b.log_layout) {
+        static const char *names[] = { "system", "appname", "menu", "input", "weather", "battery", "wifi", "volume",
+                                       "search", "control", "clock" };
+        b.log_layout = false;
+        for (int i = 0; i < b.nel; i++)
+            if (b.el[i].w > 0.f)
+                trace("menubar item %s %d %d", names[b.el[i].kind], b.win_x + (int)(b.el[i].x + b.el[i].w * 0.5f),
+                      b.win_y + b.win_h / 2);
+    }
     b.dirty = true;
 }
 
 static void refresh_facts(bool force)
 {
-    wchar_t clock[96], lang[16];
-    int bat;
-    bool chg;
+    wchar_t clock[96], lang[16], wx[24];
+    Battery bat;
+    int code;
+    bool day;
     read_clock(clock, 96);
     read_lang(lang, 16);
-    read_battery(&bat, &chg);
-    if (force || wcscmp(clock, b.clock) || wcscmp(lang, b.lang) || bat != b.battery || chg != b.charging) {
+    battery_read(&bat);
+    int pct = cfg()->mb_battery && bat.present ? bat.percent : -1;
+    const wchar_t *vg = volume_glyph();
+    if (force || b.ticks++ % 5 == 0) b.wifi_on = wifi_current(NULL, 0, NULL);
+    read_weather(wx, 24, &code, &day);
+    if (force || wcscmp(clock, b.clock) || wcscmp(lang, b.lang) || pct != b.battery || bat.charging != b.charging ||
+        vg != b.vol_glyph || wcscmp(wx, b.weather) || code != b.weather_code || day != b.weather_day) {
         wcscpy(b.clock, clock);
         wcscpy(b.lang, lang);
-        b.battery = bat;
-        b.charging = chg;
+        wcscpy(b.weather, wx);
+        b.weather_code = code;
+        b.weather_day = day;
+        b.battery = pct;
+        b.charging = bat.charging;
+        b.vol_glyph = vg;
         rebuild();
         app_wake();
     }
@@ -271,9 +351,19 @@ static void schedule_tick(void)
 {
     SYSTEMTIME st;
     GetLocalTime(&st);
-    UINT ms = cfg()->mb_seconds ? 1000u - st.wMilliseconds : 1000u - st.wMilliseconds;
-    /* the clock needs minute precision, but the keyboard layout is polled every second */
-    SetTimer(b.hwnd, TIMER_TICK, ms + 5, NULL);
+    SetTimer(b.hwnd, TIMER_TICK, 1000u - st.wMilliseconds + 5u, NULL);
+}
+
+static void weather_check(bool force)
+{
+    if (!cfg()->weather || !have_place()) return;
+    bool moved = cfg()->weather_lat != b.wx_lat || cfg()->weather_lon != b.wx_lon || cfg()->weather_units != b.wx_units;
+    if (!force && !moved) return;
+    b.wx_lat = cfg()->weather_lat;
+    b.wx_lon = cfg()->weather_lon;
+    b.wx_units = cfg()->weather_units;
+    weather_refresh(b.wx_lat, b.wx_lon, b.wx_units == 1);
+    SetTimer(b.hwnd, TIMER_WEATHER, 15u * 60u * 1000u, NULL);
 }
 
 /* ---------- drawing ---------- */
@@ -294,8 +384,8 @@ static bool dark_text_bg(void)
 
 static void draw_battery(Canvas *c, float x, float y, float h, Rgba col)
 {
-    float s = b.s, w = 22.f * s;
-    float bh = roundf(h * 0.42f), by = y + (h - bh) * 0.5f;
+    float s = b.s, w = roundf(font_px() * 1.7f);
+    float bh = roundf(h * 0.40f), by = y + (h - bh) * 0.5f;
     Rgba none = { 0, 0, 0, 0 }, dim = col;
     dim.a *= 0.45f;
     canvas_rrect(c, x, by, w, bh, 3.f * s, none, dim, fmaxf(1.f, s));
@@ -304,6 +394,19 @@ static void draw_battery(Canvas *c, float x, float y, float h, Rgba col)
     Rgba fill = b.battery <= 15 && !b.charging ? (Rgba){ 1.f, 0.27f, 0.23f, 1.f } : col;
     if (b.charging) fill = (Rgba){ 0.20f, 0.78f, 0.35f, 1.f };
     if (fw > 0.5f) canvas_rrect(c, x + 2.f * s, by + 2.f * s, fw, bh - 4.f * s, 1.6f * s, fill, fill, 0.f);
+}
+
+/* the Control Center symbol: two switches */
+static void draw_control_icon(Canvas *c, float cx, float cy, Rgba col)
+{
+    float s = b.s, w = roundf(font_px() * 1.15f), h = roundf(font_px() * 0.42f), sw = fmaxf(1.f, 1.3f * s);
+    Rgba none = { 0, 0, 0, 0 };
+    float x = cx - w * 0.5f;
+    float y1 = cy - h - 1.f * s, y2 = cy + 1.f * s;
+    canvas_rrect(c, x, y1, w, h, h * 0.5f, none, col, sw);
+    canvas_rrect(c, x + 1.5f * s, y1 + 1.5f * s, h - 3.f * s, h - 3.f * s, (h - 3.f * s) * 0.5f, col, col, 0.f);
+    canvas_rrect(c, x, y2, w, h, h * 0.5f, none, col, sw);
+    canvas_rrect(c, x + w - h + 1.5f * s, y2 + 1.5f * s, h - 3.f * s, h - 3.f * s, (h - 3.f * s) * 0.5f, col, col, 0.f);
 }
 
 static void render(void)
@@ -330,37 +433,43 @@ static void render(void)
         float tint = 0.10f + cfg()->tint / 100.f * 0.5f;
         canvas_fill_rect(c, 0, 0, W, H, app.dark ? (Rgba){ 0.10f, 0.10f, 0.11f, tint } : (Rgba){ 1.f, 1.f, 1.f, tint });
     }
-    /* hairline at the bottom edge */
-    canvas_fill_rect(c, 0, H - fmaxf(1.f, s * 0.75f), W, fmaxf(1.f, s * 0.75f),
-                     light_text ? (Rgba){ 1.f, 1.f, 1.f, 0.10f } : (Rgba){ 0.f, 0.f, 0.f, 0.10f });
 
     Rgba text = light_text ? (Rgba){ 1.f, 1.f, 1.f, 0.96f } : (Rgba){ 0.06f, 0.06f, 0.07f, 0.92f };
     Rgba hl = light_text ? (Rgba){ 1.f, 1.f, 1.f, 0.18f } : (Rgba){ 0.f, 0.f, 0.f, 0.10f };
     float pill_h = H - 6.f * s;
+    float gap = roundf(font_px() * 0.72f);
     for (int i = 0; i < b.nel; i++) {
         El *e = &b.el[i];
+        if (e->w <= 0.f) continue;
         if (i == b.open || i == b.hot) {
             Rgba col = hl;
             if (i == b.open) col.a *= 1.6f;
             canvas_rrect(c, e->x + 2.f * s, (H - pill_h) * 0.5f, e->w - 4.f * s, pill_h, 6.f * s, col, col, 0.f);
         }
+        float cy = H * 0.5f;
         if (e->kind == EL_SYSTEM) {            /* a small orb: ring with a dot */
-            float r = roundf(font_px() * 0.48f), cx = e->x + e->w * 0.5f, cy = H * 0.5f;
+            float r = roundf(font_px() * 0.48f), cx = e->x + e->w * 0.5f;
             Rgba none = { 0, 0, 0, 0 };
             canvas_rrect(c, cx - r, cy - r, 2.f * r, 2.f * r, r, none, text, fmaxf(1.4f, 1.7f * s));
             float r2 = r * 0.42f;
             canvas_rrect(c, cx - r2, cy - r2, 2.f * r2, 2.f * r2, r2, text, text, 0.f);
             continue;
         }
-        float tx = e->x + 10.f * s;
-        if (e->kind == EL_BATTERY) {
-            draw_battery(c, tx, 0.f, H, text);
-            tx += 30.f * s;
+        if (e->kind == EL_CONTROL) { draw_control_icon(c, e->x + e->w * 0.5f, cy, text); continue; }
+        float tx = e->x + gap;
+        if (e->kind == EL_BATTERY) draw_battery(c, tx + (float)e->mask.w + 4.f * s, 0.f, H, text);
+        if (e->kind == EL_WEATHER) {
+            float z = roundf(font_px() * 1.35f);
+            panel_weather_icon(c, tx + z * 0.5f, cy, z, b.weather_code >= 0 ? b.weather_code : 2,
+                               b.weather_code >= 0 ? b.weather_day : true, text);
+            tx += e->icon_w;
         }
+        Rgba tc = text;
+        if (e->kind == EL_WIFI && !b.wifi_on) tc.a *= 0.4f;
         if (e->mask.a)
-            canvas_mask(c, &e->mask, (int)lroundf(tx), (int)lroundf((H - (float)e->mask.h) * 0.5f), text);
+            canvas_mask(c, &e->mask, (int)lroundf(tx), (int)lroundf((H - (float)e->mask.h) * 0.5f), tc);
     }
-    canvas_present(c, b.hwnd, b.win_x, b.win_y);
+    canvas_present(c, b.hwnd, b.win_x, b.y_now);
     b.dirty = false;
 }
 
@@ -390,6 +499,21 @@ static void appbar_set(bool on)
     SHAppBarMessage(ABM_SETPOS, &abd);
 }
 
+static int current_y(void)
+{
+    if (!hiding()) return b.mon.top;
+    return b.mon.top - (int)lroundf((1.f - b.reveal) * (float)(b.win_h + 2));
+}
+
+static void place_backdrop(void)
+{
+    if (b.shown && b.bd_kind && !app.fullscreen && (!hiding() || b.reveal > 0.01f))
+        SetWindowPos(b.backdrop, NULL, b.win_x, b.y_now, b.win_w, b.win_h,
+                     SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_SHOWWINDOW);
+    else
+        ShowWindow(b.backdrop, SW_HIDE);
+}
+
 static void place(void)
 {
     primary_monitor(&b.mon, NULL);
@@ -397,20 +521,21 @@ static void place(void)
     b.win_x = b.mon.left;
     b.win_y = b.mon.top;
     b.win_w = b.mon.right - b.mon.left;
-    b.win_h = (int)roundf(cfg()->mb_height * b.s);
+    /* the bar is at least tall enough for its text */
+    float h = fmaxf(cfg()->mb_height, cfg()->mb_text * 1.75f);
+    b.win_h = (int)roundf(h * b.s);
     canvas_resize(&b.cv, b.win_w, b.win_h);
-    appbar_set(b.shown);
+    appbar_set(b.shown && !hiding());
+    if (!hiding()) { b.reveal = 1.f; b.reveal_want = true; }
+    b.y_now = current_y();
     int st = style();
     int kind = st == STYLE_ACRYLIC ? 2 : (st == STYLE_BLUR ? 1 : 0);
     if (kind != b.bd_kind) {
         set_window_backdrop(b.backdrop, kind, app.dark);
         b.bd_kind = kind;
     }
-    if (b.shown && kind && !app.fullscreen)
-        SetWindowPos(b.backdrop, NULL, b.win_x, b.win_y, b.win_w, b.win_h,
-                     SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_SHOWWINDOW);
-    else
-        ShowWindow(b.backdrop, SW_HIDE);
+    place_backdrop();
+    b.log_layout = true;
     rebuild();
     b.need_capture = true;
 }
@@ -421,8 +546,8 @@ static void capture_background(void)
     int st = cfg()->mb_style;
     if (!b.shown || app.fullscreen || (st != STYLE_GLASS && st != STYLE_FROSTED)) return;
     RECT rc = { b.win_x, b.win_y, b.win_x + b.win_w, b.win_y + b.win_h };
-    HWND self[4];
-    int n = app_windows(self, 4);
+    HWND self[8];
+    int n = app_windows(self, 8);
     float blur = st == STYLE_FROSTED ? fmaxf(cfg()->blur, 16.f) : fmaxf(cfg()->blur, 8.f);
     if (!glass_capture(&b.glass, rc, (int)roundf(blur * b.s), self, n)) return;
     /* average brightness decides between dark and light text, as on macOS */
@@ -432,8 +557,7 @@ static void capture_background(void)
         uint32_t p = b.glass.src.px[i];
         sum += 0.2126 * ((p >> 16) & 255u) + 0.7152 * ((p >> 8) & 255u) + 0.0722 * (p & 255u);
     }
-    bool dark = cnt && sum / (double)cnt < 120.0;
-    b.bg_dark = dark;
+    b.bg_dark = cnt && sum / (double)cnt < 120.0;
     b.dirty = true;
 }
 
@@ -469,97 +593,124 @@ static BOOL CALLBACK close_process_windows(HWND h, LPARAM lp)
     return TRUE;
 }
 
-static int popup(HMENU m, const El *e)
+static BOOL CALLBACK minimize_others(HWND h, LPARAM lp)
 {
-    HWND prev = b.fg;
-    SetForegroundWindow(b.hwnd);
-    int cmd = (int)TrackPopupMenuEx(m, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN | TPM_NONOTIFY,
-                                    b.win_x + (int)e->x + (int)(2.f * b.s), b.win_y + b.win_h, b.hwnd, NULL);
-    PostMessageW(b.hwnd, WM_NULL, 0, 0);
-    if (prev && IsWindow(prev) && !cmd) SetForegroundWindow(prev);
-    return cmd;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(h, &pid);
+    if (pid != (DWORD)lp && pid != GetCurrentProcessId() && IsWindowVisible(h) &&
+        !GetWindow(h, GW_OWNER) && !IsIconic(h) && !(GetWindowLongPtrW(h, GWL_EXSTYLE) & WS_EX_TOOLWINDOW) &&
+        GetWindowTextLengthW(h) > 0 && !is_desktop(h))
+        ShowWindowAsync(h, SW_MINIMIZE);
+    return TRUE;
 }
 
-static void open_element(int i)
-{
-    if (i < 0 || i >= b.nel) return;
-    El *e = &b.el[i];
-    HWND target = b.fg && IsWindow(b.fg) ? b.fg : NULL;
-    b.open = i;
-    render();
-    HMENU m = NULL;
-    int cmd = 0;
-    wchar_t buf[192];
-    switch (e->kind) {
-    case EL_SYSTEM:
-        m = CreatePopupMenu();
-        AppendMenuW(m, MF_STRING, ID_ABOUT, L"About This PC");
-        AppendMenuW(m, MF_SEPARATOR, 0, NULL);
-        AppendMenuW(m, MF_STRING, ID_SYSSETTINGS, L"System Settings\x2026");
-        AppendMenuW(m, MF_STRING, ID_DOCKSETTINGS, L"LiteDock Settings\x2026");
-        AppendMenuW(m, MF_STRING, ID_TASKMGR, L"Task Manager");
-        AppendMenuW(m, MF_SEPARATOR, 0, NULL);
-        AppendMenuW(m, MF_STRING, ID_SLEEP, L"Sleep");
-        AppendMenuW(m, MF_STRING, ID_RESTART, L"Restart\x2026");
-        AppendMenuW(m, MF_STRING, ID_SHUTDOWN, L"Shut Down\x2026");
-        AppendMenuW(m, MF_SEPARATOR, 0, NULL);
-        AppendMenuW(m, MF_STRING, ID_LOCK, L"Lock Screen");
-        AppendMenuW(m, MF_STRING, ID_SIGNOUT, L"Sign Out\x2026");
-        AppendMenuW(m, MF_SEPARATOR, 0, NULL);
-        AppendMenuW(m, MF_STRING, ID_QUIT_LITEDOCK, L"Quit LiteDock");
-        cmd = popup(m, e);
-        break;
-    case EL_APPNAME:
-        m = CreatePopupMenu();
-        AppendMenuW(m, MF_STRING | (target ? 0 : MF_GRAYED), ID_MINIMIZE, L"Minimize");
-        AppendMenuW(m, MF_STRING | (target ? 0 : MF_GRAYED), ID_ZOOM, target && IsZoomed(target) ? L"Restore" : L"Zoom");
-        AppendMenuW(m, MF_STRING | (target ? 0 : MF_GRAYED), ID_CLOSEWIN, L"Close Window");
-        AppendMenuW(m, MF_SEPARATOR, 0, NULL);
-        swprintf(buf, 192, L"Quit %ls", b.app_name);
-        AppendMenuW(m, MF_STRING | (target ? 0 : MF_GRAYED), ID_QUITAPP, buf);
-        cmd = popup(m, e);
-        break;
-    case EL_MENU:
-        /* open the app's own menu, in the app */
-        if (target) {
-            apps_activate(target);
-            PostMessageW(target, WM_SYSCOMMAND, SC_KEYMENU, (LPARAM)(WORD)(UINT_PTR)CharLowerW((LPWSTR)(UINT_PTR)e->mnemonic));
-        }
-        break;
-    case EL_INPUT:
-        if (target) {
-            apps_activate(target);
-            PostMessageW(target, WM_INPUTLANGCHANGEREQUEST, INPUTLANGCHANGE_FORWARD, (LPARAM)HKL_NEXT);
-        }
-        SetTimer(b.hwnd, TIMER_TICK, 250, NULL);
-        break;
-    case EL_BATTERY:
-        ShellExecuteW(NULL, L"open", L"ms-settings:batterysaver", NULL, NULL, SW_SHOWNORMAL);
-        break;
-    case EL_WIFI:
-    case EL_VOLUME:
-        send_chord(VK_LWIN, 0, 'A');              /* quick settings */
-        break;
-    case EL_SEARCH:
-        send_chord(VK_LWIN, 0, 'S');
-        break;
-    case EL_CLOCK:
-        send_chord(VK_LWIN, 0, 'N');              /* notifications and calendar */
-        break;
-    }
-    if (m) DestroyMenu(m);
-    b.open = -1;
-    b.dirty = true;
-    app_wake();
+/* the File / Edit / View / Window menus for apps without a classic menu.
+   text NULL is a separator; key 0 with text NULL ends the menu. */
+typedef struct { const wchar_t *text; WORD m1, m2, key; } Generic;
+#define SEP { NULL, 0, 0, 1 }
+#define END { NULL, 0, 0, 0 }
+static const Generic kGeneric[4][10] = {
+    { { L"New\tCtrl+N", VK_CONTROL, 0, 'N' }, { L"Open\x2026\tCtrl+O", VK_CONTROL, 0, 'O' }, SEP,
+      { L"Save\tCtrl+S", VK_CONTROL, 0, 'S' }, { L"Save As\x2026\tCtrl+Shift+S", VK_CONTROL, VK_SHIFT, 'S' },
+      { L"Print\x2026\tCtrl+P", VK_CONTROL, 0, 'P' }, SEP, { L"Close\tCtrl+W", VK_CONTROL, 0, 'W' }, END },
+    { { L"Undo\tCtrl+Z", VK_CONTROL, 0, 'Z' }, { L"Redo\tCtrl+Y", VK_CONTROL, 0, 'Y' }, SEP,
+      { L"Cut\tCtrl+X", VK_CONTROL, 0, 'X' }, { L"Copy\tCtrl+C", VK_CONTROL, 0, 'C' }, { L"Paste\tCtrl+V", VK_CONTROL, 0, 'V' },
+      { L"Select All\tCtrl+A", VK_CONTROL, 0, 'A' }, SEP, { L"Find\x2026\tCtrl+F", VK_CONTROL, 0, 'F' }, END },
+    { { L"Zoom In\tCtrl+Plus", VK_CONTROL, 0, VK_OEM_PLUS }, { L"Zoom Out\tCtrl+Minus", VK_CONTROL, 0, VK_OEM_MINUS },
+      { L"Actual Size\tCtrl+0", VK_CONTROL, 0, '0' }, SEP, { L"Refresh\tF5", 0, 0, VK_F5 },
+      { L"Enter Full Screen\tF11", 0, 0, VK_F11 }, END },
+    { { L"Minimize", 0, 0, 1 }, { L"Zoom", 0, 0, 2 }, SEP,
+      { L"Move to Left Half\tWin+Left", VK_LWIN, 0, VK_LEFT }, { L"Move to Right Half\tWin+Right", VK_LWIN, 0, VK_RIGHT },
+      SEP, { L"Show Desktop\tWin+D", VK_LWIN, 0, 'D' }, { L"Task View\tWin+Tab", VK_LWIN, 0, VK_TAB }, END },
+};
 
+static HMENU generic_menu(int which)
+{
+    HMENU m = CreatePopupMenu();
+    for (int i = 0; i < 10; i++) {
+        const Generic *g = &kGeneric[which][i];
+        if (!g->text && !g->key) break;
+        if (!g->text) AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+        else AppendMenuW(m, MF_STRING, (UINT_PTR)(ID_GENERIC + which * 16 + i), g->text);
+    }
+    return m;
+}
+
+static void run_generic(int cmd, HWND target)
+{
+    int which = (cmd - ID_GENERIC) / 16, i = (cmd - ID_GENERIC) % 16;
+    if (which < 0 || which > 3 || i > 9 || !target) return;
+    const Generic *g = &kGeneric[which][i];
+    if (!g->text) return;
+    if (which == 3 && g->m1 == 0) {
+        if (g->key == 1) ShowWindowAsync(target, SW_MINIMIZE);
+        else ShowWindowAsync(target, IsZoomed(target) ? SW_RESTORE : SW_MAXIMIZE);
+        return;
+    }
+    apps_activate(target);
+    Sleep(80);                                 /* let the app take the keyboard first */
+    send_chord(g->m1, g->m2, g->key);
+}
+
+static HMENU system_menu(void)
+{
+    HMENU m = CreatePopupMenu();
+    AppendMenuW(m, MF_STRING, ID_ABOUT, L"About This PC");
+    AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(m, MF_STRING, ID_SYSSETTINGS, L"System Settings\x2026");
+    AppendMenuW(m, MF_STRING, ID_DOCKSETTINGS, L"LiteDock Settings\x2026");
+    AppendMenuW(m, MF_STRING, ID_LAUNCHPAD, L"Launchpad");
+    AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(m, MF_STRING, ID_FORCEQUIT, L"Force Quit\x2026\tCtrl+Shift+Esc");
+    AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(m, MF_STRING, ID_SLEEP, L"Sleep");
+    AppendMenuW(m, MF_STRING, ID_RESTART, L"Restart\x2026");
+    AppendMenuW(m, MF_STRING, ID_SHUTDOWN, L"Shut Down\x2026");
+    AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(m, MF_STRING, ID_LOCK, L"Lock Screen\tWin+L");
+    AppendMenuW(m, MF_STRING, ID_SIGNOUT, L"Sign Out\x2026");
+    AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(m, MF_STRING, ID_QUIT_LITEDOCK, L"Quit LiteDock");
+    return m;
+}
+
+static HMENU appname_menu(HWND target)
+{
+    HMENU m = CreatePopupMenu();
+    wchar_t buf[192];
+    UINT on = target ? 0 : MF_GRAYED;
+    swprintf(buf, 192, L"Hide %ls", b.app_name);
+    AppendMenuW(m, MF_STRING | on, ID_HIDE, buf);
+    AppendMenuW(m, MF_STRING | on, ID_HIDEOTHERS, L"Hide Others");
+    AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(m, MF_STRING | on, ID_MINIMIZE, L"Minimize");
+    AppendMenuW(m, MF_STRING | on, ID_ZOOM, target && IsZoomed(target) ? L"Restore" : L"Zoom");
+    AppendMenuW(m, MF_STRING | on, ID_CLOSEWIN, L"Close Window");
+    AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+    swprintf(buf, 192, L"Quit %ls", b.app_name);
+    AppendMenuW(m, MF_STRING | on, ID_QUITAPP, buf);
+    return m;
+}
+
+static void do_command(int cmd, HWND target)
+{
     DWORD pid = 0;
     switch (cmd) {
     case ID_ABOUT:        ShellExecuteW(NULL, L"open", L"ms-settings:about", NULL, NULL, SW_SHOWNORMAL); break;
     case ID_SYSSETTINGS:  ShellExecuteW(NULL, L"open", L"ms-settings:", NULL, NULL, SW_SHOWNORMAL); break;
     case ID_DOCKSETTINGS: app_open_settings(); break;
+    case ID_LAUNCHPAD:    launchpad_show(false); break;
+    case ID_FORCEQUIT:
     case ID_TASKMGR:      ShellExecuteW(NULL, L"open", L"taskmgr.exe", NULL, NULL, SW_SHOWNORMAL); break;
     case ID_SLEEP: case ID_RESTART: case ID_SHUTDOWN: case ID_LOCK: case ID_SIGNOUT: power(cmd); break;
     case ID_QUIT_LITEDOCK: app_quit(); break;
+    case ID_HIDE:         if (target) ShowWindowAsync(target, SW_MINIMIZE); break;
+    case ID_HIDEOTHERS:
+        if (target) {
+            GetWindowThreadProcessId(target, &pid);
+            EnumWindows(minimize_others, (LPARAM)pid);
+        }
+        break;
     case ID_MINIMIZE:     if (target) ShowWindowAsync(target, SW_MINIMIZE); break;
     case ID_ZOOM:         if (target) ShowWindowAsync(target, IsZoomed(target) ? SW_RESTORE : SW_MAXIMIZE); break;
     case ID_CLOSEWIN:     if (target) PostMessageW(target, WM_CLOSE, 0, 0); break;
@@ -569,16 +720,159 @@ static void open_element(int i)
             if (pid) EnumWindows(close_process_windows, (LPARAM)pid);
         }
         break;
-    default: break;
+    default:
+        if (cmd >= ID_GENERIC) run_generic(cmd, target);
+        break;
     }
 }
+
+/* ---------- opening items ---------- */
 
 static int hit(int x)
 {
     for (int i = 0; i < b.nel; i++)
-        if ((float)x >= b.el[i].x && (float)x < b.el[i].x + b.el[i].w) return i;
+        if (b.el[i].w > 0.f && (float)x >= b.el[i].x && (float)x < b.el[i].x + b.el[i].w) return i;
     return -1;
 }
+
+/* the item under a screen point, for switching while a menu is open */
+static int bar_hit(POINT pt, void *ctx)
+{
+    (void)ctx;
+    if (pt.y < b.y_now || pt.y >= b.y_now + b.win_h || pt.x < b.win_x || pt.x >= b.win_x + b.win_w) return -1;
+    int i = hit(pt.x - b.win_x);
+    if (i >= 0 && b.el[i].kind == EL_SEARCH) return -1;   /* Launchpad opens on a click only */
+    return i;
+}
+
+static RECT item_rect(const El *e)
+{
+    RECT r;
+    r.left = b.win_x + (int)e->x;
+    r.right = r.left + (int)e->w;
+    r.top = b.y_now;
+    r.bottom = b.y_now + b.win_h;
+    return r;
+}
+
+/* open item i; returns the next item to open, or -1 */
+static int open_one(int i, HWND target)
+{
+    El *e = &b.el[i];
+    b.open = i;
+    b.hot = -1;
+    render();
+    MenuOpts o;
+    memset(&o, 0, sizeof o);
+    o.anchor = item_rect(e);
+    o.place = POP_BELOW;
+    o.bar = b.hwnd;
+    o.bar_hit = bar_hit;
+    o.bar_current = i;
+    o.bar_count = b.nel;
+    PanelHost ph;
+    memset(&ph, 0, sizeof ph);
+    ph.anchor = o.anchor;
+    ph.bar = b.hwnd;
+    ph.bar_hit = bar_hit;
+    ph.bar_current = i;
+    ph.target = target;
+
+    int next = -1, cmd = 0;
+    HMENU m = NULL;
+    switch (e->kind) {
+    case EL_SYSTEM:  m = system_menu(); cmd = menu_track(m, &o, &next); DestroyMenu(m); break;
+    case EL_APPNAME: m = appname_menu(target); cmd = menu_track(m, &o, &next); DestroyMenu(m); break;
+    case EL_MENU:
+        if (e->index >= 0) {
+            HMENU bar = target ? GetMenu(target) : NULL;
+            HMENU sub = bar ? GetSubMenu(bar, e->index) : NULL;
+            if (sub) {
+                o.target = target;
+                int id = menu_track(sub, &o, &next);
+                if (id && target) {
+                    apps_activate(target);
+                    PostMessageW(target, WM_COMMAND, (WPARAM)(UINT)id, 0);
+                }
+            } else if (bar) {                   /* a top-level item that is a command itself */
+                UINT id = GetMenuItemID(bar, e->index);
+                if (id != (UINT)-1) { apps_activate(target); PostMessageW(target, WM_COMMAND, id, 0); }
+            }
+        } else {
+            m = generic_menu(-1 - e->index);
+            cmd = menu_track(m, &o, &next);
+            DestroyMenu(m);
+        }
+        break;
+    case EL_INPUT:   next = panel_show(PANEL_KEYBOARD, &ph); break;
+    case EL_WEATHER: next = panel_show(PANEL_WEATHER, &ph); break;
+    case EL_BATTERY: next = panel_show(PANEL_BATTERY, &ph); break;
+    case EL_WIFI:    next = panel_show(PANEL_WIFI, &ph); break;
+    case EL_VOLUME:  next = panel_show(PANEL_SOUND, &ph); break;
+    case EL_CONTROL: next = panel_show(PANEL_CONTROL, &ph); break;
+    case EL_CLOCK:   next = panel_show(PANEL_CALENDAR, &ph); break;
+    case EL_SEARCH:
+        b.open = -1;
+        render();
+        launchpad_show(true);
+        break;
+    }
+    if (cmd) do_command(cmd, target);
+    return next;
+}
+
+static void open_element(int i)
+{
+    if (i < 0 || i >= b.nel || b.el[i].w <= 0.f) return;
+    HWND target = b.fg && IsWindow(b.fg) && !is_desktop(b.fg) ? b.fg : NULL;
+    HWND before = GetForegroundWindow();
+    for (int guard = 0; i >= 0 && i < b.nel && guard < 64; guard++) i = open_one(i, target);
+    b.open = -1;
+    b.dirty = true;
+    /* nothing was chosen: give the keyboard back to the app the user was in */
+    HWND fg = GetForegroundWindow();
+    if ((!fg || app_owns(fg)) && before && IsWindow(before) && !app_owns(before)) SetForegroundWindow(before);
+    refresh_facts(true);
+    app_wake();
+}
+
+void menubar_open_panel(int which)
+{
+    for (int i = 0; i < b.nel; i++)
+        if ((which == PANEL_CONTROL && b.el[i].kind == EL_CONTROL) ||
+            (which == PANEL_CALENDAR && b.el[i].kind == EL_CLOCK)) {
+            if (hiding()) { b.reveal = 1.f; b.reveal_want = true; b.y_now = current_y(); b.dirty = true; render(); }
+            open_element(i);
+            return;
+        }
+}
+
+/* ---------- hiding ---------- */
+
+void menubar_reveal(void)
+{
+    if (!b.shown || !hiding() || app.fullscreen) return;
+    if (!b.reveal_want) {
+        b.reveal_want = true;
+        b.need_capture = true;
+        app_wake();
+    }
+    SetTimer(b.hwnd, TIMER_HIDE, 350, NULL);
+}
+
+static void hide_check(void)
+{
+    if (!hiding() || !b.reveal_want) { KillTimer(b.hwnd, TIMER_HIDE); return; }
+    POINT pt;
+    GetCursorPos(&pt);
+    bool over = pt.y <= b.mon.top + b.win_h + (int)(6.f * b.s) && pt.x >= b.mon.left && pt.x < b.mon.right;
+    if (over || popup_any_open() || b.open >= 0) return;
+    b.reveal_want = false;
+    KillTimer(b.hwnd, TIMER_HIDE);
+    app_wake();
+}
+
+/* ---------- window ---------- */
 
 static LRESULT CALLBACK bar_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 {
@@ -611,6 +905,10 @@ static LRESULT CALLBACK bar_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         if (wp == TIMER_TICK) {
             refresh_facts(false);
             schedule_tick();
+        } else if (wp == TIMER_WEATHER) {
+            weather_check(true);
+        } else if (wp == TIMER_HIDE) {
+            hide_check();
         }
         return 0;
     case WM_APP_APPBAR:
@@ -639,11 +937,28 @@ static LRESULT CALLBACK backdrop_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 
 bool menubar_frame(float dt)
 {
-    (void)dt;
     if (!b.shown) return false;
+    if (hiding()) {
+        float target = b.reveal_want ? 1.f : 0.f;
+        if (fabsf(b.reveal - target) > 0.001f) {
+            animate(&b.reveal, &b.reveal_v, target, dt, 0.22f, false);
+            int y = current_y();
+            if (y != b.y_now) {
+                b.y_now = y;
+                b.dirty = true;
+                place_backdrop();
+            }
+        }
+    }
     if (b.need_capture) capture_background();
     if (b.dirty) render();
     return false;
+}
+
+void menubar_system_changed(void)
+{
+    if (!b.shown) return;
+    refresh_facts(false);
 }
 
 void menubar_background_changed(void)
@@ -679,12 +994,11 @@ void menubar_foreground_changed(HWND fg)
     GetClassNameW(fg, cls, 64);
     if (!wcscmp(cls, L"Shell_TrayWnd") || !wcscmp(cls, L"Windows.UI.Core.CoreWindow")) return;
     b.fg = fg;
-    if (fg == GetShellWindow() || !wcscmp(cls, L"Progman") || !wcscmp(cls, L"WorkerW"))
-        wcscpy(b.app_name, L"Desktop");
-    else
-        app_name_of(fg, b.app_name, 128);
+    if (is_desktop(fg)) wcscpy(b.app_name, L"Desktop");
+    else app_name_of(fg, b.app_name, 128);
     read_lang(b.lang, 16);
     if (b.shown) {
+        b.log_layout = true;
         rebuild();
         app_wake();
     }
@@ -693,6 +1007,10 @@ void menubar_foreground_changed(HWND fg)
 void menubar_apply(void)
 {
     if (!b.hwnd) return;
+    if (wcscmp(b.font, cfg()->font)) {
+        wcscpy(b.font, cfg()->font);
+        ui_fonts_changed();
+    }
     bool want = cfg()->mb_enabled;
     if (want != b.shown) {
         b.shown = want;
@@ -710,6 +1028,7 @@ void menubar_apply(void)
     refresh_facts(true);
     place();
     schedule_tick();
+    weather_check(false);
 }
 
 bool menubar_create(void)
@@ -731,8 +1050,10 @@ bool menubar_create(void)
     b.hot = b.open = -1;
     b.bd_kind = -1;
     b.battery = -1;
-    b.icon_font = font_exists(L"Segoe Fluent Icons") ? L"Segoe Fluent Icons"
-                : font_exists(L"Segoe MDL2 Assets") ? L"Segoe MDL2 Assets" : NULL;
+    b.weather_code = -1;
+    b.reveal = 1.f;
+    b.reveal_want = true;
+    wcscpy(b.font, cfg()->font);
     RECT mon;
     primary_monitor(&mon, NULL);
     b.backdrop = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
@@ -743,10 +1064,10 @@ bool menubar_create(void)
                              b.backdrop, NULL, app.inst, NULL);
     if (!b.hwnd || !b.backdrop) return false;
     set_window_plain(b.backdrop);
-    trace("menubar: windows made, icon font %d", b.icon_font != NULL);
+    trace("menubar: windows made, font %ls, icons %d", ui_font(), ui_icon_font() != NULL);
     menubar_foreground_changed(app.last_app);
-    trace("menubar: front app read");
     menubar_apply();
+    radio_refresh();
     trace("menubar: shown %d, appbar %d, %dx%d", (int)b.shown, (int)b.appbar, b.win_w, b.win_h);
     return true;
 }
