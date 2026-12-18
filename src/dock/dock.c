@@ -1484,11 +1484,15 @@ bool dock_create(void)
     set_window_plain(d.backdrop);
     d.win_x = cx;
 
+    trace("dock: windows made");
     dock_apply(true);
+    trace("dock: %d items, window %d,%d %dx%d", d.count, d.win_x, d.win_y, d.win_w, d.win_h);
     for (int i = 0; i < d.count; i++) d.items[i].presence = d.items[i].presence_target;
     ShowWindow(d.hwnd, SW_SHOWNOACTIVATE);
     capture_background();
+    trace("dock: background captured, clean %d", (int)d.glass.clean);
     render();
+    trace("dock: first frame drawn, visible %d", (int)IsWindowVisible(d.hwnd));
 
     d.msg_shellhook = RegisterWindowMessageW(L"SHELLHOOK");
     d.msg_taskbar = RegisterWindowMessageW(L"TaskbarCreated");

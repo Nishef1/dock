@@ -28,4 +28,7 @@ bool  animate(float *v, float *vel, float target, float dt, float duration, bool
 /* is `h` a window that covers the whole primary monitor? */
 bool  is_fullscreen_window(HWND h);
 
+/* append a line to the file named by %LITEDOCK_TRACE%, if set */
+void  trace(const char *fmt, ...);
+
 #endif

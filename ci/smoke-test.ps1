@@ -14,6 +14,22 @@ public static class W {
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern bool SystemParametersInfo(int a, int b, string c, int d);
+  public delegate bool EnumProc(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc f, IntPtr l);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetClassName(IntPtr h, System.Text.StringBuilder s, int n);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  public static string Windows(uint pid) {
+    var sb = new System.Text.StringBuilder();
+    EnumWindows((h, l) => {
+      uint p; GetWindowThreadProcessId(h, out p);
+      if (p == pid) {
+        var c = new System.Text.StringBuilder(64); GetClassName(h, c, 64); RECT r; GetWindowRect(h, out r);
+        sb.AppendFormat("  {0} visible={1} {2},{3} - {4},{5}\n", c, IsWindowVisible(h), r.Left, r.Top, r.Right, r.Bottom);
+      }
+      return true; }, IntPtr.Zero);
+    return sb.ToString();
+  }
 }
 "@
 New-Item -ItemType Directory -Force -Path $Out | Out-Null
@@ -81,13 +97,26 @@ function SetIni($key, $value) {
     Set-Content -Path $ini -Value $lines -Encoding utf8
 }
 
+function Diagnose($why) {
+    "---- $why"
+    if (Test-Path $env:LITEDOCK_TRACE) { "trace:"; Get-Content $env:LITEDOCK_TRACE }
+    if (-not $p.HasExited) { "windows of dock.exe:"; [W]::Windows([uint32]$p.Id) }
+    $fg = [W]::GetForegroundWindow(); $c = New-Object System.Text.StringBuilder 64
+    [W]::GetClassName($fg, $c, 64) | Out-Null; $r = New-Object RECT; [W]::GetWindowRect($fg, [ref]$r) | Out-Null
+    "foreground window: {0} {1},{2} - {3},{4}" -f $c, $r.Left, $r.Top, $r.Right, $r.Bottom
+    Shot "0-diagnose" $null
+    throw $why
+}
+
+$env:LITEDOCK_TRACE = Join-Path $env:RUNNER_TEMP "litedock-trace.txt"
 [W]::SetCursorPos(400, 300) | Out-Null
 $p = Start-Process -FilePath $exe -PassThru
 Start-Sleep -Seconds 4
-if ($p.HasExited) { throw "dock.exe exited right after start (code $($p.ExitCode))" }
+if ($p.HasExited) { Diagnose "dock.exe exited right after start (code $($p.ExitCode))" }
 
 $dock = WinRect "LiteDock"
-if (-not $dock) { throw "the dock window is not visible" }
+if (-not $dock) { Diagnose "the dock window is not visible" }
+"trace:"; Get-Content $env:LITEDOCK_TRACE
 "Dock window: {0},{1} - {2},{3}" -f $dock.Left, $dock.Top, $dock.Right, $dock.Bottom
 $bar = WinRect "LiteDockMenuBar"
 if ($bar) { "Menu bar window: {0},{1} - {2},{3}" -f $bar.Left, $bar.Top, $bar.Right, $bar.Bottom } else { "Menu bar window: not visible" }

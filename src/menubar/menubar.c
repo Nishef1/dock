@@ -743,8 +743,11 @@ bool menubar_create(void)
                              b.backdrop, NULL, app.inst, NULL);
     if (!b.hwnd || !b.backdrop) return false;
     set_window_plain(b.backdrop);
+    trace("menubar: windows made, icon font %d", b.icon_font != NULL);
     menubar_foreground_changed(app.last_app);
+    trace("menubar: front app read");
     menubar_apply();
+    trace("menubar: shown %d, appbar %d, %dx%d", (int)b.shown, (int)b.appbar, b.win_w, b.win_h);
     return true;
 }
 

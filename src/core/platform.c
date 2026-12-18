@@ -7,6 +7,8 @@
 #include <math.h>
 #include <string.h>
 #include <wchar.h>
+#include <stdio.h>
+#include <stdarg.h>
 
 UINT win_dpi(HWND h)
 {
@@ -163,4 +165,23 @@ bool is_fullscreen_window(HWND fg)
         return false;
     if (!GetWindowRect(fg, &r)) return false;
     return r.left <= mon.left && r.top <= mon.top && r.right >= mon.right && r.bottom >= mon.bottom;
+}
+
+/* Diagnostics: when the environment variable LITEDOCK_TRACE names a file,
+   short progress lines are appended to it. Off (and free) otherwise. */
+void trace(const char *fmt, ...)
+{
+    static int state;               /* 0 unknown, 1 off, 2 on */
+    static wchar_t path[MAX_PATH];
+    if (state == 0) state = GetEnvironmentVariableW(L"LITEDOCK_TRACE", path, MAX_PATH) ? 2 : 1;
+    if (state != 2) return;
+    FILE *f = _wfopen(path, L"a");
+    if (!f) return;
+    va_list ap;
+    va_start(ap, fmt);
+    fprintf(f, "%10llu ", (unsigned long long)GetTickCount64());
+    vfprintf(f, fmt, ap);
+    fputc('\n', f);
+    va_end(ap);
+    fclose(f);
 }

@@ -346,14 +346,18 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
     m.wnd = CreateWindowExW(0, L"LiteDockApp", APP_NAME, WS_OVERLAPPED, 0, 0, 0, 0, NULL, NULL, inst, NULL);
     if (!m.wnd) return 1;
 
+    trace("start");
     choose_config_path();
     if (!load_config()) config_defaults(&app.cfg);
     resolve_theme();
     app.last_app = GetForegroundWindow();
 
     /* the menu bar first, so its reservation at the top is in place when the dock measures */
-    menubar_create();
-    if (!dock_create()) return 1;
+    trace("config loaded, style %d, position %d", app.cfg.style, app.cfg.position);
+    bool mb = menubar_create();
+    trace("menu bar created: %d", (int)mb);
+    if (!dock_create()) { trace("dock_create failed"); return 1; }
+    trace("dock created");
     restart_glass_timer();
 
     m.hook_fg = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, NULL,
@@ -370,6 +374,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
 
     if (want_settings) settings_open();
     app_wake();
+    trace("entering the message loop");
 
     bool was_idle = true;
     for (;;) {
