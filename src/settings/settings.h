@@ -7,6 +7,7 @@
 #include "app/app.h"
 
 void settings_open(void);
+void settings_open_group(int page);
 /* dock.ini was reloaded: refresh the controls */
 void settings_sync(void);
 HWND settings_hwnd(void);

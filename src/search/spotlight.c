@@ -217,7 +217,7 @@ static void draw(Popup *p, Ui *u)
     /* the rows */
     bool moved = fabsf(u->my - S.hover_y) > 0.5f;
     S.hover_y = u->my;
-    int budget = 2;
+    int budget = 24;
     for (int i = 0; i < S.nrows; i++) {
         const Row *r = &S.rows[i];
         if (i == 0 || (i == S.napps && S.napps)) {
@@ -235,9 +235,7 @@ static void draw(Popup *p, Ui *u)
         float isz = 28.f * s, icx = rx + 12.f * s + isz * 0.5f, icy = ry + rh * 0.5f;
         const Image *im = NULL;
         if (has_shell_icon(r)) {
-            bool pending = false;
-            im = launchpad_icon(r->path, isz, &budget, &pending);
-            if (pending) u->again = true;                            /* load it next frame */
+            im = launchpad_icon(r->path, isz, &budget, NULL);
         }
         if (im) canvas_image(c, im, icx - isz * 0.5f, icy - isz * 0.5f, isz, 1.f, 1.f);
         else ui_draw_glyph(c, r->app ? GL_APPWINDOW : file_glyph(r), icx, icy, (int)lroundf(20.f * s), sel ? t1 : u->th.accent);

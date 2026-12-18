@@ -46,6 +46,7 @@ static struct {
     float      bright;
     bool       have_bright, dark;
     float      warm;
+    bool first_read_pending;
     /* radios and networks */
     WifiNet    nets[32];
     int        nnets;
@@ -77,26 +78,46 @@ static struct {
 
 static const Config *cfg(void) { return &app.cfg; }
 
-static void read_system(bool all)
+static void read_system(void)
 {
-    S.have_audio = audio_get(&S.vol, &S.mute);
-    S.have_bright = display_brightness(&S.bright);
-    S.dark = dark_mode();
-    battery_read(&S.bat);
-    S.cur_ssid[0] = 0;
-    S.wifi_on_now = wifi_current(S.cur_ssid, 64, NULL);
-    S.wifi_ok = S.wifi_on_now || wifi_available();
-    net_read(&S.net);
-    stats_get(&S.st);
-    if (all || S.view == PANEL_SOUND) S.nouts = audio_outputs(S.outs, 12);
-    if (all || S.view == PANEL_WIFI) S.nnets = wifi_list(S.nets, 32);
-    if (all || S.view == PANEL_BLUETOOTH || S.view == PANEL_CONTROL) S.nbt = bt_devices(S.bts, 16);
-    if (all || S.view == PANEL_BATTERY) S.nplans = power_plans(S.plans, 6);
-    if (all || S.view == PANEL_KEYBOARD) {
+    int view = S.view;
+    if (view == PANEL_CONTROL || view == PANEL_SOUND) S.have_audio = audio_get(&S.vol, &S.mute);
+    if (view == PANEL_CONTROL) {
+        S.have_bright = display_brightness(&S.bright);
+        S.dark = dark_mode();
+    }
+    if (view == PANEL_BATTERY) {
+        battery_read(&S.bat);
+        S.nplans = power_plans(S.plans, 6);
+    }
+    if (view == PANEL_CONTROL || view == PANEL_WIFI) {
+        S.cur_ssid[0] = 0;
+        S.wifi_on_now = wifi_current(S.cur_ssid, 64, NULL);
+        S.wifi_ok = S.wifi_on_now || wifi_available();
+        net_read(&S.net);
+    }
+    if (view == PANEL_SOUND) S.nouts = audio_outputs(S.outs, 12);
+    if (view == PANEL_WIFI) S.nnets = wifi_list(S.nets, 32);
+    if (view == PANEL_BLUETOOTH || view == PANEL_CONTROL) S.nbt = bt_devices(S.bts, 16);
+    if (view == PANEL_KEYBOARD) {
         S.nkb = keyboard_layouts(S.kb, 16);
         S.kb_cur = keyboard_current(S.target);
     }
+    if (view == PANEL_STATS) { stats_get(&S.st); net_read(&S.net); }
     S.read_at = GetTickCount64();
+}
+
+static void CALLBACK panel_first_read(HWND h, UINT msg, UINT_PTR id, DWORD time)
+{
+    (void)msg;
+    (void)time;
+    KillTimer(h, id);
+    if (!S.p || S.p->hwnd != h || S.p->done) return;
+    S.first_read_pending = false;
+    if (S.view == PANEL_WIFI) wifi_scan();
+    if (S.view == PANEL_BLUETOOTH || S.view == PANEL_CONTROL) radio_refresh();
+    read_system();
+    popup_invalidate();
 }
 
 static void open_uri(const wchar_t *u) { ShellExecuteW(NULL, L"open", u, NULL, NULL, SW_SHOWNORMAL); }
@@ -105,9 +126,8 @@ static void go(int view)
 {
     S.view = view;
     S.pass_for = -1;
-    if (view == PANEL_WIFI) wifi_scan();
-    if (view == PANEL_BLUETOOTH || view == PANEL_CONTROL) radio_refresh();
-    read_system(true);
+    S.first_read_pending = false;
+    S.read_at = view == PANEL_CALENDAR || view == PANEL_WEATHER || view == PANEL_STATS ? GetTickCount64() : 0;
     if (S.p) S.p->dirty = true;
 }
 
@@ -1045,7 +1065,17 @@ static void draw_stats(Popup *p, Ui *u)
 static void draw(Popup *p, Ui *u)
 {
     S.p = p;
-    if (GetTickCount64() - S.read_at > 1500) read_system(false);
+    if (!S.read_at) {
+        if (S.first_read_pending || SetTimer(p->hwnd, 117, 35, panel_first_read)) {
+            S.first_read_pending = true;
+            ui_draw_text(u->c, L"Loading controls…", p->ox + p->w * p->s * 0.5f,
+                         p->oy + p->h * p->s * 0.5f, (int)roundf(13.f * p->s), FW_MEDIUM, u->th.text, UI_CENTER, 0.f);
+            return;
+        }
+        read_system();
+    }
+    if (S.view == PANEL_STATS) stats_get(&S.st);
+    else if (S.view == PANEL_WIFI && GetTickCount64() - S.read_at > 1800) read_system();
     switch (S.view) {
     case PANEL_CONTROL:   draw_control(p, u); break;
     case PANEL_WIFI:      draw_wifi(p, u); break;
@@ -1075,9 +1105,8 @@ int panel_show(int which, const PanelHost *h)
             weather_refresh(cfg()->weather_lat, cfg()->weather_lon, cfg()->weather_units == 1);
     }
 
-    stats_hold(true);                     /* readings while a panel is open */
-    S.st.valid = false;
-    stats_get(&S.st);
+    bool show_stats = which == PANEL_STATS;
+    if (show_stats) { stats_hold(true); net_read(&S.net); }
     Popup p;
     memset(&p, 0, sizeof p);
     p.draw = draw;
@@ -1093,7 +1122,7 @@ int panel_show(int which, const PanelHost *h)
     p.bar_ctx = h->bar_ctx;
     p.bar_current = h->bar_current;
     popup_run(&p);
-    stats_hold(false);
+    if (show_stats) stats_hold(false);
     S.p = NULL;
     SecureZeroMemory(S.pass, sizeof S.pass);
     return p.switch_to;

@@ -44,6 +44,14 @@ static bool test_settings(const wchar_t *path)
     CHECK(!config_separator(path, 0, true));
     CHECK(config_separator(path, 3, true));
     CHECK(config_load(path, &cfg, apps, &n, 4) && n == 3 && apps[1].separator);
+    CHECK(cfg.zoom_trigger == 0 && cfg.fast_popups);
+    CHECK(config_set(path, "stats", "memory_display", L"amount"));
+    CHECK(config_set(path, "stats", "memory_color", L"#39aaff"));
+    CHECK(config_load(path, &cfg, apps, &n, 4) && cfg.st_display[1] == 2);
+    COLORREF color;
+    CHECK(config_color(cfg.st_color[1], &color) && color == RGB(0x39, 0xaa, 0xff));
+    CHECK(!config_color(L"automatic", &color));
+    CHECK(!config_color(L"#abcxzz", &color));
     f = _wfopen(path, L"rb");
     CHECK(f);
     char contents[4096] = {0};

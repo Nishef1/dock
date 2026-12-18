@@ -24,7 +24,8 @@ typedef struct Config {
     float icon_size, spacing, margin, roundness;
     float tint, blur, refraction, highlight, shadow;
     bool  icon_shadow, labels, indicators, icon_tiles, bin_last, auto_separator;
-    bool  click_motion, mb_app_icon;
+    int   zoom_trigger;
+    bool  fast_popups, mb_app_icon;
     /* magnification */
     bool  magnify;
     float max_size, magnify_range, magnify_speed;
@@ -50,7 +51,7 @@ typedef struct Config {
     int   weather_units;     /* 0 celsius, 1 fahrenheit */
     int   calendar2;         /* second calendar in the clock panel: 0 none, 1 Persian */
     /* dock extras */
-    bool  previews, scroll_cycle, launchpad_icon;
+    bool  previews, preview_peek, scroll_cycle, launchpad_icon;
     float preview_delay;
     int   corner_tl, corner_tr, corner_bl, corner_br;   /* hot corner actions */
     wchar_t lp_folders[1024];/* Launchpad: extra folders, ';' separated */
@@ -58,7 +59,10 @@ typedef struct Config {
     float lp_speed;          /* Launchpad pages slide in, ms */
     /* usage monitor */
     bool  st_menubar, st_tray, st_colors, st_cpu, st_ram, st_gpu, st_disk, st_net;
-    int   st_style;          /* 0 bars, 1 percent, 2 both */
+    int   st_style;          /* default metric format */
+    int   st_display[4], st_net_mode;
+    wchar_t st_color[6][8];  /* CPU, RAM, GPU, disk, network, temperature */
+    bool  st_gpu_temp;
     float st_interval;       /* ms between readings */
     /* search */
     bool  sr_enabled, sr_hidden;
@@ -114,6 +118,7 @@ typedef struct AppEntry {
     wchar_t icon_file[MAX_PATH];
 } AppEntry;
 
+bool config_color(const wchar_t *text, COLORREF *out);
 void config_defaults(Config *c);
 /* load settings and pinned apps; apps that do not exist on this PC are skipped */
 bool config_load(const wchar_t *file, Config *c, AppEntry *apps, int *napps, int cap);

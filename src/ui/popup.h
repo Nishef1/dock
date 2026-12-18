@@ -70,7 +70,7 @@ struct Popup {
     bool      painted;     /* the whole canvas has been sent once */
     int       shown_alpha; /* opacity last sent to the window */
     POINT     shown_at;    /* position last sent to the window */
-    bool      dirty, tracking;
+    bool      dirty, tracking, vsync;
     Ui        ui;
     LARGE_INTEGER last;
 };

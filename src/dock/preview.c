@@ -23,6 +23,7 @@
 
 #define MAX_PREV    8
 #define TIMER_WATCH 1
+#define TIMER_PEEK  2
 
 typedef struct Box {
     HWND     win;
@@ -32,7 +33,8 @@ typedef struct Box {
 } Box;
 
 static struct {
-    HWND    hwnd;
+    HWND    hwnd, peek, peek_source, peek_foreground;
+    HTHUMBNAIL peek_thumb;
     Canvas  cv;
     Glass   glass;
     bool    visible, tracking;
@@ -53,6 +55,80 @@ HWND preview_hwnd(void) { return P.visible ? P.hwnd : NULL; }
 bool preview_visible(void) { return P.visible; }
 bool preview_is_for(const Item *it) { return P.visible && it && !_wcsicmp(P.owner, it->path); }
 
+static void stop_peek(void)
+{
+    if (P.hwnd) KillTimer(P.hwnd, TIMER_PEEK);
+    if (P.peek) ShowWindow(P.peek, SW_HIDE);
+    if (P.peek_thumb) DwmUnregisterThumbnail(P.peek_thumb);
+    P.peek_thumb = NULL;
+    P.peek_source = P.peek_foreground = NULL;
+}
+
+static LRESULT CALLBACK peek_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
+{
+    if (msg == WM_NCHITTEST) return HTTRANSPARENT;
+    if (msg == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
+    if (msg == WM_PAINT) {
+        PAINTSTRUCT paint;
+        HDC dc = BeginPaint(h, &paint);
+        HBRUSH fill = CreateSolidBrush(app.dark ? RGB(26, 29, 37) : RGB(214, 221, 231));
+        FillRect(dc, &paint.rcPaint, fill);
+        DeleteObject(fill);
+        EndPaint(h, &paint);
+        return 0;
+    }
+    return DefWindowProcW(h, msg, wp, lp);
+}
+
+static void peek_at(HWND source)
+{
+    if (!app.cfg.preview_peek || !P.visible || !IsWindow(source) || popup_any_open()) return;
+    stop_peek();
+    MONITORINFO mi = {0};
+    mi.cbSize = sizeof mi;
+    if (!GetMonitorInfoW(MonitorFromRect(&P.anchor, MONITOR_DEFAULTTONEAREST), &mi)) return;
+    RECT m = mi.rcMonitor;
+    if (!P.peek) {
+        WNDCLASSEXW wc = {0};
+        wc.cbSize = sizeof wc;
+        wc.hInstance = app.inst;
+        wc.lpfnWndProc = peek_proc;
+        wc.lpszClassName = L"LiteDockWindowSpotlight";
+        RegisterClassExW(&wc);
+        P.peek = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
+                                  wc.lpszClassName, L"", WS_POPUP, m.left, m.top, 1, 1, NULL, NULL, app.inst, NULL);
+        if (!P.peek) return;
+        SetLayeredWindowAttributes(P.peek, 0, 255, LWA_ALPHA);
+    }
+    if (FAILED(DwmRegisterThumbnail(P.peek, source, &P.peek_thumb))) return;
+    SIZE size;
+    if (FAILED(DwmQueryThumbnailSourceSize(P.peek_thumb, &size)) || size.cx <= 0 || size.cy <= 0) {
+        stop_peek();
+        return;
+    }
+    RECT raw, fit;
+    if (FAILED(DwmGetWindowAttribute(source, DWMWA_EXTENDED_FRAME_BOUNDS, &raw, sizeof raw)) ||
+        IsIconic(source) || !IntersectRect(&fit, &raw, &mi.rcWork) ||
+        MonitorFromWindow(source, MONITOR_DEFAULTTONEAREST) != MonitorFromRect(&P.anchor, MONITOR_DEFAULTTONEAREST))
+        fit = mi.rcWork;
+    float w = (float)(fit.right - fit.left), h = (float)(fit.bottom - fit.top);
+    float scale = fminf(1.f, fminf(w / (float)size.cx, h / (float)size.cy));
+    if (scale <= 0.f) { stop_peek(); return; }
+    int ww = (int)roundf((float)size.cx * scale), hh = (int)roundf((float)size.cy * scale);
+    int x = fit.left - m.left + ((int)w - ww) / 2, y = fit.top - m.top + ((int)h - hh) / 2;
+    DWM_THUMBNAIL_PROPERTIES props = {0};
+    props.dwFlags = DWM_TNP_RECTDESTINATION | DWM_TNP_VISIBLE | DWM_TNP_OPACITY;
+    props.rcDestination = (RECT){x, y, x + ww, y + hh};
+    props.fVisible = TRUE;
+    props.opacity = 255;
+    SetWindowPos(P.peek, P.hwnd, m.left, m.top, m.right - m.left, m.bottom - m.top, SWP_NOACTIVATE);
+    if (FAILED(DwmUpdateThumbnailProperties(P.peek_thumb, &props))) { stop_peek(); return; }
+    P.peek_source = source;
+    P.peek_foreground = GetForegroundWindow();
+    InvalidateRect(P.peek, NULL, FALSE);
+    ShowWindow(P.peek, SW_SHOWNOACTIVATE);
+}
+
 static void unregister_thumbs(void)
 {
     for (int i = 0; i < P.n; i++)
@@ -61,6 +137,7 @@ static void unregister_thumbs(void)
 
 void preview_hide(void)
 {
+    stop_peek();
     if (!P.visible) return;
     P.visible = false;
     KillTimer(P.hwnd, TIMER_WATCH);
@@ -240,7 +317,9 @@ static void update_hot(void)
         }
     }
     if (hot != P.hot || on_close != (P.hot_close != 0)) {
+        stop_peek();
         P.hot = hot;
+        if (hot >= 0 && !on_close && app.cfg.preview_peek) SetTimer(P.hwnd, TIMER_PEEK, 260, NULL);
         P.hot_close = on_close;
         render();
     }
@@ -248,12 +327,14 @@ static void update_hot(void)
 
 static void remove_box(int i)
 {
+    stop_peek();
     if (P.box[i].thumb) DwmUnregisterThumbnail(P.box[i].thumb);
     memmove(&P.box[i], &P.box[i + 1], sizeof(Box) * (size_t)(P.n - i - 1));
     P.n--;
     if (!P.n) { preview_hide(); return; }
     layout();
-    capture();
+    if (!app.cfg.fast_popups) capture();
+    else glass_free(&P.glass);
     SetWindowPos(P.hwnd, HWND_TOPMOST, P.x, P.y, P.cw, P.ch, SWP_NOACTIVATE);
     place_thumbs();
     P.hot = -1;
@@ -279,6 +360,8 @@ static void watch(void)
     GetCursorPos(&pt);
     RECT keep = P.keep;
     InflateRect(&keep, (int)(4.f * P.s), (int)(4.f * P.s));
+    if (P.peek_source && (!IsWindow(P.peek_source) || popup_any_open() || !app.cfg.preview_peek ||
+                          GetForegroundWindow() != P.peek_foreground)) stop_peek();
     if (PtInRect(&keep, pt) || popup_any_open()) { P.away_since = 0; return; }
     ULONGLONG now = GetTickCount64();
     if (!P.away_since) P.away_since = now;
@@ -307,6 +390,7 @@ static LRESULT CALLBACK preview_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         update_hot();
         return 0;
     case WM_LBUTTONDOWN:
+        stop_peek();
         P.pressed = P.hot;
         render();
         return 0;
@@ -319,6 +403,10 @@ static LRESULT CALLBACK preview_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     case WM_TIMER:
         if (wp == TIMER_WATCH) watch();
+        else if (wp == TIMER_PEEK) {
+            KillTimer(h, TIMER_PEEK);
+            if (P.hot >= 0 && P.hot < P.n && !P.hot_close && P.pressed < 0) peek_at(P.box[P.hot].win);
+        }
         return 0;
     }
     return DefWindowProcW(h, msg, wp, lp);
@@ -342,6 +430,7 @@ void preview_show(const Item *it, RECT anchor, int place)
                                  L"LiteDockPreview", L"LiteDock", WS_POPUP, 0, 0, 1, 1, NULL, NULL, app.inst, NULL);
         if (!P.hwnd) return;
     }
+    stop_peek();
     unregister_thumbs();
     P.n = 0;
     for (int i = 0; i < it->nwin && P.n < MAX_PREV; i++) {
@@ -362,7 +451,8 @@ void preview_show(const Item *it, RECT anchor, int place)
     P.mx = P.my = -1e6f;
     P.away_since = 0;
     layout();
-    capture();
+    if (!app.cfg.fast_popups) capture();
+    else glass_free(&P.glass);
     SetWindowPos(P.hwnd, HWND_TOPMOST, P.x, P.y, P.cw, P.ch, SWP_NOACTIVATE);
     render();
     place_thumbs();

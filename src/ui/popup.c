@@ -161,7 +161,8 @@ bool popup_open(Popup *p)
     memset(&p->ui, 0, sizeof p->ui);
     p->ui.mx = p->ui.my = -1e6f;
     layout(p);
-    capture(p);
+    if (p->plain || !app.cfg.fast_popups) capture(p);
+    else if (p->t < 1.f) p->t = 0.24f;
     DWORD ex = WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | (p->no_activate ? WS_EX_NOACTIVATE : 0);
     p->hwnd = CreateWindowExW(ex, L"LiteDockPopup", L"LiteDock", WS_POPUP, p->x, p->y, p->cw, p->ch,
                               NULL, NULL, app.inst, NULL);
@@ -365,7 +366,7 @@ static void render(Popup *p)
         /* the content asked for another size: move, re-capture, draw again */
         layout(p);
         image_free(&p->body);
-        capture(p);
+        if (p->plain || !app.cfg.fast_popups) capture(p);
         w0 = p->w;
         h0 = p->h;
         u->pressed = u->released = false;
@@ -553,10 +554,12 @@ bool popup_step(Popup *p)
         }
     }
 
-    bool anim = p->t < 1.f || app_busy();
+    bool anim = p->t < 1.f || p->vsync || app_busy();
     if (anim) {
         app_frame_now();
+        ULONGLONG before = GetTickCount64();
         if (FAILED(DwmFlush())) Sleep(8);
+        else if (before == GetTickCount64()) Sleep(1);
     } else {
         DWORD timeout = p->ui.again ? 33u : p->tick_ms > 0 ? (DWORD)p->tick_ms : INFINITE;
         if (p->parent && timeout > 60u) timeout = 60u;

@@ -25,7 +25,7 @@
 static CRITICAL_SECTION lock;
 static INIT_ONCE once = INIT_ONCE_STATIC_INIT;
 static Stats cur;
-static volatile LONG want, holds, running;
+static volatile LONG want, holds, running, use_gpu, use_nv, interval = 1000;
 static HANDLE wake_ev;
 
 static BOOL CALLBACK init_lock(PINIT_ONCE o, PVOID p, PVOID *c)
@@ -40,6 +40,57 @@ static BOOL CALLBACK init_lock(PINIT_ONCE o, PVOID p, PVOID *c)
 
 static unsigned long long ft64(FILETIME f) { return ((unsigned long long)f.dwHighDateTime << 32) | f.dwLowDateTime; }
 
+typedef int (__cdecl *NvInit)(void);
+typedef int (__cdecl *NvCount)(unsigned int *);
+typedef int (__cdecl *NvHandle)(unsigned int, void **);
+typedef int (__cdecl *NvTemperature)(void *, unsigned int, unsigned int *);
+typedef struct NvMemory { unsigned long long total, free, used; } NvMemory;
+typedef int (__cdecl *NvGetMemory)(void *, NvMemory *);
+
+typedef struct NvReader {
+    HMODULE dll;
+    void *device;
+    NvInit shutdown;
+    NvTemperature temperature;
+    NvGetMemory memory;
+    bool attempted;
+} NvReader;
+
+static void nv_open(NvReader *nv)
+{
+    nv->attempted = true;
+    nv->dll = LoadLibraryExW(L"nvml.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!nv->dll) return;
+    NvInit init = (NvInit)(void *)GetProcAddress(nv->dll, "nvmlInit_v2");
+    NvInit shutdown = (NvInit)(void *)GetProcAddress(nv->dll, "nvmlShutdown");
+    NvCount count = (NvCount)(void *)GetProcAddress(nv->dll, "nvmlDeviceGetCount_v2");
+    NvHandle handle = (NvHandle)(void *)GetProcAddress(nv->dll, "nvmlDeviceGetHandleByIndex_v2");
+    if (!init || !shutdown || !count || !handle || init() != 0) return;
+    nv->shutdown = shutdown;
+    unsigned int n = 0;
+    if (count(&n) != 0 || n != 1 || handle(0, &nv->device) != 0) return;
+    nv->temperature = (NvTemperature)(void *)GetProcAddress(nv->dll, "nvmlDeviceGetTemperature");
+    nv->memory = (NvGetMemory)(void *)GetProcAddress(nv->dll, "nvmlDeviceGetMemoryInfo");
+}
+
+static void nv_read(NvReader *nv, Stats *s)
+{
+    s->gpu_celsius = -1;
+    s->vram_total = s->vram_used = 0;
+    /* The GPU label is the primary display adapter. Don't assign a sensor
+       from a secondary adapter or guess among several NVIDIA adapters. */
+    if (!wcsstr(s->gpu_name, L"NVIDIA")) return;
+    if (!nv->attempted) nv_open(nv);
+    if (!nv->device) return;
+    unsigned int c;
+    NvMemory m;
+    if (nv->temperature && nv->temperature(nv->device, 0, &c) == 0 && c < 150) s->gpu_celsius = (int)c;
+    if (nv->memory && nv->memory(nv->device, &m) == 0 && m.total && m.used <= m.total) {
+        s->vram_total = m.total;
+        s->vram_used = m.used;
+    }
+}
+
 typedef struct Reader {
     unsigned long long idle, kernel, user;
     PDH_HQUERY q, qg;                 /* the GPU has its own query: it is the costly one */
@@ -48,6 +99,7 @@ typedef struct Reader {
     float gpu_last;
     int tick;
     unsigned long long in, out;
+    NvReader nv;
     ULONGLONG net_at;
 } Reader;
 
@@ -98,6 +150,8 @@ static void reader_close(Reader *r)
 {
     if (r->pdh) PdhCloseQuery(r->q);
     if (r->pdhg) PdhCloseQuery(r->qg);
+    if (r->nv.shutdown) r->nv.shutdown();
+    if (r->nv.dll) FreeLibrary(r->nv.dll);
     memset(r, 0, sizeof *r);
 }
 
@@ -119,10 +173,10 @@ static float read_gpu(Reader *r)
 {
     if (!r->gpu) return -1.f;
     DWORD bytes = 0, count = 0;
-    if (PdhGetFormattedCounterArrayW(r->gpu, PDH_FMT_DOUBLE, &bytes, &count, NULL) != (PDH_STATUS)PDH_MORE_DATA) return 0.f;
+    if (PdhGetFormattedCounterArrayW(r->gpu, PDH_FMT_DOUBLE, &bytes, &count, NULL) != (PDH_STATUS)PDH_MORE_DATA) return -1.f;
     PDH_FMT_COUNTERVALUE_ITEM_W *items = (PDH_FMT_COUNTERVALUE_ITEM_W *)malloc(bytes);
     if (!items) return -1.f;
-    float best = 0.f;
+    float best = -1.f;
     if (PdhGetFormattedCounterArrayW(r->gpu, PDH_FMT_DOUBLE, &bytes, &count, items) == ERROR_SUCCESS) {
         typedef struct { const wchar_t *key; double sum; } Eng;
         Eng *eng = (Eng *)calloc(count ? count : 1, sizeof *eng);
@@ -150,14 +204,16 @@ static float read_disk(Reader *r)
 {
     if (!r->disk) return -1.f;
     PDH_FMT_COUNTERVALUE v;
-    if (PdhGetFormattedCounterValue(r->disk, PDH_FMT_DOUBLE | PDH_FMT_NOCAP100, NULL, &v) != ERROR_SUCCESS) return 0.f;
+    if (PdhGetFormattedCounterValue(r->disk, PDH_FMT_DOUBLE | PDH_FMT_NOCAP100, NULL, &v) != ERROR_SUCCESS ||
+        (v.CStatus != PDH_CSTATUS_VALID_DATA && v.CStatus != PDH_CSTATUS_NEW_DATA)) return -1.f;
     double busy = 100.0 - v.doubleValue;
     return (float)(busy < 0.0 ? 0.0 : busy > 100.0 ? 100.0 : busy);
 }
 
-static void read_net(Reader *r, double *down, double *up)
+static void read_net(Reader *r, Stats *s)
 {
-    *down = *up = 0.0;
+    s->net_down = s->net_up = 0.0;
+    s->net_valid = false;
     MIB_IF_TABLE2 *t = NULL;
     if (GetIfTable2(&t) != NO_ERROR || !t) return;
     unsigned long long in = 0, out = 0;
@@ -172,12 +228,15 @@ static void read_net(Reader *r, double *down, double *up)
     ULONGLONG now = GetTickCount64();
     if (r->net_at && now > r->net_at && in >= r->in && out >= r->out) {
         double secs = (double)(now - r->net_at) / 1000.0;
-        *down = (double)(in - r->in) / secs;
-        *up = (double)(out - r->out) / secs;
+        s->net_down = (double)(in - r->in) / secs;
+        s->net_up = (double)(out - r->out) / secs;
     }
     r->in = in;
     r->out = out;
     r->net_at = now;
+    s->net_valid = true;
+    s->net_bytes_in = in;
+    s->net_bytes_out = out;
 }
 
 static void push(float *h, float v)
@@ -206,38 +265,46 @@ static DWORD WINAPI thread(void *arg)
     LeaveCriticalSection(&lock);
     if (!s.cpu_name[0]) read_names(&s);
     read_cpu(&r);
-    double d, u;
-    read_net(&r, &d, &u);
+    s.gpu_celsius = -1;
+    s.vram_total = s.vram_used = 0;
+    read_net(&r, &s);
     WaitForSingleObject(wake_ev, 300);              /* a first reading soon */
     while (active()) {
         if (r.pdh) PdhCollectQueryData(r.q);
         float cpu = read_cpu(&r);
-        MEMORYSTATUSEX ms;
+        MEMORYSTATUSEX ms = {0};
         ms.dwLength = sizeof ms;
-        GlobalMemoryStatusEx(&ms);
-        s.ram_total = ms.ullTotalPhys;
-        s.ram_used = ms.ullTotalPhys - ms.ullAvailPhys;
+        bool ram_ok = GlobalMemoryStatusEx(&ms) && ms.ullTotalPhys >= ms.ullAvailPhys;
+        s.ram_total = ram_ok ? ms.ullTotalPhys : 0;
+        s.ram_used = ram_ok ? ms.ullTotalPhys - ms.ullAvailPhys : 0;
         wchar_t root[MAX_PATH] = L"C:\\";
         if (GetWindowsDirectoryW(root, MAX_PATH) >= 3) root[3] = 0;
         ULARGE_INTEGER fa, tot, fr;
-        if (GetDiskFreeSpaceExW(root, &fa, &tot, &fr)) {
+        s.disk_total = s.disk_free = 0;
+        if (GetDiskFreeSpaceExW(root, &fa, &tot, &fr) && fr.QuadPart <= tot.QuadPart) {
             s.disk_free = fr.QuadPart;
             s.disk_total = tot.QuadPart;
         }
-        s.pct[STAT_CPU] = cpu < 0.f ? 0.f : cpu;
-        s.pct[STAT_RAM] = ms.ullTotalPhys ? (float)((double)s.ram_used * 100.0 / (double)ms.ullTotalPhys) : 0.f;
+        s.pct[STAT_CPU] = cpu;
+        s.pct[STAT_RAM] = s.ram_total ? (float)((double)s.ram_used * 100.0 / (double)s.ram_total) : -1.f;
         /* the GPU counter lists every engine of every process, so it is read
            only when something shows it: each time while the Activity panel is
            open, every other time for the menu bar or tray */
-        bool gpu_shown = holds > 0 || (app.cfg.st_gpu && (app.cfg.st_menubar || app.cfg.st_tray));
+        bool gpu_shown = holds > 0 || InterlockedCompareExchange(&use_gpu, 0, 0);
         if (r.gpu && gpu_shown && (holds > 0 || (r.tick & 1) == 0)) {
             PdhCollectQueryData(r.qg);
             r.gpu_last = read_gpu(&r);
         }
+        if (InterlockedCompareExchange(&use_nv, 0, 0)) {
+            if (r.tick % 3 == 0 || !r.nv.attempted) nv_read(&r.nv, &s);
+        } else {
+            s.gpu_celsius = -1;
+            s.vram_total = s.vram_used = 0;
+        }
         r.tick++;
         s.pct[STAT_GPU] = r.gpu ? (gpu_shown ? r.gpu_last : s.pct[STAT_GPU]) : -1.f;
         s.pct[STAT_DISK] = read_disk(&r);
-        read_net(&r, &s.net_down, &s.net_up);
+        read_net(&r, &s);
         for (int k = 0; k < STAT_COUNT; k++) push(s.hist[k], s.pct[k] < 0.f ? 0.f : s.pct[k]);
         pushd(s.net_hist_down, s.net_down);
         pushd(s.net_hist_up, s.net_up);
@@ -247,7 +314,7 @@ static DWORD WINAPI thread(void *arg)
         cur = s;
         LeaveCriticalSection(&lock);
         usage_changed();
-        DWORD ms_wait = (DWORD)(app.cfg.st_interval < 500.f ? 1000.f : app.cfg.st_interval);
+        DWORD ms_wait = (DWORD)InterlockedCompareExchange(&interval, 0, 0);
         WaitForSingleObject(wake_ev, ms_wait);
     }
     reader_close(&r);
@@ -267,11 +334,15 @@ static void update(void)
     }
 }
 
-void stats_want(bool on)
+void stats_want(bool on, bool gpu, bool nv_telemetry, int interval_ms)
 {
-    if ((want != 0) == on) return;
-    InterlockedExchange(&want, on ? 1 : 0);
+    LONG ms = interval_ms >= 500 && interval_ms <= 5000 ? interval_ms : 1000;
+    bool changed = InterlockedExchange(&use_gpu, gpu ? 1 : 0) != (gpu ? 1 : 0);
+    changed |= InterlockedExchange(&use_nv, nv_telemetry ? 1 : 0) != (nv_telemetry ? 1 : 0);
+    changed |= InterlockedExchange(&interval, ms) != ms;
+    changed |= InterlockedExchange(&want, on ? 1 : 0) != (on ? 1 : 0);
     update();
+    if (changed && wake_ev) SetEvent(wake_ev);
 }
 
 bool stats_held(void) { return holds > 0; }

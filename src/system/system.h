@@ -95,6 +95,9 @@ typedef struct Stats {
     float  pct[STAT_COUNT];                       /* 0..100; gpu or disk < 0 if unknown */
     float  hist[STAT_COUNT][STAT_HISTORY];        /* oldest first */
     int    nhist;
+    unsigned long long vram_used, vram_total, net_bytes_in, net_bytes_out;
+    int    gpu_celsius;                         /* -1 when unavailable */
+    bool   net_valid;
     unsigned long long ram_used, ram_total;       /* bytes */
     unsigned long long disk_free, disk_total;     /* system drive, bytes */
     double net_down, net_up;                      /* bytes per second */
@@ -104,7 +107,7 @@ typedef struct Stats {
 } Stats;
 
 /* readings run on a background thread while anything shows them */
-void stats_want(bool on);                        /* menu bar or tray shows them */
+void stats_want(bool on, bool gpu, bool nv_telemetry, int interval_ms);                        /* menu bar or tray shows them */
 void stats_hold(bool on);                        /* a panel is open (counted) */
 void stats_get(Stats *out);
 bool stats_held(void);                          /* the Activity panel is open */

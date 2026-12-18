@@ -41,9 +41,8 @@ static bool hicon_to_image(HICON h, Image *out)
     ICONINFO ii;
     if (!GetIconInfo(h, &ii)) return false;
     bool ok = false;
-    if (ii.hbmColor) {
-        BITMAP bm;
-        GetObject(ii.hbmColor, sizeof bm, &bm);
+    BITMAP bm;
+    if (ii.hbmColor && GetObject(ii.hbmColor, sizeof bm, &bm)) {
         int w = bm.bmWidth, hgt = bm.bmHeight;
         if (w > 0 && hgt > 0 && image_alloc(out, w, hgt)) {
             BITMAPINFO bi;
@@ -55,7 +54,11 @@ static bool hicon_to_image(HICON h, Image *out)
             bi.bmiHeader.biBitCount = 32;
             bi.bmiHeader.biCompression = BI_RGB;
             HDC dc = GetDC(NULL);
-            GetDIBits(dc, ii.hbmColor, 0, (UINT)hgt, out->px, &bi, DIB_RGB_COLORS);
+            if (!dc || GetDIBits(dc, ii.hbmColor, 0, (UINT)hgt, out->px, &bi, DIB_RGB_COLORS) != hgt) {
+                if (dc) ReleaseDC(NULL, dc);
+                image_free(out);
+                goto done;
+            }
             size_t n = (size_t)w * (size_t)hgt;
             bool has_alpha = false;
             for (size_t i = 0; i < n && !has_alpha; i++)
@@ -64,7 +67,7 @@ static bool hicon_to_image(HICON h, Image *out)
                 /* legacy icon: take transparency from the AND mask */
                 uint32_t *mk = (uint32_t *)malloc(n * 4u);
                 if (mk) {
-                    GetDIBits(dc, ii.hbmMask, 0, (UINT)hgt, mk, &bi, DIB_RGB_COLORS);
+                    if (GetDIBits(dc, ii.hbmMask, 0, (UINT)hgt, mk, &bi, DIB_RGB_COLORS) == hgt)
                     for (size_t i = 0; i < n; i++)
                         out->px[i] = (out->px[i] & 0x00FFFFFFu) |
                                      ((mk[i] & 0x00FFFFFFu) ? 0u : 0xFF000000u);
@@ -76,6 +79,7 @@ static bool hicon_to_image(HICON h, Image *out)
             for (size_t i = 0; i < n; i++) {
                 uint32_t p = out->px[i];
                 uint32_t a = p >> 24;
+                if (a > 0) ok = true;
                 if (a == 255) continue;
                 if (a == 0) { out->px[i] = 0; continue; }
                 uint32_t r = ((p >> 16) & 255u) * a / 255u;
@@ -83,9 +87,10 @@ static bool hicon_to_image(HICON h, Image *out)
                 uint32_t b = (p & 255u) * a / 255u;
                 out->px[i] = (a << 24) | (r << 16) | (g << 8) | b;
             }
-            ok = true;
+            if (!ok) image_free(out);
         }
     }
+done:
     if (ii.hbmColor) DeleteObject(ii.hbmColor);
     if (ii.hbmMask) DeleteObject(ii.hbmMask);
     return ok;
@@ -222,10 +227,8 @@ bool icon_load(const wchar_t *path, int max_px, IconMips *out)
 {
     memset(out, 0, sizeof *out);
     int idx = sys_icon_index(path);
-    if (idx < 0) return false;
-
     Image src = { 0, 0, NULL };
-    HICON h = icon_from_list(SHIL_JUMBO, idx);
+    HICON h = idx >= 0 ? icon_from_list(SHIL_JUMBO, idx) : NULL;
     if (h) {
         bool got = hicon_to_image(h, &src);
         DestroyIcon(h);
@@ -235,14 +238,21 @@ bool icon_load(const wchar_t *path, int max_px, IconMips *out)
             if (r <= 64 && b <= 64) image_free(&src);   /* padded small icon */
         }
     }
-    if (!src.px) {
-        h = icon_from_list(SHIL_EXTRALARGE, idx);
-        if (!h) return false;
-        bool got = hicon_to_image(h, &src);
+    const int sizes[] = { SHIL_EXTRALARGE, SHIL_LARGE, SHIL_SMALL };
+    for (int i = 0; idx >= 0 && i < (int)ARRAYSIZE(sizes) && !src.px; i++) {
+        h = icon_from_list(sizes[i], idx);
+        if (!h) continue;
+        hicon_to_image(h, &src);
         DestroyIcon(h);
-        if (!got) return false;
     }
-
+    if (!src.px && !is_shell_path(path)) {
+        HICON large = NULL;
+        if (ExtractIconExW(path, 0, &large, NULL, 1) && large) {
+            hicon_to_image(large, &src);
+            DestroyIcon(large);
+        }
+    }
+    if (!src.px) return false;
     return finish_icon(src, max_px, out);
 }
 

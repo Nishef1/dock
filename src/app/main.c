@@ -142,7 +142,11 @@ static void restart_glass_timer(void)
 /* the usage monitor runs only while the menu bar or the tray shows it */
 static void usage_apply(void)
 {
-    stats_want(app.cfg.st_menubar || app.cfg.st_tray);
+    bool bar = app.cfg.mb_enabled && app.cfg.st_menubar;
+    int mode = app.cfg.st_display[2];
+    bool vram = app.cfg.st_gpu && (mode == 2 || mode == 3);
+    stats_want(bar || app.cfg.st_tray, app.cfg.st_gpu, bar && (app.cfg.st_gpu_temp || vram),
+               (int)app.cfg.st_interval);
     tray_apply(m.wnd);
 }
 
@@ -328,7 +332,7 @@ static LRESULT CALLBACK app_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     switch (msg) {
     case WM_USAGE_CHANGED:
         tray_update();
-        menubar_system_changed();
+        menubar_usage_changed();
         if (stats_held()) popup_invalidate();
         return 0;
     case WM_SYSTEM_CHANGED:
@@ -366,6 +370,7 @@ static LRESULT CALLBACK app_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     case WM_DISPLAYCHANGE:
         if (dock_hwnd()) {
+            preview_hide();
             display_select(app.cfg.monitor);
             dock_apply(false);
             menubar_apply();

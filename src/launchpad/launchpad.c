@@ -6,7 +6,7 @@
  * programs and Store apps alike) and from the folders in [launchpad] folders.
  * It is read on a worker thread each time Launchpad opens; the previous list
  * shows until the new one is ready, so opening is instant after the first time.
- * Icons load on the UI thread a few per frame, and stay cached.
+ * A bounded background worker resolves and caches icons independently of painting.
  */
 #include "launchpad.h"
 #include "app/app.h"
@@ -32,6 +32,8 @@ typedef struct LpApp {
 typedef struct IconSlot {
     wchar_t  path[300];
     IconMips mips;
+    unsigned touched;
+    int      px, state;
     bool     ok;
 } IconSlot;
 
@@ -41,8 +43,6 @@ static struct {
     LpApp  *list;           /* the list shown, sorted by name */
     int     n;
     volatile LONG busy;
-    IconSlot *icons;
-    int     nicons, cap_icons;
     /* the open popup */
     wchar_t query[96];
     int     page;
@@ -217,24 +217,109 @@ void launchpad_refresh(void)
 
 /* ---------- icons ---------- */
 
+enum { ICON_CACHE = 192, ICON_EMPTY = 0, ICON_WAIT, ICON_LOAD, ICON_READY };
+static IconSlot icon_cache[ICON_CACHE];
+static SRWLOCK icon_lock = SRWLOCK_INIT;
+static unsigned icon_clock, icon_revision;
+static bool icon_worker_running;
+
+static unsigned icons_version(void)
+{
+    AcquireSRWLockShared(&icon_lock);
+    unsigned v = icon_revision;
+    ReleaseSRWLockShared(&icon_lock);
+    return v;
+}
+
+static DWORD WINAPI icon_worker(void *arg)
+{
+    (void)arg;
+    HRESULT co = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+    int batch = 0;
+    ULONGLONG ping = GetTickCount64();
+    for (;;) {
+        wchar_t path[300];
+        int slot = -1, px = 0;
+        AcquireSRWLockExclusive(&icon_lock);
+        for (int i = 0; i < ICON_CACHE; i++)
+            if (icon_cache[i].state == ICON_WAIT &&
+                (slot < 0 || icon_cache[i].touched > icon_cache[slot].touched)) slot = i;
+        if (slot < 0) {
+            icon_worker_running = false;
+            ReleaseSRWLockExclusive(&icon_lock);
+            if (batch) popup_invalidate();
+            break;
+        }
+        IconSlot *item = &icon_cache[slot];
+        item->state = ICON_LOAD;
+        wcscpy(path, item->path);
+        px = item->px;
+        ReleaseSRWLockExclusive(&icon_lock);
+
+        IconMips data = {0};
+        bool ok = SUCCEEDED(co) && icon_load(path, px, &data);
+        /* Launchpad doesn't draw per-icon shadows. */
+        image_free(&data.shadow);
+        AcquireSRWLockExclusive(&icon_lock);
+        item->mips = data;
+        item->ok = ok;
+        item->state = ICON_READY;
+        icon_revision++;
+        ReleaseSRWLockExclusive(&icon_lock);
+
+        if (++batch >= 8 || GetTickCount64() - ping >= 80) {
+            popup_invalidate();
+            ping = GetTickCount64();
+            batch = 0;
+        }
+    }
+    if (SUCCEEDED(co)) CoUninitialize();
+    return 0;
+}
+
 static IconSlot *icon_for(const wchar_t *path, int px, int *budget)
 {
-    for (int i = 0; i < L.nicons; i++)
-        if (!wcscmp(L.icons[i].path, path)) return &L.icons[i];
-    if (*budget <= 0) return NULL;
-    (*budget)--;
-    if (L.nicons == L.cap_icons) {
-        int cap = L.cap_icons ? L.cap_icons * 2 : 128;
-        IconSlot *grown = realloc(L.icons, (size_t)cap * sizeof *grown);
-        if (!grown) return NULL;
-        L.icons = grown;
-        L.cap_icons = cap;
+    if (wcslen(path) >= ARRAYSIZE(icon_cache[0].path)) return NULL;
+    int size = px <= 32 ? 32 : px <= 64 ? 64 : px <= 128 ? 128 : 256;
+    int evict = -1, least_pending = -1;
+    AcquireSRWLockExclusive(&icon_lock);
+    for (int i = 0; i < ICON_CACHE; i++) {
+        IconSlot *item = &icon_cache[i];
+        if (item->state && item->px >= size && !wcscmp(item->path, path)) {
+            if (item->state == ICON_READY) item->touched = ++icon_clock;
+            bool ready = item->state == ICON_READY;
+            ReleaseSRWLockExclusive(&icon_lock);
+            return ready ? item : NULL;
+        }
+        if (item->state == ICON_EMPTY ||
+            (item->state == ICON_READY && (evict < 0 || (icon_cache[evict].state != ICON_EMPTY &&
+                                                        item->touched < icon_cache[evict].touched))))
+            evict = i;
+        if (item->state == ICON_WAIT && (least_pending < 0 || item->touched < icon_cache[least_pending].touched))
+            least_pending = i;
     }
-    IconSlot *s = &L.icons[L.nicons++];
-    memset(s, 0, sizeof *s);
-    wcsncpy(s->path, path, 299);
-    s->ok = icon_load(path, px, &s->mips);
-    return s;
+    if (evict < 0) evict = least_pending;
+    if (evict >= 0 && *budget > 0) {
+        (*budget)--;
+        IconSlot *item = &icon_cache[evict];
+        IconMips before = item->mips;
+        *item = (IconSlot){0};
+        wcscpy(item->path, path);
+        item->px = size;
+        item->touched = ++icon_clock;
+        item->state = ICON_WAIT;
+        if (!icon_worker_running) {
+            HANDLE h = CreateThread(NULL, 0, icon_worker, NULL, 0, NULL);
+            if (h) { icon_worker_running = true; CloseHandle(h); }
+            else item->state = ICON_READY;
+        }
+        ReleaseSRWLockExclusive(&icon_lock);
+        icon_free(&before);
+        return NULL;
+    }
+    ReleaseSRWLockExclusive(&icon_lock);
+    return NULL;
 }
 
 /* ---------- for Spotlight ---------- */
@@ -344,6 +429,7 @@ typedef struct Layer {
     Canvas   cv;
     int      page;          /* page drawn into it, or -1 */
     unsigned stamp;         /* content version it was drawn for */
+    unsigned icons;         /* completed icon-cache revision it saw */
     int      pressed;       /* item drawn pressed, or -1 */
     bool     complete;      /* every icon was ready */
     bool     visible;
@@ -398,7 +484,7 @@ static int layer_x(int pg) { return G.mx0 + (int)lroundf(((float)pg - L.slide) *
 static int layer_y(void) { return G.my0 + (int)lroundf(G.top); }
 
 /* draw one page of icons into a layer */
-static void layer_draw(Layer *l, int pg, int *budget)
+static void layer_draw(Layer *l, int pg, int *budget, unsigned icons)
 {
     float s = (float)win_dpi(NULL) / 96.f;
     int w = (int)G.W, h = G.lh;
@@ -422,6 +508,8 @@ static void layer_draw(Layer *l, int pg, int *budget)
         } else {
             Rgba ph = { 1.f, 1.f, 1.f, 0.10f };
             canvas_rrect(c, ix + 4.f * s, iy + 4.f * s, isz - 8.f * s, isz - 8.f * s, 14.f * s, ph, ph, 0.f);
+            ui_draw_glyph(c, GL_APPWINDOW, ix + isz * 0.5f, iy + isz * 0.48f,
+                          (int)roundf(isz * 0.48f), (Rgba){1.f, 1.f, 1.f, 0.6f});
             if (!slot) l->complete = false;
         }
         ui_draw_text(c, a->name, cx + G.cellw * 0.5f, cy + 10.f * s + isz + 18.f * s, G.label_px, FW_MEDIUM,
@@ -429,6 +517,7 @@ static void layer_draw(Layer *l, int pg, int *budget)
     }
     l->page = pg;
     l->stamp = G.stamp;
+    l->icons = icons;
     l->pressed = (G.pressed >= pg * G.per && G.pressed < (pg + 1) * G.per) ? G.pressed : -1;
     if (!l->h) {
         layer_class();
@@ -453,23 +542,24 @@ static Layer *layer_for(int pg, int keep_a, int keep_b)
 }
 
 /* put the visible pages in place; returns false while icons are still loading */
-static bool layers_update(void)
+static void layers_update(void)
 {
     int first = (int)floorf(L.slide), last = (int)ceilf(L.slide);
     if (first < 0) first = 0;
     if (last >= G.pages) last = G.pages - 1;
-    int budget = 6;
-    bool done = true;
+    int budget = 48;
+    unsigned icons = icons_version();
+    bool moving = G.dragging || fabsf(L.slide - (float)L.page) > 0.01f;
     bool used[3] = { false, false, false };
     for (int pg = first; pg <= last; pg++) {
         Layer *l = layer_for(pg, first, last);
         int want_pressed = (G.pressed >= pg * G.per && G.pressed < (pg + 1) * G.per) ? G.pressed : -1;
-        if (l->page != pg || l->stamp != G.stamp || !l->complete || l->pressed != want_pressed)
-            layer_draw(l, pg, &budget);
+        if (l->page != pg || l->stamp != G.stamp || l->pressed != want_pressed ||
+            (!moving && !l->complete && l->icons != icons))
+            layer_draw(l, pg, &budget, icons);
         else
             layered_move(l->h, layer_x(pg), layer_y(), G.alpha);
         if (l->h && !l->visible) { ShowWindow(l->h, SW_SHOWNOACTIVATE); l->visible = true; }
-        if (!l->complete) done = false;
         used[l - G.ly] = true;
     }
     for (int i = 0; i < 3; i++)
@@ -477,7 +567,15 @@ static bool layers_update(void)
             ShowWindow(G.ly[i].h, SW_HIDE);
             G.ly[i].visible = false;
         }
-    return done;
+    if (!moving) {
+        for (int pg = first - 1; pg <= last + 1; pg++) {
+            if (pg < 0 || pg >= G.pages || (pg >= first && pg <= last)) continue;
+            for (int row = 0; row < G.per && budget > 0; row++) {
+                int i = pg * G.per + row;
+                if (i < L.nf) icon_for(L.list[L.filtered[i]].path, (int)G.isz, &budget);
+            }
+        }
+    }
 }
 
 static void on_alpha(Popup *p, int alpha)
@@ -510,6 +608,7 @@ static bool smooth_damp(float *x, float *v, float target, float smooth, float dt
 
 static void draw(Popup *p, Ui *u)
 {
+    p->vsync = false;
     Canvas *c = u->c;
     float s = u->s, W = (float)c->w, H = (float)c->h;
     LARGE_INTEGER now, f;
@@ -620,13 +719,14 @@ static void draw(Popup *p, Ui *u)
     if (!G.dragging && fabsf(L.slide - (float)L.page) > 0.0001f) {
         float secs = fmaxf(0.1f, app.cfg.lp_speed / 1000.f);
         smooth_damp(&L.slide, &L.slide_v, (float)L.page, secs * 0.32f, dt);
+        p->vsync = true;
         u->again = true;
     }
     if (enter && L.nf > 0 && !clicked_item) {
         launch(&L.list[L.filtered[0]]);
         p->done = true;
     }
-    if (!p->done && L.nf > 0 && !layers_update()) u->again = true;
+    if (!p->done && L.nf > 0) layers_update();
     if (L.nf == 0)
         for (int i = 0; i < 3; i++)
             if (G.ly[i].visible) { ShowWindow(G.ly[i].h, SW_HIDE); G.ly[i].visible = false; }
@@ -636,7 +736,6 @@ static void draw(Popup *p, Ui *u)
     if (L.nf == 0) {
         const wchar_t *msg = L.n == 0 ? L"Finding your apps\x2026" : L"No apps match your search";
         ui_draw_text(c, msg, W * 0.5f, my, (int)roundf(15.f * s), FW_MEDIUM, dim, UI_CENTER, 0.f);
-        if (L.n == 0) u->again = true;
     }
     LeaveCriticalSection(&L.lock);
 

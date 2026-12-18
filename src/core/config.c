@@ -21,6 +21,12 @@
 #define CORNERN "none|launchpad|desktop|taskview|controlcenter|lock|screensaver"
 #define CORNERL L"Nothing|Launchpad|Show the desktop|Task View|Control Center|Lock the screen|Start the screen saver"
 
+#define METRIC_MODE(i,key,label) \
+    { "stats", key "_display", NULL, SET_ENUM, OFF(st_display[i]), 0, 0, 5, 1, "", \
+      "default|percent|amount|both|bar|meter", L"Default|Percent|Amount|Percent and amount|Bar|Percent in meter", label, GROUP_STATS }
+#define METRIC_COLOR(i,key,label) \
+    { "stats", key "_color", NULL, SET_TEXT, OFF(st_color[i]), 0, 0, 8, 0, "", "", NULL, label, GROUP_STATS }
+
 const wchar_t *const kGroupTitles[GROUP_COUNT] = {
     L"Appearance", L"Glass", L"Magnification", L"Animation", L"Behaviour", L"Menu bar",
     L"Weather and clock", L"Hot corners", L"Dock apps", L"Launchpad", L"Usage monitor", L"Search"
@@ -64,7 +70,9 @@ const Setting kSettings[] = {
     { "dock", "easing",             NULL,            SET_ENUM,  OFF(easing),             0,    0,    1,    1,  "",
       "smooth|spring", L"Smooth|Spring (slight overshoot)", L"Motion", GROUP_MAGNIFY },
 
-    { "dock", "click_motion", NULL, SET_BOOL, OFF(click_motion), 1, 0, 1, 1, "", NULL, NULL, L"Magnify on click instead of hover", GROUP_ANIM },
+    { "dock", "zoom_trigger", NULL, SET_ENUM, OFF(zoom_trigger), 0, 0, 1, 1, "",
+      "hover|click", L"Hover|Click", L"Zoom trigger", GROUP_MAGNIFY },
+    { "dock", "fast_popups", NULL, SET_BOOL, OFF(fast_popups), 1, 0, 1, 1, "", NULL, NULL, L"Instant menus and panels", GROUP_ANIM },
     { "dock", "bounce",             NULL,            SET_BOOL,  OFF(bounce),             1,    0,    1,    1,  "",   NULL, NULL, L"Bounce while an app opens", GROUP_ANIM },
     { "dock", "bounce_height",      NULL,            SET_FLOAT, OFF(bounce_height),      50,   0,    150,  5,  "%",  NULL, NULL, L"Bounce height", GROUP_ANIM },
     { "dock", "bounce_duration",    NULL,            SET_FLOAT, OFF(bounce_duration),    900,  200,  3000, 50, "ms", NULL, NULL, L"Bounce duration", GROUP_ANIM },
@@ -103,6 +111,7 @@ const Setting kSettings[] = {
       "none|persian", L"None|Persian (Solar Hijri)", L"Second calendar", GROUP_WEATHER },
 
     { "dock", "previews",           NULL,            SET_BOOL,  OFF(previews),           1,    0,    1,    1,  "",   NULL, NULL, L"Window previews on hover", GROUP_BEHAVIOUR },
+    { "dock", "preview_peek", NULL, SET_BOOL, OFF(preview_peek), 1, 0, 1, 1, "", NULL, NULL, L"Spotlight a hovered window preview", GROUP_BEHAVIOUR },
     { "dock", "preview_delay",      NULL,            SET_FLOAT, OFF(preview_delay),      450,  0,    2000, 50, "ms", NULL, NULL, L"Show previews after", GROUP_BEHAVIOUR },
     { "dock", "scroll_cycle",       NULL,            SET_BOOL,  OFF(scroll_cycle),       1,    0,    1,    1,  "",   NULL, NULL, L"Scroll over an icon to cycle its windows", GROUP_BEHAVIOUR },
     { "dock", "launchpad_icon",     NULL,            SET_BOOL,  OFF(launchpad_icon),     1,    0,    1,    1,  "",   NULL, NULL, L"Launchpad icon in the dock", GROUP_LAUNCHPAD },
@@ -120,6 +129,20 @@ const Setting kSettings[] = {
     { "stats", "gpu",               NULL,            SET_BOOL,  OFF(st_gpu),             1,    0,    1,    1,  "",   NULL, NULL, L"Graphics (GPU)", GROUP_STATS },
     { "stats", "disk",              NULL,            SET_BOOL,  OFF(st_disk),            1,    0,    1,    1,  "",   NULL, NULL, L"Disk activity", GROUP_STATS },
     { "stats", "network",           NULL,            SET_BOOL,  OFF(st_net),             0,    0,    1,    1,  "",   NULL, NULL, L"Network speed", GROUP_STATS },
+    METRIC_MODE(0, "cpu", L"CPU display"),
+    METRIC_MODE(1, "memory", L"RAM display"),
+    METRIC_MODE(2, "gpu", L"GPU display"),
+    METRIC_MODE(3, "disk", L"Disk display"),
+    { "stats", "network_display", NULL, SET_ENUM, OFF(st_net_mode), 0, 0, 1, 1, "",
+      "rate|total", L"Transfer rate|Adapter totals", L"Network display", GROUP_STATS },
+    { "stats", "gpu_temperature", NULL, SET_BOOL, OFF(st_gpu_temp), 0, 0, 1, 1, "", NULL, NULL,
+      L"GPU temperature (NVIDIA)", GROUP_STATS },
+    METRIC_COLOR(0, "cpu", L"CPU colour"),
+    METRIC_COLOR(1, "memory", L"RAM colour"),
+    METRIC_COLOR(2, "gpu", L"GPU colour"),
+    METRIC_COLOR(3, "disk", L"Disk colour"),
+    METRIC_COLOR(4, "network", L"Network colour"),
+    METRIC_COLOR(5, "temperature", L"Temperature colour"),
     { "stats", "interval",          NULL,            SET_FLOAT, OFF(st_interval),        1000, 500,  5000, 100, "ms", NULL, NULL, L"Read every", GROUP_STATS },
     { "search", "enabled",          NULL,            SET_BOOL,  OFF(sr_enabled),         1,    0,    1,    1,  "",   NULL, NULL, L"Search files and apps", GROUP_SEARCH },
     { "search", "hotkey",           NULL,            SET_ENUM,  OFF(sr_hotkey),          0,    0,    3,    1,  "",
@@ -235,6 +258,22 @@ static void setting_parse(Config *c, const Setting *s, const char *v)
         double d = strtod(v, &end);
         if (end != v) setting_put(c, s, (float)d);
     }
+}
+
+bool config_color(const wchar_t *text, COLORREF *out)
+{
+    if (text[0] != L'#' || wcslen(text) != 7) return false;
+    unsigned code = 0;
+    for (int i = 1; i <= 6; i++) {
+        wchar_t c = towlower(text[i]);
+        unsigned n;
+        if (c >= L'0' && c <= L'9') n = (unsigned)(c - L'0');
+        else if (c >= L'a' && c <= L'f') n = (unsigned)(c - L'a') + 10u;
+        else return false;
+        code = code * 16u + n;
+    }
+    *out = RGB(code >> 16, (code >> 8) & 255u, code & 255u);
+    return true;
 }
 
 void config_defaults(Config *c)

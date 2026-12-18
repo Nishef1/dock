@@ -39,7 +39,7 @@ enum {
     ID_SIDE0 = 100, ID_APP0 = 300, ID_CTRL0 = 1000, ID_FIELD0 = 3000
 };
 
-enum { ACT_NONE, ACT_ENUM, ACT_DISPLAY, ACT_ADD_APP, ACT_ADD_SEPARATOR, ACT_CHOOSE_ICON, ACT_RESET_ICON, ACT_ADD_FOLDER, ACT_DEFAULTS, ACT_EDITINI, ACT_FIND, ACT_CLOSE, ACT_MIN };
+enum { ACT_NONE, ACT_ENUM, ACT_DISPLAY, ACT_COLOR, ACT_ADD_APP, ACT_ADD_SEPARATOR, ACT_CHOOSE_ICON, ACT_RESET_ICON, ACT_ADD_FOLDER, ACT_DEFAULTS, ACT_EDITINI, ACT_FIND, ACT_CLOSE, ACT_MIN };
 
 static struct {
     HWND    wnd;
@@ -86,9 +86,14 @@ static void format_value(const Setting *s, float v, wchar_t *out, int cap)
 
 /* text settings, and numbers too fine for a slider (latitude), use a field */
 static bool is_display(const Setting *s) { return s->offset == offsetof(Config, monitor); }
+static bool is_color(const Setting *s)
+{
+    return s->type == SET_TEXT && s->offset >= offsetof(Config, st_color) &&
+           s->offset < offsetof(Config, st_color) + sizeof app.cfg.st_color;
+}
 static bool is_edit(const Setting *s)
 {
-    return (s->type == SET_TEXT && !is_display(s)) || (s->type == SET_FLOAT && s->step < 0.01f);
+    return (s->type == SET_TEXT && !is_display(s) && !is_color(s)) || (s->type == SET_FLOAT && s->step < 0.01f);
 }
 static bool is_font(const Setting *s) { return s->offset == offsetof(Config, font); }
 static bool is_wide(const Setting *s)
@@ -305,7 +310,17 @@ static void draw_row(int i, float bx, float y, float bw)
     ui_draw_text(u->c, s->title, xl, cy, px, FW_NORMAL, u->th.text, UI_LEFT,
                  is_wide(s) ? 0.f : (xr - xl) * 0.5f);
 
-    if (is_display(s)) {
+    if (is_color(s)) {
+        const wchar_t *value = setting_text(&cfg, s);
+        COLORREF color;
+        bool custom = config_color(value, &color);
+        RECT a;
+        if (mac_popup(ID_CTRL0 + i, xr + S(6), cy, custom ? value : L"Automatic", &a)) {
+            w.act = ACT_COLOR;
+            w.act_setting = i;
+            w.act_anchor = a;
+        }
+    } else if (is_display(s)) {
         const wchar_t *device = cfg.monitor;
         const wchar_t *label = L"Primary display";
         wchar_t name[64];
@@ -650,6 +665,36 @@ static void run_action(void)
         }
         break;
     }
+    case ACT_COLOR: {
+        const Setting *s = &kSettings[w.act_setting];
+        HMENU m = CreatePopupMenu();
+        if (!m) break;
+        COLORREF color = RGB(40, 132, 230);
+        bool custom = config_color(setting_text(&app.cfg, s), &color);
+        AppendMenuW(m, MF_STRING | (!custom ? MF_CHECKED : 0), 1, L"Automatic");
+        AppendMenuW(m, MF_STRING, 2, L"Choose Colour\x2026");
+        int selected = menu_track_at(m, w.act_anchor, POP_BELOW);
+        DestroyMenu(m);
+        wchar_t value[8] = L"";
+        if (selected == 2 && w.wnd) {
+            static COLORREF palette[16];
+            CHOOSECOLORW cc = {0};
+            cc.lStructSize = sizeof cc;
+            cc.hwndOwner = w.wnd;
+            cc.lpCustColors = palette;
+            cc.rgbResult = color;
+            cc.Flags = CC_RGBINIT | CC_FULLOPEN;
+            if (!ChooseColorW(&cc)) break;
+            swprintf(value, ARRAYSIZE(value), L"#%02X%02X%02X", (unsigned)GetRValue(cc.rgbResult),
+                     (unsigned)GetGValue(cc.rgbResult), (unsigned)GetBValue(cc.rgbResult));
+        }
+        if ((selected == 1 || selected == 2) && w.wnd) {
+            Config cfg = app.cfg;
+            setting_put_text(&cfg, s, value);
+            apply(&cfg);
+        }
+        break;
+    }
     case ACT_DISPLAY: {
         wchar_t names[32][CCHDEVICENAME];
         int n = display_list(names, ARRAYSIZE(names));
@@ -931,6 +976,17 @@ void settings_sync(void)
     if (!w.wnd) return;
     set_window_dark_title(w.wnd, app.dark);
     if (w.app_sel >= app.napps) w.app_sel = app.napps - 1;
+    frame();
+}
+
+void settings_open_group(int page)
+{
+    settings_open();
+    if (!w.wnd || page < 0 || page >= GROUP_COUNT) return;
+    w.group = page;
+    w.scroll = 0.f;
+    w.u.focus = w.last_focus = 0;
+    w.ntext = 0;
     frame();
 }
 

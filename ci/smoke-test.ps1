@@ -167,6 +167,16 @@ if ($preview) {
     "Preview window: {0},{1} - {2},{3}" -f $preview.Left, $preview.Top, $preview.Right, $preview.Bottom
     $area = New-Object System.Drawing.Rectangle 0, ($preview.Top - 10), $screen.Width, ($screen.Height - $preview.Top + 10)
     Shot "09-preview" $area
+    [W]::SetCursorPos($preview.Left + 96, $preview.Top + 80) | Out-Null
+    Start-Sleep -Milliseconds 450
+    $peek = WinRect "LiteDockWindowSpotlight"
+    if ($peek) {
+        Shot "09b-window-spotlight" $null
+        [W]::SetCursorPos(400, 300) | Out-Null
+        Start-Sleep -Milliseconds 500
+        if (WinRect "LiteDockWindowSpotlight") { Diagnose "Window spotlight did not hide when the pointer left" }
+    } else { "Window spotlight unavailable on this runner" }
+
 } else { "Preview window: did not open" }
 if ($p.HasExited) { throw "dock.exe crashed while showing previews (code $($p.ExitCode))" }
 [W]::SetCursorPos(400, 300) | Out-Null
@@ -222,6 +232,9 @@ Shot "26-tray" (New-Object System.Drawing.Rectangle ($screen.Width - 520), ($scr
 Start-Process -FilePath $exe -ArgumentList "--launchpad" | Out-Null
 Start-Sleep -Seconds 4
 Shot "20-launchpad" $null
+[System.Windows.Forms.SendKeys]::SendWait("{RIGHT}{LEFT}")
+Start-Sleep -Milliseconds 600
+if ($p.HasExited) { throw "dock.exe crashed while switching Launchpad pages" }
 [System.Windows.Forms.SendKeys]::SendWait("note")
 Start-Sleep -Seconds 1
 Shot "21-launchpad-search" $null

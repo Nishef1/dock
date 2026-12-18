@@ -18,6 +18,7 @@
 #include "ui/icons.h"
 #include "panels.h"
 #include "app/app.h"
+#include "settings/settings.h"
 #include "core/platform.h"
 #include "render/canvas.h"
 #include "render/glass.h"
@@ -88,7 +89,7 @@ static struct {
     bool   wifi_on;
     NetState net;
     Stats  st;               /* last readings shown */
-    int    st_sig;           /* rounded readings, to redraw only on a change */
+    uint64_t st_sig;           /* rounded readings, to redraw only on a change */
     int    ticks;
     wchar_t weather[24];
     int    weather_code;
@@ -280,52 +281,97 @@ static int stats_kinds(int *out)
     return n;
 }
 
+enum { USAGE_PCT = 1, USAGE_AMOUNT = 2, USAGE_BAR = 4, USAGE_METER = 8 };
+
+static int usage_style(int kind)
+{
+    const int local[] = { 0, USAGE_PCT, USAGE_AMOUNT, USAGE_PCT | USAGE_AMOUNT, USAGE_BAR, USAGE_METER };
+    const int fallback[] = { USAGE_BAR, USAGE_PCT, USAGE_BAR | USAGE_PCT, USAGE_METER };
+    int mode = cfg()->st_display[kind];
+    return mode > 0 && mode < (int)ARRAYSIZE(local) ? local[mode] : fallback[cfg()->st_style];
+}
+
 static float stats_pct_w(void) { return ui_text_w(L"100%", (int)roundf(font_px() * 0.86f), FW_SEMIBOLD); }
-static float stats_net_w(void) { return ui_text_w(L"\x2193 888.8 MB/s", (int)roundf(font_px() * 0.66f), FW_SEMIBOLD); }
+static float stats_amount_w(int k)
+{
+    const wchar_t *v = k == STAT_CPU ? L"999.9 cores" : L"999.9 GB";
+    return ui_text_w(v, (int)roundf(font_px() * 0.86f), FW_SEMIBOLD);
+}
+static float stats_net_w(void)
+{
+    return ui_text_w(L"\x2193 888.8 MB/s", (int)roundf(font_px() * 0.66f), FW_SEMIBOLD);
+}
+
+static Rgba metric_color(int k, float value, Rgba fallback)
+{
+    COLORREF color;
+    if (config_color(cfg()->st_color[k], &color))
+        return (Rgba){GetRValue(color) / 255.f, GetGValue(color) / 255.f, GetBValue(color) / 255.f, 1.f};
+    return value >= 0.f ? panel_load_color(value, fallback) : fallback;
+}
+
+static void metric_amount(int k, wchar_t *out, int cap)
+{
+    wcscpy(out, L"\x2014");
+    if (!b.st.valid) return;
+    if (k == STAT_CPU && b.st.pct[k] >= 0.f && b.st.cores > 0)
+        swprintf(out, (size_t)cap, L"%.1f cores", (double)b.st.pct[k] * b.st.cores / 100.0);
+    else if (k == STAT_RAM && b.st.ram_total) stats_size_text(b.st.ram_used, out, cap);
+    else if (k == STAT_GPU && b.st.vram_total) stats_size_text(b.st.vram_used, out, cap);
+    else if (k == STAT_DISK && b.st.disk_total) stats_size_text(b.st.disk_total - b.st.disk_free, out, cap);
+}
+
+static float temp_width(void)
+{
+    return ui_text_w(L"100 °C", (int)roundf(font_px() * 0.86f), FW_SEMIBOLD);
+}
 
 static float stats_width(void)
 {
-    float s = b.s, px = font_px();
+    float s = b.s, px = font_px(), w = 0.f;
     int k[STAT_COUNT], n = stats_kinds(k);
-    int style = cfg()->st_style;
-    float one = roundf(px * 1.05f) + 3.f * s;                 /* icon */
-    if (style == 0 || style == 2) one += 5.f * s + 3.f * s;                  /* bar */
-    if (style != 0) one += stats_pct_w() + (style == 3 ? 8.f : 1.f) * s;            /* percent */
-    float w = (float)n * one + (float)(n > 0 ? n - 1 : 0) * 7.f * s;
-    if (cfg()->st_net) w += (n ? 9.f * s : 0.f) + stats_net_w();
+    for (int i = 0; i < n; i++) {
+        int style = usage_style(k[i]);
+        if (i) w += 7.f * s;
+        w += roundf(px * 1.05f) + 3.f * s;
+        if (style & USAGE_BAR) w += 8.f * s;
+        if (style & (USAGE_PCT | USAGE_METER)) w += stats_pct_w() + (style == USAGE_METER ? 8.f : 1.f) * s;
+        if (style & USAGE_AMOUNT) w += stats_amount_w(k[i]) + 2.f * s;
+    }
+    if (cfg()->st_net) w += (w > 0.f ? 9.f * s : 0.f) + stats_net_w();
+    if (cfg()->st_gpu_temp) w += (w > 0.f ? 9.f * s : 0.f) + roundf(px * 1.05f) + 3.f * s + temp_width();
     return w;
 }
 
 static void draw_stats_item(Canvas *c, const El *e, float H, Rgba text)
 {
     float s = b.s, px = font_px(), gap = roundf(px * 0.72f), x = e->x + gap, cy = H * 0.5f;
-    int k[STAT_COUNT], n = stats_kinds(k);
-    int style = cfg()->st_style;
+    int k[STAT_COUNT], n = stats_kinds(k), text_px = (int)roundf(px * 0.86f);
     const wchar_t *glyphs[STAT_COUNT] = { GL_CPU, GL_MEMORY, GL_GPU, GL_DISK };
-    float bh = roundf(px * 1.02f), by = cy - bh * 0.5f;
+    float bh = roundf(px * 1.02f), by = cy - bh * 0.5f, iz = roundf(px * 1.05f);
     for (int i = 0; i < n; i++) {
-        float measured = b.st.valid ? b.st.pct[k[i]] : -1.f;
+        int kind = k[i], style = usage_style(kind);
+        if (i) x += 7.f * s;
+        float measured = b.st.valid ? b.st.pct[kind] : -1.f;
         bool known = isfinite(measured) && measured >= 0.f;
         float v = known ? fminf(measured, 100.f) : 0.f;
-        Rgba lc = known ? panel_load_color(v, text) : text;
-        float iz = roundf(px * 1.05f);
-        ui_draw_glyph(c, glyphs[k[i]], x + iz * 0.5f, cy, (int)iz, text);
+        Rgba lc = metric_color(kind, known ? v : -1.f, text);
+        ui_draw_glyph(c, glyphs[kind], x + iz * 0.5f, cy, (int)iz, lc);
         x += iz + 3.f * s;
-        if (style == 0 || style == 2) {                         /* a slim level bar */
-            Rgba tr = text;
-            tr.a *= 0.22f;
-            canvas_rrect(c, x, by, 5.f * s, bh, 1.5f * s, tr, tr, 0.f);
+        if (style & USAGE_BAR) {
+            Rgba track = text;
+            track.a *= 0.22f;
+            canvas_rrect(c, x, by, 5.f * s, bh, 1.5f * s, track, track, 0.f);
             float fh = bh * v / 100.f;
             if (fh > 0.f) canvas_rrect(c, x, by + bh - fh, 5.f * s, fh, 1.5f * s, lc, lc, 0.f);
-            x += 5.f * s + 3.f * s;
+            x += 8.f * s;
         }
-        if (style != 0) {
+        if (style & (USAGE_PCT | USAGE_METER)) {
             wchar_t t[8];
             if (known) swprintf(t, 8, L"%.0f%%", v);
             else wcscpy(t, L"\x2014");
-            int text_px = (int)roundf(px * 0.86f);
             float tw = stats_pct_w();
-            if (style == 3) {
+            if (style == USAGE_METER) {
                 float mw = tw + 7.f * s;
                 Rgba track = text, fill = lc;
                 track.a *= 0.12f;
@@ -335,22 +381,45 @@ static void draw_stats_item(Canvas *c, const El *e, float H, Rgba text)
                 ui_draw_text(c, t, x + mw * 0.5f, cy, text_px, FW_SEMIBOLD, text, UI_CENTER, 0.f);
                 x += mw + s;
             } else {
-                ui_draw_text(c, t, x, cy, text_px, FW_SEMIBOLD, style == 2 ? text : lc, UI_LEFT, 0.f);
+                ui_draw_text(c, t, x, cy, text_px, FW_SEMIBOLD, lc, UI_LEFT, 0.f);
                 x += tw + s;
             }
         }
-        x += 7.f * s;
+        if (style & USAGE_AMOUNT) {
+            wchar_t amount[24];
+            metric_amount(kind, amount, ARRAYSIZE(amount));
+            float w = stats_amount_w(kind);
+            ui_draw_text(c, amount, x, cy, text_px, FW_SEMIBOLD, lc, UI_LEFT, w);
+            x += w + 2.f * s;
+        }
     }
     if (cfg()->st_net) {
-        if (n) x += 2.f * s;
-        wchar_t d[24], u[24], l1[32], l2[32];
-        stats_rate_text(b.st.valid ? b.st.net_down : 0.0, d, 24);
-        stats_rate_text(b.st.valid ? b.st.net_up : 0.0, u, 24);
+        if (n) x += 9.f * s;
+        wchar_t d[24] = L"\x2014", u[24] = L"\x2014", l1[32], l2[32];
+        if (b.st.valid && b.st.net_valid) {
+            if (cfg()->st_net_mode == 1) {
+                stats_size_text(b.st.net_bytes_in, d, ARRAYSIZE(d));
+                stats_size_text(b.st.net_bytes_out, u, ARRAYSIZE(u));
+            } else {
+                stats_rate_text(b.st.net_down, d, ARRAYSIZE(d));
+                stats_rate_text(b.st.net_up, u, ARRAYSIZE(u));
+            }
+        }
         swprintf(l1, 32, L"\x2191 %ls", u);
         swprintf(l2, 32, L"\x2193 %ls", d);
         int sp = (int)roundf(px * 0.66f);
-        ui_draw_text(c, l1, x, cy - (float)sp * 0.52f, sp, FW_SEMIBOLD, text, UI_LEFT, 0.f);
-        ui_draw_text(c, l2, x, cy + (float)sp * 0.52f, sp, FW_SEMIBOLD, text, UI_LEFT, 0.f);
+        Rgba cc = metric_color(4, -1.f, text);
+        ui_draw_text(c, l1, x, cy - (float)sp * 0.52f, sp, FW_SEMIBOLD, cc, UI_LEFT, stats_net_w());
+        ui_draw_text(c, l2, x, cy + (float)sp * 0.52f, sp, FW_SEMIBOLD, cc, UI_LEFT, stats_net_w());
+        x += stats_net_w();
+    }
+    if (cfg()->st_gpu_temp) {
+        if (n || cfg()->st_net) x += 9.f * s;
+        wchar_t t[12] = L"\x2014";
+        if (b.st.valid && b.st.gpu_celsius >= 0) swprintf(t, ARRAYSIZE(t), L"%d °C", b.st.gpu_celsius);
+        Rgba cc = metric_color(5, -1.f, text);
+        ui_draw_glyph(c, L"ñ11", x + iz * 0.5f, cy, (int)iz, cc);
+        ui_draw_text(c, t, x + iz + 3.f * s, cy, text_px, FW_SEMIBOLD, cc, UI_LEFT, temp_width());
     }
 }
 
@@ -391,7 +460,7 @@ static void rebuild(void)
         add(EL_BATTERY, t, true, 0, false);
     }
     if (cfg()->weather) add(EL_WEATHER, b.weather[0] ? b.weather : L"", true, 0, false);
-    if (cfg()->st_menubar && stats_items() > 0) add(EL_STATS, L"", true, 0, false);
+    if (cfg()->st_menubar && (stats_items() > 0 || cfg()->st_gpu_temp)) add(EL_STATS, L"", true, 0, false);
     add(EL_INPUT, b.lang, true, 0, false);
 
     /* text masks and widths */
@@ -432,6 +501,35 @@ static void rebuild(void)
     b.dirty = true;
 }
 
+void menubar_usage_changed(void)
+{
+    if (!b.shown || !cfg()->st_menubar) return;
+    stats_get(&b.st);
+    uint64_t sig = b.st.valid ? 1u : 0u;
+    if (b.st.valid) {
+        for (int k = 0; k < STAT_COUNT; k++) sig = sig * 31u + (uint64_t)(lroundf(b.st.pct[k]) + 1);
+        sig = sig * 31u + b.st.ram_used / 107374182u;
+        sig = sig * 31u + b.st.vram_used / 107374182u + (b.st.vram_total ? 1u : 0u);
+        sig = sig * 31u + (b.st.disk_total - b.st.disk_free) / 107374182u;
+        sig = sig * 31u + (uint64_t)(b.st.gpu_celsius + 1);
+        if (cfg()->st_net) {
+            sig = sig * 31u + (b.st.net_valid ? 1u : 0u);
+            if (cfg()->st_net_mode == 1) {
+                sig = sig * 31u + b.st.net_bytes_in / 107374182u;
+                sig = sig * 31u + b.st.net_bytes_out / 107374182u;
+            } else {
+                sig = sig * 31u + (uint64_t)(b.st.net_down / 1000.0);
+                sig = sig * 31u + (uint64_t)(b.st.net_up / 1000.0);
+            }
+        }
+    }
+    if (sig != b.st_sig) {
+        b.st_sig = sig;
+        b.dirty = true;
+        app_wake();
+    }
+}
+
 static void refresh_facts(bool force)
 {
     wchar_t clock[96], lang[16], wx[24];
@@ -448,17 +546,7 @@ static void refresh_facts(bool force)
     net_read(&net);
     bool net_changed = net.kind != b.net.kind || net.has_ethernet != b.net.has_ethernet || net.connected != b.net.connected;
     b.net = net;
-    stats_get(&b.st);
-    int sig = 0;
-    if (cfg()->st_menubar && b.st.valid) {
-        for (int k = 0; k < STAT_COUNT; k++) sig = sig * 31 + (int)lroundf(b.st.pct[k]);
-        sig = sig * 31 + (int)(b.st.net_down / 1e4) * 7 + (int)(b.st.net_up / 1e4);
-    }
-    if (sig != b.st_sig) {
-        b.st_sig = sig;
-        b.dirty = true;                       /* same layout, new numbers */
-        app_wake();
-    }
+    menubar_usage_changed();
     read_weather(wx, 24, &code, &day);
     if (force || wcscmp(clock, b.clock) || wcscmp(lang, b.lang) || pct != b.battery || bat.charging != b.charging ||
         vg != b.vol_glyph || wcscmp(wx, b.weather) || code != b.weather_code || day != b.weather_day || net_changed) {
@@ -977,7 +1065,6 @@ static void open_element(int i)
     /* nothing was chosen: give the keyboard back to the app the user was in */
     HWND fg = GetForegroundWindow();
     if ((!fg || app_owns(fg)) && before && IsWindow(before) && !app_owns(before)) SetForegroundWindow(before);
-    refresh_facts(true);
     app_wake();
 }
 
@@ -990,6 +1077,45 @@ void menubar_open_panel(int which)
             open_element(i);
             return;
         }
+}
+
+static void stats_context_menu(int index)
+{
+    HMENU menu = CreatePopupMenu();
+    if (!menu) return;
+    const wchar_t *names[] = {L"CPU", L"Memory", L"Graphics", L"Disk"};
+    const wchar_t *formats[] = {L"Default", L"Percent", L"Amount", L"Percent and amount", L"Bar", L"Percent in meter"};
+    for (int k = 0; k < STAT_COUNT; k++) {
+        HMENU sub = CreatePopupMenu();
+        if (!sub) continue;
+        for (int i = 0; i < (int)ARRAYSIZE(formats); i++)
+            AppendMenuW(sub, MF_STRING | (cfg()->st_display[k] == i ? MF_CHECKED : 0),
+                        (UINT_PTR)(4000 + k * 10 + i), formats[i]);
+        AppendMenuW(menu, MF_POPUP, (UINT_PTR)sub, names[k]);
+    }
+    HMENU net = CreatePopupMenu();
+    if (net) {
+        AppendMenuW(net, MF_STRING | (!cfg()->st_net_mode ? MF_CHECKED : 0), 4100, L"Transfer rate");
+        AppendMenuW(net, MF_STRING | (cfg()->st_net_mode ? MF_CHECKED : 0), 4101, L"Adapter totals");
+        AppendMenuW(menu, MF_POPUP, (UINT_PTR)net, L"Network");
+    }
+    AppendMenuW(menu, MF_STRING | (cfg()->st_gpu_temp ? MF_CHECKED : 0), 4102, L"GPU temperature (NVIDIA)");
+    AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(menu, MF_STRING, 4103, L"Usage Settings\x2026");
+    int id = menu_track_at(menu, item_rect(&b.el[index]), POP_BELOW_RIGHT);
+    DestroyMenu(menu);
+    if (id == 4103) {
+        settings_open_group(GROUP_STATS);
+        return;
+    }
+    Config cfg_new = app.cfg;
+    if (id >= 4000 && id < 4040 && (id - 4000) % 10 <= 5)
+        cfg_new.st_display[(id - 4000) / 10] = (id - 4000) % 10;
+    else if (id == 4100 || id == 4101) cfg_new.st_net_mode = id - 4100;
+    else if (id == 4102) cfg_new.st_gpu_temp = !cfg_new.st_gpu_temp;
+    else return;
+    app_set_config(&cfg_new);
+    settings_sync();
 }
 
 /* ---------- hiding ---------- */
@@ -1043,9 +1169,12 @@ static LRESULT CALLBACK bar_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     case WM_LBUTTONDOWN:
         open_element(hit(GET_X_LPARAM(lp)));
         return 0;
-    case WM_RBUTTONUP:
-        open_element(0);
+    case WM_RBUTTONUP: {
+        int index = hit(GET_X_LPARAM(lp));
+        if (index >= 0 && b.el[index].kind == EL_STATS) stats_context_menu(index);
+        else open_element(0);
         return 0;
+    }
     case WM_TIMER:
         if (wp == TIMER_TICK) {
             refresh_facts(false);

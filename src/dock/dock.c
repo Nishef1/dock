@@ -82,6 +82,7 @@ static struct {
     bool  hovering, tracking, menu_open, animating, dirty;
     float mouse_u, mouse_v;
     float hover_amt, hover_vel, hide_amt, hide_vel, hide_target;
+    ULONGLONG zoom_until;
     int   hot, pressed;
 
     /* dragging a pinned icon */
@@ -458,7 +459,7 @@ static const wchar_t *tile_glyph(const Item *it)
 static bool make_icon_tile(Item *it, bool found)
 {
     const wchar_t *glyph = tile_glyph(it);
-    if (!glyph && !found) return false;
+    if (!glyph && !found) glyph = GL_APPWINDOW;
     int px = 32;
     while (px < d.icon_px && px < 512) px *= 2;
     Canvas cv = {0};
@@ -746,6 +747,9 @@ static void draw_icon(Canvas *c, const Item *it, float x, float y, float size, f
     else
         canvas_rrect(c, x + size * 0.08f, y + size * 0.08f, size * 0.84f, size * 0.84f, size * 0.22f,
                      (Rgba){ 0.55f, 0.57f, 0.62f, 0.9f * alpha }, (Rgba){ 0, 0, 0, 0 }, 0.f);
+    if (!img)
+        ui_draw_glyph(c, GL_APPWINDOW, x + size * 0.5f, y + size * 0.5f, (int)roundf(size * 0.49f),
+                      (Rgba){1.f, 1.f, 1.f, alpha});
 }
 
 static void draw_label(Canvas *c, const Item *it, const Slot *hs, float v_top)
@@ -776,7 +780,7 @@ static void draw_label(Canvas *c, const Item *it, const Slot *hs, float v_top)
     }
     px = clampf(px, 2.f, (float)d.win_w - pw - 2.f);
     py = clampf(py, 2.f, (float)d.win_h - ph - 2.f);
-    float a = cfg()->click_motion ? 1.f : clampf(d.hover_amt * 1.4f - 0.2f, 0.f, 1.f);
+    float a = cfg()->zoom_trigger ? 1.f : clampf(d.hover_amt * 1.4f - 0.2f, 0.f, 1.f);
     Rgba pill = t->pill, pb = t->pill_border, tx = t->text;
     pill.a *= a; pb.a *= a; tx.a *= a;
     canvas_rrect_shadow(c, px, py, pw, ph, ph * 0.5f, 9.f * s, 2.f * s, 0.20f * a);
@@ -880,7 +884,7 @@ static void render(void)
             } else draw_icon(c, it, x, y, size, d.drag_remove ? 0.45f : 0.95f, 1.f);
         }
 
-        if (cfg()->labels && d.hot >= 0 && (cfg()->click_motion || d.hover_amt > 0.05f) && d.pressed < 0 && !preview_visible()) {
+        if (cfg()->labels && d.hot >= 0 && (cfg()->zoom_trigger || d.hover_amt > 0.05f) && d.pressed < 0 && !preview_visible()) {
             const Slot *hs = slot_of(d.hot);
             if (hs) {
                 const Item *it = &d.items[d.hot];
@@ -910,7 +914,8 @@ static void tick(float dt)
     bool spring = c->easing == EASE_SPRING;
     bool moving = false;
     float mag = c->magnify_speed / 1000.f;
-    bool magnify = c->click_motion ? d.pressed >= 0 || d.dragging : d.hovering || d.dragging;
+    bool magnify = c->zoom_trigger ? d.pressed >= 0 || d.dragging || GetTickCount64() < d.zoom_until
+                                   : d.hovering || d.dragging;
     moving |= animate(&d.hover_amt, &d.hover_vel, magnify ? 1.f : 0.f, dt,
                       d.hovering ? mag : mag * 2.f, spring);
     float before = d.hide_amt;
@@ -1539,7 +1544,7 @@ static LRESULT CALLBACK dock_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             for (int i = 0; i < d.count; i++)
                 if (apps_owns_window(&d.items[i], (HWND)lp) && GetForegroundWindow() != (HWND)lp) {
                     d.items[i].attention = true;
-                    if (!cfg()->click_motion) start_bounce(&d.items[i]);
+                    if (!cfg()->zoom_trigger) start_bounce(&d.items[i]);
                 }
         } else if (code == HSHELL_WINDOWACTIVATED || code == HSHELL_RUDEAPPACTIVATED) {
             for (int i = 0; i < d.count; i++)
@@ -1589,7 +1594,7 @@ static LRESULT CALLBACK dock_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             KillTimer(h, TIMER_AUTOHIDE0);
             d.hide_target = 0.f;
         }
-        if (!cfg()->click_motion || d.dragging || d.pressed >= 0 || hit_test(d.mouse_u) != d.hot ||
+        if (!cfg()->zoom_trigger || d.dragging || d.pressed >= 0 || hit_test(d.mouse_u) != d.hot ||
             d.hide_amt > 0.f || d.animating) {
             d.dirty = true;
             app_wake();
@@ -1606,6 +1611,7 @@ static LRESULT CALLBACK dock_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         set_mouse(lp);
         KillTimer(h, TIMER_PREVIEW);
         d.pressed = hit_test(d.mouse_u);
+        if (cfg()->zoom_trigger && d.pressed >= 0) d.zoom_until = GetTickCount64() + 170;
         int item = hit_slot(d.mouse_u, true);
         if (item >= 0 && !is_launchpad(&d.items[item]) && !(cfg()->bin_last && d.items[item].recycle_bin)) {
             d.drag_armed = true;

@@ -19,7 +19,7 @@ One small executable, no runtime, no background CPU when you are not touching it
 - Mac-style icon tiles, with bundled glyphs for common system apps and recognizable app logos. Custom ICOs are unframed. Turn tiles off in Appearance for plain Windows icons.
 
 **Dock**
-- Mac-style magnification (smooth, gaussian or linear), click-only by default. Enable hover magnification in Animation if preferred.
+- Mac-style magnification (smooth, gaussian or linear), hover by default. Pick click-only in Settings → Magnification if preferred.
 - Bottom, left or right of the screen. **Appearance → Display** moves the dock and menu bar together. If the selected display is disconnected, they fall back to the primary display.
 - A **Motion**
 - Menus, panels and Launchpad open and close with a fade and a short slide that runs
@@ -38,7 +38,9 @@ One small executable, no runtime, no background CPU when you are not touching it
 - Right-click the dock to add a separator at the pointer, or add one before the selected entry in Dock apps. Drag separators to reorder them. Recycle Bin stays at the trailing end by default, after running apps; Appearance lets it move with pinned apps instead.
 - **One dot per open window** under each app (up to four), and red attention badges.
 - **Window previews:** hover an app with open windows to see live thumbnails of each
-  one. Click a thumbnail to switch to that window, middle-click or press × to close it.
+  one. Hover a thumbnail to spotlight that window without activating it; move away to restore
+  the normal desktop. Click to switch to that window; middle-click or press × to close it.
+  Turn off Window preview spotlight in Behaviour if preferred.
 - Scroll over an icon to step through that app's windows.
 - Drop a file on an app to open it there; drop an app or folder on the dock to pin it.
 - Downloads and Recycle Bin stacks: click to see the newest files.
@@ -98,6 +100,12 @@ One small executable, no runtime, no background CPU when you are not touching it
 - Each metric, the colours, the style and the refresh interval can be set in
   Settings → Usage monitor. The readings run on one low-priority thread, only while
   something shows them.
+
+Right-click the menu bar's usage strip for each metric's display mode; Usage Settings has a
+colour picker. Amount means equivalent busy logical CPU cores, RAM in use, VRAM in use
+(where the driver provides it), or used space on the Windows drive. Disk % still means
+disk activity. Network shows either transfer rate or adapter totals. See
+[temperature and hardware support](docs/TELEMETRY.md).
 
 **Spotlight search** (Alt+Space, or the magnifier in the menu bar)
 - Finds apps and every file and folder on your drives as you type, ranked by how well
