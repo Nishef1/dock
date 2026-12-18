@@ -14,8 +14,18 @@ function Shot($name) {
     $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
     $g = [System.Drawing.Graphics]::FromImage($bmp)
     $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
-    $bmp.Save((Join-Path $Out "$name.png"), [System.Drawing.Imaging.ImageFormat]::Png)
-    $g.Dispose(); $bmp.Dispose()
+    $file = Join-Path $Out "$name.png"
+    $bmp.Save($file, [System.Drawing.Imaging.ImageFormat]::Png)
+    # also print the part of the screen where the dock lives, so the log alone shows it
+    $ch = [Math]::Min(260, $b.Height)
+    $crop = $bmp.Clone((New-Object System.Drawing.Rectangle 0, ($b.Height - $ch), $b.Width, $ch), $bmp.PixelFormat)
+    $ms = New-Object System.IO.MemoryStream
+    $crop.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
+    $b64 = [Convert]::ToBase64String($ms.ToArray())
+    for ($i = 0; $i -lt $b64.Length; $i += 4000) {
+        "B64|$name|" + $b64.Substring($i, [Math]::Min(4000, $b64.Length - $i))
+    }
+    $crop.Dispose(); $ms.Dispose(); $g.Dispose(); $bmp.Dispose()
 }
 
 $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
