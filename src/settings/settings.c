@@ -35,11 +35,11 @@
 
 enum {
     ID_CLOSE = 10, ID_MIN, ID_DEFAULTS, ID_EDITINI, ID_STARTUP, ID_FIND, ID_ADDFOLDER,
-    ID_APP_ADD, ID_APP_DEL, ID_APP_UP, ID_APP_DOWN, ID_APP_ICON, ID_APP_ICON_RESET,
+    ID_APP_ADD, ID_APP_SEPARATOR, ID_APP_DEL, ID_APP_UP, ID_APP_DOWN, ID_APP_ICON, ID_APP_ICON_RESET,
     ID_SIDE0 = 100, ID_APP0 = 300, ID_CTRL0 = 1000, ID_FIELD0 = 3000
 };
 
-enum { ACT_NONE, ACT_ENUM, ACT_DISPLAY, ACT_ADD_APP, ACT_CHOOSE_ICON, ACT_RESET_ICON, ACT_ADD_FOLDER, ACT_DEFAULTS, ACT_EDITINI, ACT_FIND, ACT_CLOSE, ACT_MIN };
+enum { ACT_NONE, ACT_ENUM, ACT_DISPLAY, ACT_ADD_APP, ACT_ADD_SEPARATOR, ACT_CHOOSE_ICON, ACT_RESET_ICON, ACT_ADD_FOLDER, ACT_DEFAULTS, ACT_EDITINI, ACT_FIND, ACT_CLOSE, ACT_MIN };
 
 static struct {
     HWND    wnd;
@@ -69,6 +69,12 @@ HWND settings_hwnd(void) { return NULL; }   /* no dialog keys: our own window ha
 static Rgba rgba(float r, float g, float b, float a) { Rgba c = { r, g, b, a }; return c; }
 static Rgba rgb(float r, float g, float b) { return rgba(r, g, b, 1.f); }
 static float S(float v) { return v * w.s; }
+static float fit_scale(float dpi_scale, RECT work)
+{
+    float width = (float)(work.right - work.left);
+    float height = (float)(work.bottom - work.top);
+    return fmaxf(0.25f, fminf(dpi_scale, fminf(width / WIN_W, height / WIN_H)));
+}
 static int px13(void) { return (int)lroundf(13.f * w.s); }
 
 static void format_value(const Setting *s, float v, wchar_t *out, int cap)
@@ -420,8 +426,11 @@ static void move_app(int dir)
 static void remove_app(void)
 {
     int sel = w.app_sel;
-    if (sel < 0 || sel >= app.napps || app.apps[sel].separator) return;
-    if (config_unpin(app.cfg_path, app.apps[sel].path)) app_reload();
+    if (sel < 0 || sel >= app.napps) return;
+    const AppEntry *item = &app.apps[sel];
+    bool ok = item->separator ? config_separator(app.cfg_path, item->entry, true)
+                              : config_unpin(app.cfg_path, item->path);
+    if (ok) app_reload();
     if (w.app_sel >= app.napps) w.app_sel = app.napps - 1;
 }
 
@@ -462,6 +471,9 @@ static float draw_apps(float bx, float y, float bw)
     if (mac_button(ID_APP_UP, x, cy, NULL, GL_UP, false, S(30))) move_app(-1);
     x += S(38);
     if (mac_button(ID_APP_DOWN, x, cy, NULL, GL_DOWN, false, S(30))) move_app(1);
+    x += S(44);
+    if (app.napps < APP_MAX_ITEMS && mac_button(ID_APP_SEPARATOR, x, cy, L"Add Separator", NULL, false, 0.f))
+        w.act = ACT_ADD_SEPARATOR;
     int sel = w.app_sel;
     if (sel < 0 || sel >= app.napps || app.apps[sel].separator) return y + S(42);
     y += S(32);
@@ -693,6 +705,13 @@ static void run_action(void)
             MessageBoxW(w.wnd, L"The icon could not be saved. Reopen Settings and try again.", APP_NAME, MB_OK | MB_ICONWARNING);
         break;
     }
+    case ACT_ADD_SEPARATOR: {
+        int sel = w.app_sel;
+        if (app.napps >= APP_MAX_ITEMS) break;
+        int entry = sel >= 0 && sel < app.napps ? app.apps[sel].entry : -1;
+        if (config_separator(app.cfg_path, entry, false)) app_reload();
+        break;
+    }
     case ACT_ADD_APP: {
         wchar_t file[MAX_PATH] = L"";
         OPENFILENAMEW of;
@@ -816,9 +835,16 @@ static LRESULT CALLBACK settings_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         if (w.wnd) frame();
         return 0;
     case WM_DPICHANGED: {
-        w.s = (float)HIWORD(wp) / 96.f;
         const RECT *r = (const RECT *)lp;
-        SetWindowPos(h, NULL, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE);
+        MONITORINFO info = {0};
+        info.cbSize = sizeof info;
+        if (GetMonitorInfoW(MonitorFromRect(r, MONITOR_DEFAULTTONEAREST), &info)) {
+            w.s = fit_scale((float)HIWORD(wp) / 96.f, info.rcWork);
+            int ww = (int)lroundf(S(WIN_W)), wh = (int)lroundf(S(WIN_H));
+            int x = (int)fmaxf((float)info.rcWork.left, fminf((float)r->left, (float)(info.rcWork.right - ww)));
+            int y = (int)fmaxf((float)info.rcWork.top, fminf((float)r->top, (float)(info.rcWork.bottom - wh)));
+            SetWindowPos(h, NULL, x, y, ww, wh, SWP_NOZORDER | SWP_NOACTIVATE);
+        }
         return 0;
     }
     case WM_SIZE:
@@ -931,7 +957,7 @@ void settings_open(void)
     }
     RECT mon, work;
     display_area(&mon, &work);
-    w.s = (float)win_dpi(NULL) / 96.f;
+    w.s = fit_scale((float)win_dpi(NULL) / 96.f, work);
     int ww = (int)lroundf(S(WIN_W)), wh = (int)lroundf(S(WIN_H));
     DWORD style = WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
     w.u.mx = w.u.my = -1e6f;
@@ -941,7 +967,7 @@ void settings_open(void)
                             NULL, NULL, app.inst, NULL);
     if (!w.wnd) return;
     /* the window may have landed on a monitor with another scale */
-    float s2 = (float)win_dpi(w.wnd) / 96.f;
+    float s2 = fit_scale((float)win_dpi(w.wnd) / 96.f, work);
     if (fabsf(s2 - w.s) > 0.01f) {
         w.s = s2;
         ww = (int)lroundf(S(WIN_W));

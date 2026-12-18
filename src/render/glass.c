@@ -18,8 +18,6 @@ void glass_free(Glass *g)
 static bool ensure_dib(Glass *g, int w, int h)
 {
     if (g->bmp && g->bw == w && g->bh == h) return true;
-    if (g->bmp) DeleteObject(g->bmp);
-    g->bmp = NULL;
     if (!g->dc) {
         HDC screen = GetDC(NULL);
         g->dc = CreateCompatibleDC(screen);
@@ -34,9 +32,14 @@ static bool ensure_dib(Glass *g, int w, int h)
     bi.bmiHeader.biPlanes = 1;
     bi.bmiHeader.biBitCount = 32;
     bi.bmiHeader.biCompression = BI_RGB;
-    g->bmp = CreateDIBSection(g->dc, &bi, DIB_RGB_COLORS, &g->bits, NULL, 0);
-    if (!g->bmp) return false;
-    SelectObject(g->dc, g->bmp);
+    void *bits;
+    HBITMAP next = CreateDIBSection(g->dc, &bi, DIB_RGB_COLORS, &bits, NULL, 0);
+    if (!next) return false;
+    HGDIOBJ prev = SelectObject(g->dc, next);
+    if (!prev || prev == HGDI_ERROR) { DeleteObject(next); return false; }
+    if (g->bmp) DeleteObject(g->bmp);
+    g->bmp = next;
+    g->bits = bits;
     g->bw = w;
     g->bh = h;
     return true;
@@ -47,7 +50,11 @@ typedef BOOL (WINAPI *SetAffinityFn)(HWND, DWORD);
 bool glass_capture(Glass *g, RECT rc, int blur_px, const HWND *exclude, int nexclude)
 {
     int w = rc.right - rc.left, h = rc.bottom - rc.top;
-    if (w <= 0 || h <= 0 || !ensure_dib(g, w, h)) return false;
+    g->when = GetTickCount64();
+    if (w <= 0 || h <= 0 || !ensure_dib(g, w, h)) {
+        g->clean = false;
+        return false;
+    }
 
     /* Leave our own windows out of the picture. WDA_EXCLUDEFROMCAPTURE
        (Windows 10 2004+) is set only for the length of the copy, so screenshots
@@ -59,21 +66,27 @@ bool glass_capture(Glass *g, RECT rc, int blur_px, const HWND *exclude, int nexc
         set_affinity = (SetAffinityFn)(void *)GetProcAddress(GetModuleHandleW(L"user32.dll"),
                                                              "SetWindowDisplayAffinity");
     }
-    bool excluded = false;
-    int visible = 0;
+    HWND changed[16];
+    DWORD prior[16];
+    int changed_count = 0;
+    bool clean = true;
     for (int i = 0; i < nexclude; i++) {
-        if (!exclude[i] || !IsWindowVisible(exclude[i])) continue;
-        visible++;
-        if (set_affinity && set_affinity(exclude[i], 0x11 /* WDA_EXCLUDEFROMCAPTURE */)) excluded = true;
+        HWND h = exclude[i];
+        RECT bounds, overlap;
+        if (!h || !IsWindowVisible(h) || !GetWindowRect(h, &bounds) || !IntersectRect(&overlap, &bounds, &rc)) continue;
+        DWORD old;
+        if (!GetWindowDisplayAffinity(h, &old)) { clean = false; continue; }
+        if (old == 0x11) continue;
+        if (changed_count == (int)ARRAYSIZE(changed) || !set_affinity || !set_affinity(h, 0x11)) { clean = false; continue; }
+        changed[changed_count] = h;
+        prior[changed_count++] = old;
     }
-    if (excluded) DwmFlush();
-
-    g->clean = excluded || visible == 0;
+    if (changed_count) DwmFlush();
     HDC screen = GetDC(NULL);
-    BOOL ok = BitBlt(g->dc, 0, 0, w, h, screen, rc.left, rc.top, SRCCOPY);   /* no CAPTUREBLT */
-    ReleaseDC(NULL, screen);
-    for (int i = 0; excluded && i < nexclude; i++)
-        if (exclude[i]) set_affinity(exclude[i], 0 /* WDA_NONE */);
+    BOOL ok = clean && screen && BitBlt(g->dc, 0, 0, w, h, screen, rc.left, rc.top, SRCCOPY);
+    if (screen) ReleaseDC(NULL, screen);
+    for (int i = changed_count - 1; i >= 0; i--) set_affinity(changed[i], prior[i]);
+    g->clean = clean && ok;
     if (!ok) return false;
     GdiFlush();
 
@@ -83,7 +96,6 @@ bool glass_capture(Glass *g, RECT rc, int blur_px, const HWND *exclude, int nexc
     for (size_t i = 0; i < n; i += 13) sum = (sum ^ (px[i] & 0xFFFFFFu)) * 16777619u;
     bool same = g->src.px && g->src.w == w && g->src.h == h && sum == g->sum &&
                 blur_px == g->blur && EqualRect(&rc, &g->rc);
-    g->when = GetTickCount64();
     if (same) return false;
 
     if (g->src.w != w || g->src.h != h) {
@@ -146,7 +158,7 @@ void glass_rrect(Canvas *c, const Glass *g, int ox, int oy,
     float sx0 = (float)(ox - g->rc.left), sy0 = (float)(oy - g->rc.top);
 
     float bevel = fmaxf(4.f * p->scale, fminf(r * 1.15f, hh));
-    float rim = fmaxf(1.f, 1.35f * p->scale);
+    float rim = fmaxf(1.f, 1.75f * p->scale);
     const float lx = -0.42f, ly = -0.91f;            /* light from the top, a little left */
     float tr, tg, tb;                                 /* tint colour */
     if (p->dark) { tr = 0.09f; tg = 0.09f; tb = 0.11f; }
@@ -155,43 +167,40 @@ void glass_rrect(Canvas *c, const Glass *g, int ox, int oy,
 
     for (int py = y0; py < y1; py++) {
         uint32_t *row = c->px + (size_t)py * (size_t)c->w;
-        float fy = (float)py + 0.5f;
+        float fy = (float)py + 0.5f, dy = fy - cy, qy = fabsf(dy) - (hh - r);
+        int src_y = (int)clampf((float)py + sy0, 0.f, (float)(g->src.h - 1));
+        const uint32_t *src_row = g->src.px + (size_t)src_y * (size_t)g->src.w;
         for (int px = x0; px < x1; px++) {
-            float fx = (float)px + 0.5f;
-            float d = sd_rrect(fx, fy, cx, cy, hw, hh, r);
+            float fx = (float)px + 0.5f, dx = fx - cx, qx = fabsf(dx) - (hw - r);
+            bool corner = qx > 0.f && qy > 0.f;
+            float norm = corner ? sqrtf(qx * qx + qy * qy) : 0.f;
+            float d = (corner ? norm : (qx > qy ? qx : qy)) - r;
             float cov = clampf(0.5f - d, 0.f, 1.f);
             if (cov <= 0.f) continue;
             float t = -d;                                 /* depth inside the edge */
 
-            /* outward normal of the rounded rectangle */
-            float dx = fx - cx, dy = fy - cy;
-            float qx = fabsf(dx) - (hw - r), qy = fabsf(dy) - (hh - r);
-            float nx, ny;
-            if (qx > 0.f && qy > 0.f) {
-                float l = sqrtf(qx * qx + qy * qy);
-                nx = qx / l;
-                ny = qy / l;
-            } else if (qx > qy) {
-                nx = 1.f; ny = 0.f;
-            } else {
-                nx = 0.f; ny = 1.f;
-            }
-            if (dx < 0.f) nx = -nx;
-            if (dy < 0.f) ny = -ny;
-
             float cr, cg, cb;
             float k = t < bevel ? 1.f - clampf(t, 0.f, bevel) / bevel : 0.f;
             float sx = fx + sx0, sy = fy + sy0;
-            if (k > 0.f && p->refraction > 0.f) {
-                /* the bevel works like a lens: it pulls in what lies just past the edge,
-                   red bends a little more than blue */
-                float disp = p->refraction * k * k * (3.f - 2.f * k) ;
-                float tmp1, tmp2;
-                sample(&g->src, sx + nx * disp * 1.10f, sy + ny * disp * 1.10f, &cr, &tmp1, &tmp2);
-                sample(&g->src, sx + nx * disp, sy + ny * disp, &tmp1, &cg, &tmp2);
-                sample(&g->src, sx + nx * disp * 0.90f, sy + ny * disp * 0.90f, &tmp1, &tmp2, &cb);
+            float facing = 0.f;
+            if (k > 0.f) {
+                float nx, ny;
+                if (corner) {
+                    nx = qx / norm;
+                    ny = qy / norm;
+                } else if (qx > qy) { nx = 1.f; ny = 0.f; }
+                else { nx = 0.f; ny = 1.f; }
+                if (dx < 0.f) nx = -nx;
+                if (dy < 0.f) ny = -ny;
+                facing = nx * lx + ny * ly;
+                float bend = p->refraction * k * k * (3.f - 2.f * k);
+                sample(&g->src, sx + nx * bend, sy + ny * bend, &cr, &cg, &cb);
             } else {
-                sample(&g->src, sx, sy, &cr, &cg, &cb);
+                int x = (int)clampf((float)px + sx0, 0.f, (float)(g->src.w - 1));
+                uint32_t p = src_row[x];
+                cr = (float)((p >> 16) & 255u) / 255.f;
+                cg = (float)((p >> 8) & 255u) / 255.f;
+                cb = (float)(p & 255u) / 255.f;
             }
 
             /* vibrancy */
@@ -208,14 +217,13 @@ void glass_rrect(Canvas *c, const Glass *g, int ox, int oy,
 
             /* specular: a crisp rim lit from above plus a softer one on the far side */
             float rimk = clampf(1.f - t / rim, 0.f, 1.f);
-            float facing = nx * lx + ny * ly;
             float spec = 0.f;
             if (rimk > 0.f) {
                 float f1 = facing > 0.f ? facing : 0.f;
                 float f2 = facing < 0.f ? -facing : 0.f;
-                spec += rimk * (0.20f + 0.80f * f1 * f1 + 0.40f * f2 * f2);
+                spec += rimk * rimk * (0.10f + 0.51f * f1 * f1 + 0.26f * f2 * f2);
             }
-            if (k > 0.f && facing > 0.f) spec += 0.16f * k * k * facing;   /* glow inside the lit bevel */
+            if (k > 0.f && facing > 0.f) spec += 0.10f * k * k * facing;   /* glow inside the lit bevel */
             spec *= p->highlight;
             if (spec > 0.f) {
                 spec = clampf(spec, 0.f, 1.f);
@@ -224,7 +232,10 @@ void glass_rrect(Canvas *c, const Glass *g, int ox, int oy,
                 cb += (1.f - cb) * spec;
             }
 
-            /* composite the opaque glass with its edge coverage */
+            if (cov >= 1.f) {
+                row[px] = 0xFF000000u | ((uint32_t)u8(cr) << 16) | ((uint32_t)u8(cg) << 8) | u8(cb);
+                continue;
+            }
             uint32_t dp = row[px];
             float inv = 1.f - cov;
             float db = (float)(dp & 255u) / 255.f, dg = (float)((dp >> 8) & 255u) / 255.f;

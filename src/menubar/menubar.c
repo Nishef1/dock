@@ -78,7 +78,8 @@ static struct {
     bool   bg_dark;         /* what is behind the bar is dark: use light text */
     int    bd_kind;
     HWND   fg;
-    wchar_t app_name[128];
+    wchar_t app_name[128], app_icon_source[MAX_PATH];
+    IconMips app_icon;
     wchar_t clock[96];
     wchar_t lang[16];
     int    battery;         /* -1 none, else percent */
@@ -127,12 +128,10 @@ static void process_path(HWND h, wchar_t *out, DWORD cap)
     CloseHandle(p);
 }
 
-static void app_name_of(HWND h, wchar_t *out, int cap)
+static void app_name_of(HWND h, const wchar_t *exe, wchar_t *out, int cap)
 {
     out[0] = 0;
     if (!h) return;
-    wchar_t exe[MAX_PATH];
-    process_path(h, exe, MAX_PATH);
     const wchar_t *base = wcsrchr(exe, L'\\');
     base = base ? base + 1 : exe;
     if (!_wcsicmp(base, L"explorer.exe")) {
@@ -157,6 +156,15 @@ static bool is_desktop(HWND h)
     if (!h) return true;
     GetClassNameW(h, cls, 64);
     return h == GetShellWindow() || !wcscmp(cls, L"Progman") || !wcscmp(cls, L"WorkerW");
+}
+
+static void refresh_app_icon(const wchar_t *path)
+{
+    if (!cfg()->mb_app_icon) path = L"";
+    if (_wcsicmp(b.app_icon_source, path) == 0) return;
+    icon_free(&b.app_icon);
+    wcscpy(b.app_icon_source, path);
+    if (*path) icon_load(path, 64, &b.app_icon);
 }
 
 static void read_clock(wchar_t *out, int cap)
@@ -281,8 +289,8 @@ static float stats_width(void)
     int k[STAT_COUNT], n = stats_kinds(k);
     int style = cfg()->st_style;
     float one = roundf(px * 1.05f) + 3.f * s;                 /* icon */
-    if (style != 1) one += 5.f * s + 3.f * s;                  /* bar */
-    if (style != 0) one += stats_pct_w() + 1.f * s;            /* percent */
+    if (style == 0 || style == 2) one += 5.f * s + 3.f * s;                  /* bar */
+    if (style != 0) one += stats_pct_w() + (style == 3 ? 8.f : 1.f) * s;            /* percent */
     float w = (float)n * one + (float)(n > 0 ? n - 1 : 0) * 7.f * s;
     if (cfg()->st_net) w += (n ? 9.f * s : 0.f) + stats_net_w();
     return w;
@@ -296,25 +304,40 @@ static void draw_stats_item(Canvas *c, const El *e, float H, Rgba text)
     const wchar_t *glyphs[STAT_COUNT] = { GL_CPU, GL_MEMORY, GL_GPU, GL_DISK };
     float bh = roundf(px * 1.02f), by = cy - bh * 0.5f;
     for (int i = 0; i < n; i++) {
-        float v = b.st.valid ? b.st.pct[k[i]] : 0.f;
-        if (v < 0.f) v = 0.f;
-        Rgba lc = panel_load_color(v, text);
+        float measured = b.st.valid ? b.st.pct[k[i]] : -1.f;
+        bool known = isfinite(measured) && measured >= 0.f;
+        float v = known ? fminf(measured, 100.f) : 0.f;
+        Rgba lc = known ? panel_load_color(v, text) : text;
         float iz = roundf(px * 1.05f);
         ui_draw_glyph(c, glyphs[k[i]], x + iz * 0.5f, cy, (int)iz, text);
         x += iz + 3.f * s;
-        if (style != 1) {                                       /* a slim level bar */
+        if (style == 0 || style == 2) {                         /* a slim level bar */
             Rgba tr = text;
             tr.a *= 0.22f;
             canvas_rrect(c, x, by, 5.f * s, bh, 1.5f * s, tr, tr, 0.f);
-            float fh = fmaxf(1.f * s, bh * v / 100.f);
-            canvas_rrect(c, x, by + bh - fh, 5.f * s, fh, 1.5f * s, lc, lc, 0.f);
+            float fh = bh * v / 100.f;
+            if (fh > 0.f) canvas_rrect(c, x, by + bh - fh, 5.f * s, fh, 1.5f * s, lc, lc, 0.f);
             x += 5.f * s + 3.f * s;
         }
         if (style != 0) {
             wchar_t t[8];
-            swprintf(t, 8, L"%.0f%%", v);
-            ui_draw_text(c, t, x, cy, (int)roundf(px * 0.86f), FW_SEMIBOLD, style == 2 ? text : lc, UI_LEFT, 0.f);
-            x += stats_pct_w() + 1.f * s;
+            if (known) swprintf(t, 8, L"%.0f%%", v);
+            else wcscpy(t, L"\x2014");
+            int text_px = (int)roundf(px * 0.86f);
+            float tw = stats_pct_w();
+            if (style == 3) {
+                float mw = tw + 7.f * s;
+                Rgba track = text, fill = lc;
+                track.a *= 0.12f;
+                fill.a *= 0.35f;
+                canvas_rrect(c, x, by, mw, bh, 3.f * s, track, track, 0.f);
+                if (v > 0.f) canvas_rrect(c, x, by, mw * v / 100.f, bh, 3.f * s, fill, fill, 0.f);
+                ui_draw_text(c, t, x + mw * 0.5f, cy, text_px, FW_SEMIBOLD, text, UI_CENTER, 0.f);
+                x += mw + s;
+            } else {
+                ui_draw_text(c, t, x, cy, text_px, FW_SEMIBOLD, style == 2 ? text : lc, UI_LEFT, 0.f);
+                x += tw + s;
+            }
         }
         x += 7.f * s;
     }
@@ -383,6 +406,7 @@ static void rebuild(void)
         else if (e->text[0])
             text_mask(e->text, ui_font(), (int)px, e->kind == EL_APPNAME ? FW_BOLD : FW_MEDIUM, &e->mask);
         e->w = (float)e->mask.w + 2.f * gap;
+        if (e->kind == EL_APPNAME && b.app_icon.levels) e->icon_w = roundf(px * 1.22f) + 5.f * s;
         if (e->kind == EL_BATTERY) e->icon_w = roundf(px * 2.3f);
         if (e->kind == EL_WEATHER) e->icon_w = roundf(px * 1.5f) + (e->text[0] ? 2.f * s : 0.f);
         e->w += e->icon_w;
@@ -475,7 +499,7 @@ static void weather_check(bool force)
 static int style(void)
 {
     int s = cfg()->mb_style;
-    if ((s == STYLE_GLASS || s == STYLE_FROSTED) && b.glass.src.px && !b.glass.clean) s = STYLE_BLUR;
+    if ((s == STYLE_GLASS || s == STYLE_FROSTED) && b.glass.when && !b.glass.clean) s = STYLE_BLUR;
     return s;
 }
 
@@ -562,6 +586,12 @@ static void render(void)
         if (e->kind == EL_CONTROL) { draw_control_icon(c, e->x + e->w * 0.5f, cy, text); continue; }
         if (e->kind == EL_STATS) { draw_stats_item(c, e, H, text); continue; }
         float tx = e->x + gap;
+        if (e->kind == EL_APPNAME && e->icon_w > 0.f) {
+            float z = roundf(font_px() * 1.22f);
+            const Image *icon = icon_pick(&b.app_icon, z);
+            if (icon) canvas_image(c, icon, tx, roundf(cy - z * 0.5f), z, 1.f, 1.f);
+            tx += e->icon_w;
+        }
         if (e->kind == EL_BATTERY) draw_battery(c, tx + (float)e->mask.w + 4.f * s, 0.f, H, text);
         if (e->kind == EL_WEATHER) {
             float z = roundf(font_px() * 1.35f);
@@ -649,12 +679,21 @@ static void capture_background(void)
 {
     b.need_capture = false;
     int st = cfg()->mb_style;
-    if (!b.shown || app.fullscreen || (st != STYLE_GLASS && st != STYLE_FROSTED)) return;
+    if (!b.shown || app.fullscreen || (hiding() && b.reveal <= 0.01f) ||
+        (st != STYLE_GLASS && st != STYLE_FROSTED)) return;
     RECT rc = { b.win_x, b.win_y, b.win_x + b.win_w, b.win_y + b.win_h };
     HWND self[8];
     int n = app_windows(self, 8);
     float blur = st == STYLE_FROSTED ? fmaxf(cfg()->blur, 16.f) : fmaxf(cfg()->blur, 8.f);
-    if (!glass_capture(&b.glass, rc, (int)roundf(blur * b.s), self, n)) return;
+    int before = style();
+    bool changed = glass_capture(&b.glass, rc, (int)roundf(blur * b.s), self, n);
+    if (before != style()) {
+        b.bd_kind = style() == STYLE_BLUR ? 1 : 0;
+        set_window_backdrop(b.backdrop, b.bd_kind, app.dark);
+        place_backdrop();
+        b.dirty = true;
+    }
+    if (!changed) return;
     /* average brightness decides between dark and light text, as on macOS */
     double sum = 0.0;
     size_t cnt = 0, total = (size_t)b.glass.src.w * (size_t)b.glass.src.h;
@@ -1102,8 +1141,13 @@ void menubar_foreground_changed(HWND fg)
     GetClassNameW(fg, cls, 64);
     if (!wcscmp(cls, L"Shell_TrayWnd") || !wcscmp(cls, L"Windows.UI.Core.CoreWindow")) return;
     b.fg = fg;
+    wchar_t exe[MAX_PATH] = L"";
     if (is_desktop(fg)) wcscpy(b.app_name, L"Desktop");
-    else app_name_of(fg, b.app_name, 128);
+    else {
+        process_path(fg, exe, MAX_PATH);
+        app_name_of(fg, exe, b.app_name, 128);
+    }
+    refresh_app_icon(exe);
     read_lang(b.lang, 16);
     if (b.shown) {
         b.log_layout = true;
@@ -1133,6 +1177,12 @@ void menubar_apply(void)
         }
     }
     if (!b.shown) return;
+    if (!cfg()->mb_app_icon) refresh_app_icon(L"");
+    else if (!b.app_icon_source[0] && b.fg && !is_desktop(b.fg)) {
+        wchar_t exe[MAX_PATH];
+        process_path(b.fg, exe, MAX_PATH);
+        refresh_app_icon(exe);
+    }
     refresh_facts(true);
     place();
     schedule_tick();
@@ -1185,6 +1235,7 @@ void menubar_destroy(void)
     if (!b.hwnd) return;
     appbar_set(false);
     free_elements();
+    icon_free(&b.app_icon);
     glass_free(&b.glass);
     canvas_free(&b.cv);
     DestroyWindow(b.hwnd);

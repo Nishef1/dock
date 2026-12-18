@@ -16,10 +16,10 @@ One small executable, no runtime, no background CPU when you are not touching it
 - Built-in **Inter** font and **Phosphor** icons, close in style to Apple's SF Pro and
   SF Symbols (which Apple licenses for its own platforms only). They look the same on
   every PC; any installed font can be chosen instead.
-- Crisp icons at any size and DPI, each with a soft shadow; app names in a small pill.
+- Mac-style icon tiles, with bundled glyphs for common system apps and recognizable app logos. Custom ICOs are unframed. Turn tiles off in Appearance for plain Windows icons.
 
 **Dock**
-- The macOS magnification wave (smooth, gaussian or linear), with smooth or spring motion.
+- Mac-style magnification (smooth, gaussian or linear), click-only by default. Enable hover magnification in Animation if preferred.
 - Bottom, left or right of the screen. **Appearance → Display** moves the dock and menu bar together. If the selected display is disconnected, they fall back to the primary display.
 - A **Motion**
 - Menus, panels and Launchpad open and close with a fade and a short slide that runs
@@ -35,6 +35,7 @@ One small executable, no runtime, no background CPU when you are not touching it
   pinned where you drop them). Drag a pinned icon off the dock to remove it. The
   Apps page in the settings window also moves, adds and removes apps.
 - **Dock apps → Choose Icon** sets a custom Windows `.ico` for a pinned app. **Use Default Icon** restores the shell icon, which also appears when the custom file is missing.
+- Right-click the dock to add a separator at the pointer, or add one before the selected entry in Dock apps. Drag separators to reorder them. Recycle Bin stays at the trailing end by default, after running apps; Appearance lets it move with pinned apps instead.
 - **One dot per open window** under each app (up to four), and red attention badges.
 - **Window previews:** hover an app with open windows to see live thumbnails of each
   one. Click a thumbnail to switch to that window, middle-click or press × to close it.
@@ -71,7 +72,7 @@ One small executable, no runtime, no background CPU when you are not touching it
 - Every item opens LiteDock's own menu or glass panel, not a Windows flyout:
   - **System menu:** About This PC, System Settings, Task Manager, Sleep, Restart,
     Shut Down, Lock, Sign Out.
-  - **The front app's name and menus:** its real menus for classic Windows apps,
+  - **The front app's icon, name and menus:** its real menus for classic Windows apps,
     and File / Edit / View / Window menus that send the usual shortcuts for others.
     Hover across the menus to switch between them, like macOS.
   - **Control Center:** Wi-Fi, Bluetooth, dark mode, Night Shift (warmer colours),
@@ -91,7 +92,7 @@ One small executable, no runtime, no background CPU when you are not touching it
 **Usage monitor**
 - **Activity panel:** processor, memory, graphics, disk and network, each with a
   percentage, a one-minute graph and green / orange / red colours by load.
-- In the **menu bar** as slim coloured bars, percentages or both, and as a
+- In the **menu bar** as percentages, slim coloured bars, both, or a percent inside a fill meter, and as a
   **notification-area (tray) icon** with one bar per metric; hover it for the
   numbers, click it for the Activity panel, right-click for a menu.
 - Each metric, the colours, the style and the refresh interval can be set in

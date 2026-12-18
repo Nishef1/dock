@@ -23,7 +23,8 @@ typedef struct Config {
     wchar_t monitor[CCHDEVICENAME];
     float icon_size, spacing, margin, roundness;
     float tint, blur, refraction, highlight, shadow;
-    bool  icon_shadow, labels, indicators;
+    bool  icon_shadow, labels, indicators, icon_tiles, bin_last, auto_separator;
+    bool  click_motion, mb_app_icon;
     /* magnification */
     bool  magnify;
     float max_size, magnify_range, magnify_speed;
@@ -123,6 +124,7 @@ bool config_save(const wchar_t *file, const Config *c);              /* every se
 bool config_set(const wchar_t *file, const char *section, const char *key, const wchar_t *value);
 bool config_pin(const wchar_t *file, const wchar_t *path);
 bool config_unpin(const wchar_t *file, const wchar_t *path);
+bool config_separator(const wchar_t *file, int entry, bool remove);
 bool config_set_app_icon(const wchar_t *file, int entry, const wchar_t *path, const wchar_t *icon);
 /* reorder [apps]: entries[] are file entry indices (AppEntry.entry) in their
    new order; they are put back into the same set of slots, other lines stay */

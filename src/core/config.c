@@ -43,6 +43,9 @@ const Setting kSettings[] = {
     { "dock", "roundness",          NULL,            SET_FLOAT, OFF(roundness),          100,  0,    100,  1,  "%",  NULL, NULL, L"Corner roundness", GROUP_LOOK },
     { "dock", "shadow",             NULL,            SET_FLOAT, OFF(shadow),             55,   0,    100,  1,  "%",  NULL, NULL, L"Dock shadow", GROUP_LOOK },
     { "dock", "icon_shadow",        NULL,            SET_BOOL,  OFF(icon_shadow),        1,    0,    1,    1,  "",   NULL, NULL, L"Icon shadows", GROUP_LOOK },
+    { "dock", "icon_tiles", NULL, SET_BOOL, OFF(icon_tiles), 1, 0, 1, 1, "", NULL, NULL, L"Mac-style icon tiles", GROUP_LOOK },
+    { "dock", "bin_last", NULL, SET_BOOL, OFF(bin_last), 1, 0, 1, 1, "", NULL, NULL, L"Keep Recycle Bin at the end", GROUP_LOOK },
+    { "dock", "auto_separator", NULL, SET_BOOL, OFF(auto_separator), 1, 0, 1, 1, "", NULL, NULL, L"Separate running apps automatically", GROUP_LOOK },
     { "dock", "labels",             NULL,            SET_BOOL,  OFF(labels),             1,    0,    1,    1,  "",   NULL, NULL, L"App name above the hovered icon", GROUP_LOOK },
     { "dock", "indicators",         NULL,            SET_BOOL,  OFF(indicators),         1,    0,    1,    1,  "",   NULL, NULL, L"Dots under open apps", GROUP_LOOK },
 
@@ -61,6 +64,7 @@ const Setting kSettings[] = {
     { "dock", "easing",             NULL,            SET_ENUM,  OFF(easing),             0,    0,    1,    1,  "",
       "smooth|spring", L"Smooth|Spring (slight overshoot)", L"Motion", GROUP_MAGNIFY },
 
+    { "dock", "click_motion", NULL, SET_BOOL, OFF(click_motion), 1, 0, 1, 1, "", NULL, NULL, L"Magnify on click instead of hover", GROUP_ANIM },
     { "dock", "bounce",             NULL,            SET_BOOL,  OFF(bounce),             1,    0,    1,    1,  "",   NULL, NULL, L"Bounce while an app opens", GROUP_ANIM },
     { "dock", "bounce_height",      NULL,            SET_FLOAT, OFF(bounce_height),      50,   0,    150,  5,  "%",  NULL, NULL, L"Bounce height", GROUP_ANIM },
     { "dock", "bounce_duration",    NULL,            SET_FLOAT, OFF(bounce_duration),    900,  200,  3000, 50, "ms", NULL, NULL, L"Bounce duration", GROUP_ANIM },
@@ -76,6 +80,7 @@ const Setting kSettings[] = {
     { "dock", "hide_on_fullscreen", NULL,            SET_BOOL,  OFF(hide_on_fullscreen), 1,    0,    1,    1,  "",   NULL, NULL, L"Hide for full-screen apps and games", GROUP_BEHAVIOUR },
 
     { "menubar", "enabled",         NULL,            SET_BOOL,  OFF(mb_enabled),         1,    0,    1,    1,  "",   NULL, NULL, L"Show the menu bar", GROUP_MENUBAR },
+    { "menubar", "app_icon", NULL, SET_BOOL, OFF(mb_app_icon), 1, 0, 1, 1, "", NULL, NULL, L"App icon beside its name", GROUP_MENUBAR },
     { "menubar", "height",          NULL,            SET_FLOAT, OFF(mb_height),          28,   20,   48,   1,  "px", NULL, NULL, L"Height", GROUP_MENUBAR },
     { "menubar", "style",           NULL,            SET_ENUM,  OFF(mb_style),           0,    0,    4,    1,  "",
       "glass|frosted|blur|acrylic|solid", L"Liquid Glass|Frosted glass|Windows blur|Windows acrylic|Solid",
@@ -107,8 +112,8 @@ const Setting kSettings[] = {
     { "dock", "launchpad_speed",    NULL,            SET_FLOAT, OFF(lp_speed),           380,  100,  1200, 10, "ms", NULL, NULL, L"Launchpad pages slide in", GROUP_LAUNCHPAD },
     { "stats", "menubar",           NULL,            SET_BOOL,  OFF(st_menubar),         1,    0,    1,    1,  "",   NULL, NULL, L"Show usage in the menu bar", GROUP_STATS },
     { "stats", "tray",              NULL,            SET_BOOL,  OFF(st_tray),            1,    0,    1,    1,  "",   NULL, NULL, L"Show usage in the notification area", GROUP_STATS },
-    { "stats", "style",             NULL,            SET_ENUM,  OFF(st_style),           0,    0,    2,    1,  "",
-      "bars|percent|both", L"Bars|Percent|Bars and percent", L"Menu bar shows", GROUP_STATS },
+    { "stats", "style",             NULL,            SET_ENUM,  OFF(st_style),           1,    0,    3,    1,  "",
+      "bars|percent|both|meter", L"Bars|Percent only|Bars and percent|Percent in meter", L"Menu bar shows", GROUP_STATS },
     { "stats", "colors",            NULL,            SET_BOOL,  OFF(st_colors),          1,    0,    1,    1,  "",   NULL, NULL, L"Colour by load (green, orange, red)", GROUP_STATS },
     { "stats", "cpu",               NULL,            SET_BOOL,  OFF(st_cpu),             1,    0,    1,    1,  "",   NULL, NULL, L"Processor (CPU)", GROUP_STATS },
     { "stats", "memory",            NULL,            SET_BOOL,  OFF(st_ram),             1,    0,    1,    1,  "",   NULL, NULL, L"Memory (RAM)", GROUP_STATS },
@@ -541,15 +546,6 @@ bool config_load(const wchar_t *file, Config *c, AppEntry *apps, int *napps, int
     free(text);
     if (c->max_size < c->icon_size) c->max_size = c->icon_size;
 
-    /* drop separators that ended up first, last or doubled */
-    int w = 0;
-    for (int i = 0; i < *napps; i++) {
-        if (apps[i].separator && (w == 0 || apps[w - 1].separator)) continue;
-        if (w != i) apps[w] = apps[i];
-        w++;
-    }
-    while (w > 0 && apps[w - 1].separator) w--;
-    *napps = w;
     return true;
 }
 
@@ -751,6 +747,33 @@ bool config_set_app_icon(const wchar_t *file, int entry, const wchar_t *path, co
         L.v[i] = updated;
         ok = lines_write(file, &L);
         break;
+    }
+    lines_free(&L);
+    return ok;
+}
+
+bool config_separator(const wchar_t *file, int entry, bool remove)
+{
+    Lines L;
+    if (!lines_read(file, &L)) return false;
+    int end, sec = find_section(&L, L"[apps]", &end);
+    int target = -1;
+    bool separator = false;
+    if (sec >= 0 && entry == -1 && !remove) target = end;
+    else if (sec >= 0 && entry >= 0) {
+        for (int i = sec + 1, n = 0; i < end; i++) {
+            if (!app_entry_line(L.v[i], NULL, 0, &separator)) continue;
+            if (n++ == entry) { target = i; break; }
+        }
+    }
+    bool ok = false;
+    if (target >= 0 && !remove) {
+        static wchar_t row[] = L"separator =";
+        ok = lines_insert(&L, target, row) && lines_write(file, &L);
+    } else if (target >= 0 && separator) {
+        memmove(&L.v[target], &L.v[target + 1], (size_t)(L.n - target - 1) * sizeof *L.v);
+        L.n--;
+        ok = lines_write(file, &L);
     }
     lines_free(&L);
     return ok;

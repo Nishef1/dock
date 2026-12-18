@@ -41,7 +41,7 @@
 enum {
     ID_OPEN = 100, ID_SHOWFOLDER, ID_PIN, ID_UNPIN, ID_QUIT_APP, ID_EMPTY_BIN,
     ID_AUTOHIDE, ID_MAGNIFY, ID_STARTUP, ID_POS_LEFT, ID_POS_BOTTOM, ID_POS_RIGHT,
-    ID_SETTINGS, ID_EDIT, ID_EXIT,
+    ID_SETTINGS, ID_EDIT, ID_EXIT, ID_ADD_SEPARATOR, ID_REMOVE_SEPARATOR,
     ID_WINDOW0 = 300,       /* + window index */
     ID_FILE0 = 400          /* + stack entry  */
 };
@@ -159,7 +159,7 @@ static int style(void)
 {
     int s = cfg()->style;
     /* without a clean capture glass would see itself: use the Windows blur */
-    if ((s == STYLE_GLASS || s == STYLE_FROSTED) && d.glass.src.px && !d.glass.clean) s = STYLE_BLUR;
+    if ((s == STYLE_GLASS || s == STYLE_FROSTED) && d.glass.when && !d.glass.clean) s = STYLE_BLUR;
     return s;
 }
 
@@ -215,36 +215,57 @@ static void compute_metrics(void)
     d.margin   = roundf(cfg()->margin * s);
     d.label_h  = roundf(26.f * s);
     d.bounce_h = roundf(d.B * cfg()->bounce_height / 100.f);
-    d.shadow   = roundf(22.f * s);
+    d.shadow   = roundf(16.f * s);
+    float span = vertical() ? (float)(d.work.bottom - d.work.top) : (float)(d.mon.right - d.mon.left);
+    if (d.count > 0 && span > 0.f) {
+        float fixed = d.shadow * 2.f + (d.pad + d.gap) * 2.f;
+        float budget = fmaxf(1.f, (span - fixed) / (float)(d.count + 1));
+        if (d.B + d.gap > budget) {
+            float ratio = budget / (d.B + d.gap);
+            d.B = fmaxf(1.f, floorf(d.B * ratio));
+            d.gap = floorf(d.gap * ratio);
+            d.sep_w = fmaxf(d.scale + 1.f, floorf(d.sep_w * ratio));
+            d.M = d.B;
+            d.pad = roundf(d.B * 0.14f + 3.f * s);
+            d.shelf_h = d.B + 2.f * d.pad;
+            d.radius = roundf(d.shelf_h * 0.5f * cfg()->roundness / 100.f);
+            d.bounce_h = roundf(d.B * cfg()->bounce_height / 100.f);
+        }
+    }
+}
+
+static void append_slot(int item, bool sep, float presence)
+{
+    Slot *slot = &d.slots[d.nslots++];
+    *slot = (Slot){0};
+    slot->item = item;
+    slot->sep = sep;
+    slot->presence = presence;
 }
 
 static void build_slots(void)
 {
     d.nslots = 0;
-    bool any_pinned_app = false, auto_sep = false;
+    bool any_pinned = false, auto_sep = false;
     float unpinned_presence = 0.f;
-    for (int i = 0; i < d.count; i++)
-        if (!d.items[i].pinned && d.items[i].presence > unpinned_presence)
-            unpinned_presence = d.items[i].presence;
-
+    int tail = -1;
     for (int i = 0; i < d.count; i++) {
-        Item *it = &d.items[i];
-        if (it->presence <= 0.001f) continue;
-        if (!it->pinned && !auto_sep && any_pinned_app) {
-            auto_sep = true;
-            Slot *s = &d.slots[d.nslots++];
-            memset(s, 0, sizeof *s);
-            s->item = -1;
-            s->sep = true;
-            s->presence = unpinned_presence;
-        }
-        if (it->pinned && it->kind == ITEM_APP) any_pinned_app = true;
-        Slot *s = &d.slots[d.nslots++];
-        memset(s, 0, sizeof *s);
-        s->item = i;
-        s->sep = it->kind == ITEM_SEPARATOR;
-        s->presence = it->presence;
+        const Item *it = &d.items[i];
+        if (!it->pinned && it->presence > unpinned_presence) unpinned_presence = it->presence;
+        if (tail < 0 && cfg()->bin_last && it->recycle_bin && it->presence > 0.001f) tail = i;
     }
+    for (int i = 0; i < d.count; i++) {
+        const Item *it = &d.items[i];
+        if (i == tail || it->presence <= 0.001f) continue;
+        if (!it->pinned && !auto_sep && any_pinned) {
+            auto_sep = true;
+            if (cfg()->auto_separator && d.nslots > 0 && !d.slots[d.nslots - 1].sep)
+                append_slot(-1, true, unpinned_presence);
+        }
+        if (it->pinned && it->kind == ITEM_APP) any_pinned = true;
+        append_slot(i, it->kind == ITEM_SEPARATOR, it->presence);
+    }
+    if (tail >= 0) append_slot(tail, false, d.items[tail].presence);
 }
 
 /* how much an icon at distance dist from the pointer is magnified, 0..1 */
@@ -361,15 +382,17 @@ static float needed_length(void)
     return (hi - lo) + 2.f * overhang + 2.f * d.shadow + 4.f;
 }
 
-static int hit_test(float u)
+static int hit_slot(float u, bool separators)
 {
     for (int i = 0; i < d.nslots; i++) {
         const Slot *s = &d.slots[i];
-        if (s->sep || s->item < 0) continue;
+        if ((!separators && s->sep) || s->item < 0) continue;
         if (u >= s->u && u < s->u + s->w) return s->item;
     }
     return -1;
 }
+
+static int hit_test(float u) { return hit_slot(u, false); }
 
 static const Slot *slot_of(int item)
 {
@@ -418,14 +441,85 @@ static bool make_launchpad_icon(int px, IconMips *out)
     return ok && icon_from_image(&base, out);
 }
 
+static const wchar_t *tile_glyph(const Item *it)
+{
+    if (it->recycle_bin) return GL_TRASH;
+    if (_wcsicmp(it->path, L"shell:Downloads") == 0) return GL_DOWNLOAD;
+    const wchar_t *base = wcsrchr(it->match_exe, L'\\');
+    base = base ? base + 1 : it->match_exe;
+    if (_wcsicmp(base, L"explorer.exe") == 0) return GL_FOLDER;
+    if (_wcsicmp(base, L"notepad.exe") == 0 || wcsstr(it->match_aumid, L"WindowsNotepad")) return L"\xF140";
+    if (_wcsicmp(base, L"calc.exe") == 0 || wcsstr(it->match_aumid, L"WindowsCalculator")) return L"\xF141";
+    if (_wcsicmp(base, L"wt.exe") == 0 || wcsstr(it->match_aumid, L"WindowsTerminal")) return L"\xF142";
+    if (_wcsicmp(it->path, L"ms-settings:") == 0 || wcsstr(it->path, L"immersivecontrolpanel")) return L"\xE713";
+    return NULL;
+}
+
+static bool make_icon_tile(Item *it, bool found)
+{
+    const wchar_t *glyph = tile_glyph(it);
+    if (!glyph && !found) return false;
+    int px = 32;
+    while (px < d.icon_px && px < 512) px *= 2;
+    Canvas cv = {0};
+    if (!canvas_resize(&cv, px, px)) return false;
+    canvas_clear(&cv);
+    float side = (float)px, inset = side * 0.045f, w = side - 2.f * inset;
+    Rgba top = {0.96f, 0.97f, 0.99f, 1.f}, bottom = {0.78f, 0.83f, 0.9f, 1.f};
+    Rgba outline = {1.f, 1.f, 1.f, 0.65f}, ink = {0.10f, 0.25f, 0.49f, 1.f};
+    if (glyph && (*glyph == *GL_FOLDER || *glyph == *GL_DOWNLOAD)) {
+        top = (Rgba){0.43f, 0.77f, 1.f, 1.f};
+        bottom = (Rgba){0.12f, 0.41f, 0.86f, 1.f};
+        ink = (Rgba){1.f, 1.f, 1.f, 0.95f};
+    } else if (glyph && *glyph == 0xF142) {
+        top = (Rgba){0.27f, 0.33f, 0.41f, 1.f};
+        bottom = (Rgba){0.10f, 0.13f, 0.19f, 1.f};
+        ink = (Rgba){0.91f, 0.97f, 1.f, 1.f};
+    }
+    canvas_rrect(&cv, inset, inset, w, w, side * 0.23f, top, outline, fmaxf(1.f, side * 0.012f));
+    for (int y = 0; y < px; y++) {
+        float t = (float)y / (float)(px - 1);
+        unsigned dr = (unsigned)((top.r - bottom.r) * t * 255.f);
+        unsigned dg = (unsigned)((top.g - bottom.g) * t * 255.f);
+        unsigned db = (unsigned)((top.b - bottom.b) * t * 255.f);
+        for (int x = 0; x < px; x++) {
+            uint32_t p = cv.px[y * px + x], a = p >> 24;
+            unsigned r = (p >> 16) & 255u, g = (p >> 8) & 255u, b = p & 255u;
+            unsigned rr = dr * a / 255u, gg = dg * a / 255u, bb = db * a / 255u;
+            cv.px[y * px + x] = (a << 24) | ((r > rr ? r - rr : 0) << 16)
+                              | ((g > gg ? g - gg : 0) << 8) | (b > bb ? b - bb : 0);
+        }
+    }
+    if (glyph) {
+        ui_draw_glyph(&cv, glyph, side * 0.5f, side * 0.50f, (int)roundf(side * 0.55f), ink);
+        if (it->recycle_bin && !d.bin_empty)
+            canvas_rrect(&cv, side * 0.72f, side * 0.21f, side * 0.12f, side * 0.12f,
+                         side * 0.06f, ink, ink, 0.f);
+    } else canvas_image(&cv, &it->icon.lv[0], side * 0.13f, side * 0.12f, side * 0.74f, 1.f, 1.f);
+    GdiFlush();
+    Image image = {0};
+    bool ok = image_alloc(&image, px, px);
+    if (ok) memcpy(image.px, cv.px, (size_t)px * (size_t)px * sizeof *image.px);
+    canvas_free(&cv);
+    if (!ok) return false;
+    icon_free(&it->icon);
+    return icon_from_image(&image, &it->icon);
+}
+
 static void load_missing_icons(void)
 {
     for (int i = 0; i < d.count; i++) {
         Item *it = &d.items[i];
         if (it->kind != ITEM_APP || it->has_icon) continue;
         if (is_launchpad(it)) it->has_icon = make_launchpad_icon(d.icon_px, &it->icon);
-        else it->has_icon = (it->icon_file[0] && icon_load_file(it->icon_file, d.icon_px, &it->icon))
-                           || icon_load(it->path, d.icon_px, &it->icon);
+        else if (it->icon_file[0] && icon_load_file(it->icon_file, d.icon_px, &it->icon))
+            it->has_icon = true;
+        else {
+            const wchar_t *glyph = cfg()->icon_tiles ? tile_glyph(it) : NULL;
+            it->has_icon = !glyph && icon_load(it->path, d.icon_px, &it->icon);
+            if (cfg()->icon_tiles && make_icon_tile(it, it->has_icon)) it->has_icon = true;
+            else if (glyph) it->has_icon = icon_load(it->path, d.icon_px, &it->icon);
+        }
     }
 }
 
@@ -499,7 +593,9 @@ static void update_geometry(void)
 {
     display_area(&d.mon, &d.work);
     d.pos = cfg()->position;
-    d.scale = (float)win_dpi(d.hwnd) / 96.f;
+    float scale = (float)win_dpi(d.hwnd) / 96.f;
+    if (scale != d.scale) d.label_text[0] = 0;
+    d.scale = scale;
     compute_metrics();
 
     int want_px = (int)ceilf(d.M * 1.15f);           /* a little headroom for the drag */
@@ -593,9 +689,9 @@ static void capture_background(void)
     float blur = st == STYLE_FROSTED ? fmaxf(cfg()->blur, 16.f) : cfg()->blur;
     HWND self[8];
     int n = app_windows(self, 8);
-    bool was_clean = d.glass.clean || !d.glass.src.px;
+    int before = style();
     if (glass_capture(&d.glass, rc, (int)roundf(blur * d.scale), self, n)) d.dirty = true;
-    if (was_clean != d.glass.clean) update_theme();
+    if (before != style()) update_theme();
 }
 
 static void draw_shelf(Canvas *c, float x, float y, float w, float h)
@@ -603,7 +699,7 @@ static void draw_shelf(Canvas *c, float x, float y, float w, float h)
     const Theme *t = &d.theme;
     float s = d.scale;
     int st = style();
-    float shadow_a = t->shadow * cfg()->shadow / 55.f;
+    float shadow_a = t->shadow * cfg()->shadow / 70.f;
     canvas_rrect_shadow(c, x, y, w, h, d.radius, d.shadow, 4.f * s, shadow_a);
 
     if ((st == STYLE_GLASS || st == STYLE_FROSTED) && d.glass.src.px) {
@@ -611,9 +707,9 @@ static void draw_shelf(Canvas *c, float x, float y, float w, float h)
         GlassParams p;
         p.dark = app.dark;
         p.tint = cfg()->tint / 100.f * (frosted ? 1.6f : 0.75f) + (frosted ? 0.18f : 0.f);
-        p.refraction = cfg()->refraction / 100.f * 16.f * s * (frosted ? 0.3f : 1.f);
+        p.refraction = cfg()->refraction / 100.f * 10.f * s * (frosted ? 0.3f : 1.f);
         p.highlight = cfg()->highlight / 100.f;
-        p.saturation = app.dark ? 1.35f : 1.55f;
+        p.saturation = app.dark ? 1.12f : 1.23f;
         p.scale = s;
         glass_rrect(c, &d.glass, d.win_x, d.win_y, x, y, w, h, d.radius, &p);
         return;
@@ -680,7 +776,7 @@ static void draw_label(Canvas *c, const Item *it, const Slot *hs, float v_top)
     }
     px = clampf(px, 2.f, (float)d.win_w - pw - 2.f);
     py = clampf(py, 2.f, (float)d.win_h - ph - 2.f);
-    float a = clampf(d.hover_amt * 1.4f - 0.2f, 0.f, 1.f);
+    float a = cfg()->click_motion ? 1.f : clampf(d.hover_amt * 1.4f - 0.2f, 0.f, 1.f);
     Rgba pill = t->pill, pb = t->pill_border, tx = t->text;
     pill.a *= a; pb.a *= a; tx.a *= a;
     canvas_rrect_shadow(c, px, py, pw, ph, ph * 0.5f, 9.f * s, 2.f * s, 0.20f * a);
@@ -727,6 +823,7 @@ static void render(void)
         for (int i = 0; i < d.nslots; i++) {
             const Slot *sl = &d.slots[i];
             if (sl->sep) {
+                if (d.dragging && sl->item >= 0 && sl->item == d.drag_item) continue;
                 float lh = d.shelf_h - 2.f * d.pad * 1.15f;
                 float lw = fmaxf(1.f, s);
                 float lx, ly, lww, lhh;
@@ -774,10 +871,16 @@ static void render(void)
             to_canvas(d.mouse_u - size * 0.5f, fmaxf(v_icon, d.mouse_v - size * 0.5f), size, size, &x, &y, &w, &h);
             x = clampf(x, 0.f, (float)d.win_w - size);
             y = clampf(y, 0.f, (float)d.win_h - size);
-            draw_icon(c, it, x, y, size, d.drag_remove ? 0.45f : 0.95f, 1.f);
+            if (it->kind == ITEM_SEPARATOR) {
+                float lx, ly, lw, lh;
+                to_canvas(d.mouse_u - d.scale, v_icon, fmaxf(1.f, d.scale), d.B, &lx, &ly, &lw, &lh);
+                Rgba col = t->sep;
+                col.a *= d.drag_remove ? 0.45f : 1.f;
+                canvas_fill_rect(c, lx, ly, lw, lh, col);
+            } else draw_icon(c, it, x, y, size, d.drag_remove ? 0.45f : 0.95f, 1.f);
         }
 
-        if (cfg()->labels && d.hot >= 0 && d.hover_amt > 0.05f && d.pressed < 0 && !preview_visible()) {
+        if (cfg()->labels && d.hot >= 0 && (cfg()->click_motion || d.hover_amt > 0.05f) && d.pressed < 0 && !preview_visible()) {
             const Slot *hs = slot_of(d.hot);
             if (hs) {
                 const Item *it = &d.items[d.hot];
@@ -807,7 +910,8 @@ static void tick(float dt)
     bool spring = c->easing == EASE_SPRING;
     bool moving = false;
     float mag = c->magnify_speed / 1000.f;
-    moving |= animate(&d.hover_amt, &d.hover_vel, d.hovering || d.dragging ? 1.f : 0.f, dt,
+    bool magnify = c->click_motion ? d.pressed >= 0 || d.dragging : d.hovering || d.dragging;
+    moving |= animate(&d.hover_amt, &d.hover_vel, magnify ? 1.f : 0.f, dt,
                       d.hovering ? mag : mag * 2.f, spring);
     float before = d.hide_amt;
     moving |= animate(&d.hide_amt, &d.hide_vel, d.hide_target, dt, c->hide_speed / 1000.f, spring);
@@ -937,6 +1041,7 @@ static void rebuild_items(void)
         wcsncpy(it->label, e->label, 127);
         wcsncpy(it->args, e->args, 511);
         wcscpy(it->icon_file, e->icon_file);
+        it->recycle_bin = !e->separator && is_recycle_bin(it->path);
         item_resolve(it);
         for (int j = 0; j < oldn; j++) {
             if (used[j] || old[j].kind != it->kind) continue;
@@ -996,7 +1101,8 @@ static void drag_update(void)
     int from = d.drag_item, to = from;
     for (int i = 0; i < d.nslots; i++) {
         const Slot *s = &d.slots[i];
-        if (s->item < 0 || is_launchpad(&d.items[s->item])) continue;
+        if (s->item < 0 || is_launchpad(&d.items[s->item]) ||
+            (cfg()->bin_last && d.items[s->item].recycle_bin)) continue;
         float mid = s->u + s->w * 0.5f;
         if (s->item < from && d.mouse_u < mid) { to = s->item; break; }
         if (s->item > from && d.mouse_u > mid) to = s->item;
@@ -1018,7 +1124,8 @@ static void drag_finish(void)
     if (d.drag_item < 0 || d.drag_item >= d.count) return;
     Item *it = &d.items[d.drag_item];
     if (d.drag_remove && it->pinned) {
-        if (it->kind == ITEM_APP) {
+        if (it->kind == ITEM_SEPARATOR) config_separator(app.cfg_path, it->entry, true);
+        else {
             it->presence_target = 0.f;
             config_unpin(app.cfg_path, it->path);
         }
@@ -1186,6 +1293,18 @@ static void show_menu(int idx)
         if (it->nwin) AppendMenuW(m, MF_STRING, ID_QUIT_APP, L"Quit");
         AppendMenuW(m, MF_SEPARATOR, 0, NULL);
     }
+    int separator = idx >= 0 && idx < d.count && d.items[idx].kind == ITEM_SEPARATOR
+                  ? d.items[idx].entry : -1;
+    int at = -1;
+    for (int i = 0; i < d.nslots; i++) {
+        const Slot *slot = &d.slots[i];
+        if (slot->item < 0) continue;
+        const Item *x = &d.items[slot->item];
+        if (x->pinned && x->entry >= 0 && !(cfg()->bin_last && x->recycle_bin) &&
+            d.mouse_u < slot->u + slot->w * 0.5f) { at = x->entry; break; }
+    }
+    if (app.napps < APP_MAX_ITEMS) AppendMenuW(m, MF_STRING, ID_ADD_SEPARATOR, L"Add Separator Here");
+    if (separator >= 0) AppendMenuW(m, MF_STRING, ID_REMOVE_SEPARATOR, L"Remove Separator");
     HMENU posm = CreatePopupMenu();
     AppendMenuW(posm, MF_STRING | (d.pos == POS_LEFT ? MF_CHECKED : 0), ID_POS_LEFT, L"Left");
     AppendMenuW(posm, MF_STRING | (d.pos == POS_BOTTOM ? MF_CHECKED : 0), ID_POS_BOTTOM, L"Bottom");
@@ -1231,6 +1350,12 @@ static void show_menu(int idx)
         break;
     case ID_QUIT_APP:
         if (it) apps_close(it);
+        break;
+    case ID_ADD_SEPARATOR:
+        if (config_separator(app.cfg_path, at, false)) app_reload();
+        break;
+    case ID_REMOVE_SEPARATOR:
+        if (config_separator(app.cfg_path, separator, true)) app_reload();
         break;
     case ID_AUTOHIDE:  c.autohide = !c.autohide; set_and_sync(&c); break;
     case ID_MAGNIFY:   c.magnify = !c.magnify;   set_and_sync(&c); break;
@@ -1414,7 +1539,7 @@ static LRESULT CALLBACK dock_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             for (int i = 0; i < d.count; i++)
                 if (apps_owns_window(&d.items[i], (HWND)lp) && GetForegroundWindow() != (HWND)lp) {
                     d.items[i].attention = true;
-                    start_bounce(&d.items[i]);
+                    if (!cfg()->click_motion) start_bounce(&d.items[i]);
                 }
         } else if (code == HSHELL_WINDOWACTIVATED || code == HSHELL_RUDEAPPACTIVATED) {
             for (int i = 0; i < d.count; i++)
@@ -1464,8 +1589,11 @@ static LRESULT CALLBACK dock_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             KillTimer(h, TIMER_AUTOHIDE0);
             d.hide_target = 0.f;
         }
-        d.dirty = true;
-        app_wake();
+        if (!cfg()->click_motion || d.dragging || d.pressed >= 0 || hit_test(d.mouse_u) != d.hot ||
+            d.hide_amt > 0.f || d.animating) {
+            d.dirty = true;
+            app_wake();
+        }
         return 0;
 
     case WM_MOUSELEAVE:
@@ -1478,9 +1606,10 @@ static LRESULT CALLBACK dock_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         set_mouse(lp);
         KillTimer(h, TIMER_PREVIEW);
         d.pressed = hit_test(d.mouse_u);
-        if (d.pressed >= 0 && !is_launchpad(&d.items[d.pressed])) {
+        int item = hit_slot(d.mouse_u, true);
+        if (item >= 0 && !is_launchpad(&d.items[item]) && !(cfg()->bin_last && d.items[item].recycle_bin)) {
             d.drag_armed = true;
-            d.drag_item = d.pressed;
+            d.drag_item = item;
             d.drag_u0 = d.mouse_u;
             d.drag_v0 = d.mouse_v;
         }
@@ -1526,7 +1655,7 @@ static LRESULT CALLBACK dock_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 
     case WM_RBUTTONUP:
         set_mouse(lp);
-        show_menu(hit_test(d.mouse_u));
+        show_menu(hit_slot(d.mouse_u, true));
         recheck_hover(h);
         return 0;
 
@@ -1635,12 +1764,16 @@ void dock_fullscreen_changed(void)
 void dock_apply(bool apps_changed)
 {
     static int last_style = -1;
-    static int last_lp = -1;
+    static int last_lp = -1, last_tiles = -1;
     if (last_lp != (int)cfg()->launchpad_icon) {      /* the Launchpad icon was turned on or off */
         last_lp = (int)cfg()->launchpad_icon;
         apps_changed = true;
     }
     if (apps_changed) rebuild_items();
+    if (last_tiles != (int)cfg()->icon_tiles) {
+        last_tiles = (int)cfg()->icon_tiles;
+        d.icon_px = 0;
+    }
     if (cfg()->style != last_style) {
         last_style = cfg()->style;
         if (last_style != STYLE_GLASS && last_style != STYLE_FROSTED) glass_free(&d.glass);

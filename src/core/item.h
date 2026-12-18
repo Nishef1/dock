@@ -15,6 +15,7 @@ typedef struct Item {
     ItemKind kind;
     bool     pinned;
     bool     alive;               /* false: fading out, removed when invisible */
+    bool     recycle_bin;
     bool     recent;              /* not running, kept in the recent-apps area */
     int      entry;               /* [apps] entry index in dock.ini, -1 if not pinned */
     wchar_t  path[PATH_CAP];      /* what we launch (file, .lnk, folder, shell:) */

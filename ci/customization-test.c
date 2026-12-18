@@ -36,6 +36,14 @@ static bool test_settings(const wchar_t *path)
     CHECK(wcscmp(apps[0].args, L"--one | --two") == 0);
     CHECK(config_set(path, "dock", "monitor", L"\\\\.\\DISPLAY9"));
     CHECK(config_load(path, &cfg, apps, &n, 4) && wcscmp(cfg.monitor, L"\\\\.\\DISPLAY9") == 0);
+    CHECK(config_separator(path, 0, false));
+    CHECK(config_separator(path, -1, false));
+    CHECK(config_load(path, &cfg, apps, &n, 4) && n == 4 && apps[0].separator);
+    CHECK(config_separator(path, 0, true));
+    CHECK(config_load(path, &cfg, apps, &n, 4) && n == 4 && apps[3].separator);
+    CHECK(!config_separator(path, 0, true));
+    CHECK(config_separator(path, 3, true));
+    CHECK(config_load(path, &cfg, apps, &n, 4) && n == 3 && apps[1].separator);
     f = _wfopen(path, L"rb");
     CHECK(f);
     char contents[4096] = {0};
