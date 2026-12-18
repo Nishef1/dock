@@ -10,7 +10,7 @@ using System; using System.Runtime.InteropServices;
 public struct RECT { public int Left, Top, Right, Bottom; }
 public static class W {
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
-  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, string title);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, IntPtr title);
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern bool SystemParametersInfo(int a, int b, string c, int d);
@@ -61,7 +61,7 @@ $g.Dispose(); $bmp.Dispose()
 [W]::SystemParametersInfo(0x14, 0, $wp, 3) | Out-Null   # SPI_SETDESKWALLPAPER
 Start-Sleep -Seconds 1
 
-function Shot($name, [System.Drawing.Rectangle]$area) {
+function Shot($name, $area) {
     $b = $screen
     $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
     $g = [System.Drawing.Graphics]::FromImage($bmp)
@@ -80,7 +80,7 @@ function Shot($name, [System.Drawing.Rectangle]$area) {
 }
 
 function WinRect($cls) {
-    $h = [W]::FindWindow($cls, $null)
+    $h = [W]::FindWindow($cls, [IntPtr]::Zero)
     if ($h -eq [IntPtr]::Zero -or -not [W]::IsWindowVisible($h)) { return $null }
     $r = New-Object RECT
     [W]::GetWindowRect($h, [ref]$r) | Out-Null
