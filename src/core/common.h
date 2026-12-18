@@ -51,7 +51,7 @@ static inline float lerpf(float a, float b, float t)
 UINT  win_dpi(HWND h);
 /* true when Windows apps use the dark theme */
 bool  system_is_dark(void);
-/* the primary monitor and its work area */
-void  primary_monitor(RECT *mon, RECT *work);
+/* The configured display, or the primary display if it is unavailable. */
+void  display_area(RECT *mon, RECT *work);
 
 #endif

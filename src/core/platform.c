@@ -47,14 +47,69 @@ bool system_is_dark(void)
     return false;
 }
 
-void primary_monitor(RECT *mon, RECT *work)
+static HMONITOR selected_display;
+
+typedef struct DisplayQuery {
+    const wchar_t *match;
+    wchar_t (*names)[CCHDEVICENAME];
+    int cap, count;
+} DisplayQuery;
+
+static BOOL CALLBACK find_displays(HMONITOR h, HDC dc, LPRECT rc, LPARAM data)
 {
-    POINT origin = { 0, 0 };
-    MONITORINFO mi;
-    mi.cbSize = sizeof mi;
-    GetMonitorInfoW(MonitorFromPoint(origin, MONITOR_DEFAULTTOPRIMARY), &mi);
-    if (mon) *mon = mi.rcMonitor;
-    if (work) *work = mi.rcWork;
+    (void)dc;
+    (void)rc;
+    DisplayQuery *q = (DisplayQuery *)data;
+    MONITORINFOEXW info = {0};
+    info.cbSize = sizeof info;
+    if (!GetMonitorInfoW(h, (MONITORINFO *)&info)) return TRUE;
+    if (q->match) {
+        if (_wcsicmp(q->match, info.szDevice) == 0) {
+            selected_display = h;
+            return FALSE;
+        }
+    } else if (q->count < q->cap) {
+        wcscpy(q->names[q->count++], info.szDevice);
+        if (q->count == q->cap) return FALSE;
+    }
+    return TRUE;
+}
+
+int display_list(wchar_t (*names)[CCHDEVICENAME], int cap)
+{
+    DisplayQuery q = { NULL, names, cap, 0 };
+    if (cap > 0) EnumDisplayMonitors(NULL, NULL, find_displays, (LPARAM)&q);
+    return q.count;
+}
+
+void display_select(const wchar_t *name)
+{
+    selected_display = NULL;
+    if (!*name || _wcsicmp(name, L"primary") == 0) return;
+    DisplayQuery q = { name, NULL, 0, 0 };
+    EnumDisplayMonitors(NULL, NULL, find_displays, (LPARAM)&q);
+}
+
+bool display_selected_available(void) { return selected_display != NULL; }
+
+static HMONITOR display_info(MONITORINFO *info)
+{
+    if (selected_display && GetMonitorInfoW(selected_display, info)) return selected_display;
+    POINT origin = {0, 0};
+    HMONITOR primary = MonitorFromPoint(origin, MONITOR_DEFAULTTOPRIMARY);
+    if (GetMonitorInfoW(primary, info)) return primary;
+    info->rcMonitor = (RECT){0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
+    if (!SystemParametersInfoW(SPI_GETWORKAREA, 0, &info->rcWork, 0)) info->rcWork = info->rcMonitor;
+    return NULL;
+}
+
+void display_area(RECT *mon, RECT *work)
+{
+    MONITORINFO info = {0};
+    info.cbSize = sizeof info;
+    display_info(&info);
+    if (mon) *mon = info.rcMonitor;
+    if (work) *work = info.rcWork;
 }
 
 bool is_shell_path(const wchar_t *p)
@@ -158,11 +213,11 @@ bool is_fullscreen_window(HWND fg)
     wchar_t cls[64] = L"";
     GetClassNameW(fg, cls, 64);
     if (!wcscmp(cls, L"WorkerW") || !wcscmp(cls, L"Progman")) return false;
-    RECT mon, r;
-    primary_monitor(&mon, NULL);
-    POINT origin = { 0, 0 };
-    if (MonitorFromWindow(fg, MONITOR_DEFAULTTONULL) != MonitorFromPoint(origin, MONITOR_DEFAULTTOPRIMARY))
-        return false;
+    MONITORINFO info = {0};
+    info.cbSize = sizeof info;
+    HMONITOR h = display_info(&info);
+    if (!h || MonitorFromWindow(fg, MONITOR_DEFAULTTONULL) != h) return false;
+    RECT mon = info.rcMonitor, r;
     if (!GetWindowRect(fg, &r)) return false;
     return r.left <= mon.left && r.top <= mon.top && r.right >= mon.right && r.bottom >= mon.bottom;
 }

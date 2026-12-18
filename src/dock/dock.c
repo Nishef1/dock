@@ -30,6 +30,7 @@
 #include <wchar.h>
 
 #define WM_APP_APPBAR   (WM_APP + 1)
+#define WM_APP_SCALE    (WM_APP + 3)
 #define TIMER_SCAN      1
 #define TIMER_HIDE      2
 #define TIMER_AUTOHIDE0 3
@@ -422,7 +423,9 @@ static void load_missing_icons(void)
     for (int i = 0; i < d.count; i++) {
         Item *it = &d.items[i];
         if (it->kind != ITEM_APP || it->has_icon) continue;
-        it->has_icon = is_launchpad(it) ? make_launchpad_icon(d.icon_px, &it->icon) : icon_load(it->path, d.icon_px, &it->icon);
+        if (is_launchpad(it)) it->has_icon = make_launchpad_icon(d.icon_px, &it->icon);
+        else it->has_icon = (it->icon_file[0] && icon_load_file(it->icon_file, d.icon_px, &it->icon))
+                           || icon_load(it->path, d.icon_px, &it->icon);
     }
 }
 
@@ -494,7 +497,7 @@ static void appbar_update(void)
 
 static void update_geometry(void)
 {
-    primary_monitor(&d.mon, &d.work);
+    display_area(&d.mon, &d.work);
     d.pos = cfg()->position;
     d.scale = (float)win_dpi(d.hwnd) / 96.f;
     compute_metrics();
@@ -508,7 +511,7 @@ static void update_geometry(void)
     }
 
     appbar_update();
-    if (d.appbar) primary_monitor(NULL, &d.work);   /* our reservation shrinks the work area */
+    if (d.appbar) display_area(NULL, &d.work);   /* our reservation shrinks the work area */
 
     float s = d.scale;
     float room = vertical() ? 250.f * s : d.label_h + 6.f * s;   /* for the name label */
@@ -933,6 +936,7 @@ static void rebuild_items(void)
         wcsncpy(it->path, e->path, PATH_CAP - 1);
         wcsncpy(it->label, e->label, 127);
         wcsncpy(it->args, e->args, 511);
+        wcscpy(it->icon_file, e->icon_file);
         item_resolve(it);
         for (int j = 0; j < oldn; j++) {
             if (used[j] || old[j].kind != it->kind) continue;
@@ -940,15 +944,17 @@ static void rebuild_items(void)
                                                    : !_wcsicmp(old[j].path, it->path);
             if (!same) continue;
             used[j] = true;
-            it->icon = old[j].icon;
-            it->has_icon = old[j].has_icon;
+            if (_wcsicmp(it->icon_file, old[j].icon_file) == 0) {
+                it->icon = old[j].icon;
+                it->has_icon = old[j].has_icon;
+                old[j].has_icon = false;
+            }
             memcpy(it->wins, old[j].wins, sizeof it->wins);
             it->nwin = old[j].nwin;
             it->attention = old[j].attention;
             it->last_used = old[j].last_used;
             it->presence = old[j].presence;
             it->bounce_t = old[j].bounce_t;
-            old[j].has_icon = false;
             break;
         }
         n++;
@@ -964,6 +970,11 @@ static void rebuild_items(void)
         d.items[n].pinned = false;
         d.items[n].entry = -1;
         old[j].has_icon = false;
+        if (d.items[n].icon_file[0]) {
+            d.items[n].icon_file[0] = 0;
+            icon_free(&d.items[n].icon);
+            d.items[n].has_icon = false;
+        }
         n++;
     }
     for (int j = 0; j < oldn; j++)
@@ -1555,7 +1566,9 @@ static LRESULT CALLBACK dock_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
 
     case WM_DPICHANGED:
-    case WM_DISPLAYCHANGE:
+        PostMessageW(h, WM_APP_SCALE, 0, 0);
+        return 0;
+    case WM_APP_SCALE:
         update_geometry();
         app_wake();
         return 0;
@@ -1664,7 +1677,7 @@ bool dock_create(void)
     RegisterClassExW(&wc);
 
     RECT mon;
-    primary_monitor(&mon, NULL);
+    display_area(&mon, NULL);
     int cx = (mon.left + mon.right) / 2, cy = mon.bottom - 40;
     d.hot = d.pressed = d.drag_item = d.preview_wait = -1;
     d.bd_kind = -1;

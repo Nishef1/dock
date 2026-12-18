@@ -35,11 +35,11 @@
 
 enum {
     ID_CLOSE = 10, ID_MIN, ID_DEFAULTS, ID_EDITINI, ID_STARTUP, ID_FIND, ID_ADDFOLDER,
-    ID_APP_ADD, ID_APP_DEL, ID_APP_UP, ID_APP_DOWN,
+    ID_APP_ADD, ID_APP_DEL, ID_APP_UP, ID_APP_DOWN, ID_APP_ICON, ID_APP_ICON_RESET,
     ID_SIDE0 = 100, ID_APP0 = 300, ID_CTRL0 = 1000, ID_FIELD0 = 3000
 };
 
-enum { ACT_NONE, ACT_ENUM, ACT_ADD_APP, ACT_ADD_FOLDER, ACT_DEFAULTS, ACT_EDITINI, ACT_FIND, ACT_CLOSE, ACT_MIN };
+enum { ACT_NONE, ACT_ENUM, ACT_DISPLAY, ACT_ADD_APP, ACT_CHOOSE_ICON, ACT_RESET_ICON, ACT_ADD_FOLDER, ACT_DEFAULTS, ACT_EDITINI, ACT_FIND, ACT_CLOSE, ACT_MIN };
 
 static struct {
     HWND    wnd;
@@ -79,7 +79,11 @@ static void format_value(const Setting *s, float v, wchar_t *out, int cap)
 }
 
 /* text settings, and numbers too fine for a slider (latitude), use a field */
-static bool is_edit(const Setting *s) { return s->type == SET_TEXT || (s->type == SET_FLOAT && s->step < 0.01f); }
+static bool is_display(const Setting *s) { return s->offset == offsetof(Config, monitor); }
+static bool is_edit(const Setting *s)
+{
+    return (s->type == SET_TEXT && !is_display(s)) || (s->type == SET_FLOAT && s->step < 0.01f);
+}
 static bool is_font(const Setting *s) { return s->offset == offsetof(Config, font); }
 static bool is_wide(const Setting *s)
 {
@@ -295,7 +299,22 @@ static void draw_row(int i, float bx, float y, float bw)
     ui_draw_text(u->c, s->title, xl, cy, px, FW_NORMAL, u->th.text, UI_LEFT,
                  is_wide(s) ? 0.f : (xr - xl) * 0.5f);
 
-    if (s->type == SET_BOOL) {
+    if (is_display(s)) {
+        const wchar_t *device = cfg.monitor;
+        const wchar_t *label = L"Primary display";
+        wchar_t name[64];
+        if (_wcsnicmp(device, L"\\\\.\\DISPLAY", 11) == 0 && display_selected_available()) {
+            swprintf(name, ARRAYSIZE(name), L"Display %ls", device + 11);
+            label = name;
+        } else if (*device && _wcsicmp(device, L"primary") != 0) {
+            label = display_selected_available() ? device : L"Primary (saved display unavailable)";
+        }
+        RECT a;
+        if (mac_popup(ID_CTRL0 + i, xr + S(6), cy, label, &a)) {
+            w.act = ACT_DISPLAY;
+            w.act_anchor = a;
+        }
+    } else if (s->type == SET_BOOL) {
         if (mac_switch(ID_CTRL0 + i, xr - S(36), cy, v >= 0.5f)) {
             setting_put(&cfg, s, v >= 0.5f ? 0.f : 1.f);
             apply(&cfg);
@@ -443,6 +462,17 @@ static float draw_apps(float bx, float y, float bw)
     if (mac_button(ID_APP_UP, x, cy, NULL, GL_UP, false, S(30))) move_app(-1);
     x += S(38);
     if (mac_button(ID_APP_DOWN, x, cy, NULL, GL_DOWN, false, S(30))) move_app(1);
+    int sel = w.app_sel;
+    if (sel < 0 || sel >= app.napps || app.apps[sel].separator) return y + S(42);
+    y += S(32);
+    x = bx;
+    cy = y + S(12);
+    const wchar_t *title = L"Choose Icon\x2026";
+    if (mac_button(ID_APP_ICON, x, cy, title, NULL, false, 0.f)) w.act = ACT_CHOOSE_ICON;
+    if (app.apps[sel].icon_file[0]) {
+        x += button_w(title, NULL, 0.f) + S(8);
+        if (mac_button(ID_APP_ICON_RESET, x, cy, L"Use Default Icon", NULL, false, 0.f)) w.act = ACT_RESET_ICON;
+    }
     return y + S(42);
 }
 
@@ -606,6 +636,61 @@ static void run_action(void)
             setting_put(&cfg, s, (float)(r - 1));
             apply(&cfg);
         }
+        break;
+    }
+    case ACT_DISPLAY: {
+        wchar_t names[32][CCHDEVICENAME];
+        int n = display_list(names, ARRAYSIZE(names));
+        HMENU m = CreatePopupMenu();
+        if (!m) break;
+        const wchar_t *current = app.cfg.monitor;
+        UINT flags = MF_STRING | ((!*current || _wcsicmp(current, L"primary") == 0) ? MF_CHECKED : 0);
+        AppendMenuW(m, flags, 1, L"Primary display");
+        if (n) AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+        for (int i = 0; i < n; i++) {
+            wchar_t label[64];
+            if (_wcsnicmp(names[i], L"\\\\.\\DISPLAY", 11) == 0)
+                swprintf(label, ARRAYSIZE(label), L"Display %ls", names[i] + 11);
+            else wcscpy(label, names[i]);
+            flags = MF_STRING | (_wcsicmp(current, names[i]) == 0 ? MF_CHECKED : 0);
+            AppendMenuW(m, flags, (UINT_PTR)(i + 2), label);
+        }
+        int r = menu_track_at(m, w.act_anchor, POP_BELOW);
+        DestroyMenu(m);
+        if (r >= 1 && r <= n + 1 && w.wnd) {
+            Config cfg = app.cfg;
+            wcscpy(cfg.monitor, r == 1 ? L"primary" : names[r - 2]);
+            apply(&cfg);
+        }
+        break;
+    }
+    case ACT_CHOOSE_ICON:
+    case ACT_RESET_ICON: {
+        int sel = w.app_sel;
+        if (sel < 0 || sel >= app.napps || app.apps[sel].separator) break;
+        AppEntry item = app.apps[sel];
+        wchar_t file[MAX_PATH] = L"";
+        if (act == ACT_CHOOSE_ICON) {
+            OPENFILENAMEW of = {0};
+            of.lStructSize = sizeof of;
+            of.hwndOwner = w.wnd;
+            of.lpstrFilter = L"Windows icon files (*.ico)\0*.ico\0";
+            of.lpstrFile = file;
+            of.nMaxFile = ARRAYSIZE(file);
+            of.lpstrDefExt = L"ico";
+            of.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+            if (!GetOpenFileNameW(&of)) break;
+            size_t len = wcslen(file);
+            HICON test = len >= 4 && _wcsicmp(file + len - 4, L".ico") == 0
+                       ? (HICON)LoadImageW(NULL, file, IMAGE_ICON, 32, 32, LR_LOADFROMFILE) : NULL;
+            if (!test) {
+                MessageBoxW(w.wnd, L"Choose a valid Windows .ico file.", APP_NAME, MB_OK | MB_ICONWARNING);
+                break;
+            }
+            DestroyIcon(test);
+        }
+        if (!app_set_pin_icon(item.entry, item.path, file))
+            MessageBoxW(w.wnd, L"The icon could not be saved. Reopen Settings and try again.", APP_NAME, MB_OK | MB_ICONWARNING);
         break;
     }
     case ACT_ADD_APP: {
@@ -845,7 +930,7 @@ void settings_open(void)
         registered = true;
     }
     RECT mon, work;
-    primary_monitor(&mon, &work);
+    display_area(&mon, &work);
     w.s = (float)win_dpi(NULL) / 96.f;
     int ww = (int)lroundf(S(WIN_W)), wh = (int)lroundf(S(WIN_H));
     DWORD style = WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;

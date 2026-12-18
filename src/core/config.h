@@ -20,6 +20,7 @@ enum { CORNER_NONE = 0, CORNER_LAUNCHPAD, CORNER_DESKTOP, CORNER_TASKVIEW, CORNE
 typedef struct Config {
     /* appearance */
     int   style, theme, position;
+    wchar_t monitor[CCHDEVICENAME];
     float icon_size, spacing, margin, roundness;
     float tint, blur, refraction, highlight, shadow;
     bool  icon_shadow, labels, indicators;
@@ -109,6 +110,7 @@ typedef struct AppEntry {
     wchar_t path[PATH_CAP];   /* environment variables expanded */
     wchar_t label[128];
     wchar_t args[512];
+    wchar_t icon_file[MAX_PATH];
 } AppEntry;
 
 void config_defaults(Config *c);
@@ -121,6 +123,7 @@ bool config_save(const wchar_t *file, const Config *c);              /* every se
 bool config_set(const wchar_t *file, const char *section, const char *key, const wchar_t *value);
 bool config_pin(const wchar_t *file, const wchar_t *path);
 bool config_unpin(const wchar_t *file, const wchar_t *path);
+bool config_set_app_icon(const wchar_t *file, int entry, const wchar_t *path, const wchar_t *icon);
 /* reorder [apps]: entries[] are file entry indices (AppEntry.entry) in their
    new order; they are put back into the same set of slots, other lines stay */
 bool config_reorder(const wchar_t *file, const int *entries, int n);

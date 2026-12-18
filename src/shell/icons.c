@@ -199,6 +199,25 @@ static void make_shadow(IconMips *m)
     m->shadow_pad = (float)pad / (float)n;
 }
 
+static bool finish_icon(Image src, int max_px, IconMips *out)
+{
+    int T = 32;
+    while (T < max_px && T < 512) T *= 2;
+
+    Image base = { 0, 0, NULL };
+    if (src.w == T && src.h == T) {
+        base = src;
+        src.px = NULL;
+    } else if (src.w > T) {
+        if (!downscale_area(&src, T, &base)) { image_free(&src); return false; }
+    } else {
+        if (!upscale_bilinear(&src, T, &base)) { image_free(&src); return false; }
+    }
+    image_free(&src);
+
+    return icon_from_image(&base, out);
+}
+
 bool icon_load(const wchar_t *path, int max_px, IconMips *out)
 {
     memset(out, 0, sizeof *out);
@@ -224,29 +243,20 @@ bool icon_load(const wchar_t *path, int max_px, IconMips *out)
         if (!got) return false;
     }
 
-    int T = 32;
-    while (T < max_px && T < 512) T *= 2;
+    return finish_icon(src, max_px, out);
+}
 
-    Image base = { 0, 0, NULL };
-    if (src.w == T && src.h == T) {
-        base = src;
-        src.px = NULL;
-    } else if (src.w > T) {
-        if (!downscale_area(&src, T, &base)) { image_free(&src); return false; }
-    } else {
-        if (!upscale_bilinear(&src, T, &base)) { image_free(&src); return false; }
-    }
-    image_free(&src);
-
-    out->lv[0] = base;
-    out->levels = 1;
-    while (out->levels < 8 && out->lv[out->levels - 1].w > 16) {
-        const Image *prev = &out->lv[out->levels - 1];
-        if (!downscale_area(prev, prev->w / 2, &out->lv[out->levels])) break;
-        out->levels++;
-    }
-    make_shadow(out);
-    return true;
+bool icon_load_file(const wchar_t *path, int max_px, IconMips *out)
+{
+    if (!ends_with_i(path, L".ico")) return false;
+    int size = 32;
+    while (size < max_px && size < 512) size *= 2;
+    HICON h = (HICON)LoadImageW(NULL, path, IMAGE_ICON, size, size, LR_LOADFROMFILE);
+    if (!h) return false;
+    Image src = {0};
+    bool ok = hicon_to_image(h, &src);
+    DestroyIcon(h);
+    return ok && finish_icon(src, max_px, out);
 }
 
 /* an icon drawn by LiteDock itself (Launchpad): base is a square image whose

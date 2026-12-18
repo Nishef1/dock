@@ -1,0 +1,75 @@
+#include "core/config.h"
+#include "core/platform.h"
+#include <stdio.h>
+#include <string.h>
+#include <wchar.h>
+
+#define CHECK(x) do { if (!(x)) { fprintf(stderr, "Line %d: %s\n", __LINE__, #x); return false; } } while (0)
+
+static bool test_settings(const wchar_t *path)
+{
+    Config cfg;
+    AppEntry apps[4];
+    int n;
+    wchar_t exe[MAX_PATH];
+    CHECK(GetModuleFileNameW(NULL, exe, MAX_PATH));
+    FILE *f = _wfopen(path, L"wb");
+    CHECK(f);
+    CHECK(fprintf(f, "[dock]\nmonitor = primary\n[apps]\n; keep this comment\napp = %ls | Other\nseparator =\napp = %ls | Fixture | --one | --two ; inline comment stays\n", exe, exe) > 0);
+    CHECK(fclose(f) == 0);
+    CHECK(config_load(path, &cfg, apps, &n, 4) && n == 3 && apps[1].separator);
+    CHECK(wcscmp(apps[2].args, L"--one | --two") == 0);
+    CHECK(!apps[2].icon_file[0]);
+    CHECK(!config_set_app_icon(path, 1, exe, L"C:\\name %25 ; test.ico"));
+    CHECK(!config_set_app_icon(path, 2, L"C:\\different.exe", L"C:\\name %25 ; test.ico"));
+    CHECK(config_set_app_icon(path, 2, exe, L"C:\\name %25 ; test.ico"));
+    CHECK(config_load(path, &cfg, apps, &n, 4) && n == 3);
+    CHECK(wcscmp(apps[2].args, L"--one | --two") == 0);
+    CHECK(wcscmp(apps[2].label, L"Fixture") == 0);
+    CHECK(wcscmp(apps[2].icon_file, L"C:\\name %25 ; test.ico") == 0);
+    int entries[] = {2, 1, 0};
+    CHECK(config_reorder(path, entries, 3));
+    CHECK(config_load(path, &cfg, apps, &n, 4) && n == 3 && !apps[0].separator);
+    CHECK(wcscmp(apps[0].icon_file, L"C:\\name %25 ; test.ico") == 0);
+    CHECK(config_set_app_icon(path, 0, exe, L""));
+    CHECK(config_load(path, &cfg, apps, &n, 4) && !apps[0].icon_file[0]);
+    CHECK(wcscmp(apps[0].args, L"--one | --two") == 0);
+    CHECK(config_set(path, "dock", "monitor", L"\\\\.\\DISPLAY9"));
+    CHECK(config_load(path, &cfg, apps, &n, 4) && wcscmp(cfg.monitor, L"\\\\.\\DISPLAY9") == 0);
+    f = _wfopen(path, L"rb");
+    CHECK(f);
+    char contents[4096] = {0};
+    fread(contents, 1, sizeof contents - 1, f);
+    fclose(f);
+    CHECK(strstr(contents, "; keep this comment"));
+    CHECK(strstr(contents, "; inline comment stays"));
+    return true;
+}
+
+static bool test_display(void)
+{
+    wchar_t devices[32][CCHDEVICENAME];
+    int n = display_list(devices, 32);
+    CHECK(n >= 1 && n <= 32);
+    RECT primary, missing, selected;
+    display_select(L"primary");
+    display_area(&primary, NULL);
+    CHECK(primary.left == 0 && primary.top == 0);
+    display_select(L"unplugged-test-monitor");
+    display_area(&missing, NULL);
+    CHECK(EqualRect(&primary, &missing));
+    display_select(devices[n - 1]);
+    display_area(&selected, NULL);
+    CHECK(selected.right > selected.left && selected.bottom > selected.top);
+    return true;
+}
+
+int main(void)
+{
+    wchar_t dir[MAX_PATH], path[MAX_PATH];
+    if (!GetTempPathW(MAX_PATH, dir) || !GetTempFileNameW(dir, L"LDK", 0, path)) return 1;
+    bool ok = test_settings(path) && test_display();
+    DeleteFileW(path);
+    if (ok) puts("Customization checks passed.");
+    return ok ? 0 : 1;
+}

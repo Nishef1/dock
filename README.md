@@ -20,7 +20,7 @@ One small executable, no runtime, no background CPU when you are not touching it
 
 **Dock**
 - The macOS magnification wave (smooth, gaussian or linear), with smooth or spring motion.
-- Bottom, left or right of the screen.
+- Bottom, left or right of the screen. **Appearance → Display** moves the dock and menu bar together. If the selected display is disconnected, they fall back to the primary display.
 - A **Motion**
 - Menus, panels and Launchpad open and close with a fade and a short slide that runs
   at the screen's own refresh rate (60, 120, 144 Hz…). Moving frames only change a
@@ -34,6 +34,7 @@ One small executable, no runtime, no background CPU when you are not touching it
 - **Drag any icon to reorder it**, including apps that are only running (they get
   pinned where you drop them). Drag a pinned icon off the dock to remove it. The
   Apps page in the settings window also moves, adds and removes apps.
+- **Dock apps → Choose Icon** sets a custom Windows `.ico` for a pinned app. **Use Default Icon** restores the shell icon, which also appears when the custom file is missing.
 - **One dot per open window** under each app (up to four), and red attention badges.
 - **Window previews:** hover an app with open windows to see live thumbnails of each
   one. Click a thumbnail to switch to that window, middle-click or press × to close it.
@@ -65,7 +66,7 @@ One small executable, no runtime, no background CPU when you are not touching it
   Control Center.
 
 **Menu bar** (same process, same exe)
-- Across the top of the primary screen; maximised windows stop below it. Height and
+- Across the top of the selected screen; maximised windows stop below it. Height and
   text size are adjustable, and it can hide itself until the pointer reaches the top.
 - Every item opens LiteDock's own menu or glass panel, not a Windows flyout:
   - **System menu:** About This PC, System Settings, Task Manager, Sleep, Restart,

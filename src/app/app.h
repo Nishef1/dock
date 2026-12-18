@@ -16,7 +16,7 @@ typedef struct App {
     int       napps;
     wchar_t   cfg_path[MAX_PATH];
     bool      dark;            /* resolved theme */
-    bool      fullscreen;      /* a full-screen app covers the primary monitor */
+    bool      fullscreen;      /* a full-screen app covers the selected display */
     HWND      last_app;        /* last foreground window that is not ours */
 } App;
 
@@ -29,6 +29,7 @@ void app_wake(void);
 void app_set_config(const Config *c);
 /* re-read dock.ini (after a pin, unpin or an edit by hand) */
 void app_reload(void);
+bool app_set_pin_icon(int entry, const wchar_t *path, const wchar_t *icon);
 void app_open_settings(void);
 void app_edit_ini(void);
 void app_quit(void);

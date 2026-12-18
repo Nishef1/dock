@@ -4,7 +4,7 @@
  *
  *   [dock]     key = value
  *   [menubar]  key = value
- *   [apps]     app = path | label | arguments      separator =
+ *   [apps]     app = path | label | arguments [ | @icon=path]     separator =
  */
 #include "config.h"
 #include <ini.h>
@@ -35,6 +35,8 @@ const Setting kSettings[] = {
       "auto|light|dark", L"Follow Windows|Light|Dark", L"Theme", GROUP_LOOK },
     { "dock", "position",           NULL,            SET_ENUM,  OFF(position),           0,    0,    2,    1,  "",
       "bottom|left|right", L"Bottom|Left|Right", L"Position on screen", GROUP_LOOK },
+    { "dock", "monitor", NULL, SET_TEXT, OFF(monitor), 0, 0, CCHDEVICENAME, 0, "",
+      "primary", NULL, L"Display", GROUP_LOOK },
     { "dock", "icon_size",          NULL,            SET_FLOAT, OFF(icon_size),          50,   24,   128,  1,  "px", NULL, NULL, L"Icon size", GROUP_LOOK },
     { "dock", "spacing",            NULL,            SET_FLOAT, OFF(spacing),            6,    0,    32,   1,  "px", NULL, NULL, L"Space between icons", GROUP_LOOK },
     { "dock", "margin",             "bottom_margin", SET_FLOAT, OFF(margin),             6,    0,    64,   1,  "px", NULL, NULL, L"Distance from the screen edge", GROUP_LOOK },
@@ -428,6 +430,43 @@ static bool app_line_value(const char *name, const char *value, char *out, size_
     return true;
 }
 
+static const wchar_t kIconField[] = L" | @icon=";
+
+static wchar_t *inline_comment(wchar_t *line)
+{
+    for (wchar_t *s = line + (*line != 0); *s; s++) {
+        if (*s != L';' || (s[-1] != L' ' && s[-1] != L'\t')) continue;
+        while (s > line && (s[-1] == L' ' || s[-1] == L'\t')) s--;
+        return s;
+    }
+    return line + wcslen(line);
+}
+
+static wchar_t *icon_field(wchar_t *line, const wchar_t *end)
+{
+    wchar_t *hit = NULL;
+    for (wchar_t *p = wcsstr(line, kIconField); p && p < end; p = wcsstr(p + 1, kIconField))
+        hit = p;
+    return hit;
+}
+
+static void read_icon_name(wchar_t *out, const wchar_t *in)
+{
+    int i = 0;
+    while (*in && i < MAX_PATH - 1) {
+        if (in[0] == L'%' && in[1] == L'2' && in[2] == L'5') {
+            out[i++] = L'%';
+            in += 3;
+        } else if (in[0] == L'%' && in[1] == L'3' && in[2] == L'B') {
+            out[i++] = L';';
+            in += 3;
+        } else {
+            out[i++] = *in++;
+        }
+    }
+    out[*in ? 0 : i] = 0;
+}
+
 /* ---------- loading ---------- */
 
 typedef struct LoadCtx {
@@ -457,6 +496,11 @@ static int on_ini(void *user, const char *section, const char *name, const char 
         }
         wchar_t w[PATH_CAP * 2];
         if (!MultiByteToWideChar(CP_UTF8, 0, line, -1, w, PATH_CAP * 2)) return 1;
+        wchar_t *ic = icon_field(w, w + wcslen(w));
+        if (ic) {
+            read_icon_name(a->icon_file, ic + ARRAYSIZE(kIconField) - 1);
+            *ic = 0;
+        }
         wchar_t *parts[3] = { NULL, NULL, NULL };
         int np = split_bar(w, parts, 3);
         if (!parts[0][0]) return 1;
@@ -616,6 +660,7 @@ static bool app_entry_line(const wchar_t *line, wchar_t *path, int cap, bool *se
         wchar_t *q = trim(s + 3);
         if (*q == L'=' || *q == L':') s = trim(q + 1);
     }
+    *inline_comment(s) = 0;
     wchar_t *bar = wcschr(s, L'|');
     if (bar) *bar = 0;
     s = trim(s);
@@ -665,6 +710,47 @@ bool config_unpin(const wchar_t *file, const wchar_t *path)
             ok = lines_write(file, &L);
             break;
         }
+    }
+    lines_free(&L);
+    return ok;
+}
+
+bool config_set_app_icon(const wchar_t *file, int entry, const wchar_t *path, const wchar_t *icon)
+{
+    if (entry < 0 || wcslen(icon) >= MAX_PATH || wcspbrk(icon, L"|\r\n")) return false;
+    Lines L;
+    if (!lines_read(file, &L)) return false;
+    int end, sec = find_section(&L, L"[apps]", &end);
+    bool ok = false;
+    for (int i = sec + 1; sec >= 0 && i < end; i++) {
+        wchar_t p[PATH_CAP];
+        bool sep;
+        if (!app_entry_line(L.v[i], p, PATH_CAP, &sep) || entry-- != 0) continue;
+        if (sep || _wcsicmp(p, path)) break;
+        wchar_t updated[PATH_CAP * 2];
+        wchar_t *suffix = inline_comment(L.v[i]);
+        wchar_t *existing = icon_field(L.v[i], suffix);
+        size_t base = (size_t)((existing ? existing : suffix) - L.v[i]);
+        if (base + ARRAYSIZE(kIconField) + wcslen(icon) * 3 + wcslen(suffix) >= ARRAYSIZE(updated)) break;
+        memcpy(updated, L.v[i], base * sizeof *updated);
+        wchar_t *at = updated + base;
+        if (*icon) {
+            memcpy(at, kIconField, (ARRAYSIZE(kIconField) - 1) * sizeof *at);
+            at += ARRAYSIZE(kIconField) - 1;
+            while (*icon) {
+                if (*icon == L'%' || *icon == L';') {
+                    memcpy(at, *icon == L'%' ? L"%25" : L"%3B", 3 * sizeof *at);
+                    at += 3;
+                    icon++;
+                } else *at++ = *icon++;
+            }
+        }
+        wcscpy(at, suffix);
+        int bytes = WideCharToMultiByte(CP_UTF8, 0, updated, -1, NULL, 0, NULL, NULL);
+        if (!bytes || bytes >= INI_MAX_LINE - 1) break;
+        L.v[i] = updated;
+        ok = lines_write(file, &L);
+        break;
     }
     lines_free(&L);
     return ok;

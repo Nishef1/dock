@@ -25,7 +25,11 @@ void  send_chord(WORD mod1, WORD mod2, WORD key);
    `duration` seconds; returns true while still moving */
 bool  animate(float *v, float *vel, float target, float dt, float duration, bool spring);
 
-/* is `h` a window that covers the whole primary monitor? */
+int   display_list(wchar_t (*names)[CCHDEVICENAME], int cap);
+void  display_select(const wchar_t *name);
+bool  display_selected_available(void);
+
+/* Is h a window that covers the whole selected display? */
 bool  is_fullscreen_window(HWND h);
 
 /* append a line to the file named by %LITEDOCK_TRACE%, if set */

@@ -166,9 +166,12 @@ static void search_apply(void)
     index_apply();
 }
 
+static void check_fullscreen(void);
+
 void app_reload(void)
 {
     if (!load_config()) return;          /* keep what we have if the file is unreadable */
+    display_select(app.cfg.monitor);
     resolve_theme();
     dock_apply(true);
     menubar_apply();
@@ -176,6 +179,7 @@ void app_reload(void)
     usage_apply();
     search_apply();
     settings_sync();
+    check_fullscreen();
     restart_glass_timer();
     app_wake();
 }
@@ -183,13 +187,16 @@ void app_reload(void)
 void app_set_config(const Config *c)
 {
     bool theme = c->theme != app.cfg.theme;
+    bool changed_display = _wcsicmp(c->monitor, app.cfg.monitor) != 0;
     app.cfg = *c;
+    if (changed_display) display_select(app.cfg.monitor);
     if (theme) resolve_theme();
     dock_apply(false);
     menubar_apply();
     edges_apply();
     usage_apply();
     search_apply();
+    if (changed_display) check_fullscreen();
     restart_glass_timer();
     SetTimer(m.wnd, T_SAVE, 400, NULL);
     app_wake();
@@ -199,6 +206,17 @@ static void save_now(void)
 {
     KillTimer(m.wnd, T_SAVE);
     if (config_save(app.cfg_path, &app.cfg)) file_time(app.cfg_path, &m.cfg_time);
+}
+
+bool app_set_pin_icon(int entry, const wchar_t *path, const wchar_t *icon)
+{
+    if (KillTimer(m.wnd, T_SAVE) && !config_save(app.cfg_path, &app.cfg)) {
+        SetTimer(m.wnd, T_SAVE, 400, NULL);
+        return false;
+    }
+    if (!config_set_app_icon(app.cfg_path, entry, path, icon)) return false;
+    app_reload();
+    return true;
 }
 
 void app_open_settings(void) { settings_open(); }
@@ -346,6 +364,16 @@ static LRESULT CALLBACK app_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             settings_sync();
         }
         return 0;
+    case WM_DISPLAYCHANGE:
+        if (dock_hwnd()) {
+            display_select(app.cfg.monitor);
+            dock_apply(false);
+            menubar_apply();
+            edges_apply();
+            check_fullscreen();
+            settings_sync();
+        }
+        return 0;
     case WM_SETTINGCHANGE:
         if (lp && !wcscmp((const wchar_t *)lp, L"ImmersiveColorSet")) {
             bool was = app.dark;
@@ -447,6 +475,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
     trace("start");
     choose_config_path();
     if (!load_config()) config_defaults(&app.cfg);
+    display_select(app.cfg.monitor);
     resolve_theme();
     app.last_app = GetForegroundWindow();
 

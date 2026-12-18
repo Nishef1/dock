@@ -3,7 +3,7 @@
  *
  * A low-level mouse hook is installed only while a hidden menu bar or a hot
  * corner needs it, and it does almost nothing per move: it compares the
- * pointer with the primary monitor's edges. A corner fires once the pointer
+ * pointer with the selected display's edges. A corner fires once the pointer
  * has rested in it for a moment, and again only after it has left.
  */
 #include "edges.h"
@@ -47,6 +47,7 @@ static void run(int action)
 
 static int corner_at(POINT pt)
 {
+    if (!PtInRect(&E.mon, pt)) return 0;
     int z = 2;
     bool l = pt.x <= E.mon.left + z, r = pt.x >= E.mon.right - 1 - z;
     bool t = pt.y <= E.mon.top + z, b = pt.y >= E.mon.bottom - 1 - z;
@@ -84,7 +85,7 @@ static LRESULT CALLBACK hook_proc(int code, WPARAM wp, LPARAM lp)
             if (E.timer) { KillTimer(NULL, E.timer); E.timer = 0; }
             if (c && action_of(c) != CORNER_NONE) E.timer = SetTimer(NULL, 0, 160, dwell);
         }
-        bool top = pt.y <= E.mon.top + 1 && pt.x >= E.mon.left && pt.x < E.mon.right && !c;
+        bool top = PtInRect(&E.mon, pt) && pt.y <= E.mon.top + 1 && !c;
         if (top && !E.at_top && app.cfg.mb_enabled && app.cfg.mb_autohide && !app.fullscreen) menubar_reveal();
         E.at_top = top;
     }
@@ -103,7 +104,15 @@ void edges_apply(void)
 {
     const Config *c = &app.cfg;
     bool need = (c->mb_enabled && c->mb_autohide) || c->corner_tl || c->corner_tr || c->corner_bl || c->corner_br;
-    primary_monitor(&E.mon, NULL);
+    RECT area;
+    display_area(&area, NULL);
+    if (!EqualRect(&area, &E.mon)) {
+        E.mon = area;
+        E.corner = 0;
+        E.fired = E.at_top = false;
+        if (E.timer) KillTimer(NULL, E.timer);
+        E.timer = 0;
+    }
     if (need && !E.hook) {
         E.hook = SetWindowsHookExW(WH_MOUSE_LL, hook_proc, app.inst, 0);
         trace("edges: watching the pointer (%d)", E.hook != NULL);

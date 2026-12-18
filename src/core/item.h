@@ -19,6 +19,7 @@ typedef struct Item {
     int      entry;               /* [apps] entry index in dock.ini, -1 if not pinned */
     wchar_t  path[PATH_CAP];      /* what we launch (file, .lnk, folder, shell:) */
     wchar_t  args[512];
+    wchar_t  icon_file[MAX_PATH];
     wchar_t  label[128];
     wchar_t  match_exe[MAX_PATH]; /* lower-case exe path used to find windows */
     wchar_t  match_aumid[256];    /* AppUserModelID used to find windows     */

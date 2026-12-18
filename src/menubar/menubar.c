@@ -1,5 +1,5 @@
 /*
- * menubar.c - a macOS-style menu bar across the top of the primary monitor.
+ * menubar.c - a macOS-style menu bar across the top of the selected display.
  *
  * Left: the system menu, the name of the app in front and its menus. Classic
  * Win32 menus are read from the app (GetMenu) and shown as LiteDock menus;
@@ -34,6 +34,7 @@
 #include <wchar.h>
 
 #define WM_APP_APPBAR (WM_APP + 2)
+#define WM_APP_SCALE    (WM_APP + 4)
 #define TIMER_TICK    1
 #define TIMER_WEATHER 2
 #define TIMER_HIDE    3
@@ -620,7 +621,7 @@ static void place_backdrop(void)
 
 static void place(void)
 {
-    primary_monitor(&b.mon, NULL);
+    display_area(&b.mon, NULL);
     b.s = (float)win_dpi(b.hwnd) / 96.f;
     b.win_x = b.mon.left;
     b.win_y = b.mon.top;
@@ -1020,7 +1021,9 @@ static LRESULT CALLBACK bar_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         if (wp == ABN_POSCHANGED) place();
         return 0;
     case WM_DPICHANGED:
-    case WM_DISPLAYCHANGE:
+        PostMessageW(h, WM_APP_SCALE, 0, 0);
+        return 0;
+    case WM_APP_SCALE:
         place();
         app_wake();
         return 0;
@@ -1160,7 +1163,7 @@ bool menubar_create(void)
     b.reveal_want = true;
     wcscpy(b.font, cfg()->font);
     RECT mon;
-    primary_monitor(&mon, NULL);
+    display_area(&mon, NULL);
     b.backdrop = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
                                  L"LiteDockMenuBarBackdrop", L"", WS_POPUP, mon.left, mon.top, 1, 1,
                                  NULL, NULL, app.inst, NULL);

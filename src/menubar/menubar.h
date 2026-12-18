@@ -1,5 +1,5 @@
 /*
- * menubar.h - a macOS-style menu bar across the top of the primary monitor.
+ * menubar.h - a macOS-style menu bar across the top of the selected display.
  */
 #ifndef LITEDOCK_MENUBAR_H
 #define LITEDOCK_MENUBAR_H
