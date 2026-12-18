@@ -52,6 +52,10 @@ static bool test_settings(const wchar_t *path)
     CHECK(config_color(cfg.st_color[1], &color) && color == RGB(0x39, 0xaa, 0xff));
     CHECK(!config_color(L"automatic", &color));
     CHECK(!config_color(L"#abcxzz", &color));
+    CHECK(cfg.mb_tray_apps && (int)cfg.mb_tray_limit == 10);
+    CHECK(config_set(path, "menubar", "tray_apps", L"0"));
+    CHECK(config_set(path, "menubar", "tray_limit", L"99"));
+    CHECK(config_load(path, &cfg, apps, &n, 4) && !cfg.mb_tray_apps && (int)cfg.mb_tray_limit == 16);
     f = _wfopen(path, L"rb");
     CHECK(f);
     char contents[4096] = {0};

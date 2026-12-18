@@ -25,6 +25,7 @@
 #include "render/glass.h"
 #include "shell/shell.h"
 #include "system/system.h"
+#include "system/tray_mirror.h"
 #include "ui/menu.h"
 #include "launchpad/launchpad.h"
 #include "search/spotlight.h"
@@ -40,11 +41,12 @@
 #define TIMER_TICK    1
 #define TIMER_WEATHER 2
 #define TIMER_HIDE    3
-#define MAX_EL        40
+#define TIMER_TRAY    4
+#define MAX_EL        64
 
 typedef enum {
     EL_SYSTEM, EL_APPNAME, EL_MENU, EL_INPUT, EL_WEATHER, EL_BATTERY, EL_WIFI, EL_VOLUME,
-    EL_SEARCH, EL_CONTROL, EL_CLOCK, EL_STATS, EL_DATE, EL_DATE_SOLAR
+    EL_SEARCH, EL_CONTROL, EL_CLOCK, EL_STATS, EL_DATE, EL_DATE_SOLAR, EL_TRAY_APP
 } ElKind;
 
 typedef struct El {
@@ -87,11 +89,12 @@ static struct {
     int    battery;         /* -1 none, else percent */
     bool   charging;
     const wchar_t *vol_glyph;
-    bool   wifi_on;
+    TrayMirrorEntry tray[TRAY_MIRROR_MAX];
+    int    tray_n;
+    ULONGLONG device_poll;
     NetState net;
     Stats  st;               /* last readings shown */
     uint64_t st_sig;           /* rounded readings, to redraw only on a change */
-    int    ticks;
     wchar_t weather[24];
     int    weather_code;
     bool   weather_day;
@@ -458,6 +461,7 @@ static int order_key(ElKind kind)
     case EL_CONTROL: return 7;
     case EL_DATE: case EL_DATE_SOLAR: return 8;
     case EL_CLOCK: return 9;
+    case EL_TRAY_APP: return 10;
     default: return -1;
     }
 }
@@ -465,7 +469,7 @@ static int order_key(ElKind kind)
 static void layout_status_items(float *right)
 {
     static const wchar_t *names[] = {
-        L"input", L"stats", L"weather", L"battery", L"wifi", L"volume", L"search", L"control", L"date", L"clock"
+        L"input", L"stats", L"weather", L"battery", L"wifi", L"volume", L"search", L"control", L"date", L"clock", L"tray"
     };
     int order[ARRAYSIZE(names)], count = 0;
     bool seen[ARRAYSIZE(names)] = {false};
@@ -483,6 +487,12 @@ static void layout_status_items(float *right)
                 order[count++] = j;
                 break;
             }
+    }
+    if (!seen[10]) {
+        memmove(order + 1, order, (size_t)count * sizeof *order);
+        order[0] = 10;  /* also works for saved orders created before tray mirroring */
+        count++;
+        seen[10] = true;
     }
     for (int j = 0; j < (int)ARRAYSIZE(names); j++)
         if (!seen[j]) order[count++] = j;  /* a typo or new icon never silently hides an item */
@@ -542,6 +552,8 @@ static void rebuild(void)
     if (cfg()->weather) add(EL_WEATHER, b.weather[0] ? b.weather : L"", true, 0, false);
     if (cfg()->st_menubar && (stats_items() > 0 || cfg()->st_gpu_temp)) add(EL_STATS, L"", true, 0, false);
     if (cfg()->mb_input) add(EL_INPUT, b.lang, true, 0, false);
+    if (cfg()->mb_tray_apps)
+        for (int i = b.tray_n - 1; i >= 0; i--) add(EL_TRAY_APP, L"", true, i, false);
 
     /* text masks and widths */
     float s = b.s, gap = bar_gap();
@@ -549,6 +561,7 @@ static void rebuild(void)
         El *e = &b.el[i];
         if (e->kind == EL_SYSTEM) { e->w = roundf(px * 1.25f) + 2.f * gap; continue; }
         if (e->kind == EL_CONTROL) { e->w = roundf(px * 1.3f) + 2.f * gap; continue; }
+        if (e->kind == EL_TRAY_APP) { e->w = roundf(px * 1.23f) + gap; continue; }
         if (e->kind == EL_STATS) { e->w = stats_width() + 2.f * gap; continue; }
         if (e->text[0] && e->glyph)
             icon_mask((unsigned)e->text[0], (int)roundf(px * 1.2f), &e->mask);
@@ -570,7 +583,7 @@ static void rebuild(void)
         if (!b.el[i].right && b.el[i].x + b.el[i].w > rx - 12.f * s) { mask_free(&b.el[i].mask); b.el[i].w = 0; }
     if (b.log_layout) {
         static const char *names[] = { "system", "appname", "menu", "input", "weather", "battery", "wifi", "volume",
-                                       "search", "control", "clock", "stats", "date", "persian-date" };
+                                       "search", "control", "clock", "stats", "date", "persian-date", "tray-app" };
         b.log_layout = false;
         for (int i = 0; i < b.nel; i++)
             if (b.el[i].w > 0.f)
@@ -619,10 +632,14 @@ static void refresh_facts(bool force)
     read_lang(lang, 16);
     battery_read(&bat);
     int pct = cfg()->mb_battery && bat.present ? bat.percent : -1;
-    const wchar_t *vg = volume_glyph();
-    if (force || b.ticks++ % 5 == 0) b.wifi_on = wifi_current(NULL, 0, NULL);
-    NetState net;
-    net_read(&net);
+    const wchar_t *vg = b.vol_glyph;
+    NetState net = b.net;
+    ULONGLONG now = GetTickCount64();
+    if (force || now - b.device_poll >= 5000) {
+        b.device_poll = now;
+        if (cfg()->mb_volume) vg = volume_glyph();
+        if (cfg()->mb_wifi) net_read(&net);
+    }
     bool net_changed = net.kind != b.net.kind || net.has_ethernet != b.net.has_ethernet || net.connected != b.net.connected;
     b.net = net;
     menubar_usage_changed();
@@ -757,6 +774,15 @@ static void render(void)
         }
         if (e->kind == EL_CONTROL) { draw_control_icon(c, e->x + e->w * 0.5f, cy, text); continue; }
         if (e->kind == EL_STATS) { draw_stats_item(c, e, H, text); continue; }
+        if (e->kind == EL_TRAY_APP) {
+            TrayMirrorEntry *item = &b.tray[e->index];
+            float px = roundf(font_px() * 1.23f), cx = e->x + e->w * 0.5f;
+            if (item->has_pixels) {
+                Image icon = {TRAY_PX, TRAY_PX, item->px};
+                canvas_image(c, &icon, cx - px * 0.5f, cy - px * 0.5f, px, 1.f, 1.f);
+            } else ui_draw_glyph(c, GL_APPWINDOW, cx, cy, (int)px, text);
+            continue;
+        }
         float tx = e->x + gap;
         if (e->kind == EL_APPNAME && e->icon_w > 0.f) {
             float z = roundf(font_px() * 1.22f);
@@ -1130,6 +1156,9 @@ static int open_one(int i, HWND target)
     case EL_DATE:
     case EL_DATE_SOLAR: next = panel_show(PANEL_CALENDAR, &ph); break;
     case EL_STATS:   next = panel_show(PANEL_STATS, &ph); break;
+    case EL_TRAY_APP:
+        tray_mirror_invoke(&b.tray[e->index]);
+        break;
     case EL_SEARCH:
         b.open = -1;
         render();
@@ -1205,6 +1234,40 @@ static void stats_context_menu(int index)
     settings_sync();
 }
 
+static void tray_context_menu(int index)
+{
+    El *e = &b.el[index];
+    TrayMirrorEntry item = b.tray[e->index];
+    HMENU menu = CreatePopupMenu();
+    if (!menu) return;
+    wchar_t title[96];
+    wcscpy(title, item.name);
+    for (wchar_t *p = title; *p; p++) if (*p == L'\t' || *p == L'\r' || *p == L'\n') *p = L' ';
+    AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, title);
+    AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(menu, MF_STRING, 4200, L"Open tray app");
+    AppendMenuW(menu, MF_STRING, 4201, L"Windows taskbar settings\x2026");
+    AppendMenuW(menu, MF_STRING, 4202, L"LiteDock menu bar settings\x2026");
+    int id = menu_track_at(menu, item_rect(e), POP_BELOW_RIGHT);
+    DestroyMenu(menu);
+    if (id == 4200) tray_mirror_invoke(&item);
+    else if (id == 4201) ShellExecuteW(NULL, L"open", L"ms-settings:taskbar", NULL, NULL, SW_SHOWNORMAL);
+    else if (id == 4202) settings_open_group(GROUP_MENUBAR);
+}
+
+static void tray_schedule(void)
+{
+    bool want = b.shown && cfg()->mb_tray_apps && !app.fullscreen;
+    if (want) {
+        tray_mirror_request(b.hwnd, (int)cfg()->mb_tray_limit);
+        SetTimer(b.hwnd, TIMER_TRAY, 4000, NULL);
+    } else {
+        KillTimer(b.hwnd, TIMER_TRAY);
+        tray_mirror_stop();
+        b.tray_n = 0;
+    }
+}
+
 /* ---------- hiding ---------- */
 
 void menubar_reveal(void)
@@ -1259,13 +1322,33 @@ static LRESULT CALLBACK bar_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     case WM_RBUTTONUP: {
         int index = hit(GET_X_LPARAM(lp));
         if (index >= 0 && b.el[index].kind == EL_STATS) stats_context_menu(index);
+        else if (index >= 0 && b.el[index].kind == EL_TRAY_APP) tray_context_menu(index);
         else if (index >= 0 && (b.el[index].kind == EL_CLOCK || b.el[index].kind == EL_DATE ||
                                 b.el[index].kind == EL_DATE_SOLAR)) settings_open_group(GROUP_WEATHER);
         else if (b.nel && b.el[0].kind == EL_SYSTEM) open_element(0);
         return 0;
     }
+    case WM_TRAY_MIRROR:
+        if (wp && b.shown && cfg()->mb_tray_apps && !app.fullscreen) {
+            TrayMirrorEntry next[TRAY_MIRROR_MAX];
+            int n = tray_mirror_snapshot(next);
+            bool layout_changed = n != b.tray_n;
+            for (int i = 0; i < n && !layout_changed; i++) layout_changed = b.tray[i].id != next[i].id;
+            memcpy(b.tray, next, (size_t)n * sizeof next[0]);
+            b.tray_n = n;
+            if (layout_changed) {
+                b.hot = -1;
+                b.log_layout = true;
+                rebuild();
+            } else b.dirty = true;
+            app_wake();
+        }
+        if (lp) MessageBeep(MB_ICONINFORMATION);
+        return 0;
     case WM_TIMER:
-        if (wp == TIMER_TICK) {
+        if (wp == TIMER_TRAY) {
+            if (!hiding() || b.reveal > 0.01f) tray_mirror_request(b.hwnd, (int)cfg()->mb_tray_limit);
+        } else if (wp == TIMER_TICK) {
             refresh_facts(false);
             schedule_tick();
         } else if (wp == TIMER_WEATHER) {
@@ -1323,6 +1406,7 @@ bool menubar_frame(float dt)
 void menubar_system_changed(void)
 {
     if (!b.shown) return;
+    b.device_poll = 0;
     refresh_facts(false);
 }
 
@@ -1342,6 +1426,7 @@ void menubar_theme_changed(void)
 void menubar_fullscreen_changed(void)
 {
     if (!b.shown) return;
+    tray_schedule();
     if (app.fullscreen) {
         ShowWindow(b.hwnd, SW_HIDE);
         ShowWindow(b.backdrop, SW_HIDE);
@@ -1390,11 +1475,13 @@ void menubar_apply(void)
             ShowWindow(b.hwnd, SW_HIDE);
             ShowWindow(b.backdrop, SW_HIDE);
             appbar_set(false);
+            tray_schedule();
             glass_free(&b.glass);
             return;
         }
     }
     if (!b.shown) return;
+    tray_schedule();
     if (!cfg()->mb_app_icon) refresh_app_icon(L"");
     else if (!b.app_icon_source[0] && b.fg && !is_desktop(b.fg)) {
         wchar_t exe[MAX_PATH];
@@ -1451,6 +1538,7 @@ bool menubar_create(void)
 void menubar_destroy(void)
 {
     if (!b.hwnd) return;
+    tray_mirror_stop();
     appbar_set(false);
     free_elements();
     icon_free(&b.app_icon);

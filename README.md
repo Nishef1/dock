@@ -104,8 +104,18 @@ One small executable, no runtime, no background CPU when you are not touching it
 **Menu bar customization.** Choose **Clear** to let the wallpaper show through, and
 set icon contrast, spacing, and which controls are visible. In **Status item order**,
 list the enabled right-hand items from left to right:
-`input, stats, weather, battery, wifi, volume, search, control, date, clock`.
+`tray, input, stats, weather, battery, wifi, volume, search, control, date, clock`.
 Unrecognized entries or duplicate names do not hide anything.
+
+**Windows tray apps.** Visible third-party tray items appear as a group in the menu
+bar, without moving or hiding the Windows taskbar. Change their position using
+`tray`, limit the number of icons or turn the mirror off in **Menu bar**.
+The mirror uses Windows UI Automation; it reads only the visible notification
+area on a background worker. If the icon's pixels are covered, a generic button
+with its accessible name remains clickable. Activation requires a native default
+action exposed by the app. Hidden overflow icons and app-specific right-click
+menus still belong to the Windows taskbar. No Explorer injection, process-memory
+reading, input simulation, or persistent screen captures are used.
 
 **Weather and clock** controls Gregorian/Solar Hijri/both dates, date length, the
 weekday, numeral script, and 12/24-hour time or Windows defaults. The popup month

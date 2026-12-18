@@ -136,6 +136,8 @@ set(LITEDOCK_SOURCES
   src/system/power.c
   src/system/input.c
   src/system/weather.c
+  src/system/tray_mirror.c
+  src/system/tray_pixels.c
   src/render/font.c
   src/ui/icons.c
   src/system/net.c
@@ -151,7 +153,7 @@ add_executable(dock WIN32 ${LITEDOCK_SOURCES})
 target_include_directories(dock PRIVATE src res ${stb_SOURCE_DIR} ${nanosvg_SOURCE_DIR}/src)
 target_compile_definitions(dock PRIVATE UNICODE _UNICODE)
 target_link_libraries(dock PRIVATE inih cjson fzy winhttp iphlpapi pdh
-  user32 gdi32 shell32 ole32 dwmapi version advapi32 comctl32 comdlg32 uxtheme uuid)
+  user32 gdi32 shell32 ole32 oleaut32 dwmapi version advapi32 comctl32 comdlg32 uxtheme uuid)
 
 if(MSVC)
   target_compile_options(dock PRIVATE /W3 /utf-8 /D_CRT_SECURE_NO_WARNINGS)
@@ -183,4 +185,10 @@ if(BUILD_TESTING)
     set_property(TARGET calendar-test PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
   endif()
   add_test(NAME calendar COMMAND calendar-test)
+  add_executable(tray-render-test ci/tray-render-test.c src/system/tray_pixels.c)
+  target_include_directories(tray-render-test PRIVATE src)
+  if(MSVC)
+    set_property(TARGET tray-render-test PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+  endif()
+  add_test(NAME tray-render COMMAND tray-render-test)
 endif()

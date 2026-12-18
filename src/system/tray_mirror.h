@@ -1,0 +1,22 @@
+#ifndef LITEDOCK_TRAY_MIRROR_H
+#define LITEDOCK_TRAY_MIRROR_H
+
+#include "core/common.h"
+#include "tray_pixels.h"
+
+#define TRAY_MIRROR_MAX 16
+#define WM_TRAY_MIRROR (WM_APP + 56)
+
+typedef struct TrayMirrorEntry {
+    uint64_t id;
+    wchar_t name[96];
+    bool has_pixels;
+    uint32_t px[TRAY_PX * TRAY_PX];
+} TrayMirrorEntry;
+
+void tray_mirror_request(HWND notify, int limit);
+void tray_mirror_invoke(const TrayMirrorEntry *item);
+int  tray_mirror_snapshot(TrayMirrorEntry *out);
+void tray_mirror_stop(void);
+
+#endif

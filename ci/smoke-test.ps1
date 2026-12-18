@@ -125,7 +125,12 @@ if ($bar) { "Menu bar window: {0},{1} - {2},{3}" -f $bar.Left, $bar.Top, $bar.Ri
 
 $bottom = New-Object System.Drawing.Rectangle 0, ($screen.Height - 240), $screen.Width, 240
 Shot "1-dock" $bottom
-if ($bar) { Shot "2-menubar" (New-Object System.Drawing.Rectangle 0, 0, $screen.Width, 60) }
+if ($bar) {
+    Shot "2-menubar" (New-Object System.Drawing.Rectangle 0, 0, $screen.Width, 60)
+    $mirror = Select-String -Path $env:LITEDOCK_TRACE -Pattern 'menubar item tray-app ' -Quiet
+    if ($mirror) { "Windows tray detected in the menu bar" }
+    else { "No visible Windows tray apps exposed by this runner" }
+}
 
 # hover over the dock to show the magnification: the shelf is in the bottom part of the window
 $cx = [int](($dock.Left + $dock.Right) / 2)
