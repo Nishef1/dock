@@ -41,6 +41,7 @@ static struct {
     int      sel;
     bool     files_current;     /* the file results belong to the query */
     float    hover_y;           /* to tell a moved pointer from a still one */
+    int      max_rows;          /* what fits on this screen */
 } S;
 
 static Rgba col4(float r, float g, float b, float a) { Rgba c = { r, g, b, a }; return c; }
@@ -65,7 +66,9 @@ static void refresh_rows(void)
     int nh = index_results(hits, HIT_MAX, for_q, 128);
     S.files_current = !wcscmp(for_q, S.query);
     if (!S.files_current) nh = 0;
-    for (int i = 0; i < nh && S.nrows < MAX_APPS + MAX_FILES; i++) {
+    int cap = S.max_rows > 0 ? S.max_rows : MAX_APPS + MAX_FILES;
+    if (S.nrows > cap) S.nrows = S.napps = cap;
+    for (int i = 0; i < nh && S.nrows < cap; i++) {
         bool dup = false;                          /* an app's own shortcut shows once */
         for (int k = 0; k < S.napps; k++)
             if (!_wcsicmp(S.rows[k].path, hits[i].path)) dup = true;
@@ -91,7 +94,7 @@ static const wchar_t *file_glyph(const Row *r)
         { L".mp3", GL_MUSIC }, { L".flac", GL_MUSIC }, { L".wav", GL_MUSIC }, { L".m4a", GL_MUSIC }, { L".ogg", GL_MUSIC },
         { L".mp4", GL_VIDEO }, { L".mkv", GL_VIDEO }, { L".avi", GL_VIDEO }, { L".mov", GL_VIDEO }, { L".webm", GL_VIDEO },
         { L".pdf", GL_DOC }, { L".doc", GL_DOC }, { L".docx", GL_DOC }, { L".xls", GL_DOC }, { L".xlsx", GL_DOC },
-        { L".ppt", GL_DOC }, { L".pptx", GL_DOC }, { L".txt", GL_TEXT }, { L".md", GL_TEXT }, { L".rtf", GL_TEXT },
+        { L".ppt", GL_DOC }, { L".pptx", GL_DOC }, { L".txt", GL_DOC }, { L".md", GL_DOC }, { L".rtf", GL_DOC },
         { L".c", GL_CODE }, { L".h", GL_CODE }, { L".cpp", GL_CODE }, { L".py", GL_CODE }, { L".js", GL_CODE },
         { L".ts", GL_CODE }, { L".go", GL_CODE }, { L".rs", GL_CODE }, { L".json", GL_CODE }, { L".html", GL_CODE },
         { L".css", GL_CODE }, { L".java", GL_CODE }, { L".cs", GL_CODE }, { L".sh", GL_CODE }, { L".ps1", GL_CODE },
@@ -338,6 +341,12 @@ void spotlight_toggle(void)
     int bw = (int)lroundf(W_DIP * s);
     int cx = (mi.rcMonitor.left + mi.rcMonitor.right) / 2;
     int top = mi.rcMonitor.top + (mi.rcMonitor.bottom - mi.rcMonitor.top) * 22 / 100;
+    /* rows that fit between there and the bottom of the work area, so the
+       window grows down and never has to move up */
+    float room = (float)(mi.rcWork.bottom - top) / s - FIELD_DIP - 6.f - 44.f - 40.f - 16.f;
+    S.max_rows = (int)(room / ROW_DIP);
+    if (S.max_rows > MAX_APPS + MAX_FILES) S.max_rows = MAX_APPS + MAX_FILES;
+    if (S.max_rows < 3) S.max_rows = 3;
     Popup p;
     memset(&p, 0, sizeof p);
     p.draw = draw;

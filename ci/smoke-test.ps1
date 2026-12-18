@@ -280,5 +280,15 @@ if (Test-Path $ini) {
     if ($p.HasExited) { throw "dock.exe exited after a settings change (code $($p.ExitCode))" }
 }
 
+# idle cost again, now with the usage monitor running and the index built
+[W]::SetCursorPos(400, 300) | Out-Null
+Start-Sleep -Seconds 2
+$p.Refresh()
+$cpu = $p.TotalProcessorTime.TotalMilliseconds
+Start-Sleep -Seconds 10
+$p.Refresh()
+$idle = $p.TotalProcessorTime.TotalMilliseconds - $cpu
+"Later: working set {0:N1} MB, private memory {1:N1} MB, CPU while idle for 10 s: {2:N0} ms ({3:N2}% of one core)" -f ($p.WorkingSet64 / 1MB), ($p.PrivateMemorySize64 / 1MB), $idle, ($idle / 100)
+
 Stop-Process -Id $p.Id -Force
 if (Test-Path $ini) { "dock.ini was created:"; Get-Content $ini | Select-Object -First 12 }

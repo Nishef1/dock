@@ -42,9 +42,11 @@ static unsigned long long ft64(FILETIME f) { return ((unsigned long long)f.dwHig
 
 typedef struct Reader {
     unsigned long long idle, kernel, user;
-    PDH_HQUERY q;
+    PDH_HQUERY q, qg;                 /* the GPU has its own query: it is the costly one */
     PDH_HCOUNTER gpu, disk;
-    bool pdh;
+    bool pdh, pdhg;
+    float gpu_last;
+    int tick;
     unsigned long long in, out;
     ULONGLONG net_at;
 } Reader;
@@ -77,10 +79,15 @@ static void read_names(Stats *s)
 static void reader_open(Reader *r)
 {
     memset(r, 0, sizeof *r);
+    r->gpu_last = -1.f;
+    if (PdhOpenQueryW(NULL, 0, &r->qg) == ERROR_SUCCESS) {
+        r->pdhg = true;
+        if (PdhAddEnglishCounterW(r->qg, L"\\GPU Engine(*)\\Utilization Percentage", 0, &r->gpu) != ERROR_SUCCESS)
+            r->gpu = NULL;
+        else PdhCollectQueryData(r->qg);
+    }
     if (PdhOpenQueryW(NULL, 0, &r->q) == ERROR_SUCCESS) {
         r->pdh = true;
-        if (PdhAddEnglishCounterW(r->q, L"\\GPU Engine(*)\\Utilization Percentage", 0, &r->gpu) != ERROR_SUCCESS)
-            r->gpu = NULL;
         if (PdhAddEnglishCounterW(r->q, L"\\PhysicalDisk(_Total)\\% Idle Time", 0, &r->disk) != ERROR_SUCCESS)
             r->disk = NULL;
         PdhCollectQueryData(r->q);
@@ -90,6 +97,7 @@ static void reader_open(Reader *r)
 static void reader_close(Reader *r)
 {
     if (r->pdh) PdhCloseQuery(r->q);
+    if (r->pdhg) PdhCloseQuery(r->qg);
     memset(r, 0, sizeof *r);
 }
 
@@ -218,7 +226,16 @@ static DWORD WINAPI thread(void *arg)
         }
         s.pct[STAT_CPU] = cpu < 0.f ? 0.f : cpu;
         s.pct[STAT_RAM] = ms.ullTotalPhys ? (float)((double)s.ram_used * 100.0 / (double)ms.ullTotalPhys) : 0.f;
-        s.pct[STAT_GPU] = read_gpu(&r);
+        /* the GPU counter lists every engine of every process, so it is read
+           only when something shows it: each time while the Activity panel is
+           open, every other time for the menu bar or tray */
+        bool gpu_shown = holds > 0 || (app.cfg.st_gpu && (app.cfg.st_menubar || app.cfg.st_tray));
+        if (r.gpu && gpu_shown && (holds > 0 || (r.tick & 1) == 0)) {
+            PdhCollectQueryData(r.qg);
+            r.gpu_last = read_gpu(&r);
+        }
+        r.tick++;
+        s.pct[STAT_GPU] = r.gpu ? (gpu_shown ? r.gpu_last : s.pct[STAT_GPU]) : -1.f;
         s.pct[STAT_DISK] = read_disk(&r);
         read_net(&r, &s.net_down, &s.net_up);
         for (int k = 0; k < STAT_COUNT; k++) push(s.hist[k], s.pct[k] < 0.f ? 0.f : s.pct[k]);

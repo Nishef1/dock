@@ -26,7 +26,7 @@
 #define F_DEAD  2
 #define MAX_ROOTS 26
 #define MAGIC   0x5849444Cu          /* "LDIX" */
-#define VERSION 1u
+#define VERSION 2u
 
 typedef struct Node {
     int32_t  parent;                 /* -1 for a root */
@@ -44,12 +44,13 @@ typedef struct Index {
     int      hcap;                   /* power of two */
     int      roots[MAX_ROOTS];
     int      nroots;
+    uint64_t scanned;                /* FILETIME of the last full scan */
 } Index;
 
 static struct {
     SRWLOCK  lock;
     Index    ix;
-    volatile LONG scanning, stop, booting;
+    volatile LONG scanning, stop, booting, dirty;
     uint32_t sig;                    /* what the index was built for */
     bool     started;
     /* watchers */
@@ -266,7 +267,7 @@ static bool cache_path(wchar_t *out)
 
 typedef struct CacheHead {
     uint32_t magic, version, sig, count, nroots, pad;
-    uint64_t used;
+    uint64_t used, scanned;
     int32_t  roots[MAX_ROOTS];
 } CacheHead;
 
@@ -285,6 +286,7 @@ static void cache_save(const Index *ix, uint32_t sig)
     h.count = (uint32_t)ix->count;
     h.nroots = (uint32_t)ix->nroots;
     h.used = ix->used;
+    h.scanned = ix->scanned;
     memcpy(h.roots, ix->roots, sizeof h.roots);
     DWORD wr;
     bool ok = WriteFile(f, &h, sizeof h, &wr, NULL) &&
@@ -318,6 +320,7 @@ static bool cache_load(Index *ix, uint32_t sig)
             ix->count = (int)h.count;
             ix->used = (size_t)h.used;
             ix->nroots = (int)h.nroots;
+            ix->scanned = h.scanned;
             memcpy(ix->roots, h.roots, sizeof ix->roots);
             for (int i = 0; i < ix->count && ok; i++)       /* never trust a file blindly */
                 if ((size_t)ix->n[i].name + ix->n[i].len >= ix->used || ix->n[i].parent >= i) ok = false;
@@ -407,6 +410,9 @@ static DWORD WINAPI scan_main(void *arg)
         scan_tree(&nx, i, &X.stop);
     }
     LeaveCriticalSection(&g_walk);
+    FILETIME ft;
+    GetSystemTimeAsFileTime(&ft);
+    nx.scanned = ((uint64_t)ft.dwHighDateTime << 32) | ft.dwLowDateTime;
     if (!X.stop && hash_rebuild(&nx, nx.count)) {
         AcquireSRWLockExclusive(&X.lock);
         Index old = X.ix;
@@ -418,6 +424,7 @@ static DWORD WINAPI scan_main(void *arg)
         AcquireSRWLockShared(&X.lock);
         cache_save(&X.ix, X.sig);
         ReleaseSRWLockShared(&X.lock);
+        InterlockedExchange(&X.dirty, 0);
     } else {
         ix_free(&nx);
     }
@@ -493,6 +500,7 @@ static void on_added(const wchar_t *full)
             bool isdir = (ad.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
             int i = add_node(ix, parent, name8, len, isdir ? F_DIR : 0);
             if (i >= 0 && isdir && !(ad.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) scan_tree(ix, i, &X.stop);
+            InterlockedExchange(&X.dirty, 1);
         }
     }
     ReleaseSRWLockExclusive(&X.lock);
@@ -507,7 +515,10 @@ static void on_removed(const wchar_t *full)
     if (known < 0) return;
     AcquireSRWLockExclusive(&X.lock);
     int i = resolve(&X.ix, full, false, NULL);
-    if (i >= 0 && X.ix.n[i].parent >= 0) X.ix.n[i].flags |= F_DEAD;   /* children become unreachable */
+    if (i >= 0 && X.ix.n[i].parent >= 0) {
+        X.ix.n[i].flags |= F_DEAD;                            /* children become unreachable */
+        InterlockedExchange(&X.dirty, 1);
+    }
     ReleaseSRWLockExclusive(&X.lock);
 }
 
@@ -637,6 +648,13 @@ static void run_query(const wchar_t *wq)
             double sc = match(q, nm);
             if (sc == SCORE_MIN) continue;
             if (sc == SCORE_MAX) sc = 1000.0;
+            /* letters scattered through a long name are noise; keep them only when
+               they fall on word starts ("vsc" for Visual Studio Code) */
+            bool sub = false;
+            for (const char *h = nm; *h && !sub; h++)
+                if (!_strnicmp(h, q, (size_t)ql)) sub = true;
+            if (sub) sc += 1.5;
+            else if (sc < 0.6 * (double)ql) continue;
             if (!_strnicmp(nm, q, (size_t)ql)) sc += 2.0;            /* starts with what was typed */
             if (nd->len == ql) sc += 1.0;                              /* the whole name */
             Cand c = { sc, i };
@@ -734,8 +752,24 @@ static DWORD WINAPI boot_main(void *arg)
         ix_free(&old);
         system_changed();
     }
-    trace("index: cache %s (%d entries)", cached ? "loaded" : "missing", cached ? loaded.count : 0);
-    DWORD ms = cached ? 45000 : 3000;
+    /* the watchers keep a loaded index current while LiteDock runs; a full scan
+       again is only needed for changes made while it was not running, so a fresh
+       cache (under 12 hours old) is trusted as it is */
+    double age_h = 1e9;
+    if (cached) {
+        FILETIME ft;
+        GetSystemTimeAsFileTime(&ft);
+        uint64_t now = ((uint64_t)ft.dwHighDateTime << 32) | ft.dwLowDateTime;
+        age_h = now > loaded.scanned ? (double)(now - loaded.scanned) / 36e9 : 0.0;
+    }
+    trace("index: cache %s (%d entries, %.1f h old)", cached ? "loaded" : "missing", cached ? loaded.count : 0,
+          cached ? age_h : 0.0);
+    if (cached && age_h < 12.0) {
+        InterlockedExchange(&X.booting, 0);
+        return 0;
+    }
+    /* let the desktop settle first: two minutes with an old cache, ten seconds without */
+    DWORD ms = cached ? 120000 : 10000;
     for (DWORD t = 0; t < ms && !X.stop; t += 250) Sleep(250);
     if (!X.stop && InterlockedCompareExchange(&X.scanning, 1, 0) == 0) scan_main(NULL);
     InterlockedExchange(&X.booting, 0);
@@ -786,6 +820,12 @@ void index_shutdown(void)
     }
     if (X.qevent) CloseHandle(X.qevent);
     for (int i = 0; i < 80 && (X.scanning || X.booting); i++) Sleep(25);   /* both notice stop quickly */
+    if (X.dirty && !X.scanning && X.ix.count) {               /* keep what the watchers saw */
+        AcquireSRWLockShared(&X.lock);
+        cache_save(&X.ix, X.sig);
+        ReleaseSRWLockShared(&X.lock);
+        InterlockedExchange(&X.dirty, 0);
+    }
     AcquireSRWLockExclusive(&X.lock);
     ix_free(&X.ix);
     ReleaseSRWLockExclusive(&X.lock);
