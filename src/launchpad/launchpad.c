@@ -419,15 +419,15 @@ static void body(Popup *p, Canvas *c)
     const Image *g = &p->glass.src;
     if (g->px) {
         size_t n = (size_t)g->w * (size_t)g->h;
-        uint32_t *small = malloc(n * sizeof *small);
-        if (small) {
+        uint32_t *backdrop_pixels = malloc(n * sizeof *backdrop_pixels);
+        if (backdrop_pixels) {
             unsigned dim = app.dark ? 128u : 158u;
             for (size_t i = 0; i < n; i++) {
                 uint32_t p = g->px[i];
                 uint32_t r = ((p >> 16) & 255u) * dim / 255u;
                 uint32_t green = ((p >> 8) & 255u) * dim / 255u;
                 uint32_t b = (p & 255u) * dim / 255u;
-                small[i] = 0xFF000000u | (r << 16) | (green << 8) | b;
+                backdrop_pixels[i] = 0xFF000000u | (r << 16) | (green << 8) | b;
             }
             BITMAPINFO bi = {0};
             bi.bmiHeader.biSize = sizeof bi.bmiHeader;
@@ -438,9 +438,9 @@ static void body(Popup *p, Canvas *c)
             bi.bmiHeader.biCompression = BI_RGB;
             SetStretchBltMode(c->dc, HALFTONE);
             SetBrushOrgEx(c->dc, 0, 0, NULL);
-            int drawn = StretchDIBits(c->dc, 0, 0, c->w, c->h, 0, 0, g->w, g->h, small, &bi, DIB_RGB_COLORS, SRCCOPY);
+            int drawn = StretchDIBits(c->dc, 0, 0, c->w, c->h, 0, 0, g->w, g->h, backdrop_pixels, &bi, DIB_RGB_COLORS, SRCCOPY);
             GdiFlush();
-            free(small);
+            free(backdrop_pixels);
             if (drawn > 0) {
                 size_t total = (size_t)c->w * (size_t)c->h;
                 for (size_t i = 0; i < total; i++) c->px[i] |= 0xFF000000u;
