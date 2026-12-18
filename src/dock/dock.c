@@ -40,8 +40,8 @@
 
 enum {
     ID_OPEN = 100, ID_SHOWFOLDER, ID_PIN, ID_UNPIN, ID_QUIT_APP, ID_EMPTY_BIN,
-    ID_AUTOHIDE, ID_MAGNIFY, ID_STARTUP, ID_POS_LEFT, ID_POS_BOTTOM, ID_POS_RIGHT,
-    ID_SETTINGS, ID_EDIT, ID_EXIT, ID_ADD_SEPARATOR, ID_REMOVE_SEPARATOR,
+    ID_AUTOHIDE, ID_MAGNIFY, ID_POS_LEFT, ID_POS_BOTTOM, ID_POS_RIGHT,
+    ID_SETTINGS, ID_EXIT, ID_ADD_SEPARATOR, ID_REMOVE_SEPARATOR,
     ID_WINDOW0 = 300,       /* + window index */
     ID_FILE0 = 400          /* + stack entry  */
 };
@@ -951,32 +951,12 @@ static void tick(float dt)
 
 /* ---------- running apps ---------- */
 
-static void trim_recent(void)
-{
-    int keep = (int)(cfg()->show_recent + 0.5f);
-    for (;;) {
-        int n = 0, oldest = -1;
-        for (int i = 0; i < d.count; i++) {
-            Item *it = &d.items[i];
-            if (!it->recent || !it->alive) continue;
-            n++;
-            if (oldest < 0 || it->last_used < d.items[oldest].last_used) oldest = i;
-        }
-        if (n <= keep || oldest < 0) break;
-        d.items[oldest].recent = false;
-        d.items[oldest].alive = false;
-        d.items[oldest].presence_target = 0.f;
-    }
-}
-
 static void scan_apps(bool animate_in)
 {
     HWND self[8];
     int nself = app_windows(self, 8);
     if (d.backdrop && nself < 8) self[nself++] = d.backdrop;
-    ScanResult r = apps_scan(d.items, &d.count, APP_MAX_ITEMS, cfg()->show_running,
-                             cfg()->show_recent >= 0.5f, self, nself);
-    trim_recent();
+    ScanResult r = apps_scan(d.items, &d.count, APP_MAX_ITEMS, cfg()->show_running, self, nself);
     if (r.added && d.icon_px > 0) {
         load_missing_icons();
         update_geometry();
@@ -1062,7 +1042,6 @@ static void rebuild_items(void)
             memcpy(it->wins, old[j].wins, sizeof it->wins);
             it->nwin = old[j].nwin;
             it->attention = old[j].attention;
-            it->last_used = old[j].last_used;
             it->presence = old[j].presence;
             it->bounce_t = old[j].bounce_t;
             break;
@@ -1070,8 +1049,8 @@ static void rebuild_items(void)
         n++;
     }
     /* running apps that are not pinned stay where they were */
-    for (int j = 0; j < oldn && n < APP_MAX_ITEMS; j++) {
-        if (used[j] || old[j].kind != ITEM_APP || is_launchpad(&old[j]) || !(old[j].nwin > 0 || old[j].recent)) continue;
+    for (int j = 0; cfg()->show_running && j < oldn && n < APP_MAX_ITEMS; j++) {
+        if (used[j] || old[j].kind != ITEM_APP || is_launchpad(&old[j]) || old[j].nwin == 0) continue;
         bool pinned_now = false;
         for (int i = 0; i < n; i++)
             if (d.items[i].kind == ITEM_APP && !_wcsicmp(d.items[i].path, old[j].path)) pinned_now = true;
@@ -1271,7 +1250,7 @@ static void show_launchpad_menu(int idx)
     Config c = app.cfg;
     if (cmd == ID_OPEN) launchpad_show(false);
     else if (cmd == ID_UNPIN) { c.launchpad_icon = false; set_and_sync(&c); }
-    else if (cmd == ID_SETTINGS) app_open_settings();
+    else if (cmd == ID_SETTINGS) settings_open_group(GROUP_LAUNCHPAD);
 }
 
 static void show_menu(int idx)
@@ -1280,23 +1259,35 @@ static void show_menu(int idx)
     if (idx >= 0 && idx < d.count && is_launchpad(&d.items[idx])) { show_launchpad_menu(idx); return; }
     HMENU m = CreatePopupMenu();
     Item *it = (idx >= 0 && idx < d.count && d.items[idx].kind == ITEM_APP) ? &d.items[idx] : NULL;
-    wchar_t title[256];
+    if (!m) return;
+    Item selected = {0};
+    if (it) selected = *it;
     if (it) {
-        AppendMenuW(m, MF_STRING | MF_GRAYED, 0, it->label);
+        wchar_t title[256];
+        AppendMenuW(m, MF_STRING | MF_GRAYED, 0, selected.label);
         AppendMenuW(m, MF_SEPARATOR, 0, NULL);
-        for (int i = 0; i < it->nwin && i < 20; i++) {
-            if (!GetWindowTextW(it->wins[i], title, 256) || !title[0]) continue;
-            AppendMenuW(m, MF_STRING | (i == 0 && GetForegroundWindow() == it->wins[0] ? MF_CHECKED : 0),
+        HWND fg = GetForegroundWindow();
+        int windows = 0;
+        for (int i = 0; i < selected.nwin && i < 20; i++) {
+            if (!GetWindowTextW(selected.wins[i], title, ARRAYSIZE(title)) || !title[0]) continue;
+            for (wchar_t *p = title; *p; p++) if (*p == L'\t' || *p == L'\r' || *p == L'\n') *p = L' ';
+            AppendMenuW(m, MF_STRING | (fg == selected.wins[i] ? MF_CHECKED : 0),
                         (UINT_PTR)(ID_WINDOW0 + i), title);
+            windows++;
         }
-        if (it->nwin) AppendMenuW(m, MF_SEPARATOR, 0, NULL);
-        AppendMenuW(m, MF_STRING, ID_OPEN, it->nwin ? L"New Window" : L"Open");
-        if (!is_shell_path(it->path)) AppendMenuW(m, MF_STRING, ID_SHOWFOLDER, L"Show in File Explorer");
-        if (is_recycle_bin(it->path))
-            AppendMenuW(m, MF_STRING | (d.bin_empty ? MF_GRAYED : 0), ID_EMPTY_BIN, L"Empty Recycle Bin");
-        AppendMenuW(m, MF_STRING, it->pinned ? ID_UNPIN : ID_PIN, it->pinned ? L"Remove from Dock" : L"Keep in Dock");
-        if (it->nwin) AppendMenuW(m, MF_STRING, ID_QUIT_APP, L"Quit");
-        AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+        if (windows) AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+        bool bin = is_recycle_bin(selected.path);
+        AppendMenuW(m, MF_STRING, ID_OPEN, bin ? L"Open Recycle Bin" : selected.nwin ? L"Open Again" : L"Open");
+        if (!is_shell_path(selected.path) && GetFileAttributesW(selected.path) != INVALID_FILE_ATTRIBUTES)
+            AppendMenuW(m, MF_STRING, ID_SHOWFOLDER, L"Show in File Explorer");
+        if (bin) AppendMenuW(m, MF_STRING | (d.bin_empty ? MF_GRAYED : 0), ID_EMPTY_BIN, L"Empty Recycle Bin");
+        if (selected.nwin) AppendMenuW(m, MF_STRING, ID_QUIT_APP,
+                                      selected.nwin == 1 ? L"Close Window" : L"Close App Windows");
+        if (selected.pinned || app.napps < APP_MAX_ITEMS) {
+            AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+            AppendMenuW(m, MF_STRING, selected.pinned ? ID_UNPIN : ID_PIN,
+                        selected.pinned ? L"Remove from Dock" : L"Pin to Dock");
+        }
     }
     int separator = idx >= 0 && idx < d.count && d.items[idx].kind == ITEM_SEPARATOR
                   ? d.items[idx].entry : -1;
@@ -1308,29 +1299,39 @@ static void show_menu(int idx)
         if (x->pinned && x->entry >= 0 && !(cfg()->bin_last && x->recycle_bin) &&
             d.mouse_u < slot->u + slot->w * 0.5f) { at = x->entry; break; }
     }
-    if (app.napps < APP_MAX_ITEMS) AppendMenuW(m, MF_STRING, ID_ADD_SEPARATOR, L"Add Separator Here");
     if (separator >= 0) AppendMenuW(m, MF_STRING, ID_REMOVE_SEPARATOR, L"Remove Separator");
-    HMENU posm = CreatePopupMenu();
-    AppendMenuW(posm, MF_STRING | (d.pos == POS_LEFT ? MF_CHECKED : 0), ID_POS_LEFT, L"Left");
-    AppendMenuW(posm, MF_STRING | (d.pos == POS_BOTTOM ? MF_CHECKED : 0), ID_POS_BOTTOM, L"Bottom");
-    AppendMenuW(posm, MF_STRING | (d.pos == POS_RIGHT ? MF_CHECKED : 0), ID_POS_RIGHT, L"Right");
-    AppendMenuW(m, MF_STRING, ID_AUTOHIDE, cfg()->autohide ? L"Turn Hiding Off\tCtrl+Alt+D" : L"Turn Hiding On\tCtrl+Alt+D");
-    AppendMenuW(m, MF_STRING, ID_MAGNIFY, cfg()->magnify ? L"Turn Magnification Off" : L"Turn Magnification On");
-    AppendMenuW(m, MF_POPUP, (UINT_PTR)posm, L"Position on Screen");
-    AppendMenuW(m, MF_STRING | (app_startup_enabled() ? MF_CHECKED : 0), ID_STARTUP, L"Start with Windows");
-    AppendMenuW(m, MF_SEPARATOR, 0, NULL);
-    AppendMenuW(m, MF_STRING, ID_SETTINGS, L"Dock Settings\x2026");
-    AppendMenuW(m, MF_STRING, ID_EDIT, L"Edit dock.ini\x2026");
-    AppendMenuW(m, MF_SEPARATOR, 0, NULL);
-    AppendMenuW(m, MF_STRING, ID_EXIT, L"Quit LiteDock");
-
+    if (!it && separator < 0) {
+        if (app.napps < APP_MAX_ITEMS) AppendMenuW(m, MF_STRING, ID_ADD_SEPARATOR, L"Add Separator Here");
+        HMENU posm = CreatePopupMenu();
+        if (posm) {
+            AppendMenuW(posm, MF_STRING | (d.pos == POS_LEFT ? MF_CHECKED : 0), ID_POS_LEFT, L"Left");
+            AppendMenuW(posm, MF_STRING | (d.pos == POS_BOTTOM ? MF_CHECKED : 0), ID_POS_BOTTOM, L"Bottom");
+            AppendMenuW(posm, MF_STRING | (d.pos == POS_RIGHT ? MF_CHECKED : 0), ID_POS_RIGHT, L"Right");
+            AppendMenuW(m, MF_POPUP, (UINT_PTR)posm, L"Position on Screen");
+        }
+        AppendMenuW(m, MF_STRING | (cfg()->autohide ? MF_CHECKED : 0), ID_AUTOHIDE, L"Automatically Hide Dock\tCtrl+Alt+D");
+        AppendMenuW(m, MF_STRING | (cfg()->magnify ? MF_CHECKED : 0), ID_MAGNIFY, L"Magnification");
+        AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+        AppendMenuW(m, MF_STRING, ID_SETTINGS, L"Dock Settings\x2026");
+        AppendMenuW(m, MF_STRING, ID_EXIT, L"Quit LiteDock");
+    }
     int cmd = run_menu(m, idx);
     DestroyMenu(m);       /* also destroys the submenu */
 
     Config c = app.cfg;
     wchar_t buf[PATH_CAP + 16];
-    if (it && cmd >= ID_WINDOW0 && cmd < ID_WINDOW0 + it->nwin) {
-        apps_activate(it->wins[cmd - ID_WINDOW0]);
+    it = NULL;
+    if (selected.path[0]) {
+        for (int i = 0; i < d.count; i++) {
+            Item *candidate = &d.items[i];
+            if (candidate->kind == ITEM_APP && candidate->entry == selected.entry &&
+                !_wcsicmp(candidate->path, selected.path)) { it = candidate; break; }
+        }
+        if (!it) return;
+    }
+    if (it && cmd >= ID_WINDOW0 && cmd < ID_WINDOW0 + selected.nwin) {
+        HWND target = selected.wins[cmd - ID_WINDOW0];
+        if (IsWindow(target) && apps_owns_window(it, target)) apps_activate(target);
         return;
     }
     switch (cmd) {
@@ -1344,6 +1345,7 @@ static void show_menu(int idx)
         }
         break;
     case ID_EMPTY_BIN:
+        if (!it || !is_recycle_bin(it->path)) break;
         SHEmptyRecycleBinW(d.hwnd, NULL, 0);
         check_recycle_bin();
         break;
@@ -1367,9 +1369,7 @@ static void show_menu(int idx)
     case ID_POS_LEFT:  c.position = POS_LEFT;    set_and_sync(&c); break;
     case ID_POS_BOTTOM:c.position = POS_BOTTOM;  set_and_sync(&c); break;
     case ID_POS_RIGHT: c.position = POS_RIGHT;   set_and_sync(&c); break;
-    case ID_STARTUP:   app_set_startup(!app_startup_enabled()); break;
     case ID_SETTINGS:  app_open_settings(); break;
-    case ID_EDIT:      app_edit_ini(); break;
     case ID_EXIT:      app_quit(); break;
     default: break;
     }

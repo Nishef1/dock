@@ -192,7 +192,7 @@ static BOOL CALLBACK enum_cb(HWND h, LPARAM lp)
     return TRUE;
 }
 
-ScanResult apps_scan(Item *items, int *count, int cap, bool show_running, bool keep_recent,
+ScanResult apps_scan(Item *items, int *count, int cap, bool show_running,
                      const HWND *self, int nself)
 {
     static ScanCtx ctx;   /* big; keep it off the stack */
@@ -213,40 +213,18 @@ ScanResult apps_scan(Item *items, int *count, int cap, bool show_running, bool k
     ctx.nself = nself;
     EnumWindows(enum_cb, (LPARAM)&ctx);
 
-    ULONGLONG now = GetTickCount64();
     res.added = ctx.added;
     res.changed = ctx.added;
     for (int i = 0; i < *count; i++) {
         Item *it = &items[i];
         bool now_running = it->nwin > 0;
-        if (now_running) it->last_used = now;
         if (i < n0 && i < 256 && now_running != before[i]) res.changed = true;
         if (it->attention && !now_running) it->attention = false;
         if (it->pinned || it->kind != ITEM_APP) continue;
-        if (now_running) {
-            if (!it->alive || it->recent) {
-                it->alive = true;
-                it->recent = false;
-                it->presence_target = 1.f;
-                res.changed = true;
-            }
-            if (!show_running) {
-                it->alive = false;
-                it->presence_target = 0.f;
-                res.changed = true;
-            }
-        } else if (it->alive && !it->recent) {
-            if (keep_recent && show_running) {
-                it->recent = true;            /* stays in the recent-apps area */
-            } else {
-                it->alive = false;
-                it->presence_target = 0.f;
-            }
-            res.changed = true;
-        } else if (it->recent && !keep_recent) {
-            it->recent = false;
-            it->alive = false;
-            it->presence_target = 0.f;
+        bool show = show_running && now_running;
+        if (it->alive != show) {
+            it->alive = show;
+            it->presence_target = show ? 1.f : 0.f;
             res.changed = true;
         }
     }

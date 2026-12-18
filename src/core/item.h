@@ -16,7 +16,6 @@ typedef struct Item {
     bool     pinned;
     bool     alive;               /* false: fading out, removed when invisible */
     bool     recycle_bin;
-    bool     recent;              /* not running, kept in the recent-apps area */
     int      entry;               /* [apps] entry index in dock.ini, -1 if not pinned */
     wchar_t  path[PATH_CAP];      /* what we launch (file, .lnk, folder, shell:) */
     wchar_t  args[512];
@@ -30,7 +29,6 @@ typedef struct Item {
     HWND     wins[ITEM_MAX_WINDOWS];
     int      nwin;
     bool     attention;           /* a window flashed: show a badge until it is activated */
-    ULONGLONG last_used;          /* GetTickCount64 when it last had a window */
 
     float    presence;            /* 0..1, animated */
     float    presence_target;

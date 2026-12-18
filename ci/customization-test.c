@@ -15,9 +15,14 @@ static bool test_settings(const wchar_t *path)
     CHECK(GetModuleFileNameW(NULL, exe, MAX_PATH));
     FILE *f = _wfopen(path, L"wb");
     CHECK(f);
-    CHECK(fprintf(f, "[dock]\nmonitor = primary\n[apps]\n; keep this comment\napp = %ls | Other\nseparator =\napp = %ls | Fixture | --one | --two ; inline comment stays\n", exe, exe) > 0);
+    CHECK(fprintf(f, "[dock]\nmonitor = primary\nshow_running = 1\nshow_recent = 8\n[apps]\n; keep this comment\napp = %ls | Other\nseparator =\napp = %ls | Fixture | --one | --two ; inline comment stays\n", exe, exe) > 0);
     CHECK(fclose(f) == 0);
     CHECK(config_load(path, &cfg, apps, &n, 4) && n == 3 && apps[1].separator);
+    CHECK(!cfg.show_running);
+    CHECK(config_set(path, "dock", "show_unpinned_windows", L"1"));
+    CHECK(config_load(path, &cfg, apps, &n, 4) && cfg.show_running && n == 3);
+    CHECK(config_set(path, "dock", "show_unpinned_windows", L"0"));
+    CHECK(config_load(path, &cfg, apps, &n, 4) && !cfg.show_running && n == 3);
     CHECK(wcscmp(apps[2].args, L"--one | --two") == 0);
     CHECK(!apps[2].icon_file[0]);
     CHECK(!config_set_app_icon(path, 1, exe, L"C:\\name %25 ; test.ico"));

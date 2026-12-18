@@ -21,21 +21,12 @@ One small executable, no runtime, no background CPU when you are not touching it
 **Dock**
 - Mac-style magnification (smooth, gaussian or linear), hover by default. Pick click-only in Settings → Magnification if preferred.
 - Bottom, left or right of the screen. **Appearance → Display** moves the dock and menu bar together. If the selected display is disconnected, they fall back to the primary display.
-- A **Motion**
-- Menus, panels and Launchpad open and close with a fade and a short slide that runs
-  at the screen's own refresh rate (60, 120, 144 Hz…). Moving frames only change a
-  window's position and opacity, which the graphics card composes, so the processor
-  is not redrawing pixels. Launchpad pages are separate layers that slide on the GPU,
-  and they follow your finger or mouse when you drag them.
-- Open and close speeds for menus and Launchpad are in Settings → Animation.
-
-**Launchpad** icon, pinned apps, a separator, then running apps and recently
-  closed apps.
+- The main dock shows pinned items and the optional **Launchpad** icon. Open but unpinned apps only appear if you turn on **Behaviour → Show unpinned apps while open**. Closed apps are never kept there. Windows tray icons stay in the top menu bar.
 - **Drag any icon to reorder it**, including apps that are only running (they get
   pinned where you drop them). Drag a pinned icon off the dock to remove it. The
   Apps page in the settings window also moves, adds and removes apps.
 - **Dock apps → Choose Icon** sets a custom Windows `.ico` for a pinned app. **Use Default Icon** restores the shell icon, which also appears when the custom file is missing.
-- Right-click the dock to add a separator at the pointer, or add one before the selected entry in Dock apps. Drag separators to reorder them. Recycle Bin stays at the trailing end by default, after running apps; Appearance lets it move with pinned apps instead.
+- Right-click the dock to add a separator at the pointer, or add one before the selected entry in Dock apps. Drag separators to reorder them. Recycle Bin stays at the trailing end by default, after other dock items; Appearance lets it move with pinned apps instead.
 - **One dot per open window** under each app (up to four), and red attention badges.
 - **Window previews:** hover an app with open windows to see live thumbnails of each
   one. Hover a thumbnail to spotlight that window without activating it; move away to restore
@@ -43,10 +34,8 @@ One small executable, no runtime, no background CPU when you are not touching it
   Turn off Window preview spotlight in Behaviour if preferred.
 - Scroll over an icon to step through that app's windows.
 - Drop a file on an app to open it there; drop an app or folder on the dock to pin it.
-- Downloads and Recycle Bin stacks: click to see the newest files.
-- Right-click an app: its open windows, New Window, Show in File Explorer, Keep in /
-  Remove from Dock, Quit. Right-click the dock for hiding, magnification, position,
-  Start with Windows and settings.
+- Pinned folders such as Downloads can open as stacks; Recycle Bin opens in Explorer.
+- Right-click an app for its open windows, launch or close actions, and pinning. Right-click a separator to remove it, or the empty dock for position, hiding, magnification and Dock Settings. Startup is in Behaviour.
 - Click like macOS: launch or bring forward; click the front app again to cycle its
   windows or minimise it.
 - Icons bounce while an app opens and when it asks for attention.

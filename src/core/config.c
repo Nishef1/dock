@@ -51,7 +51,6 @@ const Setting kSettings[] = {
     { "dock", "icon_shadow",        NULL,            SET_BOOL,  OFF(icon_shadow),        1,    0,    1,    1,  "",   NULL, NULL, L"Icon shadows", GROUP_LOOK },
     { "dock", "icon_tiles", NULL, SET_BOOL, OFF(icon_tiles), 1, 0, 1, 1, "", NULL, NULL, L"Mac-style icon tiles", GROUP_LOOK },
     { "dock", "bin_last", NULL, SET_BOOL, OFF(bin_last), 1, 0, 1, 1, "", NULL, NULL, L"Keep Recycle Bin at the end", GROUP_LOOK },
-    { "dock", "auto_separator", NULL, SET_BOOL, OFF(auto_separator), 1, 0, 1, 1, "", NULL, NULL, L"Separate running apps automatically", GROUP_LOOK },
     { "dock", "labels",             NULL,            SET_BOOL,  OFF(labels),             1,    0,    1,    1,  "",   NULL, NULL, L"App name above the hovered icon", GROUP_LOOK },
     { "dock", "indicators",         NULL,            SET_BOOL,  OFF(indicators),         1,    0,    1,    1,  "",   NULL, NULL, L"Dots under open apps", GROUP_LOOK },
 
@@ -82,8 +81,8 @@ const Setting kSettings[] = {
 
     { "dock", "autohide",           NULL,            SET_BOOL,  OFF(autohide),           0,    0,    1,    1,  "",   NULL, NULL, L"Automatically hide and show the dock", GROUP_BEHAVIOUR },
     { "dock", "hide_delay",         NULL,            SET_FLOAT, OFF(hide_delay),         350,  0,    5000, 50, "ms", NULL, NULL, L"Hide after", GROUP_BEHAVIOUR },
-    { "dock", "show_running",       NULL,            SET_BOOL,  OFF(show_running),       1,    0,    1,    1,  "",   NULL, NULL, L"Show open apps that are not pinned", GROUP_BEHAVIOUR },
-    { "dock", "show_recent",        NULL,            SET_FLOAT, OFF(show_recent),        3,    0,    8,    1,  "",   NULL, NULL, L"Recent apps to keep", GROUP_BEHAVIOUR },
+    { "dock", "show_unpinned_windows", NULL,           SET_BOOL, OFF(show_running),       0,    0,    1,    1,  "",   NULL, NULL, L"Show unpinned apps while open", GROUP_BEHAVIOUR },
+    { "dock", "auto_separator", NULL, SET_BOOL, OFF(auto_separator), 1, 0, 1, 1, "", NULL, NULL, L"Separate running apps automatically", GROUP_BEHAVIOUR },
     { "dock", "reserve_space",      NULL,            SET_BOOL,  OFF(reserve_space),      0,    0,    1,    1,  "",   NULL, NULL, L"Keep maximised windows clear of the dock", GROUP_BEHAVIOUR },
     { "dock", "hide_on_fullscreen", NULL,            SET_BOOL,  OFF(hide_on_fullscreen), 1,    0,    1,    1,  "",   NULL, NULL, L"Hide for full-screen apps and games", GROUP_BEHAVIOUR },
 

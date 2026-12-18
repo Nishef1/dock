@@ -28,8 +28,8 @@ typedef struct ScanResult {
 } ScanResult;
 
 /* match top-level windows to items; unpinned running apps are appended when
-   show_running is set; apps that close stay as "recent" when keep_recent */
-ScanResult apps_scan(Item *items, int *count, int cap, bool show_running, bool keep_recent,
+   show_running is set; closed apps are not kept. */
+ScanResult apps_scan(Item *items, int *count, int cap, bool show_running,
                      const HWND *self, int nself);
 bool apps_owns_window(const Item *it, HWND h);
 void apps_click(Item *it);

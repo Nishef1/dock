@@ -21,6 +21,7 @@ public static class W {
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, int d, IntPtr e);
   public static void Click(int x, int y) { SetCursorPos(x, y); System.Threading.Thread.Sleep(80); mouse_event(2, 0, 0, 0, IntPtr.Zero); mouse_event(4, 0, 0, 0, IntPtr.Zero); }
+  public static void RightClick(int x, int y) { SetCursorPos(x, y); System.Threading.Thread.Sleep(80); mouse_event(8, 0, 0, 0, IntPtr.Zero); mouse_event(16, 0, 0, 0, IntPtr.Zero); }
   public static string Windows(uint pid) {
     var sb = new System.Text.StringBuilder();
     EnumWindows((h, l) => {
@@ -157,7 +158,8 @@ $idle = $p.TotalProcessorTime.TotalMilliseconds - $cpu
 # search: only the user's folders on the runner (every drive would take minutes)
 if (Test-Path $ini) { SetIni "scope" "folders" }
 
-# ---- window previews: two Notepad windows, then hover their dock icon ----
+# ---- window previews: opt in to unpinned window tiles for this fixture ----
+SetIni "show_unpinned_windows" "1"
 $np1 = Start-Process notepad.exe -PassThru
 $np2 = Start-Process notepad.exe -PassThru
 Start-Sleep -Seconds 3
@@ -167,6 +169,7 @@ for ($x = $dock.Right - 40; $x -gt $dock.Left + 20 -and -not $preview; $x -= 30)
     [W]::SetCursorPos($x, $dock.Bottom - 30) | Out-Null
     Start-Sleep -Milliseconds 900
     $preview = WinRect "LiteDockPreview"
+    if ($preview) { $previewTileX = $x }
 }
 if ($preview) {
     "Preview window: {0},{1} - {2},{3}" -f $preview.Left, $preview.Top, $preview.Right, $preview.Bottom
@@ -182,6 +185,14 @@ if ($preview) {
         if (WinRect "LiteDockWindowSpotlight") { Diagnose "Window spotlight did not hide when the pointer left" }
     } else { "Window spotlight unavailable on this runner" }
 
+    [W]::RightClick($previewTileX, ($dock.Bottom - 30))
+    Start-Sleep -Milliseconds 600
+    $context = WinRect "LiteDockPopup"
+    if ($context) {
+        Shot "09c-app-context" (Pad $context 20)
+        [System.Windows.Forms.SendKeys]::SendWait("{ESC}")
+        Start-Sleep -Milliseconds 400
+    } else { "Dock app context menu unavailable on this runner" }
 } else { "Preview window: did not open" }
 if ($p.HasExited) { throw "dock.exe crashed while showing previews (code $($p.ExitCode))" }
 [W]::SetCursorPos(400, 300) | Out-Null

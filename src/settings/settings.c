@@ -403,8 +403,11 @@ static void draw_box(float bx, float y, float bw, float h)
 static float draw_settings_box(float bx, float y, float bw, bool wide_only)
 {
     int rows[64], n = 0;
-    for (int i = 0; i < kSettingCount && n < 64; i++)
-        if (kSettings[i].group == w.group && is_wide(&kSettings[i]) == wide_only) rows[n++] = i;
+    for (int i = 0; i < kSettingCount && n < 64; i++) {
+        const Setting *s = &kSettings[i];
+        if (s->offset == offsetof(Config, auto_separator) && !app.cfg.show_running) continue;
+        if (s->group == w.group && is_wide(s) == wide_only) rows[n++] = i;
+    }
     bool startup = !wide_only && w.group == GROUP_BEHAVIOUR;
     if (!n && !startup) return y;
     float h = 0.f;

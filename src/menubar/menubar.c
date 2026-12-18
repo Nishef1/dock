@@ -1245,14 +1245,10 @@ static void tray_context_menu(int index)
     for (wchar_t *p = title; *p; p++) if (*p == L'\t' || *p == L'\r' || *p == L'\n') *p = L' ';
     AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, title);
     AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
-    AppendMenuW(menu, MF_STRING, 4200, L"Open tray app");
-    AppendMenuW(menu, MF_STRING, 4201, L"Windows taskbar settings\x2026");
-    AppendMenuW(menu, MF_STRING, 4202, L"LiteDock menu bar settings\x2026");
+    AppendMenuW(menu, MF_STRING, 4200, L"Activate Tray Icon");
     int id = menu_track_at(menu, item_rect(e), POP_BELOW_RIGHT);
     DestroyMenu(menu);
     if (id == 4200) tray_mirror_invoke(&item);
-    else if (id == 4201) ShellExecuteW(NULL, L"open", L"ms-settings:taskbar", NULL, NULL, SW_SHOWNORMAL);
-    else if (id == 4202) settings_open_group(GROUP_MENUBAR);
 }
 
 static void tray_schedule(void)

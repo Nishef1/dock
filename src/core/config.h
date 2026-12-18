@@ -35,7 +35,7 @@ typedef struct Config {
     float bounce_height, bounce_duration, bounce_count, fade_speed, hide_speed;
     /* behaviour */
     bool  autohide, show_running, reserve_space, hide_on_fullscreen;
-    float hide_delay, show_recent, glass_refresh;
+    float hide_delay, glass_refresh;
     /* menu bar */
     bool  mb_enabled, mb_seconds, mb_date, mb_battery, mb_app_menus;
     float mb_height;
