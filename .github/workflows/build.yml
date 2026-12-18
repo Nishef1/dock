@@ -1,0 +1,95 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mingw:
+    name: Build (MinGW-w64)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: make
+          pacboy: gcc:p
+
+      - name: Build
+        run: make CROSS=
+
+      - name: Run the dock and take screenshots
+        shell: pwsh
+        run: ./ci/smoke-test.ps1 -Exe build/dock.exe -Out shots
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: LiteDock
+          path: |
+            build/dock.exe
+            README.md
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: screenshots
+          path: shots/
+          if-no-files-found: ignore
+
+  msvc:
+    name: Build (Visual Studio)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ilammy/msvc-dev-cmd@v1
+      - name: Build
+        shell: cmd
+        run: build.bat
+
+  release:
+    name: Publish release
+    needs: mingw
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: LiteDock
+          path: dist
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          cd dist
+          (cd build 2>/dev/null && mv dock.exe ..) || true
+          zip -q LiteDock.zip dock.exe README.md
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            gh release create "$GITHUB_REF_NAME" dock.exe LiteDock.zip -R "$REPO" \
+              --title "LiteDock $GITHUB_REF_NAME" --generate-notes --latest
+          else
+            # rolling build of main, always at releases/latest/download/dock.exe
+            gh release delete latest -R "$REPO" --cleanup-tag --yes || true
+            gh release create latest dock.exe LiteDock.zip -R "$REPO" \
+              --target "$GITHUB_SHA" --title "LiteDock (latest build)" --latest \
+              --notes "Built automatically from ${GITHUB_SHA::7} on main. Download **dock.exe** and run it."
+          fi

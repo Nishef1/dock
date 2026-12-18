@@ -3,7 +3,7 @@
 A macOS-style dock for Windows 10 and 11, written in plain C11 and the Win32 API.
 One ~110 KB executable, no runtime, no frameworks, no background CPU when you are not touching it.
 
-> **فارسی – شروع سریع:** فایل `dock.exe` را اجرا کنید. بار اول فایل `dock.ini` کنار آن ساخته می‌شود؛ برنامه‌ها و تنظیمات را آنجا عوض کنید (یا از منوی کلیک راست «Edit settings…»). تغییرات فایل بلافاصله اعمال می‌شود. برای ساختن از سورس، پایین‌تر بخش Build را ببینید.
+> **فارسی – شروع سریع:** فایل `dock.exe` را از بخش Releases همین ریپو دانلود و اجرا کنید. بار اول فایل `dock.ini` کنار آن ساخته می‌شود؛ برنامه‌ها و تنظیمات را آنجا عوض کنید (یا از منوی کلیک راست «Edit settings…»). تغییرات فایل بلافاصله اعمال می‌شود. برای ساختن از سورس، پایین‌تر بخش Build را ببینید.
 
 ## Features
 
@@ -19,6 +19,14 @@ One ~110 KB executable, no runtime, no frameworks, no background CPU when you ar
 - **Drag and drop** – drop a file on an app to open it with that app; drop an app or folder anywhere else on the dock to pin it.
 - **Right-click menu** – open / new window, show in File Explorer, keep in / remove from Dock, quit the app, auto-hide, magnification, start with Windows, edit and reload settings, quit LiteDock.
 - **Per-monitor DPI aware** (PerMonitorV2) and live settings reload when `dock.ini` changes.
+
+## Download
+
+Every push to `main` is built on GitHub's Windows machines and published as the
+[latest release](https://github.com/Nishef1/dock/releases/latest) — just download
+`dock.exe` from there. The build also starts the dock on a real Windows desktop and
+saves screenshots as a `screenshots` artifact on the run's page under **Actions**.
+Pushing a tag like `v1.0.0` publishes a versioned release.
 
 ## Build
 
