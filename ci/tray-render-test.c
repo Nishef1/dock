@@ -24,6 +24,17 @@ int main(void)
     assert(tray_pixels(bg, 8, px));
     assert((px[3 * 8 + 3] >> 24) == 255);
     assert(px[0] == 0);
+    /* A coloured taskbar must not turn into an opaque icon. */
+    for (int y = 0; y < TRAY_PX; y++)
+        for (int x = 0; x < TRAY_PX; x++)
+            bg[y * TRAY_PX + x] = 0xff000000u | ((unsigned)(30 + x + y) << 16) |
+                                  ((unsigned)(45 + y) << 8) | (unsigned)(200 + x);
+    assert(!tray_pixels(bg, TRAY_PX, px));
+    for (int i = 0; i < TRAY_PX * TRAY_PX; i++) assert(px[i] == 0);
+    bg[c] = 0xfff08020u;
+    assert(tray_pixels(bg, TRAY_PX, px));
+    assert(px[c] == 0xfff08020u);
+    assert(px[c + 1] == 0);
     puts("Tray pixels preserve a coloured icon and omit empty background.");
     return 0;
 }

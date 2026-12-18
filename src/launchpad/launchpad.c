@@ -467,6 +467,7 @@ typedef struct Layer {
     unsigned icons;         /* completed icon-cache revision it saw */
     bool     complete;      /* every icon was ready */
     bool     visible;
+    int      x, y;
 } Layer;
 
 static struct {
@@ -556,7 +557,9 @@ static void layer_draw(Layer *l, int pg, int *budget, unsigned icons)
                                L"LiteDockLayer", L"", WS_POPUP, 0, 0, w, h, G.owner, NULL, app.inst, NULL);
         if (!l->h) return;
     }
-    canvas_present_alpha(c, l->h, layer_x(pg), layer_y(), G.alpha);
+    l->x = layer_x(pg);
+    l->y = layer_y();
+    canvas_present_alpha(c, l->h, l->x, l->y, G.alpha);
     if (!l->visible) {
         ShowWindow(l->h, SW_SHOWNOACTIVATE);
         l->visible = true;
@@ -584,11 +587,18 @@ static void layers_update(void)
     bool used[3] = { false, false, false };
     for (int pg = first; pg <= last; pg++) {
         Layer *l = layer_for(pg, first, last);
-        if (l->page != pg || l->stamp != G.stamp ||
-            (!moving && !l->complete && l->icons != icons))
+        if (!l->h || l->page != pg || l->stamp != G.stamp ||
+            (!moving && !l->complete && l->icons != icons)) {
             layer_draw(l, pg, &budget, icons);
-        else
-            layered_move(l->h, layer_x(pg), layer_y(), G.alpha);
+        } else {
+            int x = layer_x(pg), y = layer_y();
+            if ((x != l->x || y != l->y) &&
+                SetWindowPos(l->h, NULL, x, y, 0, 0,
+                             SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER)) {
+                l->x = x;
+                l->y = y;
+            }
+        }
         if (l->h && !l->visible) { ShowWindow(l->h, SW_SHOWNOACTIVATE); l->visible = true; }
         used[l - G.ly] = true;
     }

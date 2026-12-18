@@ -779,7 +779,7 @@ static void render(void)
             float px = roundf(font_px() * 1.23f), cx = e->x + e->w * 0.5f;
             if (item->has_pixels && item->size >= 2) {
                 Image icon = {item->size, item->size, item->px};
-                canvas_image(c, &icon, cx - px * 0.5f, cy - px * 0.5f, px, 1.f, 1.f);
+                canvas_image(c, &icon, roundf(cx - px * 0.5f), roundf(cy - px * 0.5f), px, 1.f, 1.f);
             } else ui_draw_glyph(c, GL_APPWINDOW, cx, cy, (int)px, text);
             continue;
         }

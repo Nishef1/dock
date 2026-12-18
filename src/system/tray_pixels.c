@@ -22,7 +22,7 @@ bool tray_pixels(const uint32_t *src, int n, uint32_t *out)
             int pc[3] = {(int)((pixel >> 16) & 255u), (int)((pixel >> 8) & 255u), (int)(pixel & 255u)};
             int bg[3], diff = 0;
             for (int k = 0; k < 3; k++) {
-                int shift = 8 * k;
+                int shift = 16 - 8 * k;
                 int lt = (int)((tl >> shift) & 255u), rt = (int)((tr >> shift) & 255u);
                 int lb = (int)((bl >> shift) & 255u), rb = (int)((br >> shift) & 255u);
                 int top = lt * (last - x) + rt * x, bottom = lb * (last - x) + rb * x;
