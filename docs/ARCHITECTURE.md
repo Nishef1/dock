@@ -4,16 +4,19 @@ LiteDock is one process with one UI thread. Its main windows are the dock, the m
 bar and (when open) the settings window; menus, panels, window previews and Launchpad
 are short-lived layered windows on top. Each lives in its own module; they share the
 config, the renderer, the UI kit and the shell and system helpers. Slow work (listing
-apps, Wi-Fi scans, weather downloads) runs on worker threads, which post a message back
+apps, Wi-Fi scans, weather downloads, usage readings, the file index) runs on worker threads, which post a message back
 to the UI thread when they finish.
 
 ```
-CMakeLists.txt          build: C11 + Win32, fetches inih and cJSON
+CMakeLists.txt          build: C11 + Win32, fetches inih, cJSON, stb_truetype, NanoSVG,
+                        fzy, Phosphor and Inter; embeds the icons and font
 cmake/mingw-w64.cmake   toolchain file for cross-compiling from Linux/macOS
-res/                    version info and the DPI-aware manifest
+res/                    version info, the DPI-aware manifest, icons.list (the icons
+                        compiled in)
 src/
   app/        main.c        entry point, message loop, frame pacing, config file watch,
                             event hooks, single instance, shared App state (app.h)
+              tray.[ch]     the usage icon in the notification area
               edges.[ch]    hot corners and revealing the hidden menu bar (a low-level
                             mouse hook, installed only when one of them is in use)
   core/       common.h      Windows headers, small helpers
@@ -22,12 +25,15 @@ src/
               platform.[ch] DPI, theme, backdrop, input helpers, the animate() spring
   render/     image.h       Image / Mask / Rgba types
               canvas.[ch]   anti-aliased rounded rects, shadows, icons, text masks,
-                            UpdateLayeredWindow presentation
+                            UpdateLayeredWindow presentation, partial updates and
+                            position-only moves for animation
+              font.[ch]     text with the built-in Inter font (stb_truetype)
               glass.[ch]    Liquid Glass: background capture, blur, refraction,
                             dispersion and specular rims
-  ui/         ui.[ch]       a small immediate-mode kit drawn with render/: text, icons
-                            (Segoe Fluent Icons), buttons, toggles, sliders, lists,
-                            text fields, the glass panel; the font choice
+  ui/         ui.[ch]       a small immediate-mode kit drawn with render/: text, icons,
+                            buttons, toggles, sliders, lists, text fields, the glass
+                            panel; the font choice
+              icons.[ch]    Phosphor SVG icons rasterised with NanoSVG
               popup.[ch]    a glass popup window with its own modal loop; switching
                             between menu bar items while one is open
               menu.[ch]     shows any HMENU (an app's real menu or our own) as a
@@ -41,6 +47,9 @@ src/
                             (a gamma ramp), dark mode
               power.c       battery, power mode, battery saver
               input.c       keyboard layouts, media keys
+              net.c         which network is up: Ethernet, Wi-Fi or none (iphlpapi)
+              stats.c       CPU, memory, GPU, disk and network load with a short history
+                            (PDH counters), on one low-priority thread
               weather.c     forecasts and city search from Open-Meteo (WinHTTP + cJSON)
   shell/      icons.c       large shell icons as mip chains with soft shadows
               apps.c        running windows, app matching (exe and AppUserModelID),
@@ -53,9 +62,14 @@ src/
                             chosen folders on a worker thread, search and pages
   menubar/    menubar.[ch]  the top bar: layout, the front app and its menus, status
                             items, auto-hide
-              panels.[ch]   the panels behind the bar items: Control Center, Wi-Fi,
-                            sound, battery, keyboard, weather, calendar
-  settings/   settings.[ch] the settings window, built from the schema
+              panels.[ch]   the panels behind the bar items: Control Center, Network,
+                            sound, Bluetooth, battery, keyboard, weather, calendar,
+                            Activity
+  search/     index.[ch]    LiteDock's own file index: a background scan, a cache file,
+                            live updates (ReadDirectoryChangesW) and fuzzy queries (fzy)
+              spotlight.[ch] the search window: apps from Launchpad, files from the index
+  settings/   settings.[ch] the settings window, drawn macOS-style with ui/ and built
+                            from the schema
 ci/smoke-test.ps1           runs the exe on the CI desktop, opens every panel and takes
                             screenshots
 docs/                       this file and DEPENDENCIES.md
@@ -89,3 +103,11 @@ docs/                       this file and DEPENDENCIES.md
 - **Our own menus.** Every menu bar item opens a LiteDock popup (`ui/popup.c`), never
   a Windows flyout. An app's real menu bar is read with `GetMenu()` and shown through
   `ui/menu.c`; the chosen command is posted back to the app as `WM_COMMAND`.
+- **Animation on the GPU.** While a popup or a Launchpad page moves, only its
+  position and opacity change (`layered_move()`), which DWM composes on the graphics
+  card; pixels are redrawn only when content changes, and then only the changed
+  rectangle (`canvas_present_rect()`).
+- **Our own search.** `search/index.c` keeps every name once in a UTF-8 pool with a
+  parent index per entry, so a million files take about 30 MB. The scan runs with
+  `THREAD_MODE_BACKGROUND_BEGIN` (low disk and CPU priority); queries run on their own
+  thread and never block the UI.

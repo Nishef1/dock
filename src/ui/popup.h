@@ -36,6 +36,13 @@ struct Popup {
     bool      plain;       /* no shadow margin and no body (Launchpad draws its own) */
     /* draws a plain popup's background once; it is kept between frames */
     void    (*body_draw)(Popup *p, Canvas *c);
+    /* plain popups: after the first frame only these canvas rectangles are
+       restored from the body, redrawn and sent to the screen (0: everything) */
+    int       nclip;
+    RECT      clip[4];
+    /* called with the window's opacity (0..255) while it fades in or out, so
+       layers the popup owns can follow it */
+    void    (*on_alpha)(Popup *p, int alpha);
     Popup    *parent;
     RECT      keep;        /* parent area that keeps this one open (submenu row) */
 
@@ -59,7 +66,10 @@ struct Popup {
     float     s;           /* DPI scale */
     int       x, y, cw, ch;/* window position and size in pixels */
     float     ox, oy;      /* body origin in the canvas */
-    float     t;           /* fade in, 0..1 */
+    float     t;           /* open animation, 0..1 */
+    bool      painted;     /* the whole canvas has been sent once */
+    int       shown_alpha; /* opacity last sent to the window */
+    POINT     shown_at;    /* position last sent to the window */
     bool      dirty, tracking;
     Ui        ui;
     LARGE_INTEGER last;
@@ -78,5 +88,12 @@ bool popup_any_open(void);
 void popup_work_area(const RECT *anchor, RECT *work);
 /* request a redraw from another thread or callback */
 void popup_invalidate(void);
+/* fade a layered window out and destroy it, without blocking: the frame loop
+   drives it (popup_fade_tick) while popup_fading() is true */
+void popup_fade_out(HWND h, int from_alpha, float seconds);
+bool popup_fading(void);
+void popup_fade_tick(void);
+/* seconds the open animation of menus and panels takes */
+float popup_anim_seconds(void);
 
 #endif

@@ -215,6 +215,37 @@ int bt_devices(BtDevice *out, int cap)
     return n;
 }
 
+/* When WinRT lists no Bluetooth radio (older builds, some drivers), ask the
+ * classic Bluetooth API whether a radio is present. It only finds a radio
+ * that is switched on, so "present" means on here. */
+typedef struct { DWORD dwSize; } BtRadioParams;
+typedef HANDLE (WINAPI *BtFirstRadioFn)(const BtRadioParams *, HANDLE *);
+typedef BOOL   (WINAPI *BtCloseRadioFn)(HANDLE);
+
+static void bt_fallback(void)
+{
+    InitOnceExecuteOnce(&once, init_lock, NULL, NULL);
+    EnterCriticalSection(&lock);
+    int known = state[RADIO_BLUETOOTH];
+    LeaveCriticalSection(&lock);
+    if (known >= 0) return;
+    static HMODULE m;
+    if (!m) m = LoadLibraryW(L"bluetoothapis.dll");
+    if (!m) return;
+    BtFirstRadioFn first = (BtFirstRadioFn)(void *)GetProcAddress(m, "BluetoothFindFirstRadio");
+    BtCloseRadioFn close = (BtCloseRadioFn)(void *)GetProcAddress(m, "BluetoothFindRadioClose");
+    if (!first || !close) return;
+    BtRadioParams p = { sizeof p };
+    HANDLE radio = NULL;
+    HANDLE f = first(&p, &radio);
+    if (!f) return;
+    if (radio) CloseHandle(radio);
+    close(f);
+    EnterCriticalSection(&lock);
+    state[RADIO_BLUETOOTH] = 1;
+    LeaveCriticalSection(&lock);
+}
+
 /* ---------- the worker ---------- */
 
 typedef struct Job { int kind; int want; } Job;          /* want -1: only read */
@@ -234,7 +265,8 @@ static DWORD WINAPI worker(void *arg)
     rt.del(cls);
     if (FAILED(hr) || !st) goto done;
 
-    if (job.want >= 0) {                                  /* desktop apps are allowed, but ask once */
+    static LONG asked;                                    /* GetRadiosAsync can list nothing until access is asked once */
+    if (job.want >= 0 || InterlockedExchange(&asked, 1) == 0) {
         Insp *acc = NULL;
         if (SUCCEEDED(st->v->RequestAccessAsync(st, &acc)) && acc) {
             await(acc);
@@ -280,6 +312,7 @@ static DWORD WINAPI worker(void *arg)
     LeaveCriticalSection(&lock);
 
 done:
+    bt_fallback();
     read_bt_devices();
     InterlockedExchange(&busy, 0);
     system_changed();

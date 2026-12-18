@@ -14,6 +14,7 @@
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#include <limits.h>
 
 #define MAX_STACK 8
 #define WM_POPUP_DIRTY (WM_APP + 41)
@@ -153,7 +154,10 @@ bool popup_open(Popup *p)
     p->done = p->back = false;
     p->switch_to = -1;
     p->result = 0;
-    p->t = 0.f;
+    p->t = popup_anim_seconds() <= 0.f ? 1.f : 0.f;
+    p->painted = false;
+    p->shown_alpha = 0;
+    p->shown_at.x = p->shown_at.y = INT_MIN;
     memset(&p->ui, 0, sizeof p->ui);
     p->ui.mx = p->ui.my = -1e6f;
     layout(p);
@@ -189,7 +193,16 @@ void popup_close(Popup *p)
     }
     g_notify = g_depth ? g_stack[g_depth - 1]->hwnd : NULL;
     if (GetCapture() == p->hwnd) ReleaseCapture();
-    if (p->hwnd) DestroyWindow(p->hwnd);
+    if (p->hwnd) {
+        /* a menu or panel fades out; switching to the next menu bar menu and
+           closing a submenu are instant, as on a Mac */
+        bool fade = !p->parent && p->switch_to < 0 && p->shown_alpha > 0;
+        if (fade && GetForegroundWindow() == p->hwnd && g_depth == 0 && app.last_app && IsWindow(app.last_app))
+            SetForegroundWindow(app.last_app);
+        if (fade && p->on_alpha) p->on_alpha(p, -1);   /* the owner fades its layers too */
+        if (fade) popup_fade_out(p->hwnd, p->shown_alpha, popup_anim_seconds() * 0.75f);
+        else DestroyWindow(p->hwnd);
+    }
     p->hwnd = NULL;
     canvas_free(&p->cv);
     glass_free(&p->glass);
@@ -198,27 +211,138 @@ void popup_close(Popup *p)
     if (g_depth && !g_stack[g_depth - 1]->no_activate) SetForegroundWindow(g_stack[g_depth - 1]->hwnd);
 }
 
-/* ---------- drawing ---------- */
+/* ---------- animation ---------- */
 
-static void render(Popup *p)
+float popup_anim_seconds(void)
 {
-    LARGE_INTEGER now;
+    float ms = app.cfg.popup_speed;
+    return ms < 1.f ? 0.f : ms / 1000.f;
+}
+
+static float ease_out(float t)
+{
+    float u = 1.f - t;
+    return 1.f - u * u * u;
+}
+
+static void advance(Popup *p)
+{
+    LARGE_INTEGER now, f;
     QueryPerformanceCounter(&now);
-    LARGE_INTEGER f;
     QueryPerformanceFrequency(&f);
     float dt = (float)((double)(now.QuadPart - p->last.QuadPart) / (double)f.QuadPart);
     p->last = now;
     if (dt > 0.05f) dt = 0.05f;
-    if (p->t < 1.f) p->t = fminf(1.f, p->t + dt / 0.13f);
+    float secs = popup_anim_seconds();
+    if (p->t < 1.f) p->t = secs <= 0.f ? 1.f : fminf(1.f, p->t + dt / secs);
+}
 
+/* window position and opacity at the current point of the open animation:
+   it fades in and settles a few pixels towards where it opened from */
+static void pose(Popup *p, int *x, int *y, int *alpha)
+{
+    float e = ease_out(p->t);
+    float d = (p->plain || p->parent) ? 0.f : (1.f - e) * 7.f * p->s;
+    int dx = 0, dy = 0;
+    switch (p->place) {
+    case POP_ABOVE: dy = (int)lroundf(d); break;
+    case POP_RIGHT: dx = -(int)lroundf(d); break;
+    case POP_LEFT:  dx = (int)lroundf(d); break;
+    case POP_FULLSCREEN: break;
+    default:        dy = -(int)lroundf(d); break;
+    }
+    *x = p->x + dx;
+    *y = p->y + dy;
+    *alpha = (int)lroundf(255.f * fminf(1.f, e * 1.15f));
+}
+
+/* animation frames move the window and change its opacity only; DWM does the
+   rest on the GPU, so no pixels are drawn or copied */
+static void animate_frame(Popup *p)
+{
+    int x, y, a;
+    pose(p, &x, &y, &a);
+    if (x == p->shown_at.x && y == p->shown_at.y && a == p->shown_alpha) return;
+    layered_move(p->hwnd, x, y, a);
+    if (p->on_alpha && a != p->shown_alpha) p->on_alpha(p, a);
+    p->shown_at.x = x;
+    p->shown_at.y = y;
+    p->shown_alpha = a;
+}
+
+/* ---------- fading out ---------- */
+
+#define MAX_FADE 12
+static struct { HWND h; int from; float secs; LARGE_INTEGER t0; } g_fade[MAX_FADE];
+static int g_nfade;
+
+void popup_fade_out(HWND h, int from_alpha, float seconds)
+{
+    if (!h) return;
+    LONG_PTR ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
+    SetWindowLongPtrW(h, GWL_EXSTYLE, ex | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE);
+    if (seconds <= 0.f || g_nfade >= MAX_FADE || from_alpha <= 0) {
+        DestroyWindow(h);
+        return;
+    }
+    g_fade[g_nfade].h = h;
+    g_fade[g_nfade].from = from_alpha;
+    g_fade[g_nfade].secs = seconds;
+    QueryPerformanceCounter(&g_fade[g_nfade].t0);
+    g_nfade++;
+    app_wake();
+}
+
+bool popup_fading(void) { return g_nfade > 0; }
+
+void popup_fade_tick(void)
+{
+    LARGE_INTEGER now, f;
+    QueryPerformanceCounter(&now);
+    QueryPerformanceFrequency(&f);
+    for (int i = 0; i < g_nfade;) {
+        float t = (float)((double)(now.QuadPart - g_fade[i].t0.QuadPart) / (double)f.QuadPart) / g_fade[i].secs;
+        if (t >= 1.f) {
+            DestroyWindow(g_fade[i].h);
+            g_fade[i] = g_fade[--g_nfade];
+            continue;
+        }
+        float e = 1.f - t * t;
+        layered_move(g_fade[i].h, INT_MIN, INT_MIN, (int)lroundf((float)g_fade[i].from * e));
+        i++;
+    }
+}
+
+/* ---------- drawing ---------- */
+
+static void restore_rect(Canvas *c, const Image *body, const RECT *r)
+{
+    int x0 = r->left < 0 ? 0 : r->left, x1 = r->right > c->w ? c->w : r->right;
+    int y0 = r->top < 0 ? 0 : r->top, y1 = r->bottom > c->h ? c->h : r->bottom;
+    if (x1 <= x0) return;
+    for (int y = y0; y < y1; y++)
+        memcpy(c->px + (size_t)y * (size_t)c->w + (size_t)x0, body->px + (size_t)y * (size_t)c->w + (size_t)x0,
+               (size_t)(x1 - x0) * 4u);
+}
+
+static void render(Popup *p)
+{
+    advance(p);
     float w0 = p->w, h0 = p->h;
+    bool partial = false;
     for (int pass = 0; pass < 2; pass++) {
         if (!canvas_resize(&p->cv, p->cw, p->ch)) return;
         Canvas *c = &p->cv;
         size_t bytes = (size_t)p->cw * (size_t)p->ch * 4u;
+        partial = false;
         if (p->body.px && p->body.w == p->cw && p->body.h == p->ch) {
             GdiFlush();
-            memcpy(c->px, p->body.px, bytes);
+            if (p->painted && p->nclip > 0) {
+                partial = true;
+                for (int i = 0; i < p->nclip && i < 4; i++) restore_rect(c, &p->body, &p->clip[i]);
+            } else {
+                memcpy(c->px, p->body.px, bytes);
+            }
         } else {
             canvas_clear(c);
             if (!p->plain)
@@ -251,8 +375,18 @@ static void render(Popup *p)
     u->wheel = 0.f;
     u->key = 0;
     u->nchars = 0;
-    float e = 1.f - (1.f - p->t) * (1.f - p->t);
-    canvas_present_alpha(&p->cv, p->hwnd, p->x, p->y, (int)lroundf(255.f * e));
+    int x, y, a;
+    pose(p, &x, &y, &a);
+    if (partial && x == p->shown_at.x && y == p->shown_at.y) {
+        for (int i = 0; i < p->nclip && i < 4; i++) canvas_present_rect(&p->cv, p->hwnd, x, y, a, &p->clip[i]);
+    } else {
+        canvas_present_alpha(&p->cv, p->hwnd, x, y, a);
+        p->painted = true;
+    }
+    if (p->on_alpha && a != p->shown_alpha) p->on_alpha(p, a);
+    p->shown_at.x = x;
+    p->shown_at.y = y;
+    p->shown_alpha = a;
     p->dirty = false;
 }
 
@@ -400,7 +534,8 @@ static void pump(void)
 bool popup_step(Popup *p)
 {
     if (p->done || !p->hwnd) return false;
-    if (p->dirty || p->t < 1.f) render(p);
+    if (p->dirty) render(p);
+    else if (p->t < 1.f) { advance(p); animate_frame(p); }
     if (p->done) return false;
 
     /* a submenu closes when the pointer rests on another row of its parent */

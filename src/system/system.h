@@ -18,6 +18,8 @@
 
 /* called from worker threads when something has new data */
 void system_changed(void);
+/* the usage monitor has new readings (redraws only what shows them) */
+void usage_changed(void);
 /* puts back anything LiteDock changed only while it runs (Night Shift) */
 void system_shutdown(void);
 
@@ -64,6 +66,52 @@ bool wifi_scanning(void);
 void wifi_connect(const WifiNet *n, const wchar_t *password);
 void wifi_disconnect(void);
 const wchar_t *wifi_status_text(void);
+
+/* ---------- net.c (which network is in use) ---------- */
+
+enum { NET_NONE = 0, NET_ETHERNET, NET_WIFI };
+
+typedef struct NetState {
+    int     kind;                                 /* the adapter in use */
+    bool    connected;                            /* has a default gateway */
+    bool    link;                                 /* cable in / associated */
+    bool    has_ethernet, has_wifi;               /* such adapters exist */
+    wchar_t name[64];                             /* "Ethernet" */
+    wchar_t device[128];                          /* "Realtek PCIe GbE Family Controller" */
+    wchar_t ip[48];
+    unsigned long long speed;                     /* link speed, bits/s */
+} NetState;
+
+void net_read(NetState *out);                     /* cached for 2 s */
+void net_speed_text(unsigned long long bps, wchar_t *out, int cap);
+
+/* ---------- stats.c (usage monitor) ---------- */
+
+enum { STAT_CPU = 0, STAT_RAM, STAT_GPU, STAT_DISK, STAT_COUNT };
+#define STAT_HISTORY 60
+
+typedef struct Stats {
+    bool   valid;
+    float  pct[STAT_COUNT];                       /* 0..100; gpu or disk < 0 if unknown */
+    float  hist[STAT_COUNT][STAT_HISTORY];        /* oldest first */
+    int    nhist;
+    unsigned long long ram_used, ram_total;       /* bytes */
+    unsigned long long disk_free, disk_total;     /* system drive, bytes */
+    double net_down, net_up;                      /* bytes per second */
+    double net_hist_down[STAT_HISTORY], net_hist_up[STAT_HISTORY];
+    int    cores;
+    wchar_t cpu_name[96], gpu_name[96];
+} Stats;
+
+/* readings run on a background thread while anything shows them */
+void stats_want(bool on);                        /* menu bar or tray shows them */
+void stats_hold(bool on);                        /* a panel is open (counted) */
+void stats_get(Stats *out);
+bool stats_held(void);                          /* the Activity panel is open */
+void stats_shutdown(void);
+/* "12.3 MB/s" */
+void stats_rate_text(double bytes_per_s, wchar_t *out, int cap);
+void stats_size_text(unsigned long long bytes, wchar_t *out, int cap);
 
 /* ---------- bluetooth (radios.c) ---------- */
 

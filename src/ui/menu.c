@@ -11,6 +11,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
+#include <wctype.h>
+#include <stdio.h>
 
 #define MAX_ITEMS 64
 
@@ -57,6 +59,48 @@ static void clean_text(const wchar_t *raw, wchar_t *text, int tcap, wchar_t *key
     text[k] = 0;
 }
 
+/* "Ctrl+Shift+S" -> "⇧⌃S", in macOS order (⌃ ⌥ ⇧ ⌘) with key symbols */
+static void mac_shortcut(wchar_t *key, int cap)
+{
+    if (!key[0]) return;
+    static const struct { const wchar_t *name, *sym; } keys[] = {
+        { L"Enter", L"\x21A9" }, { L"Return", L"\x21A9" }, { L"Esc", L"\x238B" }, { L"Escape", L"\x238B" },
+        { L"Tab", L"\x21E5" }, { L"Backspace", L"\x232B" }, { L"Bksp", L"\x232B" }, { L"Del", L"\x2326" },
+        { L"Delete", L"\x2326" }, { L"Space", L"\x2423" }, { L"Left", L"\x2190" }, { L"Right", L"\x2192" },
+        { L"Up", L"\x2191" }, { L"Down", L"\x2193" }, { L"PgUp", L"\x21DE" }, { L"Page Up", L"\x21DE" },
+        { L"PageUp", L"\x21DE" }, { L"PgDn", L"\x21DF" }, { L"Page Down", L"\x21DF" }, { L"PageDown", L"\x21DF" },
+        { L"Home", L"\x2196" }, { L"End", L"\x2198" }, { L"Plus", L"+" }, { L"Minus", L"-" },
+    };
+    bool ctrl = false, alt = false, shift = false, win = false;
+    wchar_t rest[40] = L"", part[40];
+    const wchar_t *p = key;
+    while (*p) {
+        int n = 0;
+        while (*p && *p != L'+' && n < 39) part[n++] = *p++;
+        if (*p == L'+' && n == 0) { part[n++] = L'+'; }       /* "Ctrl++" */
+        part[n] = 0;
+        if (*p == L'+') p++;
+        while (n && part[n - 1] == L' ') part[--n] = 0;
+        const wchar_t *q = part;
+        while (*q == L' ') q++;
+        if (!_wcsicmp(q, L"Ctrl") || !_wcsicmp(q, L"Control") || !_wcsicmp(q, L"Strg")) ctrl = true;
+        else if (!_wcsicmp(q, L"Alt")) alt = true;
+        else if (!_wcsicmp(q, L"Shift") || !_wcsicmp(q, L"Umschalt")) shift = true;
+        else if (!_wcsicmp(q, L"Win") || !_wcsicmp(q, L"Windows")) win = true;
+        else if (*q) {
+            const wchar_t *sym = q;
+            for (size_t i = 0; i < sizeof keys / sizeof keys[0]; i++)
+                if (!_wcsicmp(q, keys[i].name)) { sym = keys[i].sym; break; }
+            wcsncpy(rest, sym, 39);
+            rest[39] = 0;
+            if (rest[0] && !rest[1]) rest[0] = (wchar_t)towupper(rest[0]);
+        }
+    }
+    if (!rest[0]) return;                     /* not a shortcut we understand: keep it */
+    swprintf(key, (size_t)cap, L"%ls%ls%ls%ls%ls", ctrl ? L"\x2303" : L"", alt ? L"\x2325" : L"",
+             shift ? L"\x21E7" : L"", win ? L"\x2318" : L"", rest);
+}
+
 static void read_menu(MenuCtx *m)
 {
     m->n = 0;
@@ -82,6 +126,7 @@ static void read_menu(MenuCtx *m)
         if (!raw[0]) GetMenuStringW(m->menu, (UINT)i, raw, 191, MF_BYPOSITION);
         if (!raw[0]) continue;                       /* owner-drawn with no text */
         clean_text(raw, it->text, 128, it->key, 40);
+        mac_shortcut(it->key, 40);
         it->id = mii.wID;
         it->sub = mii.hSubMenu;
         it->disabled = (mii.fState & (MFS_DISABLED | MFS_GRAYED)) != 0;
@@ -95,8 +140,8 @@ static void read_menu(MenuCtx *m)
 static void measure(MenuCtx *m, Popup *p)
 {
     float s = (float)win_dpi(NULL) / 96.f;
-    m->row_h = 24.f;
-    m->sep_h = 11.f;
+    m->row_h = 22.f;                  /* macOS: 22 pt rows, 5 pt inset, 9 pt separators */
+    m->sep_h = 9.f;
     m->pad = 5.f;
     int px = (int)lroundf(13.f * s);
     float wmax = 0.f, kmax = 0.f;
@@ -113,7 +158,7 @@ static void measure(MenuCtx *m, Popup *p)
         if (k > kmax) kmax = k;
     }
     (void)glyph_col;
-    p->w = fminf(460.f, fmaxf(196.f, 10.f + 22.f + wmax + (kmax > 0.f ? kmax + 34.f : 16.f) + 12.f));
+    p->w = fminf(460.f, fmaxf(180.f, 10.f + 22.f + wmax + (kmax > 0.f ? kmax + 34.f : 16.f) + 12.f));
     p->h = y + m->pad;
 }
 
@@ -156,6 +201,17 @@ static void draw_menu(Popup *p, Ui *u)
             return;
         }
     }
+
+    /* type a letter to jump to the next item that starts with it */
+    for (int c = 0; c < u->nchars; c++) {
+        wchar_t ch = (wchar_t)towlower(u->chars[c]);
+        if (ch < 33) continue;
+        for (int k = 1; k <= m->n; k++) {
+            int i = (m->sel + k + m->n) % m->n;
+            if (!m->it[i].sep && !m->it[i].disabled && towlower(m->it[i].text[0]) == ch) { m->sel = i; break; }
+        }
+    }
+    u->nchars = 0;
 
     bool moved = fabsf(u->mx - m->lmx) > 0.5f || fabsf(u->my - m->lmy) > 0.5f;
     m->lmx = u->mx;

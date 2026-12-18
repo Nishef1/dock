@@ -13,6 +13,7 @@
 #include "dock.h"
 #include "core/platform.h"
 #include "render/canvas.h"
+#include "ui/ui.h"
 #include "render/glass.h"
 #include "shell/shell.h"
 #include "settings/settings.h"
@@ -656,7 +657,7 @@ static void draw_label(Canvas *c, const Item *it, const Slot *hs, float v_top)
         mask_free(&d.label);
         wcsncpy(d.label_text, it->label, 127);
         d.label_text[127] = 0;
-        text_mask(it->label, L"Segoe UI", (int)roundf(13.f * s), FW_MEDIUM, &d.label);
+        text_mask(it->label, ui_font(), (int)roundf(13.f * s), FW_MEDIUM, &d.label);
     }
     if (!d.label.a) return;
     float padx = 11.f * s;

@@ -53,6 +53,8 @@ static struct {
     wchar_t    pass[72];
     wchar_t    cur_ssid[64];
     bool       wifi_on_now, wifi_ok;
+    NetState   net;
+    Stats      st;
     BtDevice   bts[16];
     int        nbt;
     /* power */
@@ -84,6 +86,8 @@ static void read_system(bool all)
     S.cur_ssid[0] = 0;
     S.wifi_on_now = wifi_current(S.cur_ssid, 64, NULL);
     S.wifi_ok = S.wifi_on_now || wifi_available();
+    net_read(&S.net);
+    stats_get(&S.st);
     if (all || S.view == PANEL_SOUND) S.nouts = audio_outputs(S.outs, 12);
     if (all || S.view == PANEL_WIFI) S.nnets = wifi_list(S.nets, 32);
     if (all || S.view == PANEL_BLUETOOTH || S.view == PANEL_CONTROL) S.nbt = bt_devices(S.bts, 16);
@@ -167,6 +171,35 @@ static void signal_bars(Canvas *c, float x, float cy, float s, int signal, Rgba 
     }
 }
 
+Rgba panel_load_color(float pct, Rgba accent)
+{
+    if (!app.cfg.st_colors || pct < 0.f) return accent;
+    if (pct >= 85.f) return col4(1.f, 0.27f, 0.23f, 1.f);
+    if (pct >= 60.f) return col4(1.f, 0.62f, 0.04f, 1.f);
+    return col4(0.20f, 0.78f, 0.35f, 1.f);
+}
+
+/* a history graph: one soft bar per reading with a brighter cap */
+static void sparkline(Canvas *c, float x, float y, float w, float h, const float *v, int n, float max, Rgba col, float s)
+{
+    Rgba bg = col;
+    bg.a = 0.07f;
+    canvas_rrect(c, x, y, w, h, 4.f * s, bg, bg, 0.f);
+    if (max <= 0.f) return;
+    float bw = w / (float)STAT_HISTORY;
+    for (int i = STAT_HISTORY - n; i < STAT_HISTORY; i++) {
+        float k = v[i] / max;
+        if (k > 1.f) k = 1.f;
+        if (k <= 0.f) continue;
+        float bh = fmaxf(1.f, k * (h - 2.f * s)), bx = x + (float)i * bw;
+        Rgba f = col;
+        f.a = 0.30f;
+        canvas_fill_rect(c, bx, y + h - 1.f * s - bh, bw + 0.5f, bh, f);
+        f.a = 0.95f;
+        canvas_fill_rect(c, bx, y + h - 1.f * s - bh, bw + 0.5f, fmaxf(1.f, 1.5f * s), f);
+    }
+}
+
 /* ---------- weather symbols ---------- */
 
 static void disc(Canvas *c, float cx, float cy, float r, Rgba col)
@@ -174,52 +207,21 @@ static void disc(Canvas *c, float cx, float cy, float r, Rgba col)
     canvas_rrect(c, cx - r, cy - r, 2.f * r, 2.f * r, r, col, col, 0.f);
 }
 
-static void cloud(Canvas *c, float cx, float cy, float z, Rgba col)
-{
-    disc(c, cx - 0.16f * z, cy + 0.02f * z, 0.20f * z, col);
-    disc(c, cx + 0.06f * z, cy - 0.08f * z, 0.26f * z, col);
-    canvas_rrect(c, cx - 0.40f * z, cy + 0.02f * z, 0.78f * z, 0.24f * z, 0.12f * z, col, col, 0.f);
-}
 
 void panel_weather_icon(Canvas *c, float cx, float cy, float z, int code, bool day, Rgba col)
 {
-    Rgba sun = col4(1.f, 0.78f, 0.18f, col.a), dim = col;
-    dim.a *= 0.55f;
-    bool clear = code <= 1, part = code == 2, cloudy = code >= 3;
-    if (clear || part) {
-        float ox = part ? -0.16f * z : 0.f, oy = part ? -0.14f * z : 0.f;
-        if (day) {
-            float r = (part ? 0.17f : 0.22f) * z;
-            disc(c, cx + ox, cy + oy, r, sun);
-            for (int i = 0; i < 8; i++) {
-                float a = (float)i * 0.785398f, d = r + 0.11f * z;
-                disc(c, cx + ox + cosf(a) * d, cy + oy + sinf(a) * d, 0.035f * z, sun);
-            }
-        } else {
-            ui_draw_glyph(c, GL_MOON, cx + ox, cy + oy, (int)lroundf((part ? 0.42f : 0.55f) * z), col);
-        }
-        if (part) cloud(c, cx + 0.08f * z, cy + 0.10f * z, 0.8f * z, col);
-        return;
-    }
-    if (cloudy) cloud(c, cx, cy - 0.08f * z, z, col);
-    bool rain = (code >= 51 && code <= 67) || (code >= 80 && code <= 82);
-    bool snow = (code >= 71 && code <= 77) || code == 85 || code == 86;
-    bool storm = code >= 95;
-    bool fog = code == 45 || code == 48;
-    float by = cy + 0.28f * z;
-    if (rain || storm)
-        for (int i = 0; i < 3; i++)
-            canvas_rrect(c, cx - 0.22f * z + (float)i * 0.2f * z, by, 0.05f * z, 0.16f * z, 0.025f * z,
-                         col4(0.35f, 0.65f, 1.f, col.a), col4(0.35f, 0.65f, 1.f, col.a), 0.f);
-    if (snow)
-        for (int i = 0; i < 3; i++) disc(c, cx - 0.2f * z + (float)i * 0.2f * z, by + 0.07f * z, 0.045f * z, col);
-    if (storm) {
-        Rgba y = col4(1.f, 0.82f, 0.2f, col.a);
-        canvas_rrect(c, cx - 0.02f * z, by - 0.02f * z, 0.07f * z, 0.22f * z, 0.02f * z, y, y, 0.f);
-    }
-    if (fog)
-        for (int i = 0; i < 2; i++)
-            canvas_rrect(c, cx - 0.32f * z, by + (float)i * 0.1f * z, 0.64f * z, 0.05f * z, 0.025f * z, dim, dim, 0.f);
+    /* WMO weather codes, as Open-Meteo reports them, to filled Phosphor icons */
+    const wchar_t *g;
+    bool sunny = false;
+    if (code <= 1) { g = day ? GL_W_SUN : GL_W_MOON; sunny = day; }
+    else if (code == 2) g = day ? GL_W_SUNCLOUD : GL_W_MOONCLOUD;
+    else if (code == 45 || code == 48) g = GL_W_FOG;
+    else if ((code >= 71 && code <= 77) || code == 85 || code == 86) g = GL_W_SNOW;
+    else if (code >= 95) g = GL_W_STORM;
+    else if ((code >= 51 && code <= 67) || (code >= 80 && code <= 82)) g = GL_W_RAIN;
+    else g = GL_W_CLOUD;
+    Rgba tint = sunny ? col4(1.f, 0.78f, 0.16f, col.a) : col;
+    ui_draw_glyph(c, g, cx, cy, (int)lroundf(z * 0.9f), tint);
 }
 
 /* ---------- Control Center ---------- */
@@ -232,21 +234,38 @@ static void draw_control(Popup *p, Ui *u)
 #define PY(v) (oy + (v) * s)
     int wifi = radio_state(RADIO_WIFI), bt = radio_state(RADIO_BLUETOOTH);
 
-    /* network card: Wi-Fi and Bluetooth */
-    float cw = (W - 36.f) / 2.f;
-    card(u, PX(12), PY(12), cw * s, 128.f * s);
-    for (int row = 0; row < 2; row++) {
-        bool is_wifi = row == 0;
-        int st = is_wifi ? wifi : bt;
+    /* network card: Ethernet when there is a wired adapter, Wi-Fi when there
+       is a Wi-Fi adapter (or nothing else), and Bluetooth */
+    enum { R_ETH, R_WIFI, R_BT };
+    int rows[3], nrows = 0;
+    if (S.net.has_ethernet) rows[nrows++] = R_ETH;
+    if (S.wifi_ok || wifi >= 0 || !S.net.has_ethernet) rows[nrows++] = R_WIFI;
+    rows[nrows++] = R_BT;
+    float cw = (W - 36.f) / 2.f, ch = 8.f + 60.f * (float)nrows;
+    card(u, PX(12), PY(12), cw * s, ch * s);
+    for (int row = 0; row < nrows; row++) {
+        int kind = rows[row];
         float cy = 12.f + 34.f + (float)row * 60.f;
-        bool on = st == 1 || (is_wifi && st < 0 && S.wifi_on_now);
-        bool can = st >= 0;
-        if (ui_round_button(u, 10 + row, PX(12 + 14 + 15), PY(cy), 15.f * s, is_wifi ? GL_WIFI : GL_BLUETOOTH, on, can))
-            radio_set(is_wifi ? RADIO_WIFI : RADIO_BLUETOOTH, !on);
-        const wchar_t *status;
+        const wchar_t *title, *status, *glyph;
         wchar_t buf[96];
-        if (is_wifi) status = !on ? (st < 0 && !S.wifi_on_now ? L"Not available" : L"Off") : S.cur_ssid[0] ? S.cur_ssid : L"Not connected";
-        else {
+        bool on, can;
+        if (kind == R_ETH) {
+            title = L"Ethernet";
+            glyph = S.net.kind == NET_ETHERNET && !S.net.connected && !S.net.link ? GL_NET_OFF : GL_ETHERNET;
+            on = S.net.kind == NET_ETHERNET && S.net.link;
+            can = true;
+            status = on ? (S.net.connected ? L"Connected" : L"No internet") : L"Cable unplugged";
+        } else if (kind == R_WIFI) {
+            title = L"Wi-Fi";
+            glyph = GL_WIFI;
+            on = wifi == 1 || (wifi < 0 && S.wifi_on_now);
+            can = wifi >= 0;
+            status = !on ? (wifi < 0 && !S.wifi_on_now ? L"Not available" : L"Off") : S.cur_ssid[0] ? S.cur_ssid : L"Not connected";
+        } else {
+            title = L"Bluetooth";
+            glyph = GL_BLUETOOTH;
+            on = bt == 1;
+            can = bt >= 0;
             int conn = 0;
             for (int i = 0; i < S.nbt; i++) conn += S.bts[i].connected;
             if (!can) status = L"Not available";
@@ -254,8 +273,13 @@ static void draw_control(Popup *p, Ui *u)
             else if (conn) { swprintf(buf, 96, conn == 1 ? L"%d device" : L"%d devices", conn); status = buf; }
             else status = L"On";
         }
+        if (ui_round_button(u, 10 + row, PX(12 + 14 + 15), PY(cy), 15.f * s, glyph, on, can)) {
+            if (kind == R_WIFI) radio_set(RADIO_WIFI, !on);
+            else if (kind == R_BT) radio_set(RADIO_BLUETOOTH, !on);
+            else { go(PANEL_WIFI); return; }
+        }
         float tx = 12 + 14 + 30 + 9;
-        ui_draw_text(u->c, is_wifi ? L"Wi-Fi" : L"Bluetooth", PX(tx), PY(cy - 7.5f), (int)lroundf(12.5f * s), FW_SEMIBOLD, u->th.text, UI_LEFT, (cw - tx + 4.f) * s);
+        ui_draw_text(u->c, title, PX(tx), PY(cy - 7.5f), (int)lroundf(12.5f * s), FW_SEMIBOLD, u->th.text, UI_LEFT, (cw - tx + 4.f) * s);
         ui_draw_text(u->c, status, PX(tx), PY(cy + 8), (int)lroundf(11.f * s), FW_NORMAL, u->th.text2, UI_LEFT, (cw - tx + 4.f) * s);
         /* the rest of the row opens its page */
         float rx = PX(12 + 14 + 32), ry = PY(cy - 22);
@@ -264,20 +288,51 @@ static void draw_control(Popup *p, Ui *u)
         if (in && u->pressed && !u->consumed) { u->active = 20 + row; u->consumed = true; }
         if (u->active == 20 + row && u->released) {
             u->active = 0;
-            if (in) { go(is_wifi ? PANEL_WIFI : PANEL_BLUETOOTH); return; }
+            if (in) { go(kind == R_BT ? PANEL_BLUETOOTH : PANEL_WIFI); return; }
         }
     }
 
-    /* dark mode and Night Shift */
+    /* dark mode, Night Shift and (with three network rows) Activity */
     float rx = 12.f + cw + 12.f;
-    int t = ui_toggle_tile(u, 30, PX(rx), PY(12), cw * s, 59.f * s, GL_MOON, L"Dark Mode", S.dark ? L"On" : L"Off", S.dark, true);
+    int ntiles = nrows == 3 ? 3 : 2;
+    float th = (ch - 10.f * (float)(ntiles - 1)) / (float)ntiles;
+    int t = ui_toggle_tile(u, 30, PX(rx), PY(12), cw * s, th * s, GL_MOON, L"Dark Mode", S.dark ? L"On" : L"Off", S.dark, true);
     if (t) { dark_mode_set(!S.dark); S.dark = !S.dark; }
     float ns = night_shift();
-    t = ui_toggle_tile(u, 31, PX(rx), PY(81), cw * s, 59.f * s, GL_BRIGHTNESS, L"Night Shift", ns > 0 ? L"On" : L"Off", ns > 0, true);
+    t = ui_toggle_tile(u, 31, PX(rx), PY(12 + th + 10), cw * s, th * s, GL_BRIGHTNESS, L"Night Shift", ns > 0 ? L"On" : L"Off", ns > 0, true);
     if (t) night_shift_set(ns > 0 ? 0.f : S.warm);
+    if (ntiles == 3) {
+        wchar_t act[48];
+        if (S.st.valid) swprintf(act, 48, L"CPU %.0f%% \x00B7 RAM %.0f%%", S.st.pct[STAT_CPU], S.st.pct[STAT_RAM]);
+        else wcscpy(act, L"Reading\x2026");
+        t = ui_toggle_tile(u, 32, PX(rx), PY(12 + 2 * (th + 10)), cw * s, th * s, GL_CHART, L"Activity", act, false, true);
+        if (t) { go(PANEL_STATS); return; }
+    }
+
+    float y = 12.f + ch + 12.f;
+    if (ntiles == 2) {                        /* Activity as a slim card of its own */
+        card(u, PX(12), PY(y), (W - 24.f) * s, 44.f * s);
+        bool in = ui_inside(u, PX(12), PY(y), (W - 24.f) * s, 44.f * s);
+        if (in) canvas_rrect(u->c, PX(12), PY(y), (W - 24.f) * s, 44.f * s, 14.f * s, u->th.hover, u->th.hover, 0.f);
+        ui_draw_glyph(u->c, GL_CHART, PX(34), PY(y + 22), (int)lroundf(16.f * s), u->th.text2);
+        ui_draw_text(u->c, L"Activity", PX(52), PY(y + 22), (int)lroundf(12.5f * s), FW_SEMIBOLD, u->th.text, UI_LEFT, 0.f);
+        static const wchar_t *const nm[STAT_COUNT] = { L"CPU", L"RAM", L"GPU", L"Disk" };
+        float bx = W - 24.f - 4.f * 46.f + 8.f;
+        for (int k = 0; k < STAT_COUNT; k++) {
+            float v = S.st.valid ? S.st.pct[k] : 0.f;
+            wchar_t t2[16];
+            if (S.st.valid && v >= 0.f) swprintf(t2, 16, L"%.0f%%", v); else wcscpy(t2, L"\x2013");
+            float x0 = bx + (float)k * 46.f;
+            ui_draw_text(u->c, nm[k], PX(x0 + 18), PY(y + 15), (int)lroundf(9.5f * s), FW_MEDIUM, u->th.text2, UI_CENTER, 0.f);
+            ui_draw_text(u->c, t2, PX(x0 + 18), PY(y + 30), (int)lroundf(11.5f * s), FW_SEMIBOLD,
+                         panel_load_color(v, u->th.text), UI_CENTER, 0.f);
+        }
+        if (in && u->pressed && !u->consumed) { u->active = 33; u->consumed = true; }
+        if (u->active == 33 && u->released) { u->active = 0; if (in) { go(PANEL_STATS); return; } }
+        y += 54.f;
+    }
 
     /* display */
-    float y = 152.f;
     bool warm_row = night_shift() > 0;
     float dh = 34.f + (S.have_bright ? 32.f : 0.f) + (warm_row ? 32.f : 0.f) + (!S.have_bright && !warm_row ? 18.f : 0.f);
     card(u, PX(12), PY(y), (W - 24.f) * s, dh * s);
@@ -360,17 +415,54 @@ static void draw_wifi(Popup *p, Ui *u)
     int st = radio_state(RADIO_WIFI);
     bool on = st == 1 || (st < 0 && S.wifi_on_now);
     bool flip = false;
-    if (header(u, p, L"Wi-Fi", 100, on, &flip)) { go(PANEL_CONTROL); return; }
-    if (flip) { radio_set(RADIO_WIFI, !on); if (!on) wifi_scan(); }
+    bool wired = S.net.has_ethernet;
     float y = 58.f;
+    if (wired) {
+        /* a wired PC: the page is "Network", with Ethernet first */
+        if (header(u, p, L"Network", 0, false, NULL)) { go(PANEL_CONTROL); return; }
+        ui_section(u, ox + 18.f * s, oy + (y + 8.f) * s, L"Ethernet");
+        y += 20.f;
+        bool up = S.net.kind == NET_ETHERNET && S.net.link;
+        float rx = ox + 6.f * s, ry = oy + y * s, rh = 40.f * s;
+        float icx = rx + 22.f * s, icy = ry + rh * 0.5f;
+        disc(u->c, icx, icy, 13.f * s, up ? u->th.accent : u->th.tile_on);
+        ui_draw_glyph(u->c, up ? GL_ETHERNET : GL_NET_OFF, icx, icy, (int)lroundf(14.f * s), up ? u->th.on_accent : u->th.text2);
+        ui_draw_text(u->c, S.net.name[0] ? S.net.name : L"Ethernet", rx + 44.f * s, icy - 8.f * s, (int)lroundf(12.5f * s),
+                     FW_SEMIBOLD, u->th.text, UI_LEFT, (W - 70.f) * s);
+        wchar_t line[160], sp[24];
+        net_speed_text(S.net.speed, sp, 24);
+        if (!up) wcscpy(line, L"Cable unplugged");
+        else swprintf(line, 160, L"%ls%ls%ls%ls%ls", S.net.connected ? L"Connected" : L"No internet",
+                      sp[0] ? L" \x00B7 " : L"", sp, S.net.ip[0] ? L" \x00B7 " : L"", S.net.ip);
+        ui_draw_text(u->c, line, rx + 44.f * s, icy + 8.f * s, (int)lroundf(11.f * s), FW_NORMAL, u->th.text2, UI_LEFT, (W - 70.f) * s);
+        y += 46.f;
+        if (S.net.device[0]) {
+            ui_draw_text(u->c, S.net.device, ox + 18.f * s, oy + (y + 6.f) * s, (int)lroundf(10.5f * s), FW_NORMAL,
+                         u->th.text3, UI_LEFT, (W - 36.f) * s);
+            y += 18.f;
+        }
+        ui_separator(u, ox + 14.f * s, oy + (y + 4.f) * s, (W - 28.f) * s);
+        y += 10.f;
+        /* Wi-Fi below, with its own switch */
+        ui_draw_text(u->c, L"Wi-Fi", ox + 18.f * s, oy + (y + 16.f) * s, (int)lroundf(13.f * s), FW_SEMIBOLD, u->th.text, UI_LEFT, 0.f);
+        if (S.wifi_ok && st >= 0) flip = pswitch(u, 100, ox + (W - 14.f - 34.f) * s, oy + (y + 16.f) * s, on, true);
+        y += 32.f;
+    } else {
+        if (header(u, p, L"Wi-Fi", 100, on, &flip)) { go(PANEL_CONTROL); return; }
+    }
+    if (flip) { radio_set(RADIO_WIFI, !on); if (!on) wifi_scan(); }
     const wchar_t *msg = wifi_status_text();
     if (msg && msg[0]) {
         ui_draw_text(u->c, msg, ox + 18.f * s, oy + (y + 10.f) * s, (int)lroundf(11.5f * s), FW_NORMAL, u->th.text2, UI_LEFT, (W - 36.f) * s);
         y += 22.f;
     }
     if (!S.wifi_ok) {
-        ui_draw_text(u->c, L"No Wi-Fi adapter found", ox + 18.f * s, oy + (y + 14.f) * s, (int)lroundf(12.f * s), FW_NORMAL, u->th.text2, UI_LEFT, 0.f);
-        y += 30.f;
+        ui_draw_text(u->c, wired ? L"No Wi-Fi adapter is turned on" : L"No Wi-Fi adapter found", ox + 18.f * s,
+                     oy + (y + 10.f) * s, (int)lroundf(12.f * s), FW_NORMAL, u->th.text2, UI_LEFT, 0.f);
+        if (wired)
+            ui_draw_text(u->c, L"It may be switched off in the BIOS or in Device Manager.", ox + 18.f * s, oy + (y + 28.f) * s,
+                         (int)lroundf(10.5f * s), FW_NORMAL, u->th.text3, UI_LEFT, (W - 36.f) * s);
+        y += wired ? 44.f : 30.f;
     } else if (on) {
         int shown = 0;
         for (int pass = 0; pass < 2; pass++) {
@@ -423,7 +515,10 @@ static void draw_wifi(Popup *p, Ui *u)
         }
     }
     y += 6.f;
-    if (footer_link(u, p, 400, y, L"Wi-Fi Settings\x2026")) { open_uri(L"ms-settings:network-wifi"); p->done = true; }
+    if (footer_link(u, p, 400, y, wired ? L"Network Settings\x2026" : L"Wi-Fi Settings\x2026")) {
+        open_uri(wired ? L"ms-settings:network" : L"ms-settings:network-wifi");
+        p->done = true;
+    }
     p->h = y + 38.f;
 }
 
@@ -871,6 +966,80 @@ static void draw_weather(Popup *p, Ui *u)
     p->h = y;
 }
 
+/* ---------- Activity (usage monitor) ---------- */
+
+static void draw_stats(Popup *p, Ui *u)
+{
+    float s = u->s, W = 330.f, ox = p->ox, oy = p->oy;
+    p->w = W;
+    if (header(u, p, L"Activity", 0, false, NULL)) { go(PANEL_CONTROL); return; }
+    const Stats *t = &S.st;
+    float y = 58.f;
+    if (!t->valid) {
+        ui_draw_text(u->c, L"Reading\x2026", ox + 18.f * s, oy + (y + 14.f) * s, (int)lroundf(12.f * s), FW_NORMAL, u->th.text2, UI_LEFT, 0.f);
+        p->h = y + 40.f;
+        u->again = true;
+        return;
+    }
+    static const wchar_t *const names[STAT_COUNT] = { L"Processor", L"Memory", L"Graphics", L"Disk" };
+    const wchar_t *glyphs[STAT_COUNT] = { GL_CPU, GL_MEMORY, GL_GPU, GL_DISK };
+    for (int k = 0; k < STAT_COUNT; k++) {
+        float v = t->pct[k];
+        wchar_t detail[160], a[24], b2[24], pct[16];
+        detail[0] = 0;
+        if (k == STAT_CPU) swprintf(detail, 160, L"%ls%ls%d threads", t->cpu_name, t->cpu_name[0] ? L" \x00B7 " : L"", t->cores);
+        else if (k == STAT_RAM) { stats_size_text(t->ram_used, a, 24); stats_size_text(t->ram_total, b2, 24); swprintf(detail, 160, L"%ls of %ls in use", a, b2); }
+        else if (k == STAT_GPU) wcscpy(detail, t->gpu_name[0] ? t->gpu_name : L"Graphics card");
+        else { stats_size_text(t->disk_free, a, 24); stats_size_text(t->disk_total, b2, 24); swprintf(detail, 160, L"%ls free of %ls", a, b2); }
+        if (v >= 0.f) swprintf(pct, 16, L"%.0f%%", v); else wcscpy(pct, L"\x2013");
+        Rgba lc = panel_load_color(v, u->th.accent);
+        card(u, ox + 12.f * s, oy + y * s, (W - 24.f) * s, 74.f * s);
+        ui_draw_glyph(u->c, glyphs[k], ox + 32.f * s, oy + (y + 20.f) * s, (int)lroundf(17.f * s), u->th.text2);
+        ui_draw_text(u->c, names[k], ox + 50.f * s, oy + (y + 20.f) * s, (int)lroundf(12.5f * s), FW_SEMIBOLD, u->th.text, UI_LEFT, 0.f);
+        ui_draw_text(u->c, pct, ox + (W - 24.f) * s, oy + (y + 21.f) * s, (int)lroundf(16.f * s), FW_SEMIBOLD, lc, UI_RIGHT, 0.f);
+        ui_draw_text(u->c, detail, ox + 24.f * s, oy + (y + 40.f) * s, (int)lroundf(10.5f * s), FW_NORMAL, u->th.text2, UI_LEFT, (W - 48.f) * s);
+        sparkline(u->c, ox + 24.f * s, oy + (y + 50.f) * s, (W - 48.f) * s, 16.f * s, t->hist[k], t->nhist, 100.f, lc, s);
+        y += 82.f;
+    }
+    /* network */
+    {
+        float maxv = 1024.f;
+        float down[STAT_HISTORY], up[STAT_HISTORY];
+        for (int i = 0; i < STAT_HISTORY; i++) {
+            down[i] = (float)t->net_hist_down[i];
+            up[i] = (float)t->net_hist_up[i];
+            if (down[i] > maxv) maxv = down[i];
+            if (up[i] > maxv) maxv = up[i];
+        }
+        wchar_t d[24], up_t[24], line[64];
+        stats_rate_text(t->net_down, d, 24);
+        stats_rate_text(t->net_up, up_t, 24);
+        card(u, ox + 12.f * s, oy + y * s, (W - 24.f) * s, 74.f * s);
+        ui_draw_glyph(u->c, S.net.kind == NET_WIFI ? GL_WIFI : GL_ETHERNET, ox + 32.f * s, oy + (y + 20.f) * s, (int)lroundf(17.f * s), u->th.text2);
+        ui_draw_text(u->c, L"Network", ox + 50.f * s, oy + (y + 20.f) * s, (int)lroundf(12.5f * s), FW_SEMIBOLD, u->th.text, UI_LEFT, 0.f);
+        swprintf(line, 64, L"\x2193 %ls   \x2191 %ls", d, up_t);
+        ui_draw_text(u->c, line, ox + (W - 24.f) * s, oy + (y + 21.f) * s, (int)lroundf(12.f * s), FW_SEMIBOLD, u->th.text, UI_RIGHT, 0.f);
+        ui_draw_text(u->c, S.net.name[0] ? S.net.name : L"Not connected", ox + 24.f * s, oy + (y + 40.f) * s, (int)lroundf(10.5f * s),
+                     FW_NORMAL, u->th.text2, UI_LEFT, (W - 48.f) * s);
+        Rgba blue = u->th.accent, purple = col4(0.69f, 0.32f, 0.87f, 1.f);
+        sparkline(u->c, ox + 24.f * s, oy + (y + 50.f) * s, (W - 48.f) * s, 16.f * s, down, t->nhist, maxv, blue, s);
+        Rgba none = { 0, 0, 0, 0 };
+        (void)none;
+        for (int i = STAT_HISTORY - t->nhist; i < STAT_HISTORY; i++) {   /* upload as a thin line over it */
+            float k = up[i] / maxv, bw = (W - 48.f) * s / (float)STAT_HISTORY;
+            if (k <= 0.f) continue;
+            float yy = oy + (y + 50.f + 16.f - 1.f) * s - k * 14.f * s;
+            canvas_fill_rect(u->c, ox + 24.f * s + (float)i * bw, yy, bw + 0.5f, fmaxf(1.f, 1.5f * s), purple);
+        }
+        y += 82.f;
+    }
+    if (footer_link(u, p, 1700, y, L"Task Manager\x2026")) {
+        ShellExecuteW(NULL, L"open", L"taskmgr.exe", NULL, NULL, SW_SHOWNORMAL);
+        p->done = true;
+    }
+    p->h = y + 38.f;
+}
+
 /* ---------- the popup ---------- */
 
 static void draw(Popup *p, Ui *u)
@@ -886,6 +1055,7 @@ static void draw(Popup *p, Ui *u)
     case PANEL_KEYBOARD:  draw_keyboard(p, u); break;
     case PANEL_CALENDAR:  draw_calendar(p, u); break;
     case PANEL_WEATHER:   draw_weather(p, u); break;
+    case PANEL_STATS:     draw_stats(p, u); break;
     }
 }
 
@@ -905,6 +1075,9 @@ int panel_show(int which, const PanelHost *h)
             weather_refresh(cfg()->weather_lat, cfg()->weather_lon, cfg()->weather_units == 1);
     }
 
+    stats_hold(true);                     /* readings while a panel is open */
+    S.st.valid = false;
+    stats_get(&S.st);
     Popup p;
     memset(&p, 0, sizeof p);
     p.draw = draw;
@@ -920,6 +1093,7 @@ int panel_show(int which, const PanelHost *h)
     p.bar_ctx = h->bar_ctx;
     p.bar_current = h->bar_current;
     popup_run(&p);
+    stats_hold(false);
     S.p = NULL;
     SecureZeroMemory(S.pass, sizeof S.pass);
     return p.switch_to;

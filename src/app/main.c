@@ -14,6 +14,10 @@
 #include "ui/popup.h"
 #include "dock/preview.h"
 #include "edges.h"
+#include "tray.h"
+#include "search/index.h"
+#include "launchpad/launchpad.h"
+#include "search/spotlight.h"
 #include <shellapi.h>
 #include <shlobj.h>
 #include <dwmapi.h>
@@ -25,6 +29,8 @@ App app;
 
 enum { T_SAVE = 1, T_RELOAD, T_BACKGROUND, T_GLASS, T_FULLSCREEN };
 #define HOTKEY_AUTOHIDE 1
+#define HOTKEY_SEARCH   2
+#define WM_OPEN_SEARCH  (WM_APP + 52)
 
 static struct {
     HWND          wnd;             /* hidden message window */
@@ -41,11 +47,17 @@ static struct {
 void app_wake(void) { m.wake = true; }
 
 #define WM_SYSTEM_CHANGED (WM_APP + 50)
+#define WM_USAGE_CHANGED  (WM_APP + 51)
 
 /* worker threads in system/ call this when they have new data */
 void system_changed(void)
 {
     if (m.wnd) PostMessageW(m.wnd, WM_SYSTEM_CHANGED, 0, 0);
+}
+
+void usage_changed(void)
+{
+    if (m.wnd) PostMessageW(m.wnd, WM_USAGE_CHANGED, 0, 0);
 }
 
 bool app_owns(HWND h)
@@ -127,6 +139,33 @@ static void restart_glass_timer(void)
         KillTimer(m.wnd, T_GLASS);
 }
 
+/* the usage monitor runs only while the menu bar or the tray shows it */
+static void usage_apply(void)
+{
+    stats_want(app.cfg.st_menubar || app.cfg.st_tray);
+    tray_apply(m.wnd);
+}
+
+/* the search hotkey and the file index follow the Search settings */
+static void search_apply(void)
+{
+    static int registered = 3;             /* 0..2: that hotkey is held; 3: none; -1: failed, retry */
+    int want = app.cfg.sr_hotkey;
+    if (want != registered) {
+        if (registered >= 0 && registered < 3) UnregisterHotKey(m.wnd, HOTKEY_SEARCH);
+        registered = 3;
+        static const UINT mods[3] = { MOD_ALT, MOD_CONTROL, MOD_CONTROL | MOD_ALT };
+        if (want >= 0 && want < 3) {
+            if (RegisterHotKey(m.wnd, HOTKEY_SEARCH, mods[want] | MOD_NOREPEAT, VK_SPACE)) registered = want;
+            else {
+                registered = -1;
+                trace("search: the hotkey is taken by another app (%lu)", GetLastError());
+            }
+        }
+    }
+    index_apply();
+}
+
 void app_reload(void)
 {
     if (!load_config()) return;          /* keep what we have if the file is unreadable */
@@ -134,6 +173,8 @@ void app_reload(void)
     dock_apply(true);
     menubar_apply();
     edges_apply();
+    usage_apply();
+    search_apply();
     settings_sync();
     restart_glass_timer();
     app_wake();
@@ -147,6 +188,8 @@ void app_set_config(const Config *c)
     dock_apply(false);
     menubar_apply();
     edges_apply();
+    usage_apply();
+    search_apply();
     restart_glass_timer();
     SetTimer(m.wnd, T_SAVE, 400, NULL);
     app_wake();
@@ -256,10 +299,20 @@ static void CALLBACK on_win_event(HWINEVENTHOOK hook, DWORD ev, HWND h, LONG obj
 static LRESULT CALLBACK app_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 {
     if (msg == m.msg_open_settings && msg) {
-        settings_open();
+        /* a second start: --settings (0), --launchpad (1) or --search (2) */
+        if (wp == 0) settings_open();
+        else if (popup_any_open()) { popup_cancel_all(); PostMessageW(h, msg, wp, lp); }
+        else if (wp == 1) launchpad_show(false);
+        else if (wp == 2) spotlight_toggle();
         return 0;
     }
+    if (tray_message(msg, wp, lp)) return 0;
     switch (msg) {
+    case WM_USAGE_CHANGED:
+        tray_update();
+        menubar_system_changed();
+        if (stats_held()) popup_invalidate();
+        return 0;
     case WM_SYSTEM_CHANGED:
         menubar_system_changed();
         settings_system_changed();
@@ -275,7 +328,17 @@ static LRESULT CALLBACK app_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             menubar_background_changed();
         }
         return 0;
+    case WM_OPEN_SEARCH:
+        if (!popup_any_open()) spotlight_toggle();
+        return 0;
     case WM_HOTKEY:
+        if (wp == HOTKEY_SEARCH) {
+            /* close whatever menu is open first; Spotlight opens once its loop has ended */
+            if (spotlight_open()) spotlight_toggle();
+            else if (popup_any_open()) { popup_cancel_all(); PostMessageW(h, WM_OPEN_SEARCH, 0, 0); }
+            else spotlight_toggle();
+            return 0;
+        }
         if (wp == HOTKEY_AUTOHIDE) {
             Config c = app.cfg;
             c.autohide = !c.autohide;
@@ -311,7 +374,7 @@ static void on_dir_change(void)
 
 static bool busy(void)
 {
-    return m.wake || dock_busy() || menubar_busy();
+    return m.wake || dock_busy() || menubar_busy() || popup_fading();
 }
 
 static void frame(void)
@@ -323,6 +386,7 @@ static void frame(void)
     if (dt > 0.05f) dt = 0.05f;
     if (dt < 0.f) dt = 0.f;
     m.wake = false;
+    popup_fade_tick();
     dock_frame(dt);
     menubar_frame(dt);
 }
@@ -351,13 +415,15 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
 
     HANDLE single = CreateMutexW(NULL, TRUE, L"LiteDock.SingleInstance");
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
-        /* already running: starting it again opens the settings */
+        /* already running: starting it again opens the settings (or Launchpad
+           with --launchpad, Spotlight with --search) */
         HWND other = FindWindowW(L"LiteDockApp", NULL);
         if (other) {
             DWORD pid = 0;
             GetWindowThreadProcessId(other, &pid);
             AllowSetForegroundWindow(pid);
-            PostMessageW(other, m.msg_open_settings, 0, 0);
+            WPARAM what = (cmd && wcsstr(cmd, L"--launchpad")) ? 1 : (cmd && wcsstr(cmd, L"--search")) ? 2 : 0;
+            PostMessageW(other, m.msg_open_settings, what, 0);
         }
         return 0;
     }
@@ -391,6 +457,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
     if (!dock_create()) { trace("dock_create failed"); return 1; }
     trace("dock created");
     edges_apply();
+    usage_apply();
+    search_apply();
     restart_glass_timer();
 
     m.hook_fg = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, NULL,
@@ -439,8 +507,12 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
     save_now();
     edges_stop();
     preview_hide();
+    tray_remove();
+    index_shutdown();
+    stats_shutdown();
     system_shutdown();
     UnregisterHotKey(m.wnd, HOTKEY_AUTOHIDE);
+    UnregisterHotKey(m.wnd, HOTKEY_SEARCH);
     if (m.hook_loc) UnhookWinEvent(m.hook_loc);
     if (m.hook_fg) UnhookWinEvent(m.hook_fg);
     if (m.dir_change) FindCloseChangeNotification(m.dir_change);

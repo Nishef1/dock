@@ -13,14 +13,23 @@ One small executable, no runtime, no background CPU when you are not touching it
   The shelf is a full capsule with no hard border. Also *Frosted glass*, *Windows
   blur*, *Windows acrylic* and *Solid*.
 - Light and dark themes, following Windows or set by hand.
-- One font for everything (Segoe UI Variable by default, or any installed font), with
-  Segoe Fluent Icons for symbols.
+- Built-in **Inter** font and **Phosphor** icons, close in style to Apple's SF Pro and
+  SF Symbols (which Apple licenses for its own platforms only). They look the same on
+  every PC; any installed font can be chosen instead.
 - Crisp icons at any size and DPI, each with a soft shadow; app names in a small pill.
 
 **Dock**
 - The macOS magnification wave (smooth, gaussian or linear), with smooth or spring motion.
 - Bottom, left or right of the screen.
-- A **Launchpad** icon, pinned apps, a separator, then running apps and recently
+- A **Motion**
+- Menus, panels and Launchpad open and close with a fade and a short slide that runs
+  at the screen's own refresh rate (60, 120, 144 Hz…). Moving frames only change a
+  window's position and opacity, which the graphics card composes, so the processor
+  is not redrawing pixels. Launchpad pages are separate layers that slide on the GPU,
+  and they follow your finger or mouse when you drag them.
+- Open and close speeds for menus and Launchpad are in Settings → Animation.
+
+**Launchpad** icon, pinned apps, a separator, then running apps and recently
   closed apps.
 - **Drag any icon to reorder it**, including apps that are only running (they get
   pinned where you drop them). Drag a pinned icon off the dock to remove it. The
@@ -38,6 +47,14 @@ One small executable, no runtime, no background CPU when you are not touching it
   windows or minimise it.
 - Icons bounce while an app opens and when it asks for attention.
 - Auto-hide (Ctrl+Alt+D), reserve screen space, hide during full-screen apps and games.
+
+**Motion**
+- Menus, panels and Launchpad open and close with a fade and a short slide that runs
+  at the screen's own refresh rate (60, 120, 144 Hz…). Moving frames only change a
+  window's position and opacity, which the graphics card composes, so the processor
+  is not redrawing pixels. Launchpad pages are separate layers that slide on the GPU,
+  and they follow your finger or mouse when you drag them.
+- Open and close speeds for menus and Launchpad are in Settings → Animation.
 
 **Launchpad**
 - A full-screen grid of every app on the PC: everything Windows lists under
@@ -58,7 +75,10 @@ One small executable, no runtime, no background CPU when you are not touching it
     Hover across the menus to switch between them, like macOS.
   - **Control Center:** Wi-Fi, Bluetooth, dark mode, Night Shift (warmer colours),
     display brightness, volume and output device, and media keys.
-  - **Wi-Fi:** turn it on or off and join nearby networks.
+  - **Network:** shows the connection you actually use. Ethernet first, with its
+    name and speed; Wi-Fi below it, marked *off in hardware* when the adapter is
+    disabled. Wi-Fi networks can be joined from the same page.
+  - **Bluetooth:** on and off, and the paired devices.
   - **Sound:** volume, mute and the output device.
   - **Battery** (on laptops): charge, time left and power mode.
   - **Keyboard language:** switch between installed layouts.
@@ -67,14 +87,41 @@ One small executable, no runtime, no background CPU when you are not touching it
   - **Clock:** a month calendar, with the Persian (Solar Hijri) calendar as an option.
 - Text turns light or dark depending on what is behind the bar, like macOS.
 
+**Usage monitor**
+- **Activity panel:** processor, memory, graphics, disk and network, each with a
+  percentage, a one-minute graph and green / orange / red colours by load.
+- In the **menu bar** as slim coloured bars, percentages or both, and as a
+  **notification-area (tray) icon** with one bar per metric; hover it for the
+  numbers, click it for the Activity panel, right-click for a menu.
+- Each metric, the colours, the style and the refresh interval can be set in
+  Settings → Usage monitor. The readings run on one low-priority thread, only while
+  something shows them.
+
+**Spotlight search** (Alt+Space, or the magnifier in the menu bar)
+- Finds apps and every file and folder on your drives as you type, ranked by how well
+  the name matches. LiteDock keeps its **own index**; it does not use Windows Search.
+- The first index is built in the background at low priority, then saved
+  (`%LOCALAPPDATA%\LiteDock\index.bin`) so the next start is instant. Changes are
+  followed live as files are created, renamed and deleted.
+- Up / Down to choose, Enter to open, Ctrl+Enter to show the file in File Explorer.
+- Settings → Search: every drive or only your user folder, hidden files, folders to
+  skip (Windows, `node_modules`, `.git`… by default) and the shortcut
+  (Alt+Space, Ctrl+Space, Ctrl+Alt+Space or none).
+
 **Hot corners**
 - Each screen corner can open Launchpad, show the desktop, open Task View or the
   Control Center, lock the screen or start the screen saver.
 
 **Settings window**
-- Every option in one window, with a live preview: look, glass, magnification,
-  animation (bounce height, duration and count, magnification, fade and hide speeds,
-  easing), behaviour, apps, Launchpad folders, the menu bar, weather and hot corners.
+- Drawn like macOS System Settings: its own title bar with traffic-light buttons, a
+  sidebar with coloured icons, and grouped rows with switches, pop-up buttons and
+  sliders. Every change shows at once.
+- Pages: Appearance, Glass, Magnification, Animation, Behaviour, Menu bar, Weather and
+  clock, Hot corners, Dock apps, Launchpad, Usage monitor and Search.
+
+**Menus**
+- macOS-style menus and submenus everywhere: 22-pixel rows, the Inter font, shortcuts
+  written as ⌃ ⌥ ⇧ ⌘ symbols, and typing a letter jumps to the matching item.
 
 ## Download
 
@@ -132,6 +179,17 @@ weather_place = Tehran   ; set by the settings window's city search
 weather_lat = 35.6892
 weather_lon = 51.3890
 
+[stats]
+menubar     = 1          ; usage in the menu bar
+tray        = 1          ; usage icon in the notification area
+style       = bars       ; bars | percent | both
+
+[search]
+enabled     = 1
+hotkey      = alt+space  ; alt+space | ctrl+space | ctrl+alt+space | none
+scope       = drives     ; drives | folders
+exclude     = C:\Windows|$Recycle.Bin|System Volume Information|node_modules|.git|__pycache__
+
 [corners]
 top_left    = none       ; none | launchpad | desktop | taskview | controlcenter | lock | screensaver
 bottom_right = desktop
@@ -168,7 +226,15 @@ app = shell:RecycleBinFolder
   out of that copy, it switches to the Windows blur style by itself.
 - The blur and acrylic styles use a long-stable but undocumented Windows API
   (`SetWindowCompositionAttribute`); so does the dark-mode switch in the Control Center.
-- Only one copy runs at a time; starting `dock.exe` again opens the settings.
+- Only one copy runs at a time; starting `dock.exe` again opens the settings
+  (`dock.exe --launchpad` opens Launchpad and `dock.exe --search` opens Spotlight,
+  handy for your own keyboard shortcuts).
+- The first search index of a whole drive can take a minute or two; Spotlight shows
+  apps straight away and says *Indexing your files…* until it is done. The index of
+  a PC with about a million files uses roughly 30 MB of memory.
+- Graphics load comes from Windows' GPU performance counters (Windows 10 1709 and
+  later); temperatures are not shown, because Windows has no standard way to read them
+  without a driver.
 
 **What Windows does not let a separate program do** (so these are not in LiteDock):
 - Show what is playing (song title, artwork) in the Control Center; the media keys work.

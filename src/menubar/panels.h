@@ -10,7 +10,7 @@
 
 enum {
     PANEL_CONTROL, PANEL_WIFI, PANEL_SOUND, PANEL_BLUETOOTH,
-    PANEL_BATTERY, PANEL_KEYBOARD, PANEL_CALENDAR, PANEL_WEATHER
+    PANEL_BATTERY, PANEL_KEYBOARD, PANEL_CALENDAR, PANEL_WEATHER, PANEL_STATS
 };
 
 typedef struct PanelHost {
@@ -25,6 +25,10 @@ typedef struct PanelHost {
 /* show a panel and wait until it closes; returns the menu bar item to open
    next (the pointer moved to another item), or -1 */
 int  panel_show(int which, const PanelHost *h);
+
+/* green, orange or red for a load in percent (or the accent colour when the
+   user turned the colours off) */
+Rgba panel_load_color(float pct, Rgba accent);
 
 /* a small weather symbol for a WMO code, drawn with shapes */
 void panel_weather_icon(Canvas *c, float cx, float cy, float size, int code, bool day, Rgba col);

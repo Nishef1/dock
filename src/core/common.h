@@ -14,6 +14,9 @@
 #ifndef _WIN32_WINNT
 #define _WIN32_WINNT 0x0A00
 #endif
+#ifndef NTDDI_VERSION
+#define NTDDI_VERSION 0x0A000000
+#endif
 #ifndef WINVER
 #define WINVER 0x0A00
 #endif
@@ -24,13 +27,14 @@
 #define NOMINMAX
 #endif
 
+#include <winsock2.h>   /* before windows.h, for the network APIs */
 #include <windows.h>
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
 
 #define APP_NAME      L"LiteDock"
-#define APP_VERSION   L"3.0.0"
+#define APP_VERSION   L"3.1.0"
 #define PATH_CAP      1024
 
 static inline float clampf(float v, float lo, float hi)

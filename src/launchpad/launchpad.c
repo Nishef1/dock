@@ -20,6 +20,7 @@
 #include <string.h>
 #include <wchar.h>
 #include <wctype.h>
+#include <limits.h>
 
 #define LP_MAX 1200
 
@@ -236,6 +237,61 @@ static IconSlot *icon_for(const wchar_t *path, int px, int *budget)
     return s;
 }
 
+/* ---------- for Spotlight ---------- */
+
+static int word_start(const wchar_t *name, const wchar_t *q)
+{
+    size_t n = wcslen(q);
+    if (!n) return 0;
+    if (!_wcsnicmp(name, q, n)) return 3;
+    for (const wchar_t *p = name + 1; *p; p++)
+        if (!iswalnum(p[-1]) && !_wcsnicmp(p, q, n)) return 2;
+    return contains_i(name, q) ? 1 : 0;
+}
+
+static int by_hit(const void *a, const void *b)
+{
+    const AppHit *x = a, *y = b;
+    if (x->score != y->score) return y->score - x->score;
+    return _wcsicmp(x->name, y->name);
+}
+
+int launchpad_find(const wchar_t *query, AppHit *out, int cap)
+{
+    if (!L.lock_ok) launchpad_refresh();
+    if (!L.list && !L.busy) launchpad_refresh();
+    if (!query[0] || cap <= 0) return 0;
+    AppHit best[64];
+    int n = 0;
+    EnterCriticalSection(&L.lock);
+    for (int i = 0; i < L.n; i++) {
+        int sc = word_start(L.list[i].name, query);
+        if (!sc) continue;
+        AppHit h;
+        wcscpy(h.name, L.list[i].name);
+        wcscpy(h.path, L.list[i].path);
+        h.score = sc * 100 - (int)wcslen(h.name);
+        if (n < 64) best[n++] = h;
+        else {
+            int worst = 0;
+            for (int k = 1; k < n; k++) if (by_hit(&best[k], &best[worst]) > 0) worst = k;
+            if (by_hit(&h, &best[worst]) < 0) best[worst] = h;
+        }
+    }
+    LeaveCriticalSection(&L.lock);
+    qsort(best, (size_t)n, sizeof best[0], by_hit);
+    if (n > cap) n = cap;
+    memcpy(out, best, (size_t)n * sizeof *out);
+    return n;
+}
+
+const Image *launchpad_icon(const wchar_t *path, float px, int *budget, bool *pending)
+{
+    IconSlot *slot = icon_for(path, (int)px, budget);
+    if (!slot && pending) *pending = true;
+    return slot && slot->ok ? icon_pick(&slot->mips, px) : NULL;
+}
+
 /* ---------- the popup ---------- */
 
 static void filter(void)
@@ -275,13 +331,200 @@ static void body(Popup *p, Canvas *c)
     }
 }
 
+/* ---------- page layers ----------
+ *
+ * Each page of icons is drawn once into its own layered window that sits
+ * above the backdrop. Sliding between pages then only moves those windows:
+ * the compositor does it on the GPU, at the display's refresh rate, and no
+ * pixels are drawn or copied while a page moves.
+ */
+
+typedef struct Layer {
+    HWND     h;
+    Canvas   cv;
+    int      page;          /* page drawn into it, or -1 */
+    unsigned stamp;         /* content version it was drawn for */
+    int      pressed;       /* item drawn pressed, or -1 */
+    bool     complete;      /* every icon was ready */
+    bool     visible;
+} Layer;
+
+static struct {
+    Layer    ly[3];
+    unsigned stamp;
+    int      alpha;
+    HWND     owner;
+    /* grid */
+    float    W, top, cellw, cellh, gx, isz;
+    int      cols, rows, per, pages, label_px, lh;
+    int      mx0, my0;      /* monitor origin */
+    /* input */
+    int      pressed;       /* index of the item under a held button, or -1 */
+    bool     dragging, drag_armed;
+    float    drag_x0, drag_slide0;
+    LARGE_INTEGER last;
+} G;
+
+static bool g_layer_class;
+
+static void layer_class(void)
+{
+    if (g_layer_class) return;
+    WNDCLASSEXW wc;
+    memset(&wc, 0, sizeof wc);
+    wc.cbSize = sizeof wc;
+    wc.hInstance = app.inst;
+    wc.lpfnWndProc = DefWindowProcW;
+    wc.lpszClassName = L"LiteDockLayer";
+    RegisterClassExW(&wc);
+    g_layer_class = true;
+}
+
+static void layers_free(bool fade)
+{
+    for (int i = 0; i < 3; i++) {
+        Layer *l = &G.ly[i];
+        if (l->h) {
+            if (fade && l->visible) popup_fade_out(l->h, G.alpha, popup_anim_seconds() * 0.75f);
+            else DestroyWindow(l->h);
+        }
+        canvas_free(&l->cv);
+        memset(l, 0, sizeof *l);
+        l->page = -1;
+    }
+}
+
+static int layer_x(int pg) { return G.mx0 + (int)lroundf(((float)pg - L.slide) * G.W); }
+static int layer_y(void) { return G.my0 + (int)lroundf(G.top); }
+
+/* draw one page of icons into a layer */
+static void layer_draw(Layer *l, int pg, int *budget)
+{
+    float s = (float)win_dpi(NULL) / 96.f;
+    int w = (int)G.W, h = G.lh;
+    if (!canvas_resize(&l->cv, w, h)) return;
+    canvas_clear(&l->cv);
+    Canvas *c = &l->cv;
+    Rgba white = { 1.f, 1.f, 1.f, 0.96f };
+    l->complete = true;
+    for (int k = 0; k < G.per; k++) {
+        int idx = pg * G.per + k;
+        if (idx >= L.nf) break;
+        const LpApp *a = &L.list[L.filtered[idx]];
+        float cx = G.gx + (float)(k % G.cols) * G.cellw, cy = (float)(k / G.cols) * G.cellh;
+        bool down = idx == G.pressed;
+        float z = down ? 0.92f : 1.f, isz = G.isz;
+        float ix = cx + (G.cellw - isz * z) * 0.5f, iy = cy + 10.f * s + isz * (1.f - z) * 0.5f;
+        IconSlot *slot = icon_for(a->path, (int)isz, budget);
+        if (slot && slot->ok) {
+            const Image *im = icon_pick(&slot->mips, isz * z);
+            if (im) canvas_image(c, im, ix, iy, isz * z, 1.f, down ? 0.75f : 1.f);
+        } else {
+            Rgba ph = { 1.f, 1.f, 1.f, 0.10f };
+            canvas_rrect(c, ix + 4.f * s, iy + 4.f * s, isz - 8.f * s, isz - 8.f * s, 14.f * s, ph, ph, 0.f);
+            if (!slot) l->complete = false;
+        }
+        ui_draw_text(c, a->name, cx + G.cellw * 0.5f, cy + 10.f * s + isz + 18.f * s, G.label_px, FW_MEDIUM,
+                     white, UI_CENTER, G.cellw - 14.f * s);
+    }
+    l->page = pg;
+    l->stamp = G.stamp;
+    l->pressed = (G.pressed >= pg * G.per && G.pressed < (pg + 1) * G.per) ? G.pressed : -1;
+    if (!l->h) {
+        layer_class();
+        l->h = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST,
+                               L"LiteDockLayer", L"", WS_POPUP, 0, 0, w, h, G.owner, NULL, app.inst, NULL);
+        if (!l->h) return;
+    }
+    canvas_present_alpha(c, l->h, layer_x(pg), layer_y(), G.alpha);
+    if (!l->visible) {
+        ShowWindow(l->h, SW_SHOWNOACTIVATE);
+        l->visible = true;
+    }
+}
+
+static Layer *layer_for(int pg, int keep_a, int keep_b)
+{
+    for (int i = 0; i < 3; i++)
+        if (G.ly[i].page == pg) return &G.ly[i];
+    for (int i = 0; i < 3; i++)                 /* reuse one that shows no wanted page */
+        if (G.ly[i].page != keep_a && G.ly[i].page != keep_b) return &G.ly[i];
+    return &G.ly[0];
+}
+
+/* put the visible pages in place; returns false while icons are still loading */
+static bool layers_update(void)
+{
+    int first = (int)floorf(L.slide), last = (int)ceilf(L.slide);
+    if (first < 0) first = 0;
+    if (last >= G.pages) last = G.pages - 1;
+    int budget = 6;
+    bool done = true;
+    bool used[3] = { false, false, false };
+    for (int pg = first; pg <= last; pg++) {
+        Layer *l = layer_for(pg, first, last);
+        int want_pressed = (G.pressed >= pg * G.per && G.pressed < (pg + 1) * G.per) ? G.pressed : -1;
+        if (l->page != pg || l->stamp != G.stamp || !l->complete || l->pressed != want_pressed)
+            layer_draw(l, pg, &budget);
+        else
+            layered_move(l->h, layer_x(pg), layer_y(), G.alpha);
+        if (l->h && !l->visible) { ShowWindow(l->h, SW_SHOWNOACTIVATE); l->visible = true; }
+        if (!l->complete) done = false;
+        used[l - G.ly] = true;
+    }
+    for (int i = 0; i < 3; i++)
+        if (!used[i] && G.ly[i].visible) {
+            ShowWindow(G.ly[i].h, SW_HIDE);
+            G.ly[i].visible = false;
+        }
+    return done;
+}
+
+static void on_alpha(Popup *p, int alpha)
+{
+    (void)p;
+    if (alpha < 0) {                          /* Launchpad closes: fade the pages with it */
+        layers_free(true);
+        return;
+    }
+    G.alpha = alpha;
+    for (int i = 0; i < 3; i++)
+        if (G.ly[i].h && G.ly[i].visible) layered_move(G.ly[i].h, INT_MIN, INT_MIN, alpha);
+}
+
+/* critically damped: eases into place without overshoot, like a Mac */
+static bool smooth_damp(float *x, float *v, float target, float smooth, float dt)
+{
+    float omega = 2.f / fmaxf(smooth, 0.02f), xx = omega * dt;
+    float e = 1.f / (1.f + xx + 0.48f * xx * xx + 0.235f * xx * xx * xx);
+    float change = *x - target, temp = (*v + omega * change) * dt;
+    *v = (*v - omega * temp) * e;
+    *x = target + (change + temp) * e;
+    if (fabsf(*x - target) < 0.0005f && fabsf(*v) < 0.01f) {
+        *x = target;
+        *v = 0.f;
+        return false;
+    }
+    return true;
+}
+
 static void draw(Popup *p, Ui *u)
 {
     Canvas *c = u->c;
     float s = u->s, W = (float)c->w, H = (float)c->h;
+    LARGE_INTEGER now, f;
+    QueryPerformanceCounter(&now);
+    QueryPerformanceFrequency(&f);
+    float dt = G.last.QuadPart ? (float)((double)(now.QuadPart - G.last.QuadPart) / (double)f.QuadPart) : 0.f;
+    G.last = now;
+    if (dt > 0.05f) dt = 0.05f;
     if (!L.started) {
         L.started = true;
         if (L.focus_search) u->focus = 1;
+        G.owner = p->hwnd;
+        G.mx0 = p->x;
+        G.my0 = p->y;
+        G.alpha = p->shown_alpha;
     }
     /* Launchpad opens under the pointer, so the release of the click that opened it
        lands here; only a click that also started here counts */
@@ -296,95 +539,135 @@ static void draw(Popup *p, Ui *u)
     wchar_t before[96];
     wcscpy(before, L.query);
     bool enter = ui_text_field(u, 1, fx, fy, fw, fh, L.query, 96, L"Search", GL_SEARCH, false);
-    if (wcscmp(before, L.query)) L.page = 0;
+    bool on_field = ui_inside(u, fx, fy, fw, fh);
 
     EnterCriticalSection(&L.lock);
+    int before_n = L.nf;
     filter();
+    static const LpApp *seen_list;
+    if (wcscmp(before, L.query) || before_n != L.nf || seen_list != L.list) {
+        seen_list = L.list;
+        L.page = 0;
+        G.stamp++;
+    }
 
     /* grid */
-    float cellw = 136.f * s, cellh = 128.f * s, top = fy + fh + 40.f * s, bottom = H - 70.f * s;
-    int cols = (int)fmaxf(1.f, fminf(8.f, floorf((W - 80.f * s) / cellw)));
-    int rows = (int)fmaxf(1.f, fminf(5.f, floorf((bottom - top) / cellh)));
-    int per = cols * rows;
-    int pages = L.nf ? (L.nf + per - 1) / per : 1;
-    if (!L.query[0] || pages > 1) {
+    G.W = W;
+    G.cellw = 136.f * s;
+    G.cellh = 128.f * s;
+    G.top = fy + fh + 40.f * s;
+    float bottom = H - 70.f * s;
+    G.cols = (int)fmaxf(1.f, fminf(8.f, floorf((W - 80.f * s) / G.cellw)));
+    G.rows = (int)fmaxf(1.f, fminf(5.f, floorf((bottom - G.top) / G.cellh)));
+    G.per = G.cols * G.rows;
+    G.pages = L.nf ? (L.nf + G.per - 1) / G.per : 1;
+    G.gx = (W - (float)G.cols * G.cellw) * 0.5f;
+    G.isz = roundf(68.f * s);
+    G.label_px = (int)roundf(12.5f * s);
+    G.lh = (int)ceilf((float)G.rows * G.cellh);
+    if (!L.query[0] || G.pages > 1) {
         if (u->wheel < -0.5f || u->key == VK_RIGHT || u->key == VK_NEXT) L.page++;
         if (u->wheel > 0.5f || u->key == VK_LEFT || u->key == VK_PRIOR) L.page--;
     }
-    if (L.page >= pages) L.page = pages - 1;
+    if (L.page >= G.pages) L.page = G.pages - 1;
     if (L.page < 0) L.page = 0;
-    if (fabsf(L.slide - (float)L.page) > 0.001f) {
-        animate(&L.slide, &L.slide_v, (float)L.page, 1.f / 60.f, 0.28f, false);
-        u->again = true;
+
+    /* which item is under the pointer (only on a page at rest) */
+    int hot_idx = -1;
+    bool at_rest = fabsf(L.slide - (float)L.page) < 0.01f && !G.dragging;
+    if (at_rest && u->my >= G.top && u->my < G.top + (float)G.lh) {
+        int col = (int)floorf((u->mx - G.gx) / G.cellw), row = (int)floorf((u->my - G.top) / G.cellh);
+        if (col >= 0 && col < G.cols && row >= 0 && row < G.rows) {
+            float lx = u->mx - G.gx - (float)col * G.cellw, ly = u->my - G.top - (float)row * G.cellh;
+            int idx = L.page * G.per + row * G.cols + col;
+            if (lx > 8.f * s && lx < G.cellw - 8.f * s && ly < G.cellh - 8.f * s && idx < L.nf) hot_idx = idx;
+        }
     }
 
-    float gx = (W - (float)cols * cellw) * 0.5f;
-    float isz = roundf(68.f * s);
-    int budget = 6, label_px = (int)roundf(12.5f * s);
-    int first = (int)floorf(L.slide), last = (int)ceilf(L.slide);
+    /* swipe the pages by dragging the background, like a trackpad swipe */
+    if (u->pressed && !on_field) {
+        G.drag_armed = true;
+        G.drag_x0 = u->mx;
+        G.drag_slide0 = L.slide;
+    }
+    if (G.drag_armed && u->down && G.pages > 1 && fabsf(u->mx - G.drag_x0) > 8.f * s) G.dragging = true;
+    if (G.dragging) {
+        float sl = G.drag_slide0 - (u->mx - G.drag_x0) / W;
+        float lo = 0.f, hi = (float)(G.pages - 1);
+        if (sl < lo) sl = lo - (lo - sl) * 0.3f;       /* resist past the ends */
+        if (sl > hi) sl = hi + (sl - hi) * 0.3f;
+        L.slide = sl;
+        L.slide_v = 0.f;
+    }
+    G.pressed = (u->down && !G.dragging && G.drag_armed) ? hot_idx : -1;
     bool clicked_item = false;
-    for (int pg = first; pg <= last && pg < pages; pg++) {
-        float shift = ((float)pg - L.slide) * W;
-        for (int k = 0; k < per; k++) {
-            int idx = pg * per + k;
-            if (idx >= L.nf) break;
-            const LpApp *a = &L.list[L.filtered[idx]];
-            float cx = gx + (float)(k % cols) * cellw + shift, cy = top + (float)(k / cols) * cellh;
-            if (cx + cellw < 0.f || cx > W) continue;
-            bool hot = ui_inside(u, cx + 8.f * s, cy, cellw - 16.f * s, cellh - 8.f * s) && pg == L.page;
-            bool down = hot && u->down;
-            float z = down ? 0.92f : 1.f, ix = cx + (cellw - isz * z) * 0.5f, iy = cy + 10.f * s + isz * (1.f - z) * 0.5f;
-            IconSlot *slot = icon_for(a->path, (int)isz, &budget);
-            if (slot && slot->ok) {
-                const Image *im = icon_pick(&slot->mips, isz * z);
-                if (im) canvas_image(c, im, ix, iy, isz * z, 1.f, down ? 0.8f : 1.f);
-            } else {
-                Rgba ph = { 1.f, 1.f, 1.f, 0.10f };
-                canvas_rrect(c, ix + 4.f * s, iy + 4.f * s, isz - 8.f * s, isz - 8.f * s, 14.f * s, ph, ph, 0.f);
-                if (!slot) u->again = true;
-            }
-            ui_draw_text(c, a->name, cx + cellw * 0.5f, cy + 10.f * s + isz + 18.f * s, label_px, FW_MEDIUM,
-                         white, UI_CENTER, cellw - 14.f * s);
-            if (hot && u->released && !u->consumed) {
-                u->consumed = true;
-                clicked_item = true;
-                launch(a);
-                p->done = true;
-            }
+    if (u->released) {
+        if (G.dragging) {
+            float moved = G.drag_slide0 - L.slide;
+            if (moved > 0.12f) L.page = (int)floorf(G.drag_slide0) - 1;
+            else if (moved < -0.12f) L.page = (int)ceilf(G.drag_slide0) + 1;
+            if (L.page >= G.pages) L.page = G.pages - 1;
+            if (L.page < 0) L.page = 0;
+            u->consumed = true;
+        } else if (hot_idx >= 0 && !u->consumed && G.drag_armed) {
+            u->consumed = true;
+            clicked_item = true;
+            launch(&L.list[L.filtered[hot_idx]]);
+            p->done = true;
         }
+        G.dragging = G.drag_armed = false;
+    }
+    if (!G.dragging && fabsf(L.slide - (float)L.page) > 0.0001f) {
+        float secs = fmaxf(0.1f, app.cfg.lp_speed / 1000.f);
+        smooth_damp(&L.slide, &L.slide_v, (float)L.page, secs * 0.32f, dt);
+        u->again = true;
     }
     if (enter && L.nf > 0 && !clicked_item) {
         launch(&L.list[L.filtered[0]]);
         p->done = true;
     }
+    if (!p->done && L.nf > 0 && !layers_update()) u->again = true;
+    if (L.nf == 0)
+        for (int i = 0; i < 3; i++)
+            if (G.ly[i].visible) { ShowWindow(G.ly[i].h, SW_HIDE); G.ly[i].visible = false; }
 
     /* empty or loading */
+    float my = G.top + (bottom - G.top) * 0.5f;
     if (L.nf == 0) {
         const wchar_t *msg = L.n == 0 ? L"Finding your apps\x2026" : L"No apps match your search";
-        ui_draw_text(c, msg, W * 0.5f, (top + bottom) * 0.5f, (int)roundf(15.f * s), FW_MEDIUM, dim, UI_CENTER, 0.f);
+        ui_draw_text(c, msg, W * 0.5f, my, (int)roundf(15.f * s), FW_MEDIUM, dim, UI_CENTER, 0.f);
         if (L.n == 0) u->again = true;
     }
     LeaveCriticalSection(&L.lock);
 
     /* page dots */
-    if (pages > 1) {
-        float d = 7.f * s, gap = 9.f * s, total = (float)pages * d + (float)(pages - 1) * gap;
-        float x = (W - total) * 0.5f, y = H - 42.f * s;
-        for (int i = 0; i < pages && i < 40; i++) {
-            Rgba col = i == L.page ? white : (Rgba){ 1.f, 1.f, 1.f, 0.35f };
-            canvas_rrect(c, x, y, d, d, d * 0.5f, col, col, 0.f);
-            if (ui_inside(u, x - 4.f * s, y - 8.f * s, d + 8.f * s, d + 16.f * s) && u->released && !u->consumed) {
+    float dy = H - 42.f * s;
+    if (G.pages > 1) {
+        float d = 7.f * s, gap = 9.f * s, total = (float)G.pages * d + (float)(G.pages - 1) * gap;
+        float x = (W - total) * 0.5f;
+        for (int i = 0; i < G.pages && i < 40; i++) {
+            float k = 1.f - fminf(1.f, fabsf(L.slide - (float)i));
+            Rgba col = { 1.f, 1.f, 1.f, 0.35f + 0.61f * k };
+            canvas_rrect(c, x, dy, d, d, d * 0.5f, col, col, 0.f);
+            if (ui_inside(u, x - 4.f * s, dy - 8.f * s, d + 8.f * s, d + 16.f * s) && u->released && !u->consumed) {
                 L.page = i;
                 u->consumed = true;
             }
             x += d + gap;
         }
     }
+    (void)white;
     u->th = keep;
 
+    /* only these parts of the backdrop window change after the first frame */
+    int pad = (int)(10.f * s);
+    p->nclip = 3;
+    p->clip[0] = (RECT){ (int)fx - pad, (int)fy - pad, (int)(fx + fw) + pad, (int)(fy + fh) + pad };
+    p->clip[1] = (RECT){ 0, (int)(dy - 12.f * s), (int)W, (int)(dy + 20.f * s) };
+    p->clip[2] = (RECT){ 0, (int)(my - 16.f * s), (int)W, (int)(my + 16.f * s) };
+
     /* a click on the background closes Launchpad, as on a Mac */
-    if (u->released && !u->consumed && !ui_inside(u, fx, fy, fw, fh)) p->done = true;
-    if (!p->done && budget <= 0) u->again = true;
+    if (u->released && !u->consumed && !on_field) p->done = true;
 }
 
 void launchpad_show(bool search)
@@ -400,11 +683,15 @@ void launchpad_show(bool search)
     L.started = false;
     L.armed = false;
     L.focus_search = true;
+    memset(&G, 0, sizeof G);
+    for (int i = 0; i < 3; i++) G.ly[i].page = -1;
+    G.pressed = -1;
     (void)search;          /* the field always takes the keyboard; typing starts a search */
     Popup p;
     memset(&p, 0, sizeof p);
     p.draw = draw;
     p.body_draw = body;
+    p.on_alpha = on_alpha;
     p.place = POP_FULLSCREEN;
     p.plain = true;
     POINT pt;
@@ -415,6 +702,7 @@ void launchpad_show(bool search)
     p.anchor.bottom = pt.y + 1;
     p.w = p.h = 100.f;
     popup_run(&p);
+    layers_free(false);    /* already faded out with the popup, if it faded */
     open = false;
     app_wake();
 }

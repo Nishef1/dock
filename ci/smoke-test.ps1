@@ -149,6 +149,9 @@ $idle = $p.TotalProcessorTime.TotalMilliseconds - $cpu
 "Working set: {0:N1} MB, private memory: {1:N1} MB, CPU while idle for 3 s: {2:N0} ms" -f ($p.WorkingSet64 / 1MB), ($p.PrivateMemorySize64 / 1MB), $idle
 
 
+# search: only the user's folders on the runner (every drive would take minutes)
+if (Test-Path $ini) { SetIni "scope" "folders" }
+
 # ---- window previews: two Notepad windows, then hover their dock icon ----
 $np1 = Start-Process notepad.exe -PassThru
 $np2 = Start-Process notepad.exe -PassThru
@@ -211,20 +214,48 @@ if (Test-Path $ini) {
     OpenBar "weather" "19-weather" 480 760
 }
 
-# Launchpad, then a search in it
+# the usage monitor: its menu bar item, the Activity panel and the tray icon
+OpenBar "stats" "25-activity" 480 760
+Shot "26-tray" (New-Object System.Drawing.Rectangle ($screen.Width - 520), ($screen.Height - 70), 520, 70)
+
+# Launchpad (a second start with --launchpad opens it), then a search in it
+Start-Process -FilePath $exe -ArgumentList "--launchpad" | Out-Null
+Start-Sleep -Seconds 4
+Shot "20-launchpad" $null
+[System.Windows.Forms.SendKeys]::SendWait("note")
+Start-Sleep -Seconds 1
+Shot "21-launchpad-search" $null
+[System.Windows.Forms.SendKeys]::SendWait("{ESC}")
+Start-Sleep -Milliseconds 600
+if ($p.HasExited) { throw "dock.exe crashed in Launchpad (code $($p.ExitCode))" }
+
+# Spotlight from the menu bar's magnifier; the index covers the user's folders here
+# so it finishes on the runner in a few seconds
 $pt = BarItem "search"
 if ($pt) {
     [W]::Click($pt[0], $pt[1])
-    Start-Sleep -Seconds 4
-    Shot "20-launchpad" $null
-    [System.Windows.Forms.SendKeys]::SendWait("note")
     Start-Sleep -Seconds 1
-    Shot "21-launchpad-search" $null
+    $area = New-Object System.Drawing.Rectangle ([int]($screen.Width / 2 - 420)), ([int]($screen.Height * 0.18)), 840, 700
+    Shot "27-spotlight-empty" $area
+    [System.Windows.Forms.SendKeys]::SendWait("note")
+    Start-Sleep -Seconds 2
+    Shot "28-spotlight-note" $area
+    [System.Windows.Forms.SendKeys]::SendWait("{DOWN}")
+    Start-Sleep -Milliseconds 400
+    Shot "29-spotlight-down" $area
     [System.Windows.Forms.SendKeys]::SendWait("{ESC}")
     Start-Sleep -Milliseconds 600
-    if ($p.HasExited) { throw "dock.exe crashed in Launchpad (code $($p.ExitCode))" }
+    if ($p.HasExited) { throw "dock.exe crashed in Spotlight (code $($p.ExitCode))" }
 }
-Get-Content $env:LITEDOCK_TRACE | Where-Object { $_ -match "launchpad|preview|weather|edges" }
+# and from the keyboard shortcut, Alt+Space
+[System.Windows.Forms.SendKeys]::SendWait("% ")
+Start-Sleep -Seconds 1
+[System.Windows.Forms.SendKeys]::SendWait("readme")
+Start-Sleep -Seconds 2
+Shot "30-spotlight-hotkey" (New-Object System.Drawing.Rectangle ([int]($screen.Width / 2 - 420)), ([int]($screen.Height * 0.18)), 840, 700)
+[System.Windows.Forms.SendKeys]::SendWait("{ESC}")
+Start-Sleep -Milliseconds 600
+Get-Content $env:LITEDOCK_TRACE | Where-Object { $_ -match "launchpad|preview|weather|edges|index|search|spotlight|stats|tray" }
 Stop-Process -Id $np1.Id, $np2.Id -Force -ErrorAction SilentlyContinue
 
 # the settings window: a second start of the exe asks the running one to open it
@@ -244,6 +275,8 @@ if (Test-Path $ini) {
     SetIni "style" "frosted"
     Start-Sleep -Seconds 3
     Shot "24-frosted-dark" $bottom
+    $set = WinRect "LiteDockSettings"
+    if ($set) { Shot "31-settings-dark" (Pad $set 8) }
     if ($p.HasExited) { throw "dock.exe exited after a settings change (code $($p.ExitCode))" }
 }
 

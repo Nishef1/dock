@@ -23,7 +23,7 @@
 
 const wchar_t *const kGroupTitles[GROUP_COUNT] = {
     L"Appearance", L"Glass", L"Magnification", L"Animation", L"Behaviour", L"Menu bar",
-    L"Weather and clock", L"Hot corners", L"Dock apps", L"Launchpad"
+    L"Weather and clock", L"Hot corners", L"Dock apps", L"Launchpad", L"Usage monitor", L"Search"
 };
 
 const Setting kSettings[] = {
@@ -84,7 +84,7 @@ const Setting kSettings[] = {
     { "menubar", "show_battery",    NULL,            SET_BOOL,  OFF(mb_battery),         1,    0,    1,    1,  "",   NULL, NULL, L"Show battery", GROUP_MENUBAR },
     { "menubar", "text_size",       NULL,            SET_FLOAT, OFF(mb_text),            13,   10,   22,   0.5f, "px", NULL, NULL, L"Text size", GROUP_MENUBAR },
     { "menubar", "autohide",        NULL,            SET_BOOL,  OFF(mb_autohide),        0,    0,    1,    1,  "",   NULL, NULL, L"Hide the menu bar until the pointer reaches the top", GROUP_MENUBAR },
-    { "dock", "font",               NULL,            SET_TEXT,  OFF(font),               0,    0,    64,   0,  "",   "auto", NULL, L"Font (auto = Segoe UI Variable)", GROUP_LOOK },
+    { "dock", "font",               NULL,            SET_TEXT,  OFF(font),               0,    0,    64,   0,  "",   "auto", NULL, L"Font (auto = Inter, built in)", GROUP_LOOK },
 
     { "menubar", "weather",         NULL,            SET_BOOL,  OFF(weather),            1,    0,    1,    1,  "",   NULL, NULL, L"Show the weather in the menu bar", GROUP_WEATHER },
     { "menubar", "weather_place",   NULL,            SET_TEXT,  OFF(weather_place),      0,    0,    96,   0,  "",   "", NULL, L"City (search it in the weather panel)", GROUP_WEATHER },
@@ -101,6 +101,27 @@ const Setting kSettings[] = {
     { "dock", "launchpad_icon",     NULL,            SET_BOOL,  OFF(launchpad_icon),     1,    0,    1,    1,  "",   NULL, NULL, L"Launchpad icon in the dock", GROUP_LAUNCHPAD },
     { "dock", "launchpad_folders",  NULL,            SET_TEXT,  OFF(lp_folders),         0,    0,    1024, 0,  "",   "", NULL, L"Extra folders to scan, separated by |", GROUP_LAUNCHPAD },
 
+    { "dock", "popup_speed",        NULL,            SET_FLOAT, OFF(popup_speed),        200,  0,    800,  10, "ms", NULL, NULL, L"Menus and panels open in", GROUP_ANIM },
+    { "dock", "launchpad_speed",    NULL,            SET_FLOAT, OFF(lp_speed),           380,  100,  1200, 10, "ms", NULL, NULL, L"Launchpad pages slide in", GROUP_LAUNCHPAD },
+    { "stats", "menubar",           NULL,            SET_BOOL,  OFF(st_menubar),         1,    0,    1,    1,  "",   NULL, NULL, L"Show usage in the menu bar", GROUP_STATS },
+    { "stats", "tray",              NULL,            SET_BOOL,  OFF(st_tray),            1,    0,    1,    1,  "",   NULL, NULL, L"Show usage in the notification area", GROUP_STATS },
+    { "stats", "style",             NULL,            SET_ENUM,  OFF(st_style),           0,    0,    2,    1,  "",
+      "bars|percent|both", L"Bars|Percent|Bars and percent", L"Menu bar shows", GROUP_STATS },
+    { "stats", "colors",            NULL,            SET_BOOL,  OFF(st_colors),          1,    0,    1,    1,  "",   NULL, NULL, L"Colour by load (green, orange, red)", GROUP_STATS },
+    { "stats", "cpu",               NULL,            SET_BOOL,  OFF(st_cpu),             1,    0,    1,    1,  "",   NULL, NULL, L"Processor (CPU)", GROUP_STATS },
+    { "stats", "memory",            NULL,            SET_BOOL,  OFF(st_ram),             1,    0,    1,    1,  "",   NULL, NULL, L"Memory (RAM)", GROUP_STATS },
+    { "stats", "gpu",               NULL,            SET_BOOL,  OFF(st_gpu),             1,    0,    1,    1,  "",   NULL, NULL, L"Graphics (GPU)", GROUP_STATS },
+    { "stats", "disk",              NULL,            SET_BOOL,  OFF(st_disk),            1,    0,    1,    1,  "",   NULL, NULL, L"Disk activity", GROUP_STATS },
+    { "stats", "network",           NULL,            SET_BOOL,  OFF(st_net),             0,    0,    1,    1,  "",   NULL, NULL, L"Network speed", GROUP_STATS },
+    { "stats", "interval",          NULL,            SET_FLOAT, OFF(st_interval),        1000, 500,  5000, 100, "ms", NULL, NULL, L"Read every", GROUP_STATS },
+    { "search", "enabled",          NULL,            SET_BOOL,  OFF(sr_enabled),         1,    0,    1,    1,  "",   NULL, NULL, L"Search files and apps", GROUP_SEARCH },
+    { "search", "hotkey",           NULL,            SET_ENUM,  OFF(sr_hotkey),          0,    0,    3,    1,  "",
+      "alt+space|ctrl+space|ctrl+alt+space|none", L"Alt+Space|Ctrl+Space|Ctrl+Alt+Space|None", L"Keyboard shortcut", GROUP_SEARCH },
+    { "search", "scope",            NULL,            SET_ENUM,  OFF(sr_scope),           0,    0,    1,    1,  "",
+      "drives|folders", L"Every drive|Only your folders", L"Look in", GROUP_SEARCH },
+    { "search", "hidden",           NULL,            SET_BOOL,  OFF(sr_hidden),          0,    0,    1,    1,  "",   NULL, NULL, L"Include hidden and system files", GROUP_SEARCH },
+    { "search", "exclude",          NULL,            SET_TEXT,  OFF(sr_exclude),         0,    0,    1024, 0,  "",
+      "C:\\Windows|$Recycle.Bin|System Volume Information|node_modules|.git|__pycache__", NULL, L"Skip folders, separated by |", GROUP_SEARCH },
     { "corners", "top_left",        NULL,            SET_ENUM,  OFF(corner_tl),          0,    0,    6,    1,  "", CORNERN, CORNERL, L"Top left", GROUP_CORNERS },
     { "corners", "top_right",       NULL,            SET_ENUM,  OFF(corner_tr),          0,    0,    6,    1,  "", CORNERN, CORNERL, L"Top right", GROUP_CORNERS },
     { "corners", "bottom_left",     NULL,            SET_ENUM,  OFF(corner_bl),          0,    0,    6,    1,  "", CORNERN, CORNERL, L"Bottom left", GROUP_CORNERS },
@@ -291,8 +312,8 @@ static bool write_text(const wchar_t *file, const wchar_t *text)
 
 /* ---------- default file ---------- */
 
-static const char *const kSections[] = { "dock", "menubar", "corners" };
-static const int kSectionCount = 3;
+static const char *const kSections[] = { "dock", "menubar", "corners", "stats", "search" };
+static const int kSectionCount = 5;
 
 /* is kSettings[i] the first setting of its section? */
 static bool first_of_section(int i)

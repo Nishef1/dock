@@ -4,6 +4,8 @@
  */
 #include "ui.h"
 #include "app/app.h"
+#include "ui/icons.h"
+#include "render/font.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -39,7 +41,7 @@ void ui_theme(UiTheme *t, bool dark)
         t->tile = rgba(1.f, 1.f, 1.f, 0.45f);
         t->tile_on = rgba(1.f, 1.f, 1.f, 0.75f);
         t->field = rgba(1.f, 1.f, 1.f, 0.55f);
-        t->track = rgba(0.f, 0.f, 0.f, 0.10f);
+        t->track = rgba(0.f, 0.f, 0.f, 0.16f);
     }
 }
 
@@ -58,6 +60,7 @@ static int CALLBACK font_found(const LOGFONTW *lf, const TEXTMETRICW *tm, DWORD 
 bool ui_font_exists(const wchar_t *face)
 {
     if (!face || !face[0]) return false;
+    if (!_wcsicmp(face, FONT_BUILTIN)) return true;
     LOGFONTW lf;
     memset(&lf, 0, sizeof lf);
     lf.lfCharSet = DEFAULT_CHARSET;
@@ -74,15 +77,12 @@ static void resolve_fonts(void)
     if (g_resolved) return;
     g_resolved = true;
     const wchar_t *want = app.cfg.font;
+    /* "auto" is the bundled Inter, the closest open font to Apple's San Francisco */
     if (want[0] && _wcsicmp(want, L"auto") && ui_font_exists(want))
         wcsncpy(g_font, want, 63);
-    else if (ui_font_exists(L"Segoe UI Variable Text"))
-        wcscpy(g_font, L"Segoe UI Variable Text");
     else
-        wcscpy(g_font, L"Segoe UI");
-    if (ui_font_exists(L"Segoe Fluent Icons")) wcscpy(g_icon, L"Segoe Fluent Icons");
-    else if (ui_font_exists(L"Segoe MDL2 Assets")) wcscpy(g_icon, L"Segoe MDL2 Assets");
-    else g_icon[0] = 0;
+        wcscpy(g_font, FONT_BUILTIN);
+    wcscpy(g_icon, L"Phosphor");      /* built in, drawn by ui/icons.c */
 }
 
 const wchar_t *ui_font(void) { resolve_fonts(); return g_font; }
@@ -137,9 +137,8 @@ const Mask *ui_text(const wchar_t *s, int px, int weight, bool icon)
     e->icon = icon;
     e->used = true;
     e->tick = g_tick;
-    const wchar_t *face = icon ? ui_icon_font() : ui_font();
-    if (!face) return NULL;
-    text_mask(e->key, face, px, weight, &e->m);
+    if (icon) icon_mask((unsigned)e->key[0], px, &e->m);
+    else text_mask(e->key, ui_font(), px, weight, &e->m);
     return e->m.a ? &e->m : NULL;
 }
 
@@ -312,17 +311,24 @@ bool ui_slider(Ui *u, int id, float x, float y, float w, float h, const wchar_t 
         u->wheel = 0.f;
         changed = true;
     }
-    /* track: a pill; fill: the part up to the knob; knob: white circle */
+    /* macOS Control Center: a pill track with an inner shadow, a white fill
+       up to the knob, and a white knob with a soft shadow. On the light
+       theme the fill gets a thin outline so it never vanishes on white. */
     Rgba tr = u->th.track;
-    canvas_rrect(u->c, x, y, w, h, h * 0.5f, tr, tr, 0.f);
+    canvas_rrect(u->c, x, y, w, h, h * 0.5f, tr, u->th.dark ? rgba(1.f, 1.f, 1.f, 0.06f) : rgba(0.f, 0.f, 0.f, 0.08f),
+                 fmaxf(1.f, 0.6f * s));
     float kx = x + h * 0.5f + (w - h) * v;
-    Rgba fill = u->th.dark ? rgba(1.f, 1.f, 1.f, 0.92f) : rgba(1.f, 1.f, 1.f, 1.f);
-    canvas_rrect(u->c, x, y, kx - x + h * 0.5f, h, h * 0.5f, fill, fill, 0.f);
+    Rgba fill = u->th.dark ? rgba(1.f, 1.f, 1.f, 0.90f) : rgba(1.f, 1.f, 1.f, 1.f);
+    Rgba edge = u->th.dark ? rgba(0.f, 0.f, 0.f, 0.f) : rgba(0.f, 0.f, 0.f, 0.12f);
+    canvas_rrect(u->c, x, y, kx - x + h * 0.5f, h, h * 0.5f, fill, edge, u->th.dark ? 0.f : fmaxf(1.f, 0.6f * s));
     Rgba knob = rgba(1.f, 1.f, 1.f, 1.f);
-    canvas_rrect_shadow(u->c, kx - h * 0.5f, y, h, h, h * 0.5f, 4.f * s, 1.f * s, 0.25f);
-    canvas_rrect(u->c, kx - h * 0.5f, y, h, h, h * 0.5f, knob, rgba(0.f, 0.f, 0.f, 0.10f), fmaxf(1.f, 0.6f * s));
-    if (glyph) ui_draw_glyph(u->c, glyph, x + h * 0.5f + 2.f * s, y + h * 0.5f, (int)lroundf(h * 0.55f),
-                             rgba(0.f, 0.f, 0.f, 0.55f));
+    canvas_rrect_shadow(u->c, kx - h * 0.5f, y, h, h, h * 0.5f, 5.f * s, 1.5f * s, 0.30f);
+    canvas_rrect(u->c, kx - h * 0.5f, y, h, h, h * 0.5f, knob, rgba(0.f, 0.f, 0.f, 0.14f), fmaxf(1.f, 0.6f * s));
+    if (glyph) {
+        /* the glyph sits on the fill; at the very start it sits on the track */
+        Rgba gc = v < 0.02f && u->th.dark ? rgba(1.f, 1.f, 1.f, 0.75f) : rgba(0.f, 0.f, 0.f, 0.62f);
+        ui_draw_glyph(u->c, glyph, x + h * 0.5f + 2.f * s, y + h * 0.5f, (int)lroundf(h * 0.55f), gc);
+    }
     *value = v;
     return changed;
 }
@@ -367,7 +373,17 @@ bool ui_text_field(Ui *u, int id, float x, float y, float w, float h, wchar_t *b
             shown[n] = 0;
             t = shown;
         }
-        tw = ui_draw_text(u->c, t, tx, cy, px, FW_NORMAL, u->th.text, UI_LEFT, x + w - tx - 8.f * s);
+        float avail = x + w - tx - 8.f * s;
+        if (focused && ui_text_w(t, px, FW_NORMAL) > avail) {
+            /* typing past the end: show the tail, where the caret is */
+            int lo = 0, hi = (int)wcslen(t);
+            while (lo < hi) {
+                int mid = (lo + hi) / 2;
+                if (ui_text_w(t + mid, px, FW_NORMAL) > avail) lo = mid + 1; else hi = mid;
+            }
+            t += lo;
+        }
+        tw = ui_draw_text(u->c, t, tx, cy, px, FW_NORMAL, u->th.text, UI_LEFT, avail);
     } else if (placeholder) {
         ui_draw_text(u->c, placeholder, tx, cy, px, FW_NORMAL, u->th.text3, UI_LEFT, x + w - tx - 8.f * s);
     }

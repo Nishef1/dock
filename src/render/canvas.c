@@ -12,9 +12,11 @@
  *     mip level, at sub-pixel positions, so magnification never shimmers.
  */
 #include "canvas.h"
+#include "font.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#include <limits.h>
 
 /* ---------- pixels ---------- */
 
@@ -388,6 +390,34 @@ void canvas_present_alpha(Canvas *c, HWND hwnd, int x, int y, int alpha)
     UpdateLayeredWindow(hwnd, NULL, &dst, &sz, c->dc, &src, 0, &bf, ULW_ALPHA);
 }
 
+void canvas_present_rect(Canvas *c, HWND hwnd, int x, int y, int alpha, const RECT *dirty)
+{
+    if (!c->px) return;
+    GdiFlush();
+    POINT dst = { x, y }, src = { 0, 0 };
+    SIZE sz = { c->w, c->h };
+    BLENDFUNCTION bf = { AC_SRC_OVER, 0, (BYTE)(alpha < 0 ? 0 : alpha > 255 ? 255 : alpha), AC_SRC_ALPHA };
+    UPDATELAYEREDWINDOWINFO info;
+    memset(&info, 0, sizeof info);
+    info.cbSize = sizeof info;
+    info.pptDst = &dst;
+    info.psize = &sz;
+    info.hdcSrc = c->dc;
+    info.pptSrc = &src;
+    info.pblend = &bf;
+    info.dwFlags = ULW_ALPHA;
+    info.prcDirty = dirty;
+    if (!UpdateLayeredWindowIndirect(hwnd, &info))
+        UpdateLayeredWindow(hwnd, NULL, &dst, &sz, c->dc, &src, 0, &bf, ULW_ALPHA);
+}
+
+void layered_move(HWND hwnd, int x, int y, int alpha)
+{
+    POINT dst = { x, y };
+    BLENDFUNCTION bf = { AC_SRC_OVER, 0, (BYTE)(alpha < 0 ? 0 : alpha > 255 ? 255 : alpha), AC_SRC_ALPHA };
+    UpdateLayeredWindow(hwnd, NULL, x == INT_MIN ? NULL : &dst, NULL, NULL, NULL, 0, &bf, ULW_ALPHA);
+}
+
 /* ---------- blur ---------- */
 
 /* one horizontal box-blur pass over premultiplied rows, src -> dst (may not alias) */
@@ -451,6 +481,9 @@ bool text_mask(const wchar_t *text, const wchar_t *face, int px_height, int weig
 {
     memset(out, 0, sizeof *out);
     if (!text || !*text) return false;
+    /* the bundled Inter, drawn the macOS way; GDI only for what it lacks */
+    if (font_is_builtin(face) && font_mask(text, px_height, weight, out)) return true;
+    if (font_is_builtin(face)) face = L"Segoe UI";
 
     HFONT font = CreateFontW(-px_height, 0, 0, 0, weight ? weight : FW_MEDIUM, FALSE, FALSE, FALSE,
                              DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS,

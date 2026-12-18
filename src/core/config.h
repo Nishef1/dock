@@ -52,6 +52,17 @@ typedef struct Config {
     float preview_delay;
     int   corner_tl, corner_tr, corner_bl, corner_br;   /* hot corner actions */
     wchar_t lp_folders[1024];/* Launchpad: extra folders, ';' separated */
+    float popup_speed;       /* menus and panels open in, ms */
+    float lp_speed;          /* Launchpad pages slide in, ms */
+    /* usage monitor */
+    bool  st_menubar, st_tray, st_colors, st_cpu, st_ram, st_gpu, st_disk, st_net;
+    int   st_style;          /* 0 bars, 1 percent, 2 both */
+    float st_interval;       /* ms between readings */
+    /* search */
+    bool  sr_enabled, sr_hidden;
+    int   sr_hotkey;         /* 0 alt+space, 1 ctrl+space, 2 ctrl+alt+space, 3 none */
+    int   sr_scope;          /* 0 every drive, 1 only your folders */
+    wchar_t sr_exclude[1024];/* folder names or paths to skip, '|' separated */
     /* not a setting: the file used old key names and should be rewritten */
     bool  legacy_file;
 } Config;
@@ -76,7 +87,7 @@ typedef struct Setting {
 } Setting;
 
 enum { GROUP_LOOK = 0, GROUP_GLASS, GROUP_MAGNIFY, GROUP_ANIM, GROUP_BEHAVIOUR, GROUP_MENUBAR, GROUP_WEATHER,
-       GROUP_CORNERS, GROUP_APPS, GROUP_LAUNCHPAD, GROUP_COUNT };
+       GROUP_CORNERS, GROUP_APPS, GROUP_LAUNCHPAD, GROUP_STATS, GROUP_SEARCH, GROUP_COUNT };
 extern const wchar_t *const kGroupTitles[GROUP_COUNT];
 
 extern const Setting kSettings[];

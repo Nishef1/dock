@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(LiteDock VERSION 3.0.0 LANGUAGES C RC)
+project(LiteDock VERSION 3.1.0 LANGUAGES C RC)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -32,6 +32,82 @@ FetchContent_MakeAvailable(cjson)
 add_library(cjson STATIC ${cjson_SOURCE_DIR}/cJSON.c)
 target_include_directories(cjson PUBLIC ${cjson_SOURCE_DIR})
 
+# stb_truetype (public domain / MIT): draws text from the bundled Inter font,
+# unhinted like macOS text. Header-only; compiled once in src/render/font.c.
+FetchContent_Declare(stb
+  GIT_REPOSITORY https://github.com/nothings/stb.git
+  GIT_TAG        21866938dc8288aec83f31bb02e655a0d3847cd7
+  GIT_SHALLOW    FALSE
+  SOURCE_SUBDIR  do-not-build)
+FetchContent_MakeAvailable(stb)
+
+# NanoSVG (zlib): parses and rasterises the icon set. Header-only; compiled once
+# in src/ui/icons.c.
+FetchContent_Declare(nanosvg
+  GIT_REPOSITORY https://github.com/memononen/nanosvg.git
+  GIT_TAG        239e102ec2c691f2902e20ace2ed36ee4a35cfe6
+  GIT_SHALLOW    FALSE
+  SOURCE_SUBDIR  do-not-build)
+FetchContent_MakeAvailable(nanosvg)
+
+# fzy (MIT): the fuzzy matcher behind Spotlight-style search. Only match.c.
+FetchContent_Declare(fzy
+  GIT_REPOSITORY https://github.com/jhawthorn/fzy.git
+  GIT_TAG        1.1
+  GIT_SHALLOW    TRUE
+  SOURCE_SUBDIR  do-not-build)
+FetchContent_MakeAvailable(fzy)
+configure_file(${fzy_SOURCE_DIR}/src/config.def.h ${fzy_SOURCE_DIR}/config.h COPYONLY)
+add_library(fzy STATIC ${fzy_SOURCE_DIR}/src/match.c)
+target_include_directories(fzy PUBLIC ${fzy_SOURCE_DIR}/src)
+if(MSVC)
+  target_include_directories(fzy PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/cmake/shim)
+endif()
+
+# Phosphor Icons (MIT): the SVG icons. Only the ones listed in res/icons.list
+# are compiled in, as strings in a generated C file.
+FetchContent_Declare(phosphor
+  URL      https://registry.npmjs.org/@phosphor-icons/core/-/core-2.1.1.tgz
+  URL_HASH SHA256=313332be6190b724da24107addd781799b48bf76b13963f24501112ffe1baadd
+  DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+  SOURCE_SUBDIR  do-not-build)
+FetchContent_MakeAvailable(phosphor)
+
+# Inter (SIL OFL 1.1): the UI font, a close match for Apple's San Francisco.
+# Three weights are bundled as resources; nothing is installed on the PC.
+FetchContent_Declare(inter
+  URL      https://github.com/rsms/inter/releases/download/v4.1/Inter-4.1.zip
+  URL_HASH SHA256=9883fdd4a49d4fb66bd8177ba6625ef9a64aa45899767dde3d36aa425756b11e
+  DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+  SOURCE_SUBDIR  do-not-build)
+FetchContent_MakeAvailable(inter)
+
+# generated: icons_data.c (the SVGs) and assets.rc (the fonts)
+set(GEN ${CMAKE_CURRENT_BINARY_DIR}/gen)
+file(MAKE_DIRECTORY ${GEN})
+file(STRINGS ${CMAKE_CURRENT_SOURCE_DIR}/res/icons.list ICON_LINES REGEX "^[0-9A-Fa-f]+ +[a-z]")
+set(ICON_C "/* generated from res/icons.list - do not edit */\n#include \"ui/icons_data.h\"\nconst IconSvg kIconSvgs[] = {\n")
+foreach(line IN LISTS ICON_LINES)
+  string(REGEX MATCH "^([0-9A-Fa-f]+) +([a-z]+)/([a-z0-9-]+)" _ "${line}")
+  set(icon_code ${CMAKE_MATCH_1})
+  set(svg_file ${phosphor_SOURCE_DIR}/assets/${CMAKE_MATCH_2}/${CMAKE_MATCH_3}.svg)
+  if(NOT EXISTS ${svg_file})
+    message(FATAL_ERROR "icon not found: ${CMAKE_MATCH_2}/${CMAKE_MATCH_3}")
+  endif()
+  file(READ ${svg_file} svg)
+  string(REGEX REPLACE "[\r\n]+" " " svg "${svg}")
+  string(REPLACE "\"" "\\\"" svg "${svg}")
+  string(APPEND ICON_C "  { 0x${icon_code}, \"${svg}\" },\n")
+endforeach()
+string(APPEND ICON_C "};\nconst int kIconSvgCount = (int)(sizeof kIconSvgs / sizeof kIconSvgs[0]);\n")
+file(CONFIGURE OUTPUT ${GEN}/icons_data.c CONTENT "${ICON_C}" @ONLY)
+set(INTER_TTF ${inter_SOURCE_DIR}/extras/ttf)
+file(CONFIGURE OUTPUT ${GEN}/assets.rc CONTENT
+"201 RCDATA \"${INTER_TTF}/Inter-Regular.ttf\"
+202 RCDATA \"${INTER_TTF}/Inter-Medium.ttf\"
+203 RCDATA \"${INTER_TTF}/Inter-SemiBold.ttf\"
+" @ONLY)
+
 # ---------- LiteDock ----------
 set(LITEDOCK_SOURCES
   src/app/main.c
@@ -59,21 +135,32 @@ set(LITEDOCK_SOURCES
   src/system/power.c
   src/system/input.c
   src/system/weather.c
+  src/render/font.c
+  src/ui/icons.c
+  src/system/net.c
+  src/system/stats.c
+  src/search/index.c
+  src/search/spotlight.c
+  src/app/tray.c
+  ${GEN}/icons_data.c
+  ${GEN}/assets.rc
   res/dock.rc)
 
 add_executable(dock WIN32 ${LITEDOCK_SOURCES})
-target_include_directories(dock PRIVATE src res)
+target_include_directories(dock PRIVATE src res ${stb_SOURCE_DIR} ${nanosvg_SOURCE_DIR}/src)
 target_compile_definitions(dock PRIVATE UNICODE _UNICODE)
-target_link_libraries(dock PRIVATE inih cjson winhttp
+target_link_libraries(dock PRIVATE inih cjson fzy winhttp iphlpapi pdh
   user32 gdi32 shell32 ole32 dwmapi version advapi32 comctl32 comdlg32 uxtheme uuid)
 
 if(MSVC)
   target_compile_options(dock PRIVATE /W3 /utf-8 /D_CRT_SECURE_NO_WARNINGS)
   target_compile_options(inih PRIVATE /D_CRT_SECURE_NO_WARNINGS)
   target_compile_options(cjson PRIVATE /D_CRT_SECURE_NO_WARNINGS)
+  target_compile_options(fzy PRIVATE /D_CRT_SECURE_NO_WARNINGS /W0)
   target_link_options(dock PRIVATE /ENTRY:wWinMainCRTStartup /MANIFEST:NO)
-  set_property(TARGET dock inih cjson PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+  set_property(TARGET dock inih cjson fzy PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 else()
+  target_compile_options(fzy PRIVATE -w)
   target_compile_options(dock PRIVATE -Wall -Wextra -municode -ffunction-sections)
   target_link_options(dock PRIVATE -municode -mwindows -Wl,--gc-sections -static-libgcc
                       $<$<CONFIG:Release>:-s>)

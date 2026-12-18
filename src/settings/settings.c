@@ -1,69 +1,75 @@
 /*
- * settings.c - the Dock Settings window.
+ * settings.c - LiteDock Settings, drawn like macOS System Settings.
  *
- * Built from the same schema table (kSettings) that reads and writes
- * dock.ini, with standard Windows controls: a sidebar of sections, and for
- * each setting a slider, a switch or a list. Every change is applied to the
- * dock and the menu bar at once (live preview) and saved a moment later.
+ * The window has no Windows title bar: it draws its own traffic lights, a
+ * sidebar of coloured page icons and, for the page in view, grouped boxes
+ * of rows built from the same schema table (kSettings) that reads and
+ * writes dock.ini. Every control is immediate-mode (ui/ui.c): a frame is
+ * drawn into a software canvas and copied to the window when the user
+ * moves, clicks or types, and nothing runs while the window is idle.
+ * Every change is applied to the dock and the menu bar at once and saved
+ * a moment later.
  */
 #include "settings.h"
 #include "core/platform.h"
 #include "system/system.h"
+#include "render/canvas.h"
 #include "ui/ui.h"
+#include "ui/menu.h"
 #include "launchpad/launchpad.h"
-#include <commctrl.h>
+#include <windowsx.h>
+#include <dwmapi.h>
 #include <commdlg.h>
 #include <shlobj.h>
 #include <math.h>
-#include <uxtheme.h>
 #include <stdio.h>
 #include <string.h>
 #include <wchar.h>
 
-#define ID_SIDEBAR   10
-#define ID_DEFAULTS  11
-#define ID_EDITINI   12
-#define ID_DONE      13
-#define ID_STARTUP   14
-#define ID_CTRL0     1000     /* + setting index */
-#define ID_VALUE0    2000     /* + setting index */
-#define ID_APPLIST   15
-#define ID_APP_UP    16
-#define ID_APP_DOWN  17
-#define ID_APP_DEL   18
-#define ID_APP_ADD   19
-#define ID_ADDFOLDER 20
-#define ID_FINDPLACE 21
-#define MAX_ROWS     24
-#define MAX_EXTRA    10
+#define WIN_W      780.f
+#define WIN_H      580.f
+#define SIDE_W     216.f
+#define BAR_H      52.f
+#define MAX_TEXT   16
+#define TEXT_CAP   1024
+
+enum {
+    ID_CLOSE = 10, ID_MIN, ID_DEFAULTS, ID_EDITINI, ID_STARTUP, ID_FIND, ID_ADDFOLDER,
+    ID_APP_ADD, ID_APP_DEL, ID_APP_UP, ID_APP_DOWN,
+    ID_SIDE0 = 100, ID_APP0 = 300, ID_CTRL0 = 1000, ID_FIELD0 = 3000
+};
+
+enum { ACT_NONE, ACT_ENUM, ACT_ADD_APP, ACT_ADD_FOLDER, ACT_DEFAULTS, ACT_EDITINI, ACT_FIND, ACT_CLOSE, ACT_MIN };
 
 static struct {
-    HWND   wnd, sidebar, heading;
-    HWND   rows[MAX_ROWS][3];   /* title, control, value */
-    int    row_setting[MAX_ROWS];
-    int    nrows;
-    HWND   startup;
-    HWND   extra[MAX_EXTRA];    /* page-specific controls (Apps list, buttons) */
-    int    nextra;
-    HWND   applist, place_status;
-    bool   geocoding;
-    HFONT  font, bold;
-    int    group;
-    float  s;
-    bool   syncing;
+    HWND    wnd;
+    Canvas  cv;
+    Ui      u;
+    float   s;
+    int     group;
+    float   scroll, content_h;
+    bool    tracking, active;
+    /* text fields: one buffer per text or fine number setting on the page */
+    int     text_setting[MAX_TEXT];
+    wchar_t text[MAX_TEXT][TEXT_CAP];
+    int     ntext;
+    int     last_focus;
+    /* deferred work, run after the frame is on screen */
+    int     act, act_setting;
+    RECT    act_anchor;
+    bool    geocoding;
+    wchar_t place_msg[256];
+    int     app_sel;
 } w;
 
-HWND settings_hwnd(void) { return w.wnd; }
+HWND settings_hwnd(void) { return NULL; }   /* no dialog keys: our own window handles them */
 
-static int S(float v) { return (int)(v * w.s + 0.5f); }
+/* ---------- small helpers ---------- */
 
-static HWND make(const wchar_t *cls, const wchar_t *text, DWORD style, int x, int y, int cw, int ch, int id)
-{
-    HWND h = CreateWindowExW(0, cls, text, WS_CHILD | WS_VISIBLE | style, x, y, cw, ch, w.wnd,
-                             (HMENU)(INT_PTR)id, app.inst, NULL);
-    SendMessageW(h, WM_SETFONT, (WPARAM)w.font, TRUE);
-    return h;
-}
+static Rgba rgba(float r, float g, float b, float a) { Rgba c = { r, g, b, a }; return c; }
+static Rgba rgb(float r, float g, float b) { return rgba(r, g, b, 1.f); }
+static float S(float v) { return v * w.s; }
+static int px13(void) { return (int)lroundf(13.f * w.s); }
 
 static void format_value(const Setting *s, float v, wchar_t *out, int cap)
 {
@@ -72,259 +78,602 @@ static void format_value(const Setting *s, float v, wchar_t *out, int cap)
     if (s->offset == offsetof(Config, glass_refresh) && v < 50.f) wcscpy(out, L"on changes");
 }
 
-/* text settings, and numbers too fine for a slider (latitude), use an edit box */
-static bool is_edit(const Setting *s)
-{
-    return s->type == SET_TEXT || (s->type == SET_FLOAT && s->step < 0.01f);
-}
-
+/* text settings, and numbers too fine for a slider (latitude), use a field */
+static bool is_edit(const Setting *s) { return s->type == SET_TEXT || (s->type == SET_FLOAT && s->step < 0.01f); }
 static bool is_font(const Setting *s) { return s->offset == offsetof(Config, font); }
-
-static HWND extra(HWND h)
+static bool is_wide(const Setting *s)
 {
-    if (w.nextra < MAX_EXTRA) w.extra[w.nextra++] = h;
-    return h;
+    return s->offset == offsetof(Config, lp_folders) || s->offset == offsetof(Config, sr_exclude);
 }
 
-static void fill_apps(int sel)
+static int enum_label(const Setting *s, int k, wchar_t *out, int cap)
 {
-    if (!w.applist) return;
-    SendMessageW(w.applist, LB_RESETCONTENT, 0, 0);
-    for (int i = 0; i < app.napps; i++) {
-        const AppEntry *e = &app.apps[i];
-        const wchar_t *name = e->separator ? L"\x2014 separator \x2014" : e->label[0] ? e->label : e->path;
-        SendMessageW(w.applist, LB_ADDSTRING, 0, (LPARAM)name);
-    }
-    if (sel >= app.napps) sel = app.napps - 1;
-    if (sel >= 0) SendMessageW(w.applist, LB_SETCURSEL, (WPARAM)sel, 0);
-}
-
-static int CALLBACK add_family(const LOGFONTW *lf, const TEXTMETRICW *tm, DWORD type, LPARAM lp)
-{
-    (void)tm; (void)type;
-    HWND c = (HWND)lp;
-    if (lf->lfFaceName[0] != L'@' && SendMessageW(c, CB_FINDSTRINGEXACT, (WPARAM)-1, (LPARAM)lf->lfFaceName) == CB_ERR)
-        SendMessageW(c, CB_ADDSTRING, 0, (LPARAM)lf->lfFaceName);
-    return 1;
-}
-
-static void fill_fonts(HWND c)
-{
-    HDC dc = GetDC(NULL);
-    LOGFONTW lf;
-    memset(&lf, 0, sizeof lf);
-    lf.lfCharSet = DEFAULT_CHARSET;
-    EnumFontFamiliesExW(dc, &lf, add_family, (LPARAM)c, 0);
-    ReleaseDC(NULL, dc);
-    SendMessageW(c, CB_INSERTSTRING, 0, (LPARAM)L"auto");
-}
-
-static void fill_controls(void)
-{
-    w.syncing = true;
-    for (int r = 0; r < w.nrows; r++) {
-        const Setting *s = &kSettings[w.row_setting[r]];
-        float v = setting_get(&app.cfg, s);
-        HWND c = w.rows[r][1];
-        if (is_edit(s)) {
-            if (GetFocus() == c || (GetParent(GetFocus()) == c)) continue;   /* the user is typing there */
-            wchar_t buf[1024];
-            if (s->type == SET_TEXT) wcsncpy(buf, setting_text(&app.cfg, s), 1023);
-            else swprintf(buf, 64, L"%.4f", (double)v);
-            buf[1023] = 0;
-            SetWindowTextW(c, buf);
-            continue;
+    const wchar_t *p = s->labels;
+    int i = 0;
+    out[0] = 0;
+    while (p && *p) {
+        int n = 0;
+        while (p[n] && p[n] != L'|') n++;
+        if (i == k) {
+            int m = n < cap - 1 ? n : cap - 1;
+            wcsncpy(out, p, (size_t)m);
+            out[m] = 0;
         }
-        if (s->type == SET_BOOL) {
-            SendMessageW(c, BM_SETCHECK, v >= 0.5f ? BST_CHECKED : BST_UNCHECKED, 0);
-        } else if (s->type == SET_ENUM) {
-            SendMessageW(c, CB_SETCURSEL, (WPARAM)(int)(v + 0.5f), 0);
-        } else {
-            SendMessageW(c, TBM_SETPOS, TRUE, (LPARAM)(int)roundf((v - s->lo) / s->step));
-            wchar_t buf[64];
-            format_value(s, v, buf, 64);
-            SetWindowTextW(w.rows[r][2], buf);
-        }
+        i++;
+        p += n;
+        if (*p == L'|') p++;
     }
-    if (w.startup) SendMessageW(w.startup, BM_SETCHECK, app_startup_enabled() ? BST_CHECKED : BST_UNCHECKED, 0);
-    w.syncing = false;
+    return i;                                  /* number of choices */
 }
 
-static void build_page(int group)
+static int slot_of(int setting)
 {
-    for (int r = 0; r < w.nrows; r++)
-        for (int k = 0; k < 3; k++)
-            if (w.rows[r][k]) DestroyWindow(w.rows[r][k]);
-    memset(w.rows, 0, sizeof w.rows);
-    if (w.startup) DestroyWindow(w.startup);
-    w.startup = NULL;
-    for (int i = 0; i < w.nextra; i++) DestroyWindow(w.extra[i]);
-    w.nextra = 0;
-    w.applist = w.place_status = NULL;
-    w.nrows = 0;
-    w.group = group;
-    SetWindowTextW(w.heading, kGroupTitles[group]);
-
-    int x0 = S(200), y = S(58), title_w = S(250), ctrl_x = x0 + title_w + S(8);
-    for (int i = 0; i < kSettingCount && w.nrows < MAX_ROWS; i++) {
-        const Setting *s = &kSettings[i];
-        if (s->group != group) continue;
-        int r = w.nrows++;
-        w.row_setting[r] = i;
-        if (s->type == SET_BOOL) {
-            w.rows[r][1] = make(L"BUTTON", s->title, BS_AUTOCHECKBOX | WS_TABSTOP, x0, y, S(420), S(24), ID_CTRL0 + i);
-        } else if (is_edit(s)) {
-            bool wide = s->offset == offsetof(Config, lp_folders);
-            w.rows[r][0] = make(L"STATIC", s->title, SS_LEFT | SS_CENTERIMAGE, x0, y, wide ? S(520) : title_w, S(26), 0);
-            int ex = wide ? x0 : ctrl_x, ey = wide ? y + S(30) : y, ew = wide ? S(520) : S(260);
-            if (is_font(s)) {
-                HWND c = make(L"COMBOBOX", L"", CBS_DROPDOWN | CBS_SORT | CBS_AUTOHSCROLL | WS_TABSTOP | WS_VSCROLL,
-                              ex, ey, ew, S(300), ID_CTRL0 + i);
-                fill_fonts(c);
-                w.rows[r][1] = c;
-            } else {
-                HWND c = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL,
-                                         ex, ey, s->offset == offsetof(Config, weather_place) ? ew - S(70) : ew, S(26),
-                                         w.wnd, (HMENU)(INT_PTR)(ID_CTRL0 + i), app.inst, NULL);
-                SendMessageW(c, WM_SETFONT, (WPARAM)w.font, TRUE);
-                w.rows[r][1] = c;
-            }
-            if (s->offset == offsetof(Config, weather_place)) {
-                extra(make(L"BUTTON", L"Find", BS_PUSHBUTTON | WS_TABSTOP, ex + ew - S(64), ey, S(64), S(26), ID_FINDPLACE));
-                y += S(30);
-                w.place_status = extra(make(L"STATIC", L"Type a city and press Find, or enter latitude and longitude.",
-                                            SS_LEFT, x0, y + S(4), S(520), S(22), 0));
-            }
-            if (wide) {
-                y += S(30);
-                extra(make(L"BUTTON", L"Add Folder\x2026", BS_PUSHBUTTON | WS_TABSTOP, x0, y + S(34), S(130), S(30), ID_ADDFOLDER));
-                y += S(40);
-            }
-        } else {
-            w.rows[r][0] = make(L"STATIC", s->title, SS_LEFT | SS_CENTERIMAGE, x0, y, title_w, S(26), 0);
-            if (s->type == SET_ENUM) {
-                HWND c = make(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_TABSTOP | WS_VSCROLL, ctrl_x, y, S(200), S(200), ID_CTRL0 + i);
-                const wchar_t *p = s->labels;
-                wchar_t item[64];
-                while (p && *p) {
-                    int k = 0;
-                    while (p[k] && p[k] != L'|' && k < 63) { item[k] = p[k]; k++; }
-                    item[k] = 0;
-                    SendMessageW(c, CB_ADDSTRING, 0, (LPARAM)item);
-                    p += k;
-                    if (*p == L'|') p++;
-                }
-                w.rows[r][1] = c;
-            } else {
-                HWND c = make(TRACKBAR_CLASSW, L"", TBS_HORZ | TBS_NOTICKS | WS_TABSTOP, ctrl_x - S(4), y, S(190), S(28), ID_CTRL0 + i);
-                SendMessageW(c, TBM_SETRANGEMIN, FALSE, 0);
-                SendMessageW(c, TBM_SETRANGEMAX, TRUE, (LPARAM)(int)roundf((s->hi - s->lo) / s->step));
-                w.rows[r][1] = c;
-                w.rows[r][2] = make(L"STATIC", L"", SS_LEFT | SS_CENTERIMAGE, ctrl_x + S(190), y, S(90), S(26), ID_VALUE0 + i);
-            }
-        }
-        y += S(36);
-    }
-    if (group == GROUP_BEHAVIOUR)
-        w.startup = make(L"BUTTON", L"Start LiteDock with Windows", BS_AUTOCHECKBOX | WS_TABSTOP, x0, y, S(420), S(24), ID_STARTUP);
-    if (group == GROUP_APPS) {
-        extra(make(L"STATIC", L"The order of the apps kept in the dock. You can also drag icons in the dock itself.",
-                   SS_LEFT, x0, y, S(520), S(40), 0));
-        y += S(44);
-        w.applist = extra(CreateWindowExW(WS_EX_CLIENTEDGE, L"LISTBOX", L"",
-                                          WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT,
-                                          x0, y, S(360), S(330), w.wnd, (HMENU)(INT_PTR)ID_APPLIST, app.inst, NULL));
-        SendMessageW(w.applist, WM_SETFONT, (WPARAM)w.font, TRUE);
-        SendMessageW(w.applist, LB_SETITEMHEIGHT, 0, S(26));
-        int bx = x0 + S(372);
-        extra(make(L"BUTTON", L"Move Up", BS_PUSHBUTTON | WS_TABSTOP, bx, y, S(148), S(32), ID_APP_UP));
-        extra(make(L"BUTTON", L"Move Down", BS_PUSHBUTTON | WS_TABSTOP, bx, y + S(40), S(148), S(32), ID_APP_DOWN));
-        extra(make(L"BUTTON", L"Remove", BS_PUSHBUTTON | WS_TABSTOP, bx, y + S(80), S(148), S(32), ID_APP_DEL));
-        extra(make(L"BUTTON", L"Add App\x2026", BS_PUSHBUTTON | WS_TABSTOP, bx, y + S(132), S(148), S(32), ID_APP_ADD));
-        fill_apps(0);
-    }
-    fill_controls();
+    for (int i = 0; i < w.ntext; i++)
+        if (w.text_setting[i] == setting) return i;
+    if (w.ntext >= MAX_TEXT) return -1;
+    int k = w.ntext++;
+    w.text_setting[k] = setting;
+    w.text[k][0] = 0;
+    return k;
 }
 
-static void changed(int id)
+static void apply(Config *c)
 {
-    if (w.syncing) return;
-    int i = id - ID_CTRL0;
-    if (i < 0 || i >= kSettingCount) return;
-    const Setting *s = &kSettings[i];
-    HWND c = GetDlgItem(w.wnd, id);
-    Config cfg = app.cfg;
-    float v;
-    if (s->type == SET_BOOL) v = SendMessageW(c, BM_GETCHECK, 0, 0) == BST_CHECKED ? 1.f : 0.f;
-    else if (s->type == SET_ENUM) v = (float)SendMessageW(c, CB_GETCURSEL, 0, 0);
-    else v = s->lo + (float)SendMessageW(c, TBM_GETPOS, 0, 0) * s->step;
-    setting_put(&cfg, s, v);
-    /* magnified size never below the resting size */
-    if (cfg.max_size < cfg.icon_size) cfg.max_size = cfg.icon_size;
-    if (s->type == SET_FLOAT) {
-        wchar_t buf[64];
-        format_value(s, setting_get(&cfg, s), buf, 64);
-        SetWindowTextW(GetDlgItem(w.wnd, ID_VALUE0 + i), buf);
-    }
-    app_set_config(&cfg);
+    if (c->max_size < c->icon_size) c->max_size = c->icon_size;   /* magnified never below resting */
+    app_set_config(c);
 }
 
-static void text_changed(int id, bool final)
+/* copy a value from the config into its field unless the user is typing there */
+static void sync_field(int setting, int slot)
 {
-    if (w.syncing) return;
-    int i = id - ID_CTRL0;
-    if (i < 0 || i >= kSettingCount || !is_edit(&kSettings[i])) return;
-    const Setting *s = &kSettings[i];
-    wchar_t buf[1024];
-    GetWindowTextW(GetDlgItem(w.wnd, id), buf, 1024);
+    if (w.u.focus == ID_FIELD0 + setting) return;
+    const Setting *s = &kSettings[setting];
+    if (s->type == SET_TEXT) {
+        wcsncpy(w.text[slot], setting_text(&app.cfg, s), TEXT_CAP - 1);
+        w.text[slot][TEXT_CAP - 1] = 0;
+    } else {
+        swprintf(w.text[slot], TEXT_CAP, L"%.4f", (double)setting_get(&app.cfg, s));
+    }
+}
+
+static void commit_field(int setting, bool final)
+{
+    if (setting < 0 || setting >= kSettingCount) return;
+    const Setting *s = &kSettings[setting];
+    int slot = slot_of(setting);
+    if (slot < 0) return;
+    const wchar_t *buf = w.text[slot];
     Config cfg = app.cfg;
     if (s->type == SET_FLOAT) {
         if (!final) return;
         wchar_t *end = NULL;
         double v = wcstod(buf, &end);
-        if (end == buf || v < s->lo || v > s->hi) { fill_controls(); return; }
+        if (end == buf || v < s->lo || v > s->hi) { sync_field(setting, slot); return; }
         setting_put(&cfg, s, (float)v);
-    } else {
-        if (is_font(s) && _wcsicmp(buf, L"auto") && buf[0] && !ui_font_exists(buf)) return;   /* still typing */
-        if (!wcscmp(buf, setting_text(&cfg, s))) return;
-        setting_put_text(&cfg, s, buf);
+        apply(&cfg);
+        return;
     }
-    app_set_config(&cfg);
-    if (s->offset == offsetof(Config, lp_folders)) launchpad_refresh();
+    if (is_font(s) && _wcsicmp(buf, L"auto") && buf[0] && !ui_font_exists(buf)) return;   /* still typing */
+    if (!wcscmp(buf, setting_text(&cfg, s))) {
+        if (final && s->offset == offsetof(Config, lp_folders)) launchpad_refresh();
+        return;
+    }
+    setting_put_text(&cfg, s, buf);
+    apply(&cfg);
+    if (final && s->offset == offsetof(Config, lp_folders)) launchpad_refresh();
 }
 
-static void add_folder(void)
+/* ---------- macOS controls ---------- */
+
+static bool clicked(int id, bool inside)
 {
-    BROWSEINFOW bi;
-    memset(&bi, 0, sizeof bi);
-    bi.hwndOwner = w.wnd;
-    bi.lpszTitle = L"Choose a folder with apps for Launchpad";
-    bi.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE;
-    PIDLIST_ABSOLUTE pidl = SHBrowseForFolderW(&bi);
-    if (!pidl) return;
-    wchar_t dir[MAX_PATH];
-    bool ok = SHGetPathFromIDListW(pidl, dir) != 0;
-    CoTaskMemFree(pidl);
-    if (!ok) return;
+    Ui *u = &w.u;
+    if (inside) u->hot = id;
+    if (inside && u->pressed && !u->consumed) u->active = id;
+    if (u->released && u->active == id) {
+        u->active = 0;
+        if (inside && !u->consumed) { u->consumed = true; return true; }
+    }
+    return false;
+}
+
+/* a switch: 36 x 20, accent when on, white knob */
+static bool mac_switch(int id, float x, float cy, bool on)
+{
+    Ui *u = &w.u;
+    float ww = S(36), hh = S(20), y = cy - hh * 0.5f;
+    bool inside = ui_inside(u, x, y, ww, hh);
+    bool hit = clicked(id, inside);
+    Rgba off = u->th.dark ? rgba(1.f, 1.f, 1.f, 0.16f) : rgba(0.f, 0.f, 0.f, 0.10f);
+    Rgba bg = on ? u->th.accent : off;
+    if (u->active == id) { bg.r *= 0.9f; bg.g *= 0.9f; bg.b *= 0.9f; }
+    canvas_rrect(u->c, x, y, ww, hh, hh * 0.5f, bg, on ? bg : rgba(0.f, 0.f, 0.f, u->th.dark ? 0.f : 0.06f), S(0.75f));
+    float k = hh - S(4), kx = on ? x + ww - S(2) - k : x + S(2);
+    canvas_rrect_shadow(u->c, kx, y + S(2), k, k, k * 0.5f, S(3), S(1), 0.28f);
+    canvas_rrect(u->c, kx, y + S(2), k, k, k * 0.5f, rgb(1.f, 1.f, 1.f), rgba(0.f, 0.f, 0.f, 0.06f), S(0.5f));
+    return hit;
+}
+
+static float button_w(const wchar_t *text, const wchar_t *glyph, float minw)
+{
+    float tw = text ? ui_text_w(text, px13(), FW_NORMAL) : 0.f;
+    return fmaxf(minw, tw + (glyph ? S(text ? 34 : 26) : S(24)));
+}
+
+/* a push button; primary = accent */
+static bool mac_button(int id, float x, float cy, const wchar_t *text, const wchar_t *glyph, bool primary, float minw)
+{
+    Ui *u = &w.u;
+    float ww = button_w(text, glyph, minw), hh = S(24), y = cy - hh * 0.5f;
+    bool inside = ui_inside(u, x, y, ww, hh);
+    bool hit = clicked(id, inside);
+    Rgba fill, edge, tc;
+    if (primary) { fill = u->th.accent; edge = fill; tc = rgb(1.f, 1.f, 1.f); }
+    else if (u->th.dark) { fill = rgba(1.f, 1.f, 1.f, 0.14f); edge = rgba(1.f, 1.f, 1.f, 0.05f); tc = u->th.text; }
+    else { fill = rgb(1.f, 1.f, 1.f); edge = rgba(0.f, 0.f, 0.f, 0.14f); tc = u->th.text; }
+    if (u->active == id && inside) { fill.r *= 0.88f; fill.g *= 0.88f; fill.b *= 0.88f; }
+    if (!u->th.dark && !primary) canvas_rrect_shadow(u->c, x, y, ww, hh, S(6), S(2), S(0.5f), 0.10f);
+    canvas_rrect(u->c, x, y, ww, hh, S(6), fill, edge, S(0.75f));
+    if (glyph) ui_draw_glyph(u->c, glyph, text ? x + S(14) : x + ww * 0.5f, cy, (int)lroundf(S(13)), tc);
+    if (text) ui_draw_text(u->c, text, glyph ? x + S(26) : x + ww * 0.5f, cy, px13(), FW_NORMAL, tc,
+                           glyph ? UI_LEFT : UI_CENTER, 0.f);
+    return hit;
+}
+
+/* a pop-up button as in System Settings: the value and an up-down chevron,
+   with a soft background on hover; right-aligned at xr */
+static bool mac_popup(int id, float xr, float cy, const wchar_t *text, RECT *screen)
+{
+    Ui *u = &w.u;
+    float tw = ui_text_w(text, px13(), FW_NORMAL);
+    float ww = tw + S(32), hh = S(24), x = xr - ww, y = cy - hh * 0.5f;
+    bool inside = ui_inside(u, x, y, ww, hh);
+    bool hit = clicked(id, inside);
+    if (inside || u->active == id) {
+        Rgba bg = u->th.dark ? rgba(1.f, 1.f, 1.f, 0.10f) : rgba(0.f, 0.f, 0.f, 0.06f);
+        canvas_rrect(u->c, x, y, ww, hh, S(6), bg, bg, 0.f);
+    }
+    ui_draw_text(u->c, text, x + S(9), cy, px13(), FW_NORMAL, u->th.text, UI_LEFT, 0.f);
+    ui_draw_glyph(u->c, GL_UPDOWN, x + ww - S(12), cy, (int)lroundf(S(12)), u->th.text2);
+    if (hit && screen) {
+        POINT a = { (LONG)x, (LONG)y }, b = { (LONG)(x + ww), (LONG)(y + hh) };
+        ClientToScreen(w.wnd, &a);
+        ClientToScreen(w.wnd, &b);
+        screen->left = a.x; screen->top = a.y; screen->right = b.x; screen->bottom = b.y;
+    }
+    return hit;
+}
+
+/* a slider: thin track, accent fill, white knob; t in 0..1 */
+static bool mac_slider(int id, float x, float cy, float ww, float *t)
+{
+    Ui *u = &w.u;
+    float kd = S(18), th = S(4), y = cy - kd * 0.5f;
+    bool inside = ui_inside(u, x - S(4), y, ww + S(8), kd);
+    if (inside) u->hot = id;
+    if (inside && u->pressed && !u->consumed) { u->active = id; u->consumed = true; }
+    bool changed = false;
+    float v = fminf(1.f, fmaxf(0.f, *t));
+    if (u->active == id && u->down) {
+        float nv = fminf(1.f, fmaxf(0.f, (u->mx - x - kd * 0.5f) / fmaxf(1.f, ww - kd)));
+        if (fabsf(nv - v) > 0.0005f) { v = nv; changed = true; }
+    }
+    if (u->active == id && u->released) u->active = 0;
+    Rgba tr = u->th.dark ? rgba(1.f, 1.f, 1.f, 0.16f) : rgba(0.f, 0.f, 0.f, 0.12f);
+    canvas_rrect(u->c, x, cy - th * 0.5f, ww, th, th * 0.5f, tr, tr, 0.f);
+    float kx = x + (ww - kd) * v;
+    canvas_rrect(u->c, x, cy - th * 0.5f, kx - x + kd * 0.5f, th, th * 0.5f, u->th.accent, u->th.accent, 0.f);
+    canvas_rrect_shadow(u->c, kx, y, kd, kd, kd * 0.5f, S(3), S(1), 0.30f);
+    canvas_rrect(u->c, kx, y, kd, kd, kd * 0.5f, rgb(1.f, 1.f, 1.f), rgba(0.f, 0.f, 0.f, 0.10f), S(0.5f));
+    *t = v;
+    return changed;
+}
+
+/* ---------- page parts ---------- */
+
+static Rgba box_fill(void) { return w.u.th.dark ? rgba(1.f, 1.f, 1.f, 0.045f) : rgb(1.f, 1.f, 1.f); }
+static Rgba box_edge(void) { return w.u.th.dark ? rgba(1.f, 1.f, 1.f, 0.07f) : rgba(0.f, 0.f, 0.f, 0.07f); }
+
+static float row_height(const Setting *s)
+{
+    if (is_wide(s)) return 76.f;
+    if (s->offset == offsetof(Config, weather_place)) return 64.f;
+    return 40.f;
+}
+
+/* one row inside a box: the label at the left, the control at the right */
+static void draw_row(int i, float bx, float y, float bw)
+{
+    Ui *u = &w.u;
+    const Setting *s = &kSettings[i];
+    float xl = bx + S(14), xr = bx + bw - S(14);
+    float cy = y + S(20);
+    int px = px13();
     Config cfg = app.cfg;
-    size_t len = wcslen(cfg.lp_folders);
-    if (len + wcslen(dir) + 2 >= sizeof cfg.lp_folders / sizeof cfg.lp_folders[0]) return;
-    if (len) wcscat(cfg.lp_folders, L"|");
-    wcscat(cfg.lp_folders, dir);
-    app_set_config(&cfg);
-    launchpad_refresh();
-    fill_controls();
+    float v = setting_get(&cfg, s);
+
+    ui_draw_text(u->c, s->title, xl, cy, px, FW_NORMAL, u->th.text, UI_LEFT,
+                 is_wide(s) ? 0.f : (xr - xl) * 0.5f);
+
+    if (s->type == SET_BOOL) {
+        if (mac_switch(ID_CTRL0 + i, xr - S(36), cy, v >= 0.5f)) {
+            setting_put(&cfg, s, v >= 0.5f ? 0.f : 1.f);
+            apply(&cfg);
+        }
+    } else if (s->type == SET_ENUM) {
+        wchar_t label[64];
+        enum_label(s, (int)(v + 0.5f), label, 64);
+        RECT a;
+        if (mac_popup(ID_CTRL0 + i, xr + S(6), cy, label, &a)) {
+            w.act = ACT_ENUM;
+            w.act_setting = i;
+            w.act_anchor = a;
+        }
+    } else if (is_edit(s)) {
+        int slot = slot_of(i);
+        if (slot < 0) return;
+        sync_field(i, slot);
+        bool place = s->offset == offsetof(Config, weather_place);
+        float fw, fx, fy;
+        if (is_wide(s)) { fx = xl; fw = xr - xl; fy = y + S(38); }
+        else if (place) { fw = S(220); fx = xr - fw - S(60); fy = cy - S(12); }
+        else { fw = s->type == SET_TEXT ? S(220) : S(140); fx = xr - fw; fy = cy - S(12); }
+        if (s->offset == offsetof(Config, lp_folders)) {
+            float bwid = button_w(L"Add Folder\x2026", GL_FOLDER, 0.f);
+            fw -= bwid + S(8);
+            if (mac_button(ID_ADDFOLDER, xr - bwid, fy + S(12), L"Add Folder\x2026", GL_FOLDER, false, 0.f))
+                w.act = ACT_ADD_FOLDER;
+        }
+        const wchar_t *ph = is_font(s) ? L"auto (Inter)" : s->type == SET_TEXT ? L"" : L"0.0000";
+        bool enter = ui_text_field(u, ID_FIELD0 + i, fx, fy, fw, S(24), w.text[slot], TEXT_CAP, ph, NULL, false);
+        if (s->type == SET_TEXT && u->focus == ID_FIELD0 + i) commit_field(i, false);
+        if (enter) {
+            commit_field(i, true);
+            if (place) w.act = ACT_FIND;
+        }
+        if (place) {
+            if (mac_button(ID_FIND, xr - S(52), cy, L"Find", NULL, false, S(52))) w.act = ACT_FIND;
+            const wchar_t *msg = w.place_msg[0] ? w.place_msg
+                                 : L"Type a city and press Find, or enter latitude and longitude.";
+            ui_draw_text(u->c, msg, xl, y + S(47), (int)lroundf(S(11.5f)), FW_NORMAL, u->th.text2, UI_LEFT, xr - xl);
+        }
+    } else {
+        /* slider and its value */
+        wchar_t val[64];
+        format_value(s, v, val, 64);
+        float vw = S(74), sw = S(180), sx = xr - vw - sw - S(10);
+        ui_draw_text(u->c, val, xr, cy, px, FW_NORMAL, u->th.text2, UI_RIGHT, 0.f);
+        float t = (s->hi > s->lo) ? (v - s->lo) / (s->hi - s->lo) : 0.f;
+        if (mac_slider(ID_CTRL0 + i, sx, cy, sw, &t)) {
+            float nv = s->lo + roundf(t * (s->hi - s->lo) / s->step) * s->step;
+            if (fabsf(nv - v) > s->step * 0.25f) {
+                setting_put(&cfg, s, nv);
+                apply(&cfg);
+            }
+        }
+    }
 }
 
-static void find_place(void)
+static void draw_box(float bx, float y, float bw, float h)
 {
-    wchar_t q[96];
-    for (int r = 0; r < w.nrows; r++)
-        if (kSettings[w.row_setting[r]].offset == offsetof(Config, weather_place)) GetWindowTextW(w.rows[r][1], q, 96);
-    if (!q[0]) return;
-    places_search(q);
-    w.geocoding = true;
-    if (w.place_status) SetWindowTextW(w.place_status, L"Searching\x2026");
+    canvas_rrect(w.u.c, bx, y, bw, h, S(10), box_fill(), box_edge(), S(0.75f));
+}
+
+static float draw_settings_box(float bx, float y, float bw, bool wide_only)
+{
+    int rows[64], n = 0;
+    for (int i = 0; i < kSettingCount && n < 64; i++)
+        if (kSettings[i].group == w.group && is_wide(&kSettings[i]) == wide_only) rows[n++] = i;
+    bool startup = !wide_only && w.group == GROUP_BEHAVIOUR;
+    if (!n && !startup) return y;
+    float h = 0.f;
+    for (int k = 0; k < n; k++) h += S(row_height(&kSettings[rows[k]]));
+    if (startup) h += S(40);
+    draw_box(bx, y, bw, h);
+    float ry = y;
+    for (int k = 0; k < n; k++) {
+        if (k) ui_separator(&w.u, bx + S(14), ry, bw - S(28));
+        draw_row(rows[k], bx, ry, bw);
+        ry += S(row_height(&kSettings[rows[k]]));
+    }
+    if (startup) {
+        if (n) ui_separator(&w.u, bx + S(14), ry, bw - S(28));
+        ui_draw_text(w.u.c, L"Start LiteDock with Windows", bx + S(14), ry + S(20), px13(), FW_NORMAL, w.u.th.text, UI_LEFT, 0.f);
+        bool on = app_startup_enabled();
+        if (mac_switch(ID_STARTUP, bx + bw - S(50), ry + S(20), on)) app_set_startup(!on);
+    }
+    return y + h + S(18);
+}
+
+static void move_app(int dir)
+{
+    int sel = w.app_sel, to = sel + dir;
+    if (sel < 0 || to < 0 || to >= app.napps) return;
+    int entries[APP_MAX_ITEMS];
+    for (int i = 0; i < app.napps; i++) entries[i] = app.apps[i].entry;
+    int t = entries[sel];
+    entries[sel] = entries[to];
+    entries[to] = t;
+    if (config_reorder(app.cfg_path, entries, app.napps)) app_reload();
+    w.app_sel = to;
+}
+
+static void remove_app(void)
+{
+    int sel = w.app_sel;
+    if (sel < 0 || sel >= app.napps || app.apps[sel].separator) return;
+    if (config_unpin(app.cfg_path, app.apps[sel].path)) app_reload();
+    if (w.app_sel >= app.napps) w.app_sel = app.napps - 1;
+}
+
+static float draw_apps(float bx, float y, float bw)
+{
+    Ui *u = &w.u;
+    ui_draw_text(u->c, L"The apps kept in the dock, in order. You can also drag icons in the dock itself.",
+                 bx + S(2), y + S(8), (int)lroundf(S(12)), FW_NORMAL, u->th.text2, UI_LEFT, bw);
+    y += S(24);
+    float rh = S(34), h = fmaxf(1.f, (float)app.napps) * rh;
+    draw_box(bx, y, bw, h);
+    for (int i = 0; i < app.napps; i++) {
+        const AppEntry *e = &app.apps[i];
+        float ry = y + (float)i * rh;
+        bool sel = i == w.app_sel;
+        bool inside = ui_inside(u, bx, ry, bw, rh);
+        if (clicked(ID_APP0 + i, inside)) w.app_sel = i;
+        if (sel) canvas_rrect(u->c, bx + S(4), ry + S(2), bw - S(8), rh - S(4), S(6), u->th.accent, u->th.accent, 0.f);
+        else if (i && i - 1 != w.app_sel) ui_separator(u, bx + S(14), ry, bw - S(28));
+        Rgba tc = sel ? rgb(1.f, 1.f, 1.f) : u->th.text, t2 = sel ? rgba(1.f, 1.f, 1.f, 0.75f) : u->th.text2;
+        if (e->separator) {
+            ui_draw_text(u->c, L"Separator", bx + S(14), ry + rh * 0.5f, px13(), FW_NORMAL, t2, UI_LEFT, 0.f);
+            continue;
+        }
+        const wchar_t *name = e->label[0] ? e->label : e->path;
+        float nw = ui_draw_text(u->c, name, bx + S(14), ry + rh * 0.5f, px13(), FW_NORMAL, tc, UI_LEFT, bw * 0.45f);
+        ui_draw_text(u->c, e->path, bx + S(14) + nw + S(10), ry + rh * 0.5f, (int)lroundf(S(11.5f)), FW_NORMAL, t2,
+                     UI_LEFT, bw - nw - S(38));
+    }
+    if (!app.napps)
+        ui_draw_text(u->c, L"No apps are kept in the dock.", bx + S(14), y + rh * 0.5f, px13(), FW_NORMAL, u->th.text2, UI_LEFT, 0.f);
+    y += h + S(12);
+    float x = bx, cy = y + S(12);
+    if (mac_button(ID_APP_ADD, x, cy, L"Add App\x2026", GL_ADD, false, 0.f)) w.act = ACT_ADD_APP;
+    x += button_w(L"Add App\x2026", GL_ADD, 0.f) + S(8);
+    if (mac_button(ID_APP_DEL, x, cy, NULL, GL_MINUS, false, S(30))) remove_app();
+    x += S(38);
+    if (mac_button(ID_APP_UP, x, cy, NULL, GL_UP, false, S(30))) move_app(-1);
+    x += S(38);
+    if (mac_button(ID_APP_DOWN, x, cy, NULL, GL_DOWN, false, S(30))) move_app(1);
+    return y + S(42);
+}
+
+/* ---------- sidebar ---------- */
+
+static const wchar_t *group_glyph(int g)
+{
+    static const wchar_t *const k[GROUP_COUNT] = {
+        GL_BRUSH, GL_DROP, GL_ZOOM, GL_SPARKLE, GL_POINTER, GL_ROWS, GL_W_SUNCLOUD,
+        GL_CORNERS, GL_APPS, GL_ROCKET, GL_CHART, GL_SEARCH
+    };
+    return k[g];
+}
+
+static Rgba group_color(int g)
+{
+    static const float k[GROUP_COUNT][3] = {
+        { 0.36f, 0.36f, 0.40f }, { 0.20f, 0.67f, 0.96f }, { 0.35f, 0.34f, 0.84f }, { 1.00f, 0.18f, 0.33f },
+        { 0.56f, 0.56f, 0.58f }, { 0.00f, 0.48f, 1.00f }, { 1.00f, 0.58f, 0.00f }, { 0.20f, 0.78f, 0.35f },
+        { 0.35f, 0.34f, 0.84f }, { 0.69f, 0.32f, 0.87f }, { 0.20f, 0.78f, 0.35f }, { 0.56f, 0.56f, 0.58f },
+    };
+    return rgb(k[g][0], k[g][1], k[g][2]);
+}
+
+static void traffic_light(int id, float cx, float cy, Rgba col, const wchar_t *glyph, bool group_hover, bool enabled)
+{
+    Ui *u = &w.u;
+    float r = S(6);
+    bool inside = enabled && ui_inside(u, cx - r - S(2), cy - r - S(2), 2.f * r + S(4), 2.f * r + S(4));
+    if (enabled && clicked(id, inside)) w.act = id == ID_CLOSE ? ACT_CLOSE : ACT_MIN;
+    Rgba fill = (w.active && enabled) ? col : (u->th.dark ? rgba(1.f, 1.f, 1.f, 0.18f) : rgba(0.f, 0.f, 0.f, 0.14f));
+    canvas_rrect(u->c, cx - r, cy - r, 2.f * r, 2.f * r, r, fill, rgba(0.f, 0.f, 0.f, 0.12f), S(0.5f));
+    if (group_hover && enabled && glyph)
+        ui_draw_glyph(u->c, glyph, cx, cy, (int)lroundf(S(9)), rgba(0.f, 0.f, 0.f, 0.6f));
+}
+
+static void draw_sidebar(float H)
+{
+    Ui *u = &w.u;
+    float SW = S(SIDE_W);
+    Rgba bg = u->th.dark ? rgb(0.17f, 0.17f, 0.18f) : rgb(0.925f, 0.925f, 0.93f);
+    canvas_fill_rect(u->c, 0.f, 0.f, SW, H, bg);
+    canvas_fill_rect(u->c, SW - S(0.75f), 0.f, S(0.75f), H, u->th.dark ? rgba(0.f, 0.f, 0.f, 0.5f) : rgba(0.f, 0.f, 0.f, 0.08f));
+
+    bool hover = ui_inside(u, S(10), S(10), S(60), S(20));
+    traffic_light(ID_CLOSE, S(20), S(20), rgb(1.f, 0.37f, 0.34f), GL_CLOSE, hover, true);
+    traffic_light(ID_MIN, S(40), S(20), rgb(1.f, 0.74f, 0.18f), GL_MINUS, hover, true);
+    traffic_light(0, S(60), S(20), rgb(0.16f, 0.79f, 0.25f), NULL, hover, false);
+
+    float y = S(BAR_H) - S(4), rh = S(30);
+    for (int g = 0; g < GROUP_COUNT; g++) {
+        float x = S(10), wdt = SW - S(20);
+        bool inside = ui_inside(u, x, y, wdt, rh);
+        if (clicked(ID_SIDE0 + g, inside) && g != w.group) {
+            if (u->focus) commit_field(u->focus - ID_FIELD0, true);
+            w.group = g;
+            w.scroll = 0.f;
+            w.ntext = 0;
+            u->focus = 0;
+            w.last_focus = 0;
+            w.place_msg[0] = 0;
+        }
+        bool sel = g == w.group;
+        if (sel) canvas_rrect(u->c, x, y, wdt, rh, S(6), u->th.accent, u->th.accent, 0.f);
+        else if (inside) canvas_rrect(u->c, x, y, wdt, rh, S(6), u->th.hover, u->th.hover, 0.f);
+        float iz = S(20), ix = x + S(6), iy = y + (rh - iz) * 0.5f;
+        Rgba ic = group_color(g);
+        canvas_rrect(u->c, ix, iy, iz, iz, S(5), ic, sel ? rgba(1.f, 1.f, 1.f, 0.35f) : ic, sel ? S(0.75f) : 0.f);
+        ui_draw_glyph(u->c, group_glyph(g), ix + iz * 0.5f, iy + iz * 0.5f, (int)lroundf(S(13)), rgb(1.f, 1.f, 1.f));
+        ui_draw_text(u->c, kGroupTitles[g], ix + iz + S(9), y + rh * 0.5f, px13(), FW_NORMAL,
+                     sel ? rgb(1.f, 1.f, 1.f) : u->th.text, UI_LEFT, wdt - iz - S(20));
+        y += rh + S(2);
+    }
+
+    float by = H - S(30), bw = SW - S(28);
+    if (mac_button(ID_EDITINI, S(14), by, L"Open dock.ini", GL_FILE, false, bw)) w.act = ACT_EDITINI;
+    if (mac_button(ID_DEFAULTS, S(14), by - S(32), L"Restore Defaults", GL_UNDO, false, bw)) w.act = ACT_DEFAULTS;
+}
+
+/* ---------- frame ---------- */
+
+static void frame(void)
+{
+    if (!w.wnd) return;
+    RECT rc;
+    GetClientRect(w.wnd, &rc);
+    int W = rc.right - rc.left, H = rc.bottom - rc.top;
+    if (W <= 0 || H <= 0) return;
+    if ((w.cv.w != W || w.cv.h != H) && !canvas_resize(&w.cv, W, H)) return;
+
+    Ui *u = &w.u;
+    u->c = &w.cv;
+    u->s = w.s;
+    ui_theme(&u->th, app.dark);
+    u->again = false;
+    u->consumed = false;
+    u->hot = 0;
+
+    Rgba bg = u->th.dark ? rgb(0.12f, 0.12f, 0.125f) : rgb(0.965f, 0.965f, 0.97f);
+    canvas_fill_rect(&w.cv, 0.f, 0.f, (float)W, (float)H, bg);
+    w.act = ACT_NONE;
+
+    /* the page, scrolled; the toolbar strip covers its top */
+    float SW = S(SIDE_W), x0 = SW + S(28), bw = (float)W - SW - S(56);
+    float real_my = u->my;
+    if (u->my < S(BAR_H) || u->mx < SW) u->my = -1e6f;
+    float y = S(BAR_H) + S(8) - w.scroll, top = y;
+    if (w.group == GROUP_APPS) y = draw_apps(x0, y, bw);
+    y = draw_settings_box(x0, y, bw, false);
+    y = draw_settings_box(x0, y, bw, true);
+    w.content_h = y - top;
+    u->my = real_my;
+
+    canvas_fill_rect(&w.cv, SW, 0.f, (float)W - SW, S(BAR_H), bg);
+    if (w.scroll > 0.5f) canvas_fill_rect(&w.cv, SW, S(BAR_H) - S(0.75f), (float)W - SW, S(0.75f), u->th.sep);
+    ui_draw_text(&w.cv, kGroupTitles[w.group], x0, S(BAR_H) * 0.5f, (int)lroundf(S(15)), FW_BOLD, u->th.text, UI_LEFT, 0.f);
+
+    float max = fmaxf(0.f, w.content_h - ((float)H - S(BAR_H) - S(16)));
+    if (u->mx >= SW && u->wheel != 0.f) {
+        w.scroll = fminf(max, fmaxf(0.f, w.scroll - u->wheel * S(60)));
+        u->again = true;                       /* draw again at the new position */
+    }
+    if (w.scroll > max) w.scroll = max;
+    u->wheel = 0.f;
+    draw_sidebar((float)H);
+
+    HDC dc = GetDC(w.wnd);
+    BitBlt(dc, 0, 0, W, H, w.cv.dc, 0, 0, SRCCOPY);
+    ReleaseDC(w.wnd, dc);
+
+    /* a click outside every field takes the keyboard away from it */
+    if (u->pressed && !u->consumed && u->focus && u->hot < ID_FIELD0) u->focus = 0;
+    if (w.last_focus && w.last_focus != u->focus) commit_field(w.last_focus - ID_FIELD0, true);
+    w.last_focus = u->focus;
+
+    u->pressed = u->released = false;
+    u->key = 0;
+    u->nchars = 0;
+    if (u->again || u->focus) SetTimer(w.wnd, 1, u->focus && !u->down ? 530 : 16, NULL);
+}
+
+static void run_action(void)
+{
+    int act = w.act;
+    w.act = ACT_NONE;
+    switch (act) {
+    case ACT_ENUM: {
+        const Setting *s = &kSettings[w.act_setting];
+        HMENU m = CreatePopupMenu();
+        wchar_t label[64];
+        int cur = (int)(setting_get(&app.cfg, s) + 0.5f);
+        int n = enum_label(s, 0, label, 64);
+        for (int k = 0; k < n; k++) {
+            enum_label(s, k, label, 64);
+            AppendMenuW(m, MF_STRING | (k == cur ? MF_CHECKED : 0), (UINT_PTR)(k + 1), label);
+        }
+        int r = menu_track_at(m, w.act_anchor, POP_BELOW);
+        DestroyMenu(m);
+        if (r > 0 && w.wnd) {
+            Config cfg = app.cfg;
+            setting_put(&cfg, s, (float)(r - 1));
+            apply(&cfg);
+        }
+        break;
+    }
+    case ACT_ADD_APP: {
+        wchar_t file[MAX_PATH] = L"";
+        OPENFILENAMEW of;
+        memset(&of, 0, sizeof of);
+        of.lStructSize = sizeof of;
+        of.hwndOwner = w.wnd;
+        of.lpstrFilter = L"Apps and shortcuts\0*.exe;*.lnk\0All files\0*.*\0";
+        of.lpstrFile = file;
+        of.nMaxFile = MAX_PATH;
+        of.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NODEREFERENCELINKS | OFN_NOCHANGEDIR;
+        if (GetOpenFileNameW(&of) && config_pin(app.cfg_path, file)) {
+            app_reload();
+            w.app_sel = app.napps - 1;
+        }
+        break;
+    }
+    case ACT_ADD_FOLDER: {
+        BROWSEINFOW bi;
+        memset(&bi, 0, sizeof bi);
+        bi.hwndOwner = w.wnd;
+        bi.lpszTitle = L"Choose a folder with apps for Launchpad";
+        bi.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE;
+        PIDLIST_ABSOLUTE pidl = SHBrowseForFolderW(&bi);
+        if (!pidl) break;
+        wchar_t dir[MAX_PATH];
+        bool ok = SHGetPathFromIDListW(pidl, dir) != 0;
+        CoTaskMemFree(pidl);
+        if (!ok) break;
+        Config cfg = app.cfg;
+        size_t len = wcslen(cfg.lp_folders);
+        if (len + wcslen(dir) + 2 >= sizeof cfg.lp_folders / sizeof cfg.lp_folders[0]) break;
+        if (len) wcscat(cfg.lp_folders, L"|");
+        wcscat(cfg.lp_folders, dir);
+        apply(&cfg);
+        launchpad_refresh();
+        break;
+    }
+    case ACT_DEFAULTS: {
+        Config c;
+        config_defaults(&c);
+        w.u.focus = w.last_focus = 0;
+        app_set_config(&c);
+        break;
+    }
+    case ACT_EDITINI: app_edit_ini(); break;
+    case ACT_FIND: {
+        const wchar_t *q = app.cfg.weather_place;
+        for (int i = 0; i < w.ntext; i++)
+            if (kSettings[w.text_setting[i]].offset == offsetof(Config, weather_place)) q = w.text[i];
+        if (!q[0]) break;
+        places_search(q);
+        w.geocoding = true;
+        wcscpy(w.place_msg, L"Searching\x2026");
+        break;
+    }
+    case ACT_CLOSE: DestroyWindow(w.wnd); return;
+    case ACT_MIN: ShowWindow(w.wnd, SW_MINIMIZE); break;
+    default: return;
+    }
+    if (w.wnd) frame();
+}
+
+static void step(void)
+{
+    frame();
+    if (w.act) run_action();
 }
 
 void settings_system_changed(void)
@@ -335,127 +684,131 @@ void settings_system_changed(void)
     int n = places_get(pl, 8, &loading);
     if (loading) return;
     w.geocoding = false;
-    wchar_t msg[256];
     if (n <= 0) {
-        wcscpy(msg, L"No place was found with that name.");
+        wcscpy(w.place_msg, L"No place was found with that name.");
     } else {
         Config cfg = app.cfg;
         wcsncpy(cfg.weather_place, pl[0].name, 95);
         cfg.weather_place[95] = 0;
         cfg.weather_lat = pl[0].lat;
         cfg.weather_lon = pl[0].lon;
+        w.u.focus = w.last_focus = 0;
         app_set_config(&cfg);
-        swprintf(msg, 256, L"Using %ls, %ls (%.3f, %.3f).", pl[0].name, pl[0].detail, (double)pl[0].lat, (double)pl[0].lon);
-        fill_controls();
+        swprintf(w.place_msg, 256, L"Using %ls, %ls (%.3f, %.3f).", pl[0].name, pl[0].detail,
+                 (double)pl[0].lat, (double)pl[0].lon);
     }
-    if (w.place_status) SetWindowTextW(w.place_status, msg);
+    frame();
 }
 
-static void move_app(int dir)
-{
-    int sel = (int)SendMessageW(w.applist, LB_GETCURSEL, 0, 0);
-    int to = sel + dir;
-    if (sel < 0 || to < 0 || to >= app.napps) return;
-    int entries[APP_MAX_ITEMS];
-    for (int i = 0; i < app.napps; i++) entries[i] = app.apps[i].entry;
-    int t = entries[sel];
-    entries[sel] = entries[to];
-    entries[to] = t;
-    if (config_reorder(app.cfg_path, entries, app.napps)) app_reload();
-    fill_apps(to);
-}
+/* ---------- window ---------- */
 
-static void remove_app(void)
+static void paste(void)
 {
-    int sel = (int)SendMessageW(w.applist, LB_GETCURSEL, 0, 0);
-    if (sel < 0 || sel >= app.napps || app.apps[sel].separator) return;
-    if (config_unpin(app.cfg_path, app.apps[sel].path)) app_reload();
-    fill_apps(sel);
-}
-
-static void add_app(void)
-{
-    wchar_t file[MAX_PATH] = L"";
-    OPENFILENAMEW of;
-    memset(&of, 0, sizeof of);
-    of.lStructSize = sizeof of;
-    of.hwndOwner = w.wnd;
-    of.lpstrFilter = L"Apps and shortcuts\0*.exe;*.lnk\0All files\0*.*\0";
-    of.lpstrFile = file;
-    of.nMaxFile = MAX_PATH;
-    of.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NODEREFERENCELINKS | OFN_NOCHANGEDIR;
-    if (!GetOpenFileNameW(&of)) return;
-    if (config_pin(app.cfg_path, file)) app_reload();
-    fill_apps(app.napps - 1);
+    if (!w.u.focus || !OpenClipboard(w.wnd)) return;
+    HANDLE h = GetClipboardData(CF_UNICODETEXT);
+    const wchar_t *t = h ? GlobalLock(h) : NULL;
+    for (int i = 0; t && t[i] && w.u.nchars < 63; i++)
+        if (t[i] >= 32) w.u.chars[w.u.nchars++] = t[i];
+    if (t) GlobalUnlock(h);
+    CloseClipboard();
 }
 
 static LRESULT CALLBACK settings_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 {
+    Ui *u = &w.u;
     switch (msg) {
-    case WM_HSCROLL:
-        if (lp) changed(GetDlgCtrlID((HWND)lp));
+    case WM_NCCALCSIZE:
+        if (wp) return 0;                   /* the whole window is ours to draw */
+        break;
+    case WM_NCHITTEST: {
+        POINT pt = { GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
+        ScreenToClient(h, &pt);
+        if (pt.y < (LONG)S(BAR_H) && !(pt.x < (LONG)S(72) && pt.y < (LONG)S(34))) return HTCAPTION;
+        return HTCLIENT;
+    }
+    case WM_ACTIVATE:
+        w.active = LOWORD(wp) != WA_INACTIVE;
+        if (w.wnd) frame();
         return 0;
-    case WM_COMMAND: {
-        int id = LOWORD(wp), code = HIWORD(wp);
-        if (id == ID_SIDEBAR && code == LBN_SELCHANGE) {
-            int sel = (int)SendMessageW(w.sidebar, LB_GETCURSEL, 0, 0);
-            if (sel >= 0 && sel != w.group) build_page(sel);
-        } else if (id == ID_DONE || id == IDCANCEL) {
-            DestroyWindow(h);
-        } else if (id == ID_EDITINI) {
-            app_edit_ini();
-        } else if (id == ID_DEFAULTS) {
-            Config c;
-            config_defaults(&c);
-            app_set_config(&c);
-            fill_controls();
-        } else if (id == ID_STARTUP && code == BN_CLICKED && !w.syncing) {
-            app_set_startup(SendMessageW(w.startup, BM_GETCHECK, 0, 0) == BST_CHECKED);
-        } else if (id == ID_APP_UP) {
-            move_app(-1);
-        } else if (id == ID_APP_DOWN) {
-            move_app(1);
-        } else if (id == ID_APP_DEL) {
-            remove_app();
-        } else if (id == ID_APP_ADD) {
-            add_app();
-        } else if (id == ID_ADDFOLDER) {
-            add_folder();
-        } else if (id == ID_FINDPLACE) {
-            find_place();
-        } else if (id >= ID_CTRL0 && id < ID_CTRL0 + kSettingCount && is_edit(&kSettings[id - ID_CTRL0])) {
-            if (is_font(&kSettings[id - ID_CTRL0]) && code == CBN_SELCHANGE) {
-                /* the list's new text is not in the edit part yet */
-                HWND c = (HWND)lp;
-                int sel = (int)SendMessageW(c, CB_GETCURSEL, 0, 0);
-                wchar_t face[64];
-                if (sel >= 0 && SendMessageW(c, CB_GETLBTEXTLEN, (WPARAM)sel, 0) < 64) {
-                    SendMessageW(c, CB_GETLBTEXT, (WPARAM)sel, (LPARAM)face);
-                    SetWindowTextW(c, face);
-                }
-                text_changed(id, true);
-            } else if (code == EN_CHANGE || code == CBN_EDITCHANGE) {
-                text_changed(id, false);
-            } else if (code == EN_KILLFOCUS || code == CBN_KILLFOCUS) {
-                text_changed(id, true);
-                fill_controls();
-            }
-        } else if (id >= ID_CTRL0 && id < ID_CTRL0 + kSettingCount &&
-                   (code == BN_CLICKED || code == CBN_SELCHANGE)) {
-            changed(id);
-        }
+    case WM_DPICHANGED: {
+        w.s = (float)HIWORD(wp) / 96.f;
+        const RECT *r = (const RECT *)lp;
+        SetWindowPos(h, NULL, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE);
         return 0;
     }
-    case WM_CTLCOLORSTATIC:
-    case WM_CTLCOLORBTN:
-        SetBkMode((HDC)wp, TRANSPARENT);
-        return (LRESULT)GetSysColorBrush(COLOR_WINDOW);
+    case WM_SIZE:
+        if (w.wnd) frame();
+        return 0;
+    case WM_PAINT: {
+        PAINTSTRUCT ps;
+        HDC dc = BeginPaint(h, &ps);
+        if (w.cv.dc) BitBlt(dc, 0, 0, w.cv.w, w.cv.h, w.cv.dc, 0, 0, SRCCOPY);
+        EndPaint(h, &ps);
+        return 0;
+    }
+    case WM_ERASEBKGND:
+        return 1;
+    case WM_MOUSEMOVE:
+        if (!w.tracking) {
+            TRACKMOUSEEVENT t = { sizeof t, TME_LEAVE, h, 0 };
+            TrackMouseEvent(&t);
+            w.tracking = true;
+        }
+        u->mx = (float)GET_X_LPARAM(lp);
+        u->my = (float)GET_Y_LPARAM(lp);
+        step();
+        return 0;
+    case WM_MOUSELEAVE:
+        w.tracking = false;
+        if (!u->down) { u->mx = u->my = -1e6f; step(); }
+        return 0;
+    case WM_LBUTTONDOWN:
+    case WM_LBUTTONDBLCLK:
+        SetCapture(h);
+        u->mx = (float)GET_X_LPARAM(lp);
+        u->my = (float)GET_Y_LPARAM(lp);
+        u->down = u->pressed = true;
+        step();
+        return 0;
+    case WM_LBUTTONUP:
+        ReleaseCapture();
+        u->mx = (float)GET_X_LPARAM(lp);
+        u->my = (float)GET_Y_LPARAM(lp);
+        u->down = false;
+        u->released = true;
+        step();
+        return 0;
+    case WM_MOUSEWHEEL: {
+        POINT pt = { GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
+        ScreenToClient(h, &pt);
+        u->mx = (float)pt.x;
+        u->my = (float)pt.y;
+        u->wheel += (float)GET_WHEEL_DELTA_WPARAM(wp) / (float)WHEEL_DELTA;
+        step();
+        return 0;
+    }
+    case WM_KEYDOWN:
+        if (wp == VK_ESCAPE && !u->focus) { DestroyWindow(h); return 0; }
+        if (wp == 'V' && (GetKeyState(VK_CONTROL) & 0x8000)) paste();
+        u->key = (int)wp;
+        step();
+        return 0;
+    case WM_CHAR:
+        if (wp >= 32 || wp == 8 || wp == 13 || wp == 27) {
+            if (u->nchars < 63) u->chars[u->nchars++] = (wchar_t)wp;
+            step();
+        }
+        return 0;
+    case WM_TIMER:
+        KillTimer(h, wp);
+        step();
+        return 0;
     case WM_CLOSE:
         DestroyWindow(h);
         return 0;
     case WM_DESTROY:
-        if (w.font) DeleteObject(w.font);
-        if (w.bold) DeleteObject(w.bold);
+        if (u->focus) commit_field(u->focus - ID_FIELD0, true);
+        canvas_free(&w.cv);
         memset(&w, 0, sizeof w);
         return 0;
     }
@@ -464,7 +817,10 @@ static LRESULT CALLBACK settings_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 
 void settings_sync(void)
 {
-    if (w.wnd) fill_controls();
+    if (!w.wnd) return;
+    set_window_dark_title(w.wnd, app.dark);
+    if (w.app_sel >= app.napps) w.app_sel = app.napps - 1;
+    frame();
 }
 
 void settings_open(void)
@@ -476,15 +832,13 @@ void settings_open(void)
     }
     static bool registered;
     if (!registered) {
-        INITCOMMONCONTROLSEX icc = { sizeof icc, ICC_BAR_CLASSES | ICC_STANDARD_CLASSES };
-        InitCommonControlsEx(&icc);
         WNDCLASSEXW wc;
         memset(&wc, 0, sizeof wc);
         wc.cbSize = sizeof wc;
+        wc.style = CS_DBLCLKS;
         wc.hInstance = app.inst;
         wc.lpfnWndProc = settings_proc;
         wc.hCursor = LoadCursorW(NULL, (LPCWSTR)IDC_ARROW);
-        wc.hbrBackground = GetSysColorBrush(COLOR_WINDOW);
         wc.hIcon = LoadIconW(app.inst, MAKEINTRESOURCEW(1));
         wc.lpszClassName = L"LiteDockSettings";
         RegisterClassExW(&wc);
@@ -492,38 +846,33 @@ void settings_open(void)
     }
     RECT mon, work;
     primary_monitor(&mon, &work);
-    UINT dpi = win_dpi(NULL);
-    w.s = (float)dpi / 96.f;
-    RECT rc = { 0, 0, S(760), S(560) };
-    DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
-    AdjustWindowRectEx(&rc, style, FALSE, 0);
-    int ww = rc.right - rc.left, wh = rc.bottom - rc.top;
-    w.wnd = CreateWindowExW(0, L"LiteDockSettings", L"LiteDock Settings", style,
+    w.s = (float)win_dpi(NULL) / 96.f;
+    int ww = (int)lroundf(S(WIN_W)), wh = (int)lroundf(S(WIN_H));
+    DWORD style = WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
+    w.u.mx = w.u.my = -1e6f;
+    w.app_sel = 0;
+    w.wnd = CreateWindowExW(WS_EX_APPWINDOW, L"LiteDockSettings", L"LiteDock Settings", style,
                             (work.left + work.right - ww) / 2, (work.top + work.bottom - wh) / 2, ww, wh,
                             NULL, NULL, app.inst, NULL);
     if (!w.wnd) return;
     /* the window may have landed on a monitor with another scale */
-    w.s = (float)win_dpi(w.wnd) / 96.f;
+    float s2 = (float)win_dpi(w.wnd) / 96.f;
+    if (fabsf(s2 - w.s) > 0.01f) {
+        w.s = s2;
+        ww = (int)lroundf(S(WIN_W));
+        wh = (int)lroundf(S(WIN_H));
+    }
+    /* keep the system shadow and, on Windows 11, the rounded corners */
+    MARGINS m = { 0, 0, 1, 0 };
+    DwmExtendFrameIntoClientArea(w.wnd, &m);
+    DWORD corner = 2;                                       /* DWMWCP_ROUND */
+    DwmSetWindowAttribute(w.wnd, 33, &corner, sizeof corner);
     set_window_dark_title(w.wnd, app.dark);
-
-    w.font = CreateFontW(-S(14), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
-    w.bold = CreateFontW(-S(22), 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
-
-    w.sidebar = make(L"LISTBOX", L"", LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | WS_TABSTOP, S(16), S(16), S(164), S(470), ID_SIDEBAR);
-    SetWindowTheme(w.sidebar, L"Explorer", NULL);
-    SendMessageW(w.sidebar, LB_SETITEMHEIGHT, 0, S(30));
-    for (int g = 0; g < GROUP_COUNT; g++) SendMessageW(w.sidebar, LB_ADDSTRING, 0, (LPARAM)kGroupTitles[g]);
-    SendMessageW(w.sidebar, LB_SETCURSEL, 0, 0);
-
-    w.heading = make(L"STATIC", L"", SS_LEFT, S(200), S(14), S(520), S(34), 0);
-    SendMessageW(w.heading, WM_SETFONT, (WPARAM)w.bold, TRUE);
-
-    make(L"BUTTON", L"Restore Defaults", BS_PUSHBUTTON | WS_TABSTOP, S(16), S(508), S(150), S(34), ID_DEFAULTS);
-    make(L"BUTTON", L"Open dock.ini", BS_PUSHBUTTON | WS_TABSTOP, S(176), S(508), S(130), S(34), ID_EDITINI);
-    make(L"BUTTON", L"Done", BS_DEFPUSHBUTTON | WS_TABSTOP, S(624), S(508), S(120), S(34), ID_DONE);
-
-    w.group = -1;
-    build_page(0);
+    SetWindowPos(w.wnd, NULL, (work.left + work.right - ww) / 2, (work.top + work.bottom - wh) / 2, ww, wh,
+                 SWP_NOZORDER | SWP_FRAMECHANGED);
+    w.group = 0;
+    w.active = true;
+    frame();
     ShowWindow(w.wnd, SW_SHOWNORMAL);
     SetForegroundWindow(w.wnd);
 }
