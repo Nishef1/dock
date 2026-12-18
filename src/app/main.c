@@ -21,6 +21,7 @@
 #include <shellapi.h>
 #include <shlobj.h>
 #include <dwmapi.h>
+#include <mmsystem.h>
 #include <wchar.h>
 #include <stdio.h>
 #include <string.h>
@@ -462,6 +463,10 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
     }
 
     enable_per_monitor_dpi();
+    /* a 1 ms timer period: without it the Sleep() fallbacks in the frame loops
+       land on the 15.6 ms default tick, which is slower than one frame of a
+       fast display and shows up as choppy animation */
+    timeBeginPeriod(1);
     CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
     QueryPerformanceFrequency(&m.freq);
     QueryPerformanceCounter(&m.last);
@@ -553,6 +558,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
     dock_destroy();
     menubar_destroy();
     DestroyWindow(m.wnd);
+    timeEndPeriod(1);
     CoUninitialize();
     if (single) CloseHandle(single);
     return 0;

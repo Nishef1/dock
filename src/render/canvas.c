@@ -471,6 +471,23 @@ void image_blur(Image *img, int r)
 
 /* ---------- text ---------- */
 
+/* Does the string hold Arabic-script characters? stb_truetype cannot shape them
+   (no contextual forms, no RTL runs), so such text goes to GDI - and to the
+   bundled Vazirmatn, which font.c registers privately for this process. */
+static bool has_arabic(const wchar_t *text)
+{
+    for (const wchar_t *p = text; *p; p++) {
+        uint32_t c = (uint32_t)*p;
+        if ((c >= 0x0600 && c <= 0x06FF) ||  /* Arabic */
+            (c >= 0x0750 && c <= 0x077F) ||  /* Arabic Supplement */
+            (c >= 0x0870 && c <= 0x08FF) ||  /* Arabic Extended-A and -B */
+            (c >= 0xFB50 && c <= 0xFDFF) ||  /* Presentation Forms-A */
+            (c >= 0xFE70 && c <= 0xFEFF))    /* Presentation Forms-B */
+            return true;
+    }
+    return false;
+}
+
 /*
  * Text is rendered once by GDI (white on black, grey-scale anti-aliasing)
  * into a scratch DIB; the brightness becomes a coverage mask that we tint and
@@ -481,9 +498,18 @@ bool text_mask(const wchar_t *text, const wchar_t *face, int px_height, int weig
 {
     memset(out, 0, sizeof *out);
     if (!text || !*text) return false;
-    /* the bundled Inter, drawn the macOS way; GDI only for what it lacks */
-    if (font_is_builtin(face) && font_mask(text, px_height, weight, out)) return true;
-    if (font_is_builtin(face)) face = L"Segoe UI";
+    if (font_is_builtin(face)) {
+        if (has_arabic(text)) {
+            /* shaped Arabic: the bundled Vazirmatn through GDI, Segoe UI if
+               that could not be registered */
+            face = font_persian();
+            if (!face) face = L"Segoe UI";
+        } else {
+            /* the bundled Inter, drawn the macOS way; GDI only for what it lacks */
+            if (font_mask(text, px_height, weight, out)) return true;
+            face = L"Segoe UI";
+        }
+    }
 
     HFONT font = CreateFontW(-px_height, 0, 0, 0, weight ? weight : FW_MEDIUM, FALSE, FALSE, FALSE,
                              DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS,

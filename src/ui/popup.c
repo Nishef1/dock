@@ -573,9 +573,21 @@ bool popup_step(Popup *p)
     bool anim = p->t < 1.f || p->vsync || app_busy();
     if (anim) {
         app_frame_now();
-        ULONGLONG before = GetTickCount64();
-        if (FAILED(DwmFlush())) Sleep(8);
-        else if (before == GetTickCount64()) Sleep(1);
+        /* DwmFlush paces us to the display's refresh; pad the frame only when
+           it came back almost at once. GetTickCount64 cannot be used here:
+           its ~15.6 ms granularity is coarser than a single frame on fast
+           displays, so it never moves during DwmFlush and a whole extra tick
+           of sleep gets added to every frame - half the refresh rate. */
+        static LARGE_INTEGER freq;
+        if (!freq.QuadPart) QueryPerformanceFrequency(&freq);
+        LARGE_INTEGER t0, t1;
+        QueryPerformanceCounter(&t0);
+        if (FAILED(DwmFlush())) {
+            Sleep(8);
+        } else {
+            QueryPerformanceCounter(&t1);
+            if ((double)(t1.QuadPart - t0.QuadPart) / (double)freq.QuadPart < 0.0005) Sleep(1);
+        }
     } else {
         DWORD timeout = p->ui.again ? 33u : p->tick_ms > 0 ? (DWORD)p->tick_ms : INFINITE;
         if (p->parent && timeout > 60u) timeout = 60u;

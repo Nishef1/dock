@@ -556,12 +556,12 @@ static void rebuild(void)
         for (int i = b.tray_n - 1; i >= 0; i--) add(EL_TRAY_APP, L"", true, i, false);
 
     /* text masks and widths */
-    float s = b.s, gap = bar_gap();
+    float s = b.s, gap = bar_gap(), tg = roundf(cfg()->mb_tray_gap * s);
     for (int i = 0; i < b.nel; i++) {
         El *e = &b.el[i];
         if (e->kind == EL_SYSTEM) { e->w = roundf(px * 1.25f) + 2.f * gap; continue; }
         if (e->kind == EL_CONTROL) { e->w = roundf(px * 1.3f) + 2.f * gap; continue; }
-        if (e->kind == EL_TRAY_APP) { e->w = roundf(px * 1.23f) + gap; continue; }
+        if (e->kind == EL_TRAY_APP) { e->w = roundf(px * 1.23f) + gap + tg; continue; }
         if (e->kind == EL_STATS) { e->w = stats_width() + 2.f * gap; continue; }
         if (e->text[0] && e->glyph)
             icon_mask((unsigned)e->text[0], (int)roundf(px * 1.2f), &e->mask);
@@ -777,8 +777,8 @@ static void render(void)
         if (e->kind == EL_TRAY_APP) {
             TrayMirrorEntry *item = &b.tray[e->index];
             float px = roundf(font_px() * 1.23f), cx = e->x + e->w * 0.5f;
-            if (item->has_pixels) {
-                Image icon = {TRAY_PX, TRAY_PX, item->px};
+            if (item->has_pixels && item->size >= 2) {
+                Image icon = {item->size, item->size, item->px};
                 canvas_image(c, &icon, cx - px * 0.5f, cy - px * 0.5f, px, 1.f, 1.f);
             } else ui_draw_glyph(c, GL_APPWINDOW, cx, cy, (int)px, text);
             continue;

@@ -74,12 +74,21 @@ static bool grab_icon(Shot *s, HWND tray, RECT b, UINT dpi, TrayMirrorEntry *out
     if (!owner_at(tray, x, y) || !owner_at(tray, x + edge, y) ||
         !owner_at(tray, x, y + edge) || !owner_at(tray, x + edge, y + edge) ||
         !owner_at(tray, x + want / 2, y + want / 2)) return false;
-    SetStretchBltMode(s->dc, HALFTONE);
-    SetBrushOrgEx(s->dc, 0, 0, NULL);
-    if (!StretchBlt(s->dc, 0, 0, TRAY_PX, TRAY_PX, s->screen, x, y, want, want, SRCCOPY)) return false;
+    /* Capture at the icon's native size when it fits the buffer: resampling
+       here would soften what the menu bar is about to downscale anyway. */
+    int n = want < TRAY_PX ? want : TRAY_PX;
+    memset(out->px, 0, sizeof out->px);
+    if (n == want) {
+        if (!BitBlt(s->dc, 0, 0, n, n, s->screen, x, y, SRCCOPY)) return false;
+    } else {
+        SetStretchBltMode(s->dc, HALFTONE);
+        SetBrushOrgEx(s->dc, 0, 0, NULL);
+        if (!StretchBlt(s->dc, 0, 0, TRAY_PX, TRAY_PX, s->screen, x, y, want, want, SRCCOPY)) return false;
+    }
     GdiFlush();
     if (!owner_at(tray, x + want / 2, y + want / 2)) return false;
-    return tray_pixels(s->bits, out->px);
+    out->size = n;
+    return tray_pixels(s->bits, n, out->px);
 }
 
 static uint64_t runtime_id(IUIAutomationElement *e)

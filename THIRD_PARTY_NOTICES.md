@@ -286,6 +286,18 @@ FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 ```
 
+## Vazirmatn 33.003
+
+https://github.com/rastikerdar/vazirmatn (fetched by CMake at build time)
+
+```
+Copyright 2015 The Vazirmatn Project Authors (https://github.com/rastikerdar/vazirmatn)
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+It is the same license as Inter 4.1 above; its full text is listed in that
+section, and the Vazirmatn font files carry it unchanged.
+```
+
 ## Weather data
 
 Weather forecasts and place names come from [Open-Meteo](https://open-meteo.com/),

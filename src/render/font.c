@@ -3,6 +3,7 @@
  */
 #include "font.h"
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
@@ -143,4 +144,71 @@ bool font_mask(const wchar_t *text, int px, int weight, Mask *out)
     free(tmp);
     for (size_t i = 0; i < (size_t)w * (size_t)h; i++) out->a[i] = g_gamma[out->a[i]];
     return true;
+}
+
+/*
+ * Persian and other Arabic-script text needs real shaping, which stb_truetype
+ * does not do; canvas.c routes it to GDI. GDI can only use fonts that are
+ * installed or registered, so the bundled Vazirmatn weights are unpacked to
+ * %TEMP% and registered privately (FR_NOT_ENUM): nothing is installed on the
+ * PC and no other application can see them.
+ */
+#ifndef FR_PRIVATE
+#define FR_PRIVATE 0x10
+#endif
+#ifndef FR_NOT_ENUM
+#define FR_NOT_ENUM 0x20
+#endif
+
+static INIT_ONCE g_fa_once = INIT_ONCE_STATIC_INIT;
+static const wchar_t *g_fa_face;
+
+static bool add_face(int res_id, const wchar_t *weight)
+{
+    HRSRC r = FindResourceW(NULL, MAKEINTRESOURCEW(res_id), MAKEINTRESOURCEW(10) /* RT_RCDATA */);
+    if (!r) return false;
+    HGLOBAL h = LoadResource(NULL, r);
+    const unsigned char *data = h ? (const unsigned char *)LockResource(h) : NULL;
+    DWORD size = SizeofResource(NULL, r);
+    if (!data || !size) return false;
+    wchar_t dir[MAX_PATH], path[MAX_PATH];
+    DWORD n = GetTempPathW(MAX_PATH, dir);
+    if (!n || n >= MAX_PATH - 64) return false;
+    int len = _snwprintf(path, MAX_PATH - 1, L"%sLiteDock-Vazirmatn-%s.ttf", dir, weight);
+    if (len < 0 || len >= MAX_PATH - 1) return false;
+    path[len] = L'\0';
+    HANDLE f = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (f == INVALID_HANDLE_VALUE) {
+        /* already on disk but locked: register what is there as it is */
+        f = CreateFileW(path, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                        NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+        if (f == INVALID_HANDLE_VALUE) return false;
+    } else {
+        DWORD got = 0;
+        bool wrote = WriteFile(f, data, size, &got, NULL) && got == size;
+        CloseHandle(f);
+        if (!wrote) return false;
+    }
+    bool ok = AddFontResourceExW(path, FR_PRIVATE | FR_NOT_ENUM, 0) != 0;
+    /* GDI keeps the file mapped while this process lives, so the delete stays
+       pending until exit; if it was copied into memory instead, the file is
+       simply gone now. Either way the temp dir does not fill up. */
+    DeleteFileW(path);
+    return ok;
+}
+
+static BOOL CALLBACK load_persian(PINIT_ONCE once, PVOID param, PVOID *ctx)
+{
+    (void)once; (void)param; (void)ctx;
+    bool ok = add_face(204, L"Regular");
+    add_face(205, L"Medium");
+    add_face(206, L"SemiBold");
+    if (ok) g_fa_face = L"Vazirmatn";
+    return TRUE;
+}
+
+const wchar_t *font_persian(void)
+{
+    InitOnceExecuteOnce(&g_fa_once, load_persian, NULL, NULL);
+    return g_fa_face;
 }

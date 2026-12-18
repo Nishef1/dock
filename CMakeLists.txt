@@ -82,6 +82,16 @@ FetchContent_Declare(inter
   SOURCE_SUBDIR  do-not-build)
 FetchContent_MakeAvailable(inter)
 
+# Vazirmatn (SIL OFL 1.1): the Persian font, for the Arabic-script text Inter
+# cannot show. Three weights are bundled as resources, unpacked to %TEMP% and
+# registered privately at run time; nothing is installed on the PC.
+FetchContent_Declare(vazirmatn
+  URL      https://github.com/rastikerdar/vazirmatn/releases/download/v33.003/vazirmatn-v33.003.zip
+  URL_HASH SHA256=0a9afd41967e6f57096a56a181a23f81a2b999b62f1f2a4e4b26736580854fdb
+  DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+  SOURCE_SUBDIR  do-not-build)
+FetchContent_MakeAvailable(vazirmatn)
+
 # generated: icons_data.c (the SVGs) and assets.rc (the fonts)
 set(GEN ${CMAKE_CURRENT_BINARY_DIR}/gen)
 file(MAKE_DIRECTORY ${GEN})
@@ -102,10 +112,14 @@ endforeach()
 string(APPEND ICON_C "};\nconst int kIconSvgCount = (int)(sizeof kIconSvgs / sizeof kIconSvgs[0]);\n")
 file(CONFIGURE OUTPUT ${GEN}/icons_data.c CONTENT "${ICON_C}" @ONLY)
 set(INTER_TTF ${inter_SOURCE_DIR}/extras/ttf)
+set(VAZIR_TTF ${vazirmatn_SOURCE_DIR}/fonts/ttf)
 file(CONFIGURE OUTPUT ${GEN}/assets.rc CONTENT
 "201 RCDATA \"${INTER_TTF}/Inter-Regular.ttf\"
 202 RCDATA \"${INTER_TTF}/Inter-Medium.ttf\"
 203 RCDATA \"${INTER_TTF}/Inter-SemiBold.ttf\"
+204 RCDATA \"${VAZIR_TTF}/Vazirmatn-Regular.ttf\"
+205 RCDATA \"${VAZIR_TTF}/Vazirmatn-Medium.ttf\"
+206 RCDATA \"${VAZIR_TTF}/Vazirmatn-SemiBold.ttf\"
 " @ONLY)
 
 # ---------- LiteDock ----------
@@ -154,7 +168,7 @@ add_executable(dock WIN32 ${LITEDOCK_SOURCES})
 target_include_directories(dock PRIVATE src res ${stb_SOURCE_DIR} ${nanosvg_SOURCE_DIR}/src)
 target_compile_definitions(dock PRIVATE UNICODE _UNICODE)
 target_link_libraries(dock PRIVATE inih cjson fzy winhttp iphlpapi pdh
-  user32 gdi32 shell32 ole32 oleaut32 dwmapi version advapi32 comctl32 comdlg32 uxtheme uuid)
+  user32 gdi32 shell32 ole32 oleaut32 dwmapi version advapi32 comctl32 comdlg32 uxtheme uuid winmm)
 
 if(MSVC)
   target_compile_options(dock PRIVATE /W3 /utf-8 /D_CRT_SECURE_NO_WARNINGS)

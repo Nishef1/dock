@@ -42,7 +42,7 @@ typedef struct Config {
     int   mb_style, mb_calendar, mb_date_format, mb_clock_mode, mb_date_digits, mb_contrast, calendar_grid;
     bool  mb_clock, mb_weekday, mb_system, mb_app_name, mb_input, mb_wifi, mb_volume, mb_search, mb_control;
     bool  mb_tray_apps;
-    float mb_gap, mb_tray_limit;
+    float mb_gap, mb_tray_limit, mb_tray_gap;
     wchar_t mb_order[192];
     float mb_text;           /* menu bar text size, px at 100% */
     bool  mb_autohide;
