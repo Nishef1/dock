@@ -67,7 +67,7 @@ function Shot($name, [System.Drawing.Rectangle]$area) {
     $g = [System.Drawing.Graphics]::FromImage($bmp)
     $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
     $bmp.Save((Join-Path $Out "$name.png"), [System.Drawing.Imaging.ImageFormat]::Png)
-    if (-not $area) { $area = New-Object System.Drawing.Rectangle 0, 0, $b.Width, $b.Height }
+    if (-not $area -or $area.Width -le 0) { $area = New-Object System.Drawing.Rectangle 0, 0, $b.Width, $b.Height }
     $area = [System.Drawing.Rectangle]::Intersect($area, (New-Object System.Drawing.Rectangle 0, 0, $b.Width, $b.Height))
     $crop = $bmp.Clone($area, $bmp.PixelFormat)
     $ms = New-Object System.IO.MemoryStream
