@@ -685,7 +685,7 @@ static void capture_background(void)
     d.need_capture = false;
     int st = cfg()->style;
     if (st != STYLE_GLASS && st != STYLE_FROSTED) return;
-    if (app.fullscreen || !IsWindowVisible(d.hwnd) || d.hide_amt > 0.995f) return;
+    if (app.fullscreen || !IsWindowVisible(d.hwnd) || d.hide_amt > 0.995f || popup_covers(d.hwnd)) return;
     RECT rc = { d.win_x, d.win_y, d.win_x + d.win_w, d.win_y + d.win_h };
     float blur = st == STYLE_FROSTED ? fmaxf(cfg()->blur, 16.f) : cfg()->blur;
     HWND self[8];

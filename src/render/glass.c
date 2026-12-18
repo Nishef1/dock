@@ -47,9 +47,12 @@ static bool ensure_dib(Glass *g, int w, int h)
 
 typedef BOOL (WINAPI *SetAffinityFn)(HWND, DWORD);
 
-bool glass_capture(Glass *g, RECT rc, int blur_px, const HWND *exclude, int nexclude)
+bool glass_capture_reduced(Glass *g, RECT rc, int blur_px, const HWND *exclude, int nexclude, int divisor)
 {
-    int w = rc.right - rc.left, h = rc.bottom - rc.top;
+    int full_w = rc.right - rc.left, full_h = rc.bottom - rc.top;
+    if (divisor < 1) divisor = 1;
+    int w = (full_w + divisor - 1) / divisor, h = (full_h + divisor - 1) / divisor;
+    blur_px = (blur_px + divisor / 2) / divisor;
     g->when = GetTickCount64();
     if (w <= 0 || h <= 0 || !ensure_dib(g, w, h)) {
         g->clean = false;
@@ -83,7 +86,15 @@ bool glass_capture(Glass *g, RECT rc, int blur_px, const HWND *exclude, int nexc
     }
     if (changed_count) DwmFlush();
     HDC screen = GetDC(NULL);
-    BOOL ok = clean && screen && BitBlt(g->dc, 0, 0, w, h, screen, rc.left, rc.top, SRCCOPY);
+    BOOL ok = FALSE;
+    if (clean && screen) {
+        if (divisor == 1) ok = BitBlt(g->dc, 0, 0, w, h, screen, rc.left, rc.top, SRCCOPY);
+        else {
+            SetStretchBltMode(g->dc, HALFTONE);
+            SetBrushOrgEx(g->dc, 0, 0, NULL);
+            ok = StretchBlt(g->dc, 0, 0, w, h, screen, rc.left, rc.top, full_w, full_h, SRCCOPY);
+        }
+    }
     if (screen) ReleaseDC(NULL, screen);
     for (int i = changed_count - 1; i >= 0; i--) set_affinity(changed[i], prior[i]);
     g->clean = clean && ok;
@@ -108,6 +119,11 @@ bool glass_capture(Glass *g, RECT rc, int blur_px, const HWND *exclude, int nexc
     g->blur = blur_px;
     g->rc = rc;
     return true;
+}
+
+bool glass_capture(Glass *g, RECT rc, int blur_px, const HWND *exclude, int nexclude)
+{
+    return glass_capture_reduced(g, rc, blur_px, exclude, nexclude, 1);
 }
 
 /* bilinear sample of one channel set from the blurred capture */

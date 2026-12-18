@@ -877,7 +877,7 @@ static void capture_background(void)
 {
     b.need_capture = false;
     int st = cfg()->mb_style;
-    if (!b.shown || app.fullscreen || (hiding() && b.reveal <= 0.01f) ||
+    if (!b.shown || app.fullscreen || popup_covers(b.hwnd) || (hiding() && b.reveal <= 0.01f) ||
         (st != STYLE_GLASS && st != STYLE_FROSTED)) return;
     RECT rc = { b.win_x, b.win_y, b.win_x + b.win_w, b.win_y + b.win_h };
     HWND self[8];

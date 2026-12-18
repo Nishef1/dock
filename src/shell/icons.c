@@ -10,6 +10,7 @@
 #include "shell.h"
 #include "core/platform.h"
 #include "render/canvas.h"
+#include "render/icon_source.h"
 #include <shellapi.h>
 #include <shlobj.h>
 #include <shobjidl.h>
@@ -35,66 +36,6 @@ static bool ends_with_i(const wchar_t *s, const wchar_t *suffix)
 }
 
 /* ---------- HICON -> premultiplied image ---------- */
-
-static bool hicon_to_image(HICON h, Image *out)
-{
-    ICONINFO ii;
-    if (!GetIconInfo(h, &ii)) return false;
-    bool ok = false;
-    BITMAP bm;
-    if (ii.hbmColor && GetObject(ii.hbmColor, sizeof bm, &bm)) {
-        int w = bm.bmWidth, hgt = bm.bmHeight;
-        if (w > 0 && hgt > 0 && image_alloc(out, w, hgt)) {
-            BITMAPINFO bi;
-            memset(&bi, 0, sizeof bi);
-            bi.bmiHeader.biSize = sizeof bi.bmiHeader;
-            bi.bmiHeader.biWidth = w;
-            bi.bmiHeader.biHeight = -hgt;
-            bi.bmiHeader.biPlanes = 1;
-            bi.bmiHeader.biBitCount = 32;
-            bi.bmiHeader.biCompression = BI_RGB;
-            HDC dc = GetDC(NULL);
-            if (!dc || GetDIBits(dc, ii.hbmColor, 0, (UINT)hgt, out->px, &bi, DIB_RGB_COLORS) != hgt) {
-                if (dc) ReleaseDC(NULL, dc);
-                image_free(out);
-                goto done;
-            }
-            size_t n = (size_t)w * (size_t)hgt;
-            bool has_alpha = false;
-            for (size_t i = 0; i < n && !has_alpha; i++)
-                if (out->px[i] >> 24) has_alpha = true;
-            if (!has_alpha && ii.hbmMask) {
-                /* legacy icon: take transparency from the AND mask */
-                uint32_t *mk = (uint32_t *)malloc(n * 4u);
-                if (mk) {
-                    if (GetDIBits(dc, ii.hbmMask, 0, (UINT)hgt, mk, &bi, DIB_RGB_COLORS) == hgt)
-                    for (size_t i = 0; i < n; i++)
-                        out->px[i] = (out->px[i] & 0x00FFFFFFu) |
-                                     ((mk[i] & 0x00FFFFFFu) ? 0u : 0xFF000000u);
-                    free(mk);
-                }
-            }
-            ReleaseDC(NULL, dc);
-            /* premultiply */
-            for (size_t i = 0; i < n; i++) {
-                uint32_t p = out->px[i];
-                uint32_t a = p >> 24;
-                if (a > 0) ok = true;
-                if (a == 255) continue;
-                if (a == 0) { out->px[i] = 0; continue; }
-                uint32_t r = ((p >> 16) & 255u) * a / 255u;
-                uint32_t g = ((p >> 8) & 255u) * a / 255u;
-                uint32_t b = (p & 255u) * a / 255u;
-                out->px[i] = (a << 24) | (r << 16) | (g << 8) | b;
-            }
-            if (!ok) image_free(out);
-        }
-    }
-done:
-    if (ii.hbmColor) DeleteObject(ii.hbmColor);
-    if (ii.hbmMask) DeleteObject(ii.hbmMask);
-    return ok;
-}
 
 /* ---------- shell lookups ---------- */
 
@@ -230,7 +171,7 @@ bool icon_load(const wchar_t *path, int max_px, IconMips *out)
     Image src = { 0, 0, NULL };
     HICON h = idx >= 0 ? icon_from_list(SHIL_JUMBO, idx) : NULL;
     if (h) {
-        bool got = hicon_to_image(h, &src);
+        bool got = icon_render_hicon(h, &src);
         DestroyIcon(h);
         if (got && src.w >= 128) {
             int r, b;
@@ -242,13 +183,13 @@ bool icon_load(const wchar_t *path, int max_px, IconMips *out)
     for (int i = 0; idx >= 0 && i < (int)ARRAYSIZE(sizes) && !src.px; i++) {
         h = icon_from_list(sizes[i], idx);
         if (!h) continue;
-        hicon_to_image(h, &src);
+        icon_render_hicon(h, &src);
         DestroyIcon(h);
     }
     if (!src.px && !is_shell_path(path)) {
         HICON large = NULL;
         if (ExtractIconExW(path, 0, &large, NULL, 1) && large) {
-            hicon_to_image(large, &src);
+            icon_render_hicon(large, &src);
             DestroyIcon(large);
         }
     }
@@ -264,7 +205,7 @@ bool icon_load_file(const wchar_t *path, int max_px, IconMips *out)
     HICON h = (HICON)LoadImageW(NULL, path, IMAGE_ICON, size, size, LR_LOADFROMFILE);
     if (!h) return false;
     Image src = {0};
-    bool ok = hicon_to_image(h, &src);
+    bool ok = icon_render_hicon(h, &src);
     DestroyIcon(h);
     return ok && finish_icon(src, max_px, out);
 }

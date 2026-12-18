@@ -10,6 +10,8 @@
  */
 #include "launchpad.h"
 #include "app/app.h"
+#include "dock/dock.h"
+#include "menubar/menubar.h"
 #include "core/platform.h"
 #include "shell/shell.h"
 #include "ui/popup.h"
@@ -386,34 +388,67 @@ static void filter(void)
         if (contains_i(L.list[i].name, L.query)) L.filtered[L.nf++] = i;
 }
 
-static void launch(const LpApp *a)
+static DWORD WINAPI launch_worker(void *arg)
 {
-    SHELLEXECUTEINFOW sei;
-    memset(&sei, 0, sizeof sei);
+    wchar_t *path = arg;
+    HRESULT co = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    SHELLEXECUTEINFOW sei = {0};
     sei.cbSize = sizeof sei;
-    sei.fMask = SEE_MASK_FLAG_NO_UI | SEE_MASK_ASYNCOK;
+    sei.fMask = SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC;
     sei.lpVerb = L"open";
-    sei.lpFile = a->path;
+    sei.lpFile = path;
     sei.nShow = SW_SHOWNORMAL;
-    if (!ShellExecuteExW(&sei)) trace("launchpad: could not open %ls (%lu)", a->path, GetLastError());
+    if (!ShellExecuteExW(&sei)) trace("launchpad: could not open %ls (%lu)", path, GetLastError());
+    free(path);
+    if (SUCCEEDED(co)) CoUninitialize();
+    return 0;
+}
+
+static bool launch(const LpApp *a)
+{
+    wchar_t *path = _wcsdup(a->path);
+    HANDLE h = path ? CreateThread(NULL, 0, launch_worker, path, 0, NULL) : NULL;
+    if (!h) { free(path); return false; }
+    CloseHandle(h);
+    return true;
 }
 
 /* the blurred, darkened screen behind the grid; drawn once per open */
 static void body(Popup *p, Canvas *c)
 {
     const Image *g = &p->glass.src;
-    float dim = app.dark ? 0.50f : 0.62f;
-    for (int y = 0; y < c->h; y++) {
-        uint32_t *row = c->px + (size_t)y * (size_t)c->w;
-        int sy = g->px ? y * g->h / c->h : 0;
-        for (int x = 0; x < c->w; x++) {
-            uint32_t s = 0xff202024u;
-            if (g->px) s = g->px[(size_t)sy * (size_t)g->w + (size_t)(x * g->w / c->w)];
-            uint32_t r = (uint32_t)(((s >> 16) & 255u) * dim), gg = (uint32_t)(((s >> 8) & 255u) * dim),
-                     bb = (uint32_t)((s & 255u) * dim);
-            row[x] = 0xff000000u | (r << 16) | (gg << 8) | bb;
+    if (g->px) {
+        size_t n = (size_t)g->w * (size_t)g->h;
+        uint32_t *small = malloc(n * sizeof *small);
+        if (small) {
+            unsigned dim = app.dark ? 128u : 158u;
+            for (size_t i = 0; i < n; i++) {
+                uint32_t p = g->px[i];
+                uint32_t r = ((p >> 16) & 255u) * dim / 255u;
+                uint32_t green = ((p >> 8) & 255u) * dim / 255u;
+                uint32_t b = (p & 255u) * dim / 255u;
+                small[i] = 0xFF000000u | (r << 16) | (green << 8) | b;
+            }
+            BITMAPINFO bi = {0};
+            bi.bmiHeader.biSize = sizeof bi.bmiHeader;
+            bi.bmiHeader.biWidth = g->w;
+            bi.bmiHeader.biHeight = -g->h;
+            bi.bmiHeader.biPlanes = 1;
+            bi.bmiHeader.biBitCount = 32;
+            bi.bmiHeader.biCompression = BI_RGB;
+            SetStretchBltMode(c->dc, HALFTONE);
+            SetBrushOrgEx(c->dc, 0, 0, NULL);
+            int drawn = StretchDIBits(c->dc, 0, 0, c->w, c->h, 0, 0, g->w, g->h, small, &bi, DIB_RGB_COLORS, SRCCOPY);
+            GdiFlush();
+            free(small);
+            if (drawn > 0) {
+                size_t total = (size_t)c->w * (size_t)c->h;
+                for (size_t i = 0; i < total; i++) c->px[i] |= 0xFF000000u;
+                return;
+            }
         }
     }
+    canvas_fill_rect(c, 0.f, 0.f, (float)c->w, (float)c->h, (Rgba){0.14f, 0.15f, 0.18f, 1.f});
 }
 
 /* ---------- page layers ----------
@@ -430,7 +465,6 @@ typedef struct Layer {
     int      page;          /* page drawn into it, or -1 */
     unsigned stamp;         /* content version it was drawn for */
     unsigned icons;         /* completed icon-cache revision it saw */
-    int      pressed;       /* item drawn pressed, or -1 */
     bool     complete;      /* every icon was ready */
     bool     visible;
 } Layer;
@@ -445,7 +479,6 @@ static struct {
     int      cols, rows, per, pages, label_px, lh;
     int      mx0, my0;      /* monitor origin */
     /* input */
-    int      pressed;       /* index of the item under a held button, or -1 */
     bool     dragging, drag_armed;
     float    drag_x0, drag_slide0;
     LARGE_INTEGER last;
@@ -498,13 +531,12 @@ static void layer_draw(Layer *l, int pg, int *budget, unsigned icons)
         if (idx >= L.nf) break;
         const LpApp *a = &L.list[L.filtered[idx]];
         float cx = G.gx + (float)(k % G.cols) * G.cellw, cy = (float)(k / G.cols) * G.cellh;
-        bool down = idx == G.pressed;
-        float z = down ? 0.92f : 1.f, isz = G.isz;
-        float ix = cx + (G.cellw - isz * z) * 0.5f, iy = cy + 10.f * s + isz * (1.f - z) * 0.5f;
+        float isz = G.isz;
+        float ix = cx + (G.cellw - isz) * 0.5f, iy = cy + 10.f * s;
         IconSlot *slot = icon_for(a->path, (int)isz, budget);
         if (slot && slot->ok) {
-            const Image *im = icon_pick(&slot->mips, isz * z);
-            if (im) canvas_image(c, im, ix, iy, isz * z, 1.f, down ? 0.75f : 1.f);
+            const Image *im = icon_pick(&slot->mips, isz);
+            if (im) canvas_image(c, im, ix, iy, isz, 1.f, 1.f);
         } else {
             Rgba ph = { 1.f, 1.f, 1.f, 0.10f };
             canvas_rrect(c, ix + 4.f * s, iy + 4.f * s, isz - 8.f * s, isz - 8.f * s, 14.f * s, ph, ph, 0.f);
@@ -518,7 +550,6 @@ static void layer_draw(Layer *l, int pg, int *budget, unsigned icons)
     l->page = pg;
     l->stamp = G.stamp;
     l->icons = icons;
-    l->pressed = (G.pressed >= pg * G.per && G.pressed < (pg + 1) * G.per) ? G.pressed : -1;
     if (!l->h) {
         layer_class();
         l->h = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST,
@@ -553,8 +584,7 @@ static void layers_update(void)
     bool used[3] = { false, false, false };
     for (int pg = first; pg <= last; pg++) {
         Layer *l = layer_for(pg, first, last);
-        int want_pressed = (G.pressed >= pg * G.per && G.pressed < (pg + 1) * G.per) ? G.pressed : -1;
-        if (l->page != pg || l->stamp != G.stamp || l->pressed != want_pressed ||
+        if (l->page != pg || l->stamp != G.stamp ||
             (!moving && !l->complete && l->icons != icons))
             layer_draw(l, pg, &budget, icons);
         else
@@ -641,11 +671,10 @@ static void draw(Popup *p, Ui *u)
     bool on_field = ui_inside(u, fx, fy, fw, fh);
 
     EnterCriticalSection(&L.lock);
-    int before_n = L.nf;
-    filter();
     static const LpApp *seen_list;
-    if (wcscmp(before, L.query) || before_n != L.nf || seen_list != L.list) {
+    if (!G.stamp || wcscmp(before, L.query) || seen_list != L.list) {
         seen_list = L.list;
+        filter();
         L.page = 0;
         G.stamp++;
     }
@@ -698,7 +727,6 @@ static void draw(Popup *p, Ui *u)
         L.slide = sl;
         L.slide_v = 0.f;
     }
-    G.pressed = (u->down && !G.dragging && G.drag_armed) ? hot_idx : -1;
     bool clicked_item = false;
     if (u->released) {
         if (G.dragging) {
@@ -711,8 +739,7 @@ static void draw(Popup *p, Ui *u)
         } else if (hot_idx >= 0 && !u->consumed && G.drag_armed) {
             u->consumed = true;
             clicked_item = true;
-            launch(&L.list[L.filtered[hot_idx]]);
-            p->done = true;
+            p->done = launch(&L.list[L.filtered[hot_idx]]);
         }
         G.dragging = G.drag_armed = false;
     }
@@ -723,8 +750,7 @@ static void draw(Popup *p, Ui *u)
         u->again = true;
     }
     if (enter && L.nf > 0 && !clicked_item) {
-        launch(&L.list[L.filtered[0]]);
-        p->done = true;
+        p->done = launch(&L.list[L.filtered[0]]);
     }
     if (!p->done && L.nf > 0) layers_update();
     if (L.nf == 0)
@@ -784,7 +810,6 @@ void launchpad_show(bool search)
     L.focus_search = true;
     memset(&G, 0, sizeof G);
     for (int i = 0; i < 3; i++) G.ly[i].page = -1;
-    G.pressed = -1;
     (void)search;          /* the field always takes the keyboard; typing starts a search */
     Popup p;
     memset(&p, 0, sizeof p);
@@ -802,6 +827,8 @@ void launchpad_show(bool search)
     p.w = p.h = 100.f;
     popup_run(&p);
     layers_free(false);    /* already faded out with the popup, if it faded */
+    dock_background_changed();
+    menubar_background_changed();
     open = false;
     app_wake();
 }

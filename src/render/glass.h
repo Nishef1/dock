@@ -37,6 +37,7 @@ typedef struct Glass {
 /* capture the screen under rc, leaving out the windows in exclude[], and
    blur it; returns true when the result differs from the previous capture */
 bool glass_capture(Glass *g, RECT rc, int blur_px, const HWND *exclude, int nexclude);
+bool glass_capture_reduced(Glass *g, RECT rc, int blur_px, const HWND *exclude, int nexclude, int divisor);
 void glass_free(Glass *g);
 
 /* draw a glass rounded rectangle into the canvas; (ox, oy) is the canvas'

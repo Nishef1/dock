@@ -116,6 +116,7 @@ set(LITEDOCK_SOURCES
   src/core/platform.c
   src/render/canvas.c
   src/render/glass.c
+  src/render/icon_source.c
   src/shell/apps.c
   src/shell/folders.c
   src/shell/icons.c
@@ -191,4 +192,17 @@ if(BUILD_TESTING)
     set_property(TARGET tray-render-test PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
   endif()
   add_test(NAME tray-render COMMAND tray-render-test)
+  add_executable(icon-alpha-test ci/icon-alpha-test.c)
+  target_include_directories(icon-alpha-test PRIVATE src)
+  if(MSVC)
+    set_property(TARGET icon-alpha-test PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+  endif()
+  add_test(NAME icon-alpha COMMAND icon-alpha-test)
+  add_executable(icon-win-test ci/icon-win-test.c src/render/icon_source.c)
+  target_include_directories(icon-win-test PRIVATE src)
+  target_link_libraries(icon-win-test PRIVATE user32 gdi32)
+  if(MSVC)
+    set_property(TARGET icon-win-test PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+  endif()
+  add_test(NAME icon-win COMMAND icon-win-test)
 endif()

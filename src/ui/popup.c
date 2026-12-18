@@ -26,6 +26,19 @@ static bool g_registered;
 
 bool popup_any_open(void) { return g_depth > 0; }
 
+bool popup_covers(HWND window)
+{
+    RECT bounds;
+    if (!g_depth || !window || !GetWindowRect(window, &bounds)) return false;
+    for (int i = g_depth - 1; i >= 0; i--) {
+        const Popup *p = g_stack[i];
+        if (p->place == POP_FULLSCREEN && p->painted && p->shown_alpha == 255 &&
+            bounds.left >= p->x && bounds.top >= p->y && bounds.right <= p->x + p->cw &&
+            bounds.bottom <= p->y + p->ch) return true;
+    }
+    return false;
+}
+
 void popup_invalidate(void)
 {
     HWND h = g_notify;
@@ -142,7 +155,7 @@ static void capture(Popup *p)
         if (g_stack[i]->hwnd) ex[n++] = g_stack[i]->hwnd;
     RECT rc = { p->x, p->y, p->x + p->cw, p->y + p->ch };
     int blur = (int)lroundf((p->plain ? 46.f : 30.f) * p->s);
-    glass_capture(&p->glass, rc, blur, ex, n);
+    glass_capture_reduced(&p->glass, rc, blur, ex, n, p->place == POP_FULLSCREEN && p->plain ? 4 : 1);
 }
 
 bool popup_open(Popup *p)
@@ -172,9 +185,11 @@ bool popup_open(Popup *p)
     p->dirty = true;
     QueryPerformanceCounter(&p->last);
     /* first frame fully transparent, then show and fade in */
-    canvas_resize(&p->cv, p->cw, p->ch);
-    canvas_clear(&p->cv);
-    canvas_present_alpha(&p->cv, p->hwnd, p->x, p->y, 0);
+    if (!p->plain || p->place != POP_FULLSCREEN) {
+        canvas_resize(&p->cv, p->cw, p->ch);
+        canvas_clear(&p->cv);
+        canvas_present_alpha(&p->cv, p->hwnd, p->x, p->y, 0);
+    }
     ShowWindow(p->hwnd, SW_SHOWNOACTIVATE);
     if (!p->no_activate) {
         SetForegroundWindow(p->hwnd);
@@ -416,6 +431,7 @@ static void feed(Popup *p, const MSG *m)
             TrackMouseEvent(&tme);
             p->tracking = true;
         }
+        if (p->place == POP_FULLSCREEN && p->plain && !u->down) return;
         break;
     case WM_MOUSELEAVE:
         p->tracking = false;

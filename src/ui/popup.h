@@ -84,6 +84,7 @@ void popup_close(Popup *p);
 /* close every open popup (e.g. the app is quitting) */
 void popup_cancel_all(void);
 bool popup_any_open(void);
+bool popup_covers(HWND window);
 /* the monitor work area a popup at this anchor will be kept inside */
 void popup_work_area(const RECT *anchor, RECT *work);
 /* request a redraw from another thread or callback */

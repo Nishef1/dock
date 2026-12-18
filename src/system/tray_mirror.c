@@ -75,6 +75,7 @@ static bool grab_icon(Shot *s, HWND tray, RECT b, UINT dpi, TrayMirrorEntry *out
         !owner_at(tray, x, y + edge) || !owner_at(tray, x + edge, y + edge) ||
         !owner_at(tray, x + want / 2, y + want / 2)) return false;
     SetStretchBltMode(s->dc, HALFTONE);
+    SetBrushOrgEx(s->dc, 0, 0, NULL);
     if (!StretchBlt(s->dc, 0, 0, TRAY_PX, TRAY_PX, s->screen, x, y, want, want, SRCCOPY)) return false;
     GdiFlush();
     if (!owner_at(tray, x + want / 2, y + want / 2)) return false;
