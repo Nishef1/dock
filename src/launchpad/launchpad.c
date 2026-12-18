@@ -47,6 +47,7 @@ static struct {
     int     page;
     float   slide, slide_v; /* page animation */
     bool    focus_search, started;
+    bool    armed;            /* a button went down inside Launchpad */
     int     filtered[LP_MAX];
     int     nf;
 } L;
@@ -282,6 +283,10 @@ static void draw(Popup *p, Ui *u)
         L.started = true;
         if (L.focus_search) u->focus = 1;
     }
+    /* Launchpad opens under the pointer, so the release of the click that opened it
+       lands here; only a click that also started here counts */
+    if (u->pressed) L.armed = true;
+    if (!L.armed) u->released = false;
     Rgba white = { 1.f, 1.f, 1.f, 0.96f }, dim = { 1.f, 1.f, 1.f, 0.55f };
 
     /* search */
@@ -393,6 +398,7 @@ void launchpad_show(bool search)
     L.slide = 0.f;
     L.slide_v = 0.f;
     L.started = false;
+    L.armed = false;
     L.focus_search = true;
     (void)search;          /* the field always takes the keyboard; typing starts a search */
     Popup p;

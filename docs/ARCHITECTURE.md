@@ -1,16 +1,21 @@
 # How LiteDock is organised
 
-LiteDock is one process with one UI thread. It owns three top-level windows: the
-dock, the menu bar and (when open) the settings window. Each lives in its own module;
-they share the config, the renderer and the shell helpers.
+LiteDock is one process with one UI thread. Its main windows are the dock, the menu
+bar and (when open) the settings window; menus, panels, window previews and Launchpad
+are short-lived layered windows on top. Each lives in its own module; they share the
+config, the renderer, the UI kit and the shell and system helpers. Slow work (listing
+apps, Wi-Fi scans, weather downloads) runs on worker threads, which post a message back
+to the UI thread when they finish.
 
 ```
-CMakeLists.txt          build: C11 + Win32, fetches inih
+CMakeLists.txt          build: C11 + Win32, fetches inih and cJSON
 cmake/mingw-w64.cmake   toolchain file for cross-compiling from Linux/macOS
 res/                    version info and the DPI-aware manifest
 src/
   app/        main.c        entry point, message loop, frame pacing, config file watch,
                             event hooks, single instance, shared App state (app.h)
+              edges.[ch]    hot corners and revealing the hidden menu bar (a low-level
+                            mouse hook, installed only when one of them is in use)
   core/       common.h      Windows headers, small helpers
               config.[ch]   the settings schema, dock.ini load/save (uses inih)
               item.h        one dock item (pinned app, running app, separator)
@@ -20,16 +25,39 @@ src/
                             UpdateLayeredWindow presentation
               glass.[ch]    Liquid Glass: background capture, blur, refraction,
                             dispersion and specular rims
+  ui/         ui.[ch]       a small immediate-mode kit drawn with render/: text, icons
+                            (Segoe Fluent Icons), buttons, toggles, sliders, lists,
+                            text fields, the glass panel; the font choice
+              popup.[ch]    a glass popup window with its own modal loop; switching
+                            between menu bar items while one is open
+              menu.[ch]     shows any HMENU (an app's real menu or our own) as a
+                            LiteDock menu, with submenus and keyboard navigation
+  system/     system.h      one header for what the panels read and change
+              audio.c       volume, mute, output devices (Core Audio)
+              radios.c      Wi-Fi and Bluetooth on/off (Windows.Devices.Radios),
+                            paired Bluetooth devices
+              wifi.c        nearby networks and joining them (wlanapi, loaded on demand)
+              display.c     brightness (powrprof, DDC/CI for monitors), Night Shift
+                            (a gamma ramp), dark mode
+              power.c       battery, power mode, battery saver
+              input.c       keyboard layouts, media keys
+              weather.c     forecasts and city search from Open-Meteo (WinHTTP + cJSON)
   shell/      icons.c       large shell icons as mip chains with soft shadows
               apps.c        running windows, app matching (exe and AppUserModelID),
                             launch, activate, close
               folders.c     shell: folders, Recycle Bin
   dock/       dock.[ch]     layout, magnification, positions, drag and drop, stacks,
                             menus, bounce, badges, auto-hide, app bar
-  menubar/    menubar.[ch]  the top bar: system menu, front app and its menus,
-                            status items, clock
+              preview.[ch]  live window thumbnails above a hovered icon (DWM thumbnails)
+  launchpad/  launchpad.[ch] the full-screen app grid: lists shell:AppsFolder and the
+                            chosen folders on a worker thread, search and pages
+  menubar/    menubar.[ch]  the top bar: layout, the front app and its menus, status
+                            items, auto-hide
+              panels.[ch]   the panels behind the bar items: Control Center, Wi-Fi,
+                            sound, battery, keyboard, weather, calendar
   settings/   settings.[ch] the settings window, built from the schema
-ci/smoke-test.ps1           runs the exe on the CI desktop and takes screenshots
+ci/smoke-test.ps1           runs the exe on the CI desktop, opens every panel and takes
+                            screenshots
 docs/                       this file and DEPENDENCIES.md
 ```
 
@@ -54,3 +82,10 @@ docs/                       this file and DEPENDENCIES.md
   cannot leave our windows out, the dock falls back to the Windows blur backdrop.
 - **Shell knowledge stays in `shell/`.** The dock and menu bar ask it for icons,
   windows and folders and never talk to the shell directly.
+- **System knowledge stays in `system/`.** Panels call plain functions such as
+  `audio_volume()` or `wifi_scan()`; optional Windows DLLs (`wlanapi`, `powrprof`,
+  `dxva2`, `bluetoothapis`) are loaded on first use, so a PC without them still runs
+  LiteDock and the matching control just says it is not available.
+- **Our own menus.** Every menu bar item opens a LiteDock popup (`ui/popup.c`), never
+  a Windows flyout. An app's real menu bar is read with `GetMenu()` and shown through
+  `ui/menu.c`; the chosen command is posted back to the app as `WM_COMMAND`.
