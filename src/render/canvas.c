@@ -1,5 +1,5 @@
 /*
- * render.c - a tiny software rasteriser for the dock.
+ * canvas.c - a tiny software rasteriser for the dock and the menu bar.
  *
  * Everything is drawn into a 32-bit premultiplied BGRA buffer that is handed
  * to UpdateLayeredWindow, so the dock gets true per-pixel alpha with no GPU
@@ -11,7 +11,7 @@
  *   - icons are resampled with an exact area (box) filter from the nearest
  *     mip level, at sub-pixel positions, so magnification never shimmers.
  */
-#include "dock.h"
+#include "canvas.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -143,7 +143,7 @@ void canvas_fill_rect(Canvas *c, float x, float y, float w, float h, Rgba col)
 }
 
 /* signed distance from point to a rounded box centred at (cx, cy) */
-static inline float sd_rrect(float px, float py, float cx, float cy,
+float sd_rrect(float px, float py, float cx, float cy,
                              float hw, float hh, float r)
 {
     float qx = fabsf(px - cx) - (hw - r);
@@ -373,6 +373,67 @@ void canvas_image(Canvas *c, const Image *src, float x, float y, float size,
     blit_scaled(c->px, c->w, c->h, src, x, y, size, alpha, brightness);
 }
 
+void canvas_present(Canvas *c, HWND hwnd, int x, int y)
+{
+    if (!c->px) return;
+    GdiFlush();
+    POINT dst = { x, y }, src = { 0, 0 };
+    SIZE sz = { c->w, c->h };
+    BLENDFUNCTION bf = { AC_SRC_OVER, 0, 255, AC_SRC_ALPHA };
+    UpdateLayeredWindow(hwnd, NULL, &dst, &sz, c->dc, &src, 0, &bf, ULW_ALPHA);
+}
+
+/* ---------- blur ---------- */
+
+/* one horizontal box-blur pass over premultiplied rows, src -> dst (may not alias) */
+static void box_h(const uint32_t *src, uint32_t *dst, int w, int h, int r)
+{
+    float inv = 1.f / (float)(2 * r + 1);
+    for (int y = 0; y < h; y++) {
+        const uint32_t *s = src + (size_t)y * (size_t)w;
+        uint32_t *d = dst + (size_t)y * (size_t)w;
+        float acc[4] = { 0, 0, 0, 0 };
+        for (int i = -r; i <= r; i++) {
+            uint32_t p = s[i < 0 ? 0 : (i >= w ? w - 1 : i)];
+            for (int k = 0; k < 4; k++) acc[k] += (float)((p >> (8 * k)) & 255u);
+        }
+        for (int x = 0; x < w; x++) {
+            uint32_t o = 0;
+            for (int k = 0; k < 4; k++) o |= (uint32_t)to_u8(acc[k] * inv) << (8 * k);
+            d[x] = o;
+            int xa = x + r + 1, xr = x - r;
+            uint32_t pa = s[xa >= w ? w - 1 : xa], pr = s[xr < 0 ? 0 : xr];
+            for (int k = 0; k < 4; k++)
+                acc[k] += (float)((pa >> (8 * k)) & 255u) - (float)((pr >> (8 * k)) & 255u);
+        }
+    }
+}
+
+static void transpose(const uint32_t *src, uint32_t *dst, int w, int h)
+{
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++)
+            dst[(size_t)x * (size_t)h + (size_t)y] = src[(size_t)y * (size_t)w + (size_t)x];
+}
+
+void image_blur(Image *img, int r)
+{
+    if (!img->px || r < 1 || img->w < 2 || img->h < 2) return;
+    size_t n = (size_t)img->w * (size_t)img->h;
+    uint32_t *a = (uint32_t *)malloc(n * 4u), *b = (uint32_t *)malloc(n * 4u);
+    if (!a || !b) { free(a); free(b); return; }
+    /* three box passes approximate a gaussian; each pass radius ~ r/sqrt(3) */
+    int rr = (int)((float)r * 0.58f + 0.5f);
+    if (rr < 1) rr = 1;
+    memcpy(a, img->px, n * 4u);
+    box_h(a, b, img->w, img->h, rr); box_h(b, a, img->w, img->h, rr); box_h(a, b, img->w, img->h, rr);
+    transpose(b, a, img->w, img->h);
+    box_h(a, b, img->h, img->w, rr); box_h(b, a, img->h, img->w, rr); box_h(a, b, img->h, img->w, rr);
+    transpose(b, img->px, img->h, img->w);
+    free(a);
+    free(b);
+}
+
 /* ---------- text ---------- */
 
 /*
@@ -381,15 +442,15 @@ void canvas_image(Canvas *c, const Image *src, float x, float y, float size,
  * composite ourselves, because GDI cannot write alpha into a layered surface.
  * DrawTextW handles complex and right-to-left scripts such as Persian.
  */
-bool text_mask(const wchar_t *text, int px_height, Mask *out)
+bool text_mask(const wchar_t *text, const wchar_t *face, int px_height, int weight, Mask *out)
 {
     memset(out, 0, sizeof *out);
     if (!text || !*text) return false;
 
-    HFONT font = CreateFontW(-px_height, 0, 0, 0, FW_MEDIUM, FALSE, FALSE, FALSE,
+    HFONT font = CreateFontW(-px_height, 0, 0, 0, weight ? weight : FW_MEDIUM, FALSE, FALSE, FALSE,
                              DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS,
                              ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_SWISS,
-                             L"Segoe UI");
+                             face ? face : L"Segoe UI");
     if (!font) return false;
 
     HDC screen = GetDC(NULL);

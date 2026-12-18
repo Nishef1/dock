@@ -1,24 +1,59 @@
-# Starts dock.exe on the CI runner's desktop, checks it stays up, and saves screenshots.
+# Starts dock.exe on the CI runner's desktop, checks that it stays up, and saves
+# screenshots of the dock, the menu bar and the settings window. Each screenshot
+# is also printed to the log as base64 (lines "B64|name|..."), so the log alone
+# shows what was drawn.
 param([string]$Exe = "build/dock.exe", [string]$Out = "shots")
 $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type @"
 using System; using System.Runtime.InteropServices;
-public static class Mouse { [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); }
+public struct RECT { public int Left, Top, Right, Bottom; }
+public static class W {
+  [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, string title);
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern bool SystemParametersInfo(int a, int b, string c, int d);
+}
 "@
 New-Item -ItemType Directory -Force -Path $Out | Out-Null
 $exe = (Resolve-Path $Exe).Path
+$ini = Join-Path (Split-Path $exe) "dock.ini"
+$screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
 
-function Shot($name) {
-    $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+# A colourful wallpaper, so the glass has something to bend and blur.
+$wp = Join-Path $env:RUNNER_TEMP "wallpaper.bmp"
+$bmp = New-Object System.Drawing.Bitmap $screen.Width, $screen.Height
+$g = [System.Drawing.Graphics]::FromImage($bmp)
+$g.SmoothingMode = "AntiAlias"
+$grad = New-Object System.Drawing.Drawing2D.LinearGradientBrush((New-Object System.Drawing.Point 0, 0),
+        (New-Object System.Drawing.Point $screen.Width, $screen.Height),
+        [System.Drawing.Color]::FromArgb(255, 32, 72, 160), [System.Drawing.Color]::FromArgb(255, 220, 90, 120))
+$g.FillRectangle($grad, 0, 0, $screen.Width, $screen.Height)
+$colors = @("255,196,64", "64,200,160", "250,250,250", "120,60,200", "30,30,40")
+for ($i = 0; $i -lt 14; $i++) {
+    $c = $colors[$i % $colors.Count].Split(",")
+    $br = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(220, [int]$c[0], [int]$c[1], [int]$c[2]))
+    $x = ($i * 173) % $screen.Width; $y = $screen.Height - 60 - (($i * 97) % 220)
+    if ($i % 3 -eq 0) { $y = ($i * 13) % 40 }
+    $g.FillEllipse($br, $x, $y, 120 + ($i % 4) * 40, 70 + ($i % 3) * 30)
+}
+$font = New-Object System.Drawing.Font("Segoe UI", 40, [System.Drawing.FontStyle]::Bold)
+$g.DrawString("LiteDock glass test", $font, [System.Drawing.Brushes]::White, 40, $screen.Height - 170)
+$bmp.Save($wp, [System.Drawing.Imaging.ImageFormat]::Bmp)
+$g.Dispose(); $bmp.Dispose()
+[W]::SystemParametersInfo(0x14, 0, $wp, 3) | Out-Null   # SPI_SETDESKWALLPAPER
+Start-Sleep -Seconds 1
+
+function Shot($name, [System.Drawing.Rectangle]$area) {
+    $b = $screen
     $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
     $g = [System.Drawing.Graphics]::FromImage($bmp)
     $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
-    $file = Join-Path $Out "$name.png"
-    $bmp.Save($file, [System.Drawing.Imaging.ImageFormat]::Png)
-    # also print the part of the screen where the dock lives, so the log alone shows it
-    $ch = [Math]::Min(260, $b.Height)
-    $crop = $bmp.Clone((New-Object System.Drawing.Rectangle 0, ($b.Height - $ch), $b.Width, $ch), $bmp.PixelFormat)
+    $bmp.Save((Join-Path $Out "$name.png"), [System.Drawing.Imaging.ImageFormat]::Png)
+    if (-not $area) { $area = New-Object System.Drawing.Rectangle 0, 0, $b.Width, $b.Height }
+    $area = [System.Drawing.Rectangle]::Intersect($area, (New-Object System.Drawing.Rectangle 0, 0, $b.Width, $b.Height))
+    $crop = $bmp.Clone($area, $bmp.PixelFormat)
     $ms = New-Object System.IO.MemoryStream
     $crop.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
     $b64 = [Convert]::ToBase64String($ms.ToArray())
@@ -28,30 +63,79 @@ function Shot($name) {
     $crop.Dispose(); $ms.Dispose(); $g.Dispose(); $bmp.Dispose()
 }
 
-$b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-[Mouse]::SetCursorPos(10, 10) | Out-Null
+function WinRect($cls) {
+    $h = [W]::FindWindow($cls, $null)
+    if ($h -eq [IntPtr]::Zero -or -not [W]::IsWindowVisible($h)) { return $null }
+    $r = New-Object RECT
+    [W]::GetWindowRect($h, [ref]$r) | Out-Null
+    return $r
+}
+
+function Pad($r, $p) {
+    New-Object System.Drawing.Rectangle ($r.Left - $p), ($r.Top - $p), ($r.Right - $r.Left + 2 * $p), ($r.Bottom - $r.Top + 2 * $p)
+}
+
+function SetIni($key, $value) {
+    $lines = Get-Content $ini
+    $lines = $lines | ForEach-Object { if ($_ -match "^\s*$key\s*=") { "$key = $value" } else { $_ } }
+    Set-Content -Path $ini -Value $lines -Encoding utf8
+}
+
+[W]::SetCursorPos(400, 300) | Out-Null
 $p = Start-Process -FilePath $exe -PassThru
 Start-Sleep -Seconds 4
 if ($p.HasExited) { throw "dock.exe exited right after start (code $($p.ExitCode))" }
-Shot "1-dock"
 
-# hover over the middle of the dock to show the magnification
-[Mouse]::SetCursorPos([int]($b.Width / 2), $b.Height - 40) | Out-Null
+$dock = WinRect "LiteDock"
+if (-not $dock) { throw "the dock window is not visible" }
+"Dock window: {0},{1} - {2},{3}" -f $dock.Left, $dock.Top, $dock.Right, $dock.Bottom
+$bar = WinRect "LiteDockMenuBar"
+if ($bar) { "Menu bar window: {0},{1} - {2},{3}" -f $bar.Left, $bar.Top, $bar.Right, $bar.Bottom } else { "Menu bar window: not visible" }
+
+$bottom = New-Object System.Drawing.Rectangle 0, ($screen.Height - 240), $screen.Width, 240
+Shot "1-dock" $bottom
+if ($bar) { Shot "2-menubar" (New-Object System.Drawing.Rectangle 0, 0, $screen.Width, 60) }
+
+# hover over the dock to show the magnification: the shelf is in the bottom part of the window
+$cx = [int](($dock.Left + $dock.Right) / 2)
+$cy = $dock.Bottom - 30
+[W]::SetCursorPos($cx, $cy) | Out-Null
 Start-Sleep -Seconds 1
-Shot "2-hover"
-
-[Mouse]::SetCursorPos([int]($b.Width / 2) + 60, $b.Height - 40) | Out-Null
-Start-Sleep -Milliseconds 600
-Shot "3-hover-moved"
-
+Shot "3-hover" $bottom
+[W]::SetCursorPos($cx + 70, $cy) | Out-Null
+Start-Sleep -Milliseconds 700
+Shot "4-hover-moved" $bottom
 if ($p.HasExited) { throw "dock.exe crashed while hovering (code $($p.ExitCode))" }
+
+# idle cost
+[W]::SetCursorPos(400, 300) | Out-Null
+Start-Sleep -Seconds 1
+$p.Refresh()
 $cpu = $p.TotalProcessorTime.TotalMilliseconds
-[Mouse]::SetCursorPos(10, 10) | Out-Null
 Start-Sleep -Seconds 3
 $p.Refresh()
 $idle = $p.TotalProcessorTime.TotalMilliseconds - $cpu
 "Working set: {0:N1} MB, CPU while idle for 3 s: {1:N0} ms" -f ($p.WorkingSet64 / 1MB), $idle
-Shot "4-idle"
+
+# the settings window: a second start of the exe asks the running one to open it
+Start-Process -FilePath $exe -ArgumentList "--settings" | Out-Null
+Start-Sleep -Seconds 2
+$set = WinRect "LiteDockSettings"
+if ($set) { Shot "5-settings" (Pad $set 8) } else { "Settings window: not visible" }
+
+# dark theme and the left position, through dock.ini (the dock reloads it live)
+if (Test-Path $ini) {
+    SetIni "theme" "dark"
+    SetIni "position" "left"
+    Start-Sleep -Seconds 3
+    Shot "6-left-dark" (New-Object System.Drawing.Rectangle 0, 0, 300, $screen.Height)
+    Shot "7-menubar-dark" (New-Object System.Drawing.Rectangle 0, 0, $screen.Width, 60)
+    SetIni "position" "bottom"
+    SetIni "style" "frosted"
+    Start-Sleep -Seconds 3
+    Shot "8-frosted-dark" $bottom
+    if ($p.HasExited) { throw "dock.exe exited after a settings change (code $($p.ExitCode))" }
+}
+
 Stop-Process -Id $p.Id -Force
-$ini = Join-Path (Split-Path $exe) "dock.ini"
-if (Test-Path $ini) { "dock.ini was created:"; Get-Content $ini | Select-Object -First 5 }
+if (Test-Path $ini) { "dock.ini was created:"; Get-Content $ini | Select-Object -First 12 }

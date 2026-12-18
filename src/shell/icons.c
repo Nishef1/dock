@@ -7,7 +7,9 @@
  * display at the current DPI are kept, so a dock of 20 apps holds about 2 MB
  * of icon pixels.
  */
-#include "dock.h"
+#include "shell.h"
+#include "core/platform.h"
+#include "render/canvas.h"
 #include <shellapi.h>
 #include <shlobj.h>
 #include <shobjidl.h>
@@ -25,11 +27,6 @@ static const GUID kIID_IShellLinkW  = {0x000214F9,0x0000,0x0000,{0xC0,0x00,0x00,
 static const GUID kIID_IPersistFile = {0x0000010B,0x0000,0x0000,{0xC0,0x00,0x00,0x00,0x00,0x00,0x00,0x46}};
 static const GUID kIID_IPropStore   = {0x886D8EEB,0x8CF2,0x4446,{0x8D,0x02,0xCD,0xBA,0x1D,0xBD,0xCF,0x99}};
 static const PROPERTYKEY kPKEY_AUMID = {{0x9F4C2855,0x9F79,0x4B39,{0xA8,0xD0,0xE1,0xD4,0x2D,0xE1,0xD5,0xF3}}, 5};
-
-static bool is_shell_path(const wchar_t *p)
-{
-    return _wcsnicmp(p, L"shell:", 6) == 0 || (p[0] == L':' && p[1] == L':');
-}
 
 static bool ends_with_i(const wchar_t *s, const wchar_t *suffix)
 {
@@ -183,6 +180,25 @@ static bool downscale_area(const Image *s, int T, Image *d)
     return true;
 }
 
+/* a soft black silhouette of the icon, drawn under it as its shadow */
+static void make_shadow(IconMips *m)
+{
+    const Image *src = &m->lv[0];
+    for (int i = 0; i < m->levels; i++)
+        if (m->lv[i].w >= 48) src = &m->lv[i];
+    int n = src->w, pad = (n * 3 + 12) / 25;           /* 12% */
+    int S = n + 2 * pad;
+    if (!image_alloc(&m->shadow, S, S)) return;
+    memset(m->shadow.px, 0, (size_t)S * (size_t)S * 4);
+    for (int y = 0; y < n; y++)
+        for (int x = 0; x < n; x++) {
+            uint32_t a = src->px[(size_t)y * (size_t)n + (size_t)x] >> 24;
+            m->shadow.px[(size_t)(y + pad) * (size_t)S + (size_t)(x + pad)] = a << 24;
+        }
+    image_blur(&m->shadow, n / 14 + 1);
+    m->shadow_pad = (float)pad / (float)n;
+}
+
 bool icon_load(const wchar_t *path, int max_px, IconMips *out)
 {
     memset(out, 0, sizeof *out);
@@ -229,12 +245,14 @@ bool icon_load(const wchar_t *path, int max_px, IconMips *out)
         if (!downscale_area(prev, prev->w / 2, &out->lv[out->levels])) break;
         out->levels++;
     }
+    make_shadow(out);
     return true;
 }
 
 void icon_free(IconMips *m)
 {
     for (int i = 0; i < m->levels; i++) image_free(&m->lv[i]);
+    image_free(&m->shadow);
     m->levels = 0;
 }
 

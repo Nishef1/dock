@@ -6,7 +6,7 @@
  * by the packaged AppUserModelID when there is one (Store / UWP / Terminal),
  * by an explicit per-window AUMID, and otherwise by executable path.
  */
-#include "dock.h"
+#include "shell.h"
 #include <shellapi.h>
 #include <shobjidl.h>
 #include <propsys.h>
@@ -31,7 +31,8 @@ typedef struct ScanCtx {
     int      cap;
     bool     show_running;
     bool     added;
-    HWND     self1, self2;
+    const HWND *self;
+    int      nself;
     ProcInfo procs[96];
     int      nprocs;
 } ScanCtx;
@@ -118,7 +119,9 @@ static bool ends_with(const wchar_t *s, const wchar_t *suffix)
 static BOOL CALLBACK enum_cb(HWND h, LPARAM lp)
 {
     ScanCtx *c = (ScanCtx *)lp;
-    if (h == c->self1 || h == c->self2 || !is_app_window(h)) return TRUE;
+    for (int i = 0; i < c->nself; i++)
+        if (h == c->self[i]) return TRUE;
+    if (!is_app_window(h)) return TRUE;
 
     DWORD pid = 0;
     GetWindowThreadProcessId(h, &pid);
@@ -170,10 +173,11 @@ static BOOL CALLBACK enum_cb(HWND h, LPARAM lp)
         it->bounce_t = -1.f;
         it->presence = 0.f;
         it->presence_target = 1.f;
+        it->entry = -1;
         if (pkg[0])
-            swprintf(it->path, DOCK_PATH_CAP, L"shell:AppsFolder\\%ls", pkg);
+            swprintf(it->path, PATH_CAP, L"shell:AppsFolder\\%ls", pkg);
         else
-            wcsncpy(it->path, exe, DOCK_PATH_CAP - 1);
+            wcsncpy(it->path, exe, PATH_CAP - 1);
         item_resolve(it);
         if (pkg[0] && exe[0]) wcsncpy(it->match_exe, exe, MAX_PATH - 1);
         found = (*c->count)++;
@@ -181,18 +185,18 @@ static BOOL CALLBACK enum_cb(HWND h, LPARAM lp)
     }
 
     Item *it = &items[found];
-    if (it->nwin < DOCK_MAX_WINDOWS) it->wins[it->nwin++] = h;
+    if (it->nwin < ITEM_MAX_WINDOWS) it->wins[it->nwin++] = h;
     return TRUE;
 }
 
-ScanResult apps_scan(Item *items, int *count, int cap, bool show_running,
-                     HWND self1, HWND self2)
+ScanResult apps_scan(Item *items, int *count, int cap, bool show_running, bool keep_recent,
+                     const HWND *self, int nself)
 {
     static ScanCtx ctx;   /* big; keep it off the stack */
+    static bool before[256];
     ScanResult res = { false, false };
-    bool before[DOCK_MAX_ITEMS];
     int n0 = *count;
-    for (int i = 0; i < n0; i++) {
+    for (int i = 0; i < n0 && i < 256; i++) {
         before[i] = items[i].nwin > 0;
         items[i].nwin = 0;
     }
@@ -202,30 +206,45 @@ ScanResult apps_scan(Item *items, int *count, int cap, bool show_running,
     ctx.count = count;
     ctx.cap = cap;
     ctx.show_running = show_running;
-    ctx.self1 = self1;
-    ctx.self2 = self2;
+    ctx.self = self;
+    ctx.nself = nself;
     EnumWindows(enum_cb, (LPARAM)&ctx);
 
+    ULONGLONG now = GetTickCount64();
     res.added = ctx.added;
     res.changed = ctx.added;
     for (int i = 0; i < *count; i++) {
         Item *it = &items[i];
-        bool now = it->nwin > 0;
-        if (i < n0 && now != before[i]) res.changed = true;
-        if (!it->pinned && it->kind == ITEM_APP) {
-            if (!now && it->alive) {
-                it->alive = false;
-                it->presence_target = 0.f;
-                res.changed = true;
-            } else if (now && !it->alive) {
+        bool now_running = it->nwin > 0;
+        if (now_running) it->last_used = now;
+        if (i < n0 && i < 256 && now_running != before[i]) res.changed = true;
+        if (it->attention && !now_running) it->attention = false;
+        if (it->pinned || it->kind != ITEM_APP) continue;
+        if (now_running) {
+            if (!it->alive || it->recent) {
                 it->alive = true;
+                it->recent = false;
                 it->presence_target = 1.f;
                 res.changed = true;
-            } else if (!show_running && it->alive) {
+            }
+            if (!show_running) {
                 it->alive = false;
                 it->presence_target = 0.f;
                 res.changed = true;
             }
+        } else if (it->alive && !it->recent) {
+            if (keep_recent && show_running) {
+                it->recent = true;            /* stays in the recent-apps area */
+            } else {
+                it->alive = false;
+                it->presence_target = 0.f;
+            }
+            res.changed = true;
+        } else if (it->recent && !keep_recent) {
+            it->recent = false;
+            it->alive = false;
+            it->presence_target = 0.f;
+            res.changed = true;
         }
     }
     return res;
@@ -233,7 +252,7 @@ ScanResult apps_scan(Item *items, int *count, int cap, bool show_running,
 
 /* ---------- activation ---------- */
 
-static void bring_to_front(HWND h)
+void apps_activate(HWND h)
 {
     if (IsIconic(h)) ShowWindow(h, SW_RESTORE);
     if (SetForegroundWindow(h)) return;
@@ -266,11 +285,11 @@ void apps_click(Item *it)
     HWND fg = GetForegroundWindow();
     if (apps_owns_window(it, fg)) {
         if (it->nwin > 1)
-            bring_to_front(it->wins[it->nwin - 1]);
+            apps_activate(it->wins[it->nwin - 1]);
         else
             ShowWindowAsync(it->wins[0], SW_MINIMIZE);
     } else {
-        bring_to_front(it->wins[0]);
+        apps_activate(it->wins[0]);
     }
 }
 
@@ -282,12 +301,12 @@ void apps_close(Item *it)
 
 bool launch_item(const Item *it)
 {
-    wchar_t dir[DOCK_PATH_CAP];
+    wchar_t dir[PATH_CAP];
     dir[0] = 0;
     bool shellish = _wcsnicmp(it->path, L"shell:", 6) == 0 || it->path[0] == L':';
     if (!shellish) {
-        wcsncpy(dir, it->path, DOCK_PATH_CAP - 1);
-        dir[DOCK_PATH_CAP - 1] = 0;
+        wcsncpy(dir, it->path, PATH_CAP - 1);
+        dir[PATH_CAP - 1] = 0;
         DWORD attr = GetFileAttributesW(dir);
         if (attr == INVALID_FILE_ATTRIBUTES || !(attr & FILE_ATTRIBUTE_DIRECTORY)) {
             wchar_t *s = wcsrchr(dir, L'\\');

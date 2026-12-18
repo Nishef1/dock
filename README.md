@@ -1,116 +1,124 @@
 # LiteDock
 
-A macOS-style dock for Windows 10 and 11, written in plain C11 and the Win32 API.
-One ~110 KB executable, no runtime, no frameworks, no background CPU when you are not touching it.
+A macOS-style dock **and menu bar** for Windows 10 and 11, written in C11 and the Win32 API.
+One small executable, no runtime, no background CPU when you are not touching it.
 
-> **فارسی – شروع سریع:** فایل `dock.exe` را از بخش Releases همین ریپو دانلود و اجرا کنید. بار اول فایل `dock.ini` کنار آن ساخته می‌شود؛ برنامه‌ها و تنظیمات را آنجا عوض کنید (یا از منوی کلیک راست «Edit settings…»). تغییرات فایل بلافاصله اعمال می‌شود. برای ساختن از سورس، پایین‌تر بخش Build را ببینید.
+> **فارسی – شروع سریع:** فایل `dock.exe` را از [آخرین Release](https://github.com/Nishef1/dock/releases/latest) دانلود و اجرا کنید. داک پایین صفحه و نوار منو بالای صفحه باز می‌شوند. همه تنظیمات (ظاهر، شیشه، بزرگ‌نمایی، سرعت انیمیشن‌ها، رفتار و نوار بالا) در پنجره **Dock Settings…** هستند: روی داک کلیک راست کنید، یا یک بار دیگر `dock.exe` را اجرا کنید. تغییرها همان لحظه دیده می‌شوند و در `dock.ini` ذخیره می‌شوند.
 
 ## Features
 
-- **Smooth magnification** – the macOS wave, with the icon under the cursor held in place while its neighbours grow. Frames are paced to the display with `DwmFlush`, so it runs at your monitor's refresh rate.
-- **Zero idle cost** – when nothing animates the process sleeps in `MsgWaitForMultipleObjectsEx`; no timers tick.
-- **Sharp icons at any size** – icons come from the shell's 256 px image list and are resampled with an exact area filter from a mip chain, so they stay crisp from 16 px to the magnified size, at any DPI.
-- **Real blur** – the shelf uses the Windows blur / acrylic backdrop behind a rounded, translucent, anti-aliased shelf with a soft shadow. Light and dark follow the Windows theme.
-- **Running apps** – dots under running apps; running apps that are not pinned appear after a separator and fade in and out. Store / UWP apps are matched by their AppUserModelID.
-- **Click behaviour like macOS** – click launches or brings the app forward; clicking the app that is already in front cycles its windows (or minimises a single window). Shift, Ctrl or middle click opens a new window.
-- **Bounce** – icons bounce while an app launches and when an app asks for attention.
-- **Labels** – the app name in a small pill above the hovered icon.
-- **Auto-hide**, **reserve screen space** (maximised windows stay above the dock), and **hide when a full-screen app or game is in front**.
-- **Drag and drop** – drop a file on an app to open it with that app; drop an app or folder anywhere else on the dock to pin it.
-- **Right-click menu** – open / new window, show in File Explorer, keep in / remove from Dock, quit the app, auto-hide, magnification, start with Windows, edit and reload settings, quit LiteDock.
-- **Per-monitor DPI aware** (PerMonitorV2) and live settings reload when `dock.ini` changes.
+**Look**
+- **Liquid Glass** shelf and menu bar: the desktop behind them is blurred, bent at the
+  edges, split slightly into colours at the rim and lit with a soft highlight. Also
+  *Frosted glass*, *Windows blur*, *Windows acrylic* and *Solid*.
+- Light and dark themes, following Windows or set by hand.
+- Crisp icons at any size and DPI, each with a soft shadow; running-app dots; red
+  attention badges; app names in a small pill.
+
+**Dock**
+- The macOS magnification wave (smooth, gaussian or linear), with smooth or spring motion.
+- Bottom, left or right of the screen.
+- Pinned apps, a separator, then running apps and recently closed apps.
+- Drag icons to reorder them; drag one off the dock to remove it. Drop a file on an
+  app to open it there; drop an app or folder on the dock to pin it.
+- Downloads and Recycle Bin stacks: click to see the newest files.
+- Right-click an app: its open windows, New Window, Show in File Explorer, Keep in /
+  Remove from Dock, Quit. Right-click the dock for hiding, magnification, position,
+  Start with Windows and settings.
+- Click like macOS: launch or bring forward; click the front app again to cycle its
+  windows or minimise it.
+- Icons bounce while an app opens and when it asks for attention.
+- Auto-hide (Ctrl+Alt+D), reserve screen space, hide during full-screen apps and games.
+
+**Menu bar** (same process, same exe)
+- Across the top of the primary screen; maximised windows stop below it.
+- A system menu (About This PC, System Settings, Task Manager, Sleep, Restart, Shut
+  Down, Lock, Sign Out), the front app's name with Minimize / Zoom / Close / Quit,
+  and the front app's own menus for classic Windows apps.
+- Keyboard language, battery (on laptops), Wi-Fi, volume, search, and the date and
+  clock, which open the matching Windows panels.
+- Text turns light or dark depending on what is behind the bar, like macOS.
+
+**Settings window**
+- Every option in one window, with a live preview: look, glass, magnification,
+  animation (bounce height, duration and count, magnification, fade and hide speeds,
+  easing), behaviour, and the menu bar.
 
 ## Download
 
 Every push to `main` is built on GitHub's Windows machines and published as the
-[latest release](https://github.com/Nishef1/dock/releases/latest) — just download
-`dock.exe` from there. The build also starts the dock on a real Windows desktop and
-saves screenshots as a `screenshots` artifact on the run's page under **Actions**.
-Pushing a tag like `v1.0.0` publishes a versioned release.
+[latest release](https://github.com/Nishef1/dock/releases/latest): download
+`dock.exe` and run it. The build also runs the dock on a Windows desktop and saves
+screenshots on the run's page under **Actions**. Pushing a tag like `v2.0.0`
+publishes a versioned release.
 
 ## Build
 
-Any of these produces `build\dock.exe`.
-
-**MinGW-w64 from Linux or macOS (cross-compile)**
+LiteDock uses CMake 3.20+ and fetches its one library (inih) at configure time.
 
 ```sh
-make
+# MinGW-w64, cross-compiling from Linux or macOS
+cmake -S . -B build -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64.cmake
+cmake --build build
+
+# MSYS2 UCRT64 / MINGW64 on Windows
+cmake -S . -B build -G Ninja && cmake --build build
+
+# Visual Studio
+cmake -S . -B build -A x64 && cmake --build build --config Release
 ```
 
-**MSYS2 (MINGW64 or UCRT64 shell) on Windows**
+`make` and `build.bat` are short wrappers around the same commands.
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how the code is laid out and
+[docs/DEPENDENCIES.md](docs/DEPENDENCIES.md) for each library and its license.
 
-```sh
-make CROSS=
-```
+## `dock.ini`
 
-**MinGW-w64 gcc on Windows without make** (w64devkit, WinLibs…)
-
-```bat
-build-mingw.bat
-```
-
-**Visual Studio** – open the *x64 Native Tools Command Prompt* and run
-
-```bat
-build.bat
-```
-
-## Settings: `dock.ini`
-
-The first run writes a commented `dock.ini` next to `dock.exe` (or in `%APPDATA%\LiteDock\` if that folder is read-only). Edits are picked up as soon as you save.
+The first run writes a commented `dock.ini` next to `dock.exe` (or in
+`%APPDATA%\LiteDock\` if that folder is read-only). The settings window edits it for
+you, and hand edits are picked up as soon as you save.
 
 ```ini
 [dock]
-icon_size     = 48        ; resting icon size (px at 100% scaling)
-max_size      = 80        ; icon size under the cursor
-magnify       = 1
-magnify_range = 3         ; how many icons the wave spreads over
-spacing       = 6
-bottom_margin = 6
-autohide      = 0
-hide_delay    = 350       ; ms
-show_running  = 1
-reserve_space = 0
-labels        = 1
-bounce        = 1
-hide_on_fullscreen = 1
-backdrop      = blur      ; none | blur | acrylic
-theme         = auto      ; auto | light | dark
+style       = glass      ; glass | frosted | blur | acrylic | solid
+theme       = auto       ; auto | light | dark
+position    = bottom     ; bottom | left | right
+icon_size   = 50
+max_size    = 86
+magnify_speed = 220      ; ms
+bounce_duration = 900    ; ms
+; ...every other option, with its range, is listed in the file
+
+[menubar]
+enabled     = 1
+style       = glass
 
 [apps]
-; path | label (optional) | arguments (optional)
-%windir%\explorer.exe | File Explorer
-%ProgramFiles%\Google\Chrome\Application\chrome.exe | Google Chrome
-shell:AppsFolder\Microsoft.WindowsTerminal_8wekyb3d8bbwe!App | Terminal
--
-shell:Downloads | Downloads
+; app = path | label (optional) | arguments (optional)
+app = %windir%\explorer.exe | File Explorer
+app = shell:AppsFolder\Microsoft.WindowsTerminal_8wekyb3d8bbwe!App | Terminal
+separator =
+app = shell:Downloads
+app = shell:RecycleBinFolder
 ```
 
-- A path can be an `.exe`, a `.lnk` shortcut, a folder, a file, a path with `%ENV%` variables, or a `shell:` location. Lines whose path does not exist on this PC are skipped.
-- `-` draws a separator.
-- **Store apps:** use `shell:AppsFolder\<AppUserModelID>`. To list the IDs, run this in PowerShell:
-
-  ```powershell
-  Get-StartApps | Sort-Object Name
-  ```
-
-- *Keep in Dock* and *Remove from Dock* edit this file for you and keep your comments.
+- A path can be an `.exe`, a `.lnk`, a folder, a file, a path with `%ENV%` variables
+  or a `shell:` location. Lines whose path does not exist on this PC are skipped.
+- **Store apps:** use `shell:AppsFolder\<AppUserModelID>`. To list the IDs, run
+  `Get-StartApps | Sort-Object Name` in PowerShell.
+- Files from version 1 (bare path lines, `-` separators, `backdrop =`) still load.
 
 ## Notes and limits
 
-- The dock lives on the primary monitor, at the bottom.
-- Icons cannot be reordered by dragging yet; change the order in `dock.ini`.
-- The blur uses an undocumented but long-stable Windows API (`SetWindowCompositionAttribute`). If it is unavailable the shelf is drawn translucent without blur.
-- Only one copy runs at a time.
-
-### What to check on a real Windows desktop
-
-This build was compiled and its drawing code was tested off Windows; it has not yet been run on a Windows desktop. Things worth checking first:
-
-1. It starts, the shelf is rounded and blurred, and there is no dark rectangle behind it.
-2. Magnification is smooth and the icons stay sharp at your display scaling.
-3. Store apps (Terminal, Calculator, Settings) show their real icons and get a running dot when open.
-4. Clicking a running app brings it forward even when another app has focus.
-5. A full-screen video or game hides the dock; leaving it brings the dock back.
-6. Moving the dock between monitors with different scaling (or changing scaling) redraws it at the right size.
+- The dock and the menu bar live on the primary monitor.
+- App menus in the menu bar work for classic Windows apps that have a menu bar
+  (Notepad, Paint, many desktop tools). Apps that draw their own menus (browsers,
+  Office, Store apps) show their name and the window menu only.
+- Badges show when an app asks for attention (a flashing taskbar button); Windows
+  does not share unread counts with other programs.
+- Liquid Glass copies the screen behind the bar a few times a second at most, and
+  only when something changed. If Windows will not let LiteDock leave its own windows
+  out of that copy, it switches to the Windows blur style by itself.
+- The blur and acrylic styles use a long-stable but undocumented Windows API
+  (`SetWindowCompositionAttribute`).
+- Only one copy runs at a time; starting `dock.exe` again opens the settings.

@@ -1,0 +1,412 @@
+/*
+ * main.c - entry point and frame loop.
+ *
+ * Everything runs on one thread. While something moves we render once per
+ * display refresh (DwmFlush paces us to vsync); when everything has settled
+ * we block in MsgWaitForMultipleObjects and use no CPU at all.
+ */
+#include "app.h"
+#include "core/platform.h"
+#include "dock/dock.h"
+#include "menubar/menubar.h"
+#include "settings/settings.h"
+#include <shellapi.h>
+#include <shlobj.h>
+#include <dwmapi.h>
+#include <wchar.h>
+#include <stdio.h>
+#include <string.h>
+
+App app;
+
+enum { T_SAVE = 1, T_RELOAD, T_BACKGROUND, T_GLASS, T_FULLSCREEN };
+#define HOTKEY_AUTOHIDE 1
+
+static struct {
+    HWND          wnd;             /* hidden message window */
+    bool          wake;
+    UINT          msg_open_settings;
+    FILETIME      cfg_time;
+    wchar_t       cfg_dir[MAX_PATH];
+    HANDLE        dir_change;
+    HWINEVENTHOOK hook_fg, hook_loc;
+    LARGE_INTEGER freq, last;
+    bool          quitting;
+} m;
+
+void app_wake(void) { m.wake = true; }
+
+bool app_owns(HWND h)
+{
+    if (!h) return false;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(h, &pid);
+    return pid == GetCurrentProcessId();
+}
+
+int app_windows(HWND *out, int cap)
+{
+    int n = 0;
+    HWND all[3] = { dock_hwnd(), menubar_hwnd(), NULL };
+    for (int i = 0; i < 3 && n < cap; i++)
+        if (all[i]) out[n++] = all[i];
+    return n;
+}
+
+/* ---------- theme ---------- */
+
+static void resolve_theme(void)
+{
+    app.dark = app.cfg.theme == THEME_DARK || (app.cfg.theme == THEME_AUTO && system_is_dark());
+}
+
+/* ---------- dock.ini ---------- */
+
+static void choose_config_path(void)
+{
+    wchar_t exe[MAX_PATH];
+    GetModuleFileNameW(NULL, exe, MAX_PATH);
+    wchar_t *s = wcsrchr(exe, L'\\');
+    if (s) *s = 0;
+    swprintf(app.cfg_path, MAX_PATH, L"%ls\\dock.ini", exe);
+    if (GetFileAttributesW(app.cfg_path) == INVALID_FILE_ATTRIBUTES && !config_write_default(app.cfg_path)) {
+        /* exe folder not writable: fall back to %APPDATA%\LiteDock */
+        wchar_t dir[MAX_PATH];
+        if (SUCCEEDED(SHGetFolderPathW(NULL, CSIDL_APPDATA, NULL, 0, dir))) {
+            swprintf(app.cfg_path, MAX_PATH, L"%ls\\LiteDock", dir);
+            CreateDirectoryW(app.cfg_path, NULL);
+            swprintf(app.cfg_path, MAX_PATH, L"%ls\\LiteDock\\dock.ini", dir);
+            if (GetFileAttributesW(app.cfg_path) == INVALID_FILE_ATTRIBUTES) config_write_default(app.cfg_path);
+        }
+    }
+    wcsncpy(m.cfg_dir, app.cfg_path, MAX_PATH - 1);
+    s = wcsrchr(m.cfg_dir, L'\\');
+    if (s) *s = 0;
+}
+
+static bool load_config(void)
+{
+    Config c;
+    int n = 0;
+    if (!config_load(app.cfg_path, &c, app.apps, &n, APP_MAX_ITEMS)) return false;
+    app.cfg = c;
+    app.napps = n;
+    file_time(app.cfg_path, &m.cfg_time);
+    return true;
+}
+
+static void restart_glass_timer(void)
+{
+    bool glass = app.cfg.style == STYLE_GLASS || app.cfg.style == STYLE_FROSTED ||
+                 (app.cfg.mb_enabled && (app.cfg.mb_style == STYLE_GLASS || app.cfg.mb_style == STYLE_FROSTED));
+    if (glass && app.cfg.glass_refresh >= 50.f)
+        SetTimer(m.wnd, T_GLASS, (UINT)app.cfg.glass_refresh, NULL);
+    else
+        KillTimer(m.wnd, T_GLASS);
+}
+
+void app_reload(void)
+{
+    if (!load_config()) return;          /* keep what we have if the file is unreadable */
+    resolve_theme();
+    dock_apply(true);
+    menubar_apply();
+    settings_sync();
+    restart_glass_timer();
+    app_wake();
+}
+
+void app_set_config(const Config *c)
+{
+    bool theme = c->theme != app.cfg.theme;
+    app.cfg = *c;
+    if (theme) resolve_theme();
+    dock_apply(false);
+    menubar_apply();
+    restart_glass_timer();
+    SetTimer(m.wnd, T_SAVE, 400, NULL);
+    app_wake();
+}
+
+static void save_now(void)
+{
+    KillTimer(m.wnd, T_SAVE);
+    if (config_save(app.cfg_path, &app.cfg)) file_time(app.cfg_path, &m.cfg_time);
+}
+
+void app_open_settings(void) { settings_open(); }
+
+void app_edit_ini(void)
+{
+    save_now();
+    ShellExecuteW(NULL, L"open", app.cfg_path, NULL, NULL, SW_SHOWNORMAL);
+}
+
+void app_quit(void)
+{
+    if (m.quitting) return;
+    m.quitting = true;
+    save_now();
+    PostQuitMessage(0);
+}
+
+/* ---------- start with Windows ---------- */
+
+static const wchar_t kRunKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+
+bool app_startup_enabled(void)
+{
+    DWORD sz = 0;
+    return RegGetValueW(HKEY_CURRENT_USER, kRunKey, APP_NAME, RRF_RT_REG_SZ, NULL, NULL, &sz) == ERROR_SUCCESS;
+}
+
+void app_set_startup(bool on)
+{
+    HKEY k;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, kRunKey, 0, KEY_SET_VALUE, &k) != ERROR_SUCCESS) return;
+    if (!on) {
+        RegDeleteValueW(k, APP_NAME);
+    } else {
+        wchar_t exe[MAX_PATH], cmd[MAX_PATH + 4];
+        GetModuleFileNameW(NULL, exe, MAX_PATH);
+        swprintf(cmd, MAX_PATH + 4, L"\"%ls\"", exe);
+        RegSetValueExW(k, APP_NAME, 0, REG_SZ, (const BYTE *)cmd, (DWORD)((wcslen(cmd) + 1) * sizeof(wchar_t)));
+    }
+    RegCloseKey(k);
+}
+
+/* ---------- full screen, foreground, background ---------- */
+
+static void check_fullscreen(void)
+{
+    bool fs = app.cfg.hide_on_fullscreen && is_fullscreen_window(GetForegroundWindow());
+    if (fs == app.fullscreen) return;
+    app.fullscreen = fs;
+    dock_fullscreen_changed();
+    menubar_fullscreen_changed();
+    app_wake();
+}
+
+static void background_changed_soon(void)
+{
+    SetTimer(m.wnd, T_BACKGROUND, 120, NULL);
+}
+
+static void CALLBACK on_win_event(HWINEVENTHOOK hook, DWORD ev, HWND h, LONG obj, LONG child,
+                                  DWORD thread, DWORD time);
+
+static void watch_foreground_moves(HWND fg)
+{
+    if (m.hook_loc) {
+        UnhookWinEvent(m.hook_loc);
+        m.hook_loc = NULL;
+    }
+    DWORD pid = 0;
+    if (fg) GetWindowThreadProcessId(fg, &pid);
+    if (pid && pid != GetCurrentProcessId())
+        m.hook_loc = SetWinEventHook(EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE, NULL,
+                                     on_win_event, pid, 0, WINEVENT_OUTOFCONTEXT);
+}
+
+static void CALLBACK on_win_event(HWINEVENTHOOK hook, DWORD ev, HWND h, LONG obj, LONG child,
+                                  DWORD thread, DWORD time)
+{
+    (void)hook; (void)thread; (void)time;
+    if (ev == EVENT_SYSTEM_FOREGROUND) {
+        if (!app_owns(h)) app.last_app = h;
+        watch_foreground_moves(h);
+        check_fullscreen();
+        menubar_foreground_changed(h);
+        background_changed_soon();
+    } else if (ev == EVENT_SYSTEM_MINIMIZEEND || ev == EVENT_SYSTEM_MINIMIZESTART) {
+        background_changed_soon();
+    } else if (ev == EVENT_OBJECT_LOCATIONCHANGE && obj == OBJID_WINDOW && child == CHILDID_SELF &&
+               h == GetForegroundWindow()) {
+        SetTimer(m.wnd, T_FULLSCREEN, 60, NULL);
+        background_changed_soon();
+    }
+}
+
+/* ---------- message window ---------- */
+
+static LRESULT CALLBACK app_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
+{
+    if (msg == m.msg_open_settings && msg) {
+        settings_open();
+        return 0;
+    }
+    switch (msg) {
+    case WM_TIMER:
+        if (wp != T_GLASS) KillTimer(h, wp);
+        if (wp == T_SAVE) save_now();
+        else if (wp == T_RELOAD) app_reload();
+        else if (wp == T_FULLSCREEN) check_fullscreen();
+        else if (wp == T_BACKGROUND || wp == T_GLASS) {
+            dock_background_changed();
+            menubar_background_changed();
+        }
+        return 0;
+    case WM_HOTKEY:
+        if (wp == HOTKEY_AUTOHIDE) {
+            Config c = app.cfg;
+            c.autohide = !c.autohide;
+            app_set_config(&c);
+            settings_sync();
+        }
+        return 0;
+    case WM_SETTINGCHANGE:
+        if (lp && !wcscmp((const wchar_t *)lp, L"ImmersiveColorSet")) {
+            bool was = app.dark;
+            resolve_theme();
+            if (was != app.dark) {
+                dock_theme_changed();
+                menubar_theme_changed();
+                app_wake();
+            }
+        }
+        if (wp == SPI_SETDESKWALLPAPER) background_changed_soon();
+        return 0;
+    }
+    return DefWindowProcW(h, msg, wp, lp);
+}
+
+static void on_dir_change(void)
+{
+    FindNextChangeNotification(m.dir_change);
+    FILETIME ft;
+    if (file_time(app.cfg_path, &ft) && CompareFileTime(&ft, &m.cfg_time) != 0)
+        SetTimer(m.wnd, T_RELOAD, 200, NULL);   /* let the editor finish writing */
+}
+
+/* ---------- frame loop ---------- */
+
+static bool busy(void)
+{
+    return m.wake || dock_busy() || menubar_busy();
+}
+
+static void frame(void)
+{
+    LARGE_INTEGER now;
+    QueryPerformanceCounter(&now);
+    float dt = (float)((double)(now.QuadPart - m.last.QuadPart) / (double)m.freq.QuadPart);
+    m.last = now;
+    if (dt > 0.05f) dt = 0.05f;
+    if (dt < 0.f) dt = 0.f;
+    m.wake = false;
+    dock_frame(dt);
+    menubar_frame(dt);
+}
+
+static bool pump(void)
+{
+    MSG msg;
+    while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) {
+        if (msg.message == WM_QUIT) return false;
+        HWND s = settings_hwnd();
+        if (s && IsDialogMessageW(s, &msg)) continue;
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+    return true;
+}
+
+int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
+{
+    (void)prev; (void)show;
+    bool want_settings = cmd && wcsstr(cmd, L"--settings");
+    m.msg_open_settings = RegisterWindowMessageW(L"LiteDock.OpenSettings");
+
+    HANDLE single = CreateMutexW(NULL, TRUE, L"LiteDock.SingleInstance");
+    if (GetLastError() == ERROR_ALREADY_EXISTS) {
+        /* already running: starting it again opens the settings */
+        HWND other = FindWindowW(L"LiteDockApp", NULL);
+        if (other) {
+            DWORD pid = 0;
+            GetWindowThreadProcessId(other, &pid);
+            AllowSetForegroundWindow(pid);
+            PostMessageW(other, m.msg_open_settings, 0, 0);
+        }
+        return 0;
+    }
+
+    enable_per_monitor_dpi();
+    CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    QueryPerformanceFrequency(&m.freq);
+    QueryPerformanceCounter(&m.last);
+    app.inst = inst;
+
+    WNDCLASSEXW wc;
+    memset(&wc, 0, sizeof wc);
+    wc.cbSize = sizeof wc;
+    wc.hInstance = inst;
+    wc.lpfnWndProc = app_proc;
+    wc.lpszClassName = L"LiteDockApp";
+    RegisterClassExW(&wc);
+    m.wnd = CreateWindowExW(0, L"LiteDockApp", APP_NAME, WS_OVERLAPPED, 0, 0, 0, 0, NULL, NULL, inst, NULL);
+    if (!m.wnd) return 1;
+
+    choose_config_path();
+    if (!load_config()) config_defaults(&app.cfg);
+    resolve_theme();
+    app.last_app = GetForegroundWindow();
+
+    /* the menu bar first, so its reservation at the top is in place when the dock measures */
+    menubar_create();
+    if (!dock_create()) return 1;
+    restart_glass_timer();
+
+    m.hook_fg = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, NULL,
+                                on_win_event, 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+    SetWinEventHook(EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND, NULL,
+                    on_win_event, 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+    watch_foreground_moves(GetForegroundWindow());
+    check_fullscreen();
+    RegisterHotKey(m.wnd, HOTKEY_AUTOHIDE, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'D');
+
+    m.dir_change = FindFirstChangeNotificationW(m.cfg_dir, FALSE,
+                                                FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_FILE_NAME);
+    if (m.dir_change == INVALID_HANDLE_VALUE) m.dir_change = NULL;
+
+    if (want_settings) settings_open();
+    app_wake();
+
+    bool was_idle = true;
+    for (;;) {
+        if (busy()) {
+            if (was_idle) {
+                QueryPerformanceCounter(&m.last);
+                was_idle = false;
+            }
+            if (!pump()) break;
+            if (m.dir_change && WaitForSingleObject(m.dir_change, 0) == WAIT_OBJECT_0) on_dir_change();
+            if (!busy()) continue;
+            LARGE_INTEGER t0, t1;
+            QueryPerformanceCounter(&t0);
+            frame();
+            /* pace to the compositor (vsync); fall back to a short sleep */
+            if (FAILED(DwmFlush())) Sleep(7);
+            QueryPerformanceCounter(&t1);
+            if ((double)(t1.QuadPart - t0.QuadPart) / (double)m.freq.QuadPart < 0.001) Sleep(1);
+        } else {
+            was_idle = true;
+            DWORD nh = m.dir_change ? 1u : 0u;
+            DWORD r = MsgWaitForMultipleObjectsEx(nh, nh ? &m.dir_change : NULL, INFINITE,
+                                                  QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+            if (nh && r == WAIT_OBJECT_0) on_dir_change();
+            if (!pump()) break;
+        }
+    }
+
+    save_now();
+    UnregisterHotKey(m.wnd, HOTKEY_AUTOHIDE);
+    if (m.hook_loc) UnhookWinEvent(m.hook_loc);
+    if (m.hook_fg) UnhookWinEvent(m.hook_fg);
+    if (m.dir_change) FindCloseChangeNotification(m.dir_change);
+    dock_destroy();
+    menubar_destroy();
+    DestroyWindow(m.wnd);
+    CoUninitialize();
+    if (single) CloseHandle(single);
+    return 0;
+}

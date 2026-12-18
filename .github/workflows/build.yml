@@ -28,11 +28,14 @@ jobs:
         with:
           msystem: UCRT64
           update: true
-          install: make
-          pacboy: gcc:p
+          install: git
+          pacboy: gcc:p cmake:p ninja:p
 
       - name: Build
-        run: make CROSS=
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build
+          ls -l build/dock.exe
 
       - name: Run the dock and take screenshots
         shell: pwsh
@@ -44,6 +47,7 @@ jobs:
           path: |
             build/dock.exe
             README.md
+            THIRD_PARTY_NOTICES.md
 
       - uses: actions/upload-artifact@v7
         if: always()
@@ -57,10 +61,11 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: ilammy/msvc-dev-cmd@v1
       - name: Build
-        shell: cmd
-        run: build.bat
+        run: |
+          cmake -S . -B build -A x64
+          cmake --build build --config Release
+          Get-Item build/Release/dock.exe | Format-Table Name, Length
 
   release:
     name: Publish release
@@ -82,7 +87,7 @@ jobs:
         run: |
           cd dist
           (cd build 2>/dev/null && mv dock.exe ..) || true
-          zip -q LiteDock.zip dock.exe README.md
+          zip -q LiteDock.zip dock.exe README.md THIRD_PARTY_NOTICES.md
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             gh release create "$GITHUB_REF_NAME" dock.exe LiteDock.zip -R "$REPO" \
               --title "LiteDock $GITHUB_REF_NAME" --generate-notes --latest

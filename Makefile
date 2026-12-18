@@ -1,31 +1,17 @@
-# LiteDock - build with MinGW-w64 (cross-compile from Linux/macOS, or MSYS2 on Windows)
-#   make                 -> build/dock.exe
-#   make CROSS=          -> use plain gcc/windres (MSYS2 MINGW64 shell)
-CROSS   ?= x86_64-w64-mingw32-
-CC      := $(CROSS)gcc
-WINDRES := $(CROSS)windres
+# Convenience wrapper around CMake (cross-compiles with MinGW-w64 on Linux/macOS).
+#   make          -> build/dock.exe
+#   make NATIVE=1 -> no toolchain file (MSYS2 UCRT64/MINGW64 shell on Windows)
+BUILD ?= build
+ifeq ($(NATIVE),)
+TOOLCHAIN := -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64.cmake
+endif
 
-CFLAGS  ?= -O2 -std=c11 -Wall -Wextra -municode -DUNICODE -D_UNICODE \
-           -ffunction-sections -fno-ident
-LDFLAGS ?= -municode -mwindows -s -Wl,--gc-sections -static-libgcc
-LIBS    := -luser32 -lgdi32 -lshell32 -lole32 -ldwmapi -lversion -ladvapi32
-
-SRC := src/main.c src/render.c src/icons.c src/apps.c src/config.c
-OBJ := $(patsubst src/%.c,build/%.o,$(SRC)) build/dock.res.o
-
-build/dock.exe: $(OBJ)
-	$(CC) $(LDFLAGS) -o $@ $^ $(LIBS)
-
-build/%.o: src/%.c src/dock.h | build
-	$(CC) $(CFLAGS) -c $< -o $@
-
-build/dock.res.o: res/dock.rc res/dock.manifest | build
-	$(WINDRES) -I res res/dock.rc -O coff -o $@
-
-build:
-	mkdir -p build
+$(BUILD)/dock.exe: FORCE
+	cmake -S . -B $(BUILD) -G Ninja -DCMAKE_BUILD_TYPE=Release $(TOOLCHAIN)
+	cmake --build $(BUILD)
 
 clean:
-	rm -rf build
+	rm -rf $(BUILD)
 
-.PHONY: clean
+.PHONY: clean FORCE
+FORCE:

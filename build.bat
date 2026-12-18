@@ -1,10 +1,14 @@
 @echo off
-rem LiteDock - build with Visual Studio (run from a "x64 Native Tools Command Prompt")
+rem LiteDock - build on Windows with CMake (Visual Studio, or MinGW gcc + Ninja)
+rem   build.bat          -> build\dock.exe   (needs CMake 3.20+ on PATH)
 setlocal
-if not exist build mkdir build
-rc /nologo /i res /fo build\dock.res res\dock.rc || exit /b 1
-cl /nologo /O2 /std:c11 /W3 /DUNICODE /D_UNICODE /D_CRT_SECURE_NO_WARNINGS ^
-   /Fobuild\ /Febuild\dock.exe src\*.c build\dock.res ^
-   /link /SUBSYSTEM:WINDOWS /ENTRY:wWinMainCRTStartup /MANIFEST:NO ^
-   user32.lib gdi32.lib shell32.lib ole32.lib dwmapi.lib version.lib advapi32.lib uuid.lib || exit /b 1
+where ninja >nul 2>nul && where gcc >nul 2>nul && (
+  cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release || exit /b 1
+  cmake --build build || exit /b 1
+  goto done
+)
+cmake -S . -B build -A x64 || exit /b 1
+cmake --build build --config Release || exit /b 1
+copy /y build\Release\dock.exe build\dock.exe >nul
+:done
 echo Built build\dock.exe
