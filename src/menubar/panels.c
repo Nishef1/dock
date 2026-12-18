@@ -7,6 +7,7 @@
  * Control Center and its Wi-Fi, sound or Bluetooth page happens inside the
  * same popup, which grows or shrinks to fit.
  */
+#include "core/calendar.h"
 #include "panels.h"
 #include "app/app.h"
 #include "system/system.h"
@@ -687,115 +688,103 @@ static void draw_keyboard(Popup *p, Ui *u)
 
 /* ---------- calendar ---------- */
 
-static int days_in(int y, int m)
-{
-    static const int d[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
-    if (m == 2 && ((y % 4 == 0 && y % 100 != 0) || y % 400 == 0)) return 29;
-    return d[(m - 1) % 12];
-}
-
-static int dow(int y, int m, int d)    /* 0 Sunday */
-{
-    static const int t[] = {0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4};
-    if (m < 3) y -= 1;
-    return (y + y / 4 - y / 100 + y / 400 + t[m - 1] + d) % 7;
-}
-
-/* Gregorian to Solar Hijri (the Iranian calendar) */
-static void to_jalali(int gy, int gm, int gd, int *jy, int *jm, int *jd)
-{
-    static const int g_d_m[12] = {0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334};
-    int gy2 = gm > 2 ? gy + 1 : gy;
-    long days = 355666L + 365L * gy + (gy2 + 3) / 4 - (gy2 + 99) / 100 + (gy2 + 399) / 400 + gd + g_d_m[gm - 1];
-    long y = -1595 + 33 * (days / 12053);
-    days %= 12053;
-    y += 4 * (days / 1461);
-    days %= 1461;
-    if (days > 365) { y += (days - 1) / 365; days = (days - 1) % 365; }
-    int m, d;
-    if (days < 186) { m = 1 + (int)days / 31; d = 1 + (int)days % 31; }
-    else { m = 7 + (int)(days - 186) / 30; d = 1 + (int)(days - 186) % 30; }
-    *jy = (int)y; *jm = m; *jd = d;
-}
-
-static void persian_digits(wchar_t *s)
-{
-    for (; *s; s++) if (*s >= L'0' && *s <= L'9') *s = (wchar_t)(0x06F0 + (*s - L'0'));
-}
-
 static void draw_calendar(Popup *p, Ui *u)
 {
     float s = u->s, W = 280.f, ox = p->ox, oy = p->oy;
     p->w = W;
     SYSTEMTIME now;
     GetLocalTime(&now);
-    if (!S.cal_y) { S.cal_y = now.wYear; S.cal_m = now.wMonth; }
+    CalDate g_today = {now.wYear, now.wMonth, now.wDay};
+    CalDate solar_today = solar_from_gregorian(g_today);
+    const Config *c = cfg();
+    bool persian = solar_today.year && (c->calendar_grid == 2 || (c->calendar_grid == 0 && c->mb_calendar == 1));
+    CalDate today = persian ? solar_today : g_today;
+    bool east = c->mb_date_digits == 2 || (persian && c->mb_date_digits == 0);
+    if (!S.cal_y) { S.cal_y = today.year; S.cal_m = today.month; }
 
-    /* today, in words */
-    wchar_t today[96] = L"";
-    GetDateFormatEx(LOCALE_NAME_USER_DEFAULT, DATE_LONGDATE, &now, NULL, today, 96, NULL);
-    ui_draw_text(u->c, today, ox + 16.f * s, oy + 22.f * s, (int)lroundf(14.f * s), FW_SEMIBOLD, u->th.text, UI_LEFT, (W - 32.f) * s);
+    wchar_t header_text[96] = L"";
+    if (persian) solar_label(today, now.wDayOfWeek, CAL_LONG, c->mb_weekday, east, header_text, 96);
+    else {
+        GetDateFormatEx(L"en-US", 0, &now, c->mb_weekday ? L"dddd, MMMM d, yyyy" : L"MMMM d, yyyy",
+                        header_text, 96, NULL);
+        if (east) solar_digits(header_text);
+    }
+    ui_draw_text(u->c, header_text, ox + 16.f * s, oy + 22.f * s, (int)lroundf(14.f * s), FW_SEMIBOLD, u->th.text, UI_LEFT, (W - 32.f) * s);
     float y = 36.f;
-    if (cfg()->calendar2 == 1) {
-        static const wchar_t *months[12] = {
-            L"\x0641\x0631\x0648\x0631\x062F\x06CC\x0646", L"\x0627\x0631\x062F\x06CC\x0628\x0647\x0634\x062A",
-            L"\x062E\x0631\x062F\x0627\x062F", L"\x062A\x06CC\x0631", L"\x0645\x0631\x062F\x0627\x062F",
-            L"\x0634\x0647\x0631\x06CC\x0648\x0631", L"\x0645\x0647\x0631", L"\x0622\x0628\x0627\x0646",
-            L"\x0622\x0630\x0631", L"\x062F\x06CC", L"\x0628\x0647\x0645\x0646", L"\x0627\x0633\x0641\x0646\x062F" };
-        int jy, jm, jd;
-        to_jalali(now.wYear, now.wMonth, now.wDay, &jy, &jm, &jd);
-        wchar_t j[96];
-        swprintf(j, 96, L"%d %ls %d", jd, months[jm - 1], jy);
-        persian_digits(j);
-        ui_draw_text(u->c, j, ox + 16.f * s, oy + (y + 8.f) * s, (int)lroundf(12.5f * s), FW_NORMAL, u->th.text2, UI_LEFT, 0.f);
+    if (c->calendar2 || c->mb_calendar == 2) {
+        wchar_t alternate[96] = L"";
+        if (persian) {
+            GetDateFormatEx(L"en-US", 0, &now, L"ddd MMM d, yyyy", alternate, 96, NULL);
+            if (c->mb_date_digits == 2) solar_digits(alternate);
+        } else solar_label(solar_today, now.wDayOfWeek, CAL_LONG, false, c->mb_date_digits != 1, alternate, 96);
+        ui_draw_text(u->c, alternate, ox + 16.f * s, oy + (y + 8.f) * s, (int)lroundf(12.5f * s), FW_NORMAL,
+                     u->th.text2, UI_LEFT, (W - 32.f) * s);
         y += 20.f;
     }
     y += 8.f;
     ui_separator(u, ox + 14.f * s, oy + y * s, (W - 28.f) * s);
     y += 6.f;
 
-    /* month header with arrows */
     SYSTEMTIME first = now;
     first.wYear = (WORD)S.cal_y; first.wMonth = (WORD)S.cal_m; first.wDay = 1;
     wchar_t title[64] = L"";
-    GetDateFormatEx(LOCALE_NAME_USER_DEFAULT, 0, &first, L"MMMM yyyy", title, 64, NULL);
+    if (persian) swprintf(title, 64, L"%ls %d", solar_month_name(S.cal_m), S.cal_y);
+    else GetDateFormatEx(L"en-US", 0, &first, L"MMMM yyyy", title, 64, NULL);
+    if (east) solar_digits(title);
     ui_draw_text(u->c, title, ox + 16.f * s, oy + (y + 16.f) * s, (int)lroundf(13.f * s), FW_SEMIBOLD, u->th.text, UI_LEFT, 0.f);
     if (ui_round_button(u, 900, ox + (W - 64.f) * s, oy + (y + 16.f) * s, 11.f * s, GL_LEFT, false, true)) {
-        if (--S.cal_m < 1) { S.cal_m = 12; S.cal_y--; }
+        int low = persian ? 1000 : 1601;
+        if (S.cal_y > low || S.cal_m > 1)
+            if (--S.cal_m < 1) { S.cal_m = 12; S.cal_y--; }
     }
     if (ui_link(u, 902, ox + (W - 46.f) * s, oy + (y + 16.f) * s, L"\x2022", (int)lroundf(12.f * s), UI_CENTER)) {
-        S.cal_y = now.wYear; S.cal_m = now.wMonth;
+        S.cal_y = today.year; S.cal_m = today.month;
     }
     if (ui_round_button(u, 901, ox + (W - 26.f) * s, oy + (y + 16.f) * s, 11.f * s, GL_RIGHT, false, true)) {
-        if (++S.cal_m > 12) { S.cal_m = 1; S.cal_y++; }
+        int high = persian ? 1600 : 9998;
+        if (S.cal_y < high || S.cal_m < 12)
+            if (++S.cal_m > 12) { S.cal_m = 1; S.cal_y++; }
     }
     y += 34.f;
 
     wchar_t fd[4] = L"0";
     GetLocaleInfoEx(LOCALE_NAME_USER_DEFAULT, LOCALE_IFIRSTDAYOFWEEK, fd, 4);
-    int start = ((fd[0] - L'0') + 1) % 7;          /* LOCALE: 0 Monday; ours: 0 Sunday */
+    int start = persian ? 6 : ((fd[0] - L'0') + 1) % 7;
+    if (start < 0) start = 1;
     static const wchar_t *names[7] = { L"S", L"M", L"T", L"W", L"T", L"F", L"S" };
+    static const wchar_t *solar_names[7] = { L"\x06CC", L"\x062F", L"\x0633", L"\x0686", L"\x067E", L"\x062C", L"\x0634" };
     float cw = (W - 24.f) / 7.f;
-    for (int i = 0; i < 7; i++)
-        ui_draw_text(u->c, names[(start + i) % 7], ox + (12.f + cw * ((float)i + 0.5f)) * s, oy + y * s,
+    for (int i = 0; i < 7; i++) {
+        int col = persian ? 6 - i : i;
+        const wchar_t *name = (persian ? solar_names : names)[(start + i) % 7];
+        ui_draw_text(u->c, name, ox + (12.f + cw * ((float)col + 0.5f)) * s, oy + y * s,
                      (int)lroundf(11.f * s), FW_SEMIBOLD, u->th.text2, UI_CENTER, 0.f);
+    }
     y += 16.f;
-    int lead = (dow(S.cal_y, S.cal_m, 1) - start + 7) % 7;
-    int nd = days_in(S.cal_y, S.cal_m);
+    CalDate first_day = {S.cal_y, S.cal_m, 1};
+    if (persian) solar_month_start(S.cal_y, S.cal_m, &first_day);
+    int lead = (gregorian_weekday(first_day) - start + 7) % 7;
+    int nd = persian ? solar_month_days(S.cal_y, S.cal_m) : gregorian_days(S.cal_y, S.cal_m);
     int rows = (lead + nd + 6) / 7;
     for (int d = 1; d <= nd; d++) {
         int cell = lead + d - 1, r = cell / 7, c = cell % 7;
-        float cx = ox + (12.f + cw * ((float)c + 0.5f)) * s, cy = oy + (y + 14.f + 28.f * (float)r) * s;
-        bool is_today = S.cal_y == now.wYear && S.cal_m == now.wMonth && d == now.wDay;
+        int col = persian ? 6 - c : c;
+        float cx = ox + (12.f + cw * ((float)col + 0.5f)) * s, cy = oy + (y + 14.f + 28.f * (float)r) * s;
+        bool is_today = S.cal_y == today.year && S.cal_m == today.month && d == today.day;
         if (is_today) disc(u->c, cx, cy, 12.f * s, col4(1.f, 0.27f, 0.23f, 1.f));
         wchar_t t[4];
         swprintf(t, 4, L"%d", d);
+        if (east) solar_digits(t);
         int wd = (start + c) % 7;
-        Rgba tc = is_today ? col4(1, 1, 1, 1) : (wd == 0 || wd == 6) ? u->th.text2 : u->th.text;
+        bool weekend = persian ? wd == 5 : (wd == 0 || wd == 6);
+        Rgba tc = is_today ? col4(1, 1, 1, 1) : weekend ? u->th.text2 : u->th.text;
         ui_draw_text(u->c, t, cx, cy, (int)lroundf(12.5f * s), is_today ? FW_SEMIBOLD : FW_NORMAL, tc, UI_CENTER, 0.f);
     }
     y += 28.f * (float)rows + 8.f;
-    if (footer_link(u, p, 990, y, L"Date & Time Settings\x2026")) { open_uri(L"ms-settings:dateandtime"); p->done = true; }
+    if (footer_link(u, p, 989, y, L"Customize LiteDock Clock\x2026")) {
+        p->done = true;
+        settings_open_group(GROUP_WEATHER);
+    }
     p->h = y + 38.f;
 }
 

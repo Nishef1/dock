@@ -101,6 +101,18 @@ One small executable, no runtime, no background CPU when you are not touching it
   Settings → Usage monitor. The readings run on one low-priority thread, only while
   something shows them.
 
+**Menu bar customization.** Choose **Clear** to let the wallpaper show through, and
+set icon contrast, spacing, and which controls are visible. In **Status item order**,
+list the enabled right-hand items from left to right:
+`input, stats, weather, battery, wifi, volume, search, control, date, clock`.
+Unrecognized entries or duplicate names do not hide anything.
+
+**Weather and clock** controls Gregorian/Solar Hijri/both dates, date length, the
+weekday, numeral script, and 12/24-hour time or Windows defaults. The popup month
+grid can follow that selection or use an independent calendar. Right-click the
+date or clock to open these settings. The Persian month grid starts on Saturday
+and reads right to left. The settings affect LiteDock only, not the Windows clock.
+
 Right-click the menu bar's usage strip for each metric's display mode; Usage Settings has a
 colour picker. Amount means equivalent busy logical CPU cores, RAM in use, VRAM in use
 (where the driver provides it), or used space on the Windows drive. Disk % still means

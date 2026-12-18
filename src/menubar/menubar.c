@@ -20,6 +20,7 @@
 #include "app/app.h"
 #include "settings/settings.h"
 #include "core/platform.h"
+#include "core/calendar.h"
 #include "render/canvas.h"
 #include "render/glass.h"
 #include "shell/shell.h"
@@ -43,7 +44,7 @@
 
 typedef enum {
     EL_SYSTEM, EL_APPNAME, EL_MENU, EL_INPUT, EL_WEATHER, EL_BATTERY, EL_WIFI, EL_VOLUME,
-    EL_SEARCH, EL_CONTROL, EL_CLOCK, EL_STATS
+    EL_SEARCH, EL_CONTROL, EL_CLOCK, EL_STATS, EL_DATE, EL_DATE_SOLAR
 } ElKind;
 
 typedef struct El {
@@ -81,7 +82,7 @@ static struct {
     HWND   fg;
     wchar_t app_name[128], app_icon_source[MAX_PATH];
     IconMips app_icon;
-    wchar_t clock[96];
+    wchar_t clock[96], date[96], solar[96];
     wchar_t lang[16];
     int    battery;         /* -1 none, else percent */
     bool   charging;
@@ -168,13 +169,32 @@ static void refresh_app_icon(const wchar_t *path)
     if (*path) icon_load(path, 64, &b.app_icon);
 }
 
-static void read_clock(wchar_t *out, int cap)
+static void read_clock(wchar_t *time, wchar_t *date, wchar_t *solar, int cap)
 {
-    wchar_t date[48] = L"", time[48] = L"";
-    if (cfg()->mb_date) GetDateFormatEx(LOCALE_NAME_USER_DEFAULT, 0, NULL, L"ddd MMM d", date, 48, NULL);
-    GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT, cfg()->mb_seconds ? 0 : TIME_NOSECONDS, NULL, NULL, time, 48);
-    if (date[0]) swprintf(out, (size_t)cap, L"%ls   %ls", date, time);
-    else swprintf(out, (size_t)cap, L"%ls", time);
+    time[0] = date[0] = solar[0] = 0;
+    const Config *c = cfg();
+    SYSTEMTIME now;
+    GetLocalTime(&now);
+    if (c->mb_clock) {
+        const wchar_t *pattern = NULL;
+        if (c->mb_clock_mode == 1) pattern = c->mb_seconds ? L"h:mm:ss tt" : L"h:mm tt";
+        if (c->mb_clock_mode == 2) pattern = c->mb_seconds ? L"HH:mm:ss" : L"HH:mm";
+        GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT, !pattern && !c->mb_seconds ? TIME_NOSECONDS : 0,
+                        &now, pattern, time, cap);
+    }
+    if (c->mb_date && c->mb_calendar != 1) {
+        const wchar_t *pattern;
+        if (c->mb_date_format == CAL_NUMERIC) pattern = c->mb_weekday ? L"ddd yyyy/MM/dd" : L"yyyy/MM/dd";
+        else if (c->mb_date_format == CAL_LONG) pattern = c->mb_weekday ? L"dddd, MMMM d, yyyy" : L"MMMM d, yyyy";
+        else pattern = c->mb_weekday ? L"ddd MMM d" : L"MMM d";
+        GetDateFormatEx(L"en-US", 0, &now, pattern, date, cap, NULL);
+    }
+    if (c->mb_date && c->mb_calendar != 0) {
+        CalDate d = solar_from_gregorian((CalDate){now.wYear, now.wMonth, now.wDay});
+        solar_label(d, now.wDayOfWeek, c->mb_date_format, c->mb_weekday, c->mb_date_digits != 1, solar, cap);
+    }
+    if (c->mb_date_digits == 2 || (c->mb_date_digits == 0 && c->mb_calendar == 1)) solar_digits(time);
+    if (c->mb_date_digits == 2) solar_digits(date);
 }
 
 static void read_lang(wchar_t *out, int cap)
@@ -291,6 +311,8 @@ static int usage_style(int kind)
     return mode > 0 && mode < (int)ARRAYSIZE(local) ? local[mode] : fallback[cfg()->st_style];
 }
 
+static float bar_gap(void) { return roundf(cfg()->mb_gap * b.s); }
+
 static float stats_pct_w(void) { return ui_text_w(L"100%", (int)roundf(font_px() * 0.86f), FW_SEMIBOLD); }
 static float stats_amount_w(int k)
 {
@@ -345,7 +367,7 @@ static float stats_width(void)
 
 static void draw_stats_item(Canvas *c, const El *e, float H, Rgba text)
 {
-    float s = b.s, px = font_px(), gap = roundf(px * 0.72f), x = e->x + gap, cy = H * 0.5f;
+    float s = b.s, px = font_px(), gap = bar_gap(), x = e->x + gap, cy = H * 0.5f;
     int k[STAT_COUNT], n = stats_kinds(k), text_px = (int)roundf(px * 0.86f);
     const wchar_t *glyphs[STAT_COUNT] = { GL_CPU, GL_MEMORY, GL_GPU, GL_DISK };
     float bh = roundf(px * 1.02f), by = cy - bh * 0.5f, iz = roundf(px * 1.05f);
@@ -423,15 +445,71 @@ static void draw_stats_item(Canvas *c, const El *e, float H, Rgba text)
     }
 }
 
+static int order_key(ElKind kind)
+{
+    switch (kind) {
+    case EL_INPUT: return 0;
+    case EL_STATS: return 1;
+    case EL_WEATHER: return 2;
+    case EL_BATTERY: return 3;
+    case EL_WIFI: return 4;
+    case EL_VOLUME: return 5;
+    case EL_SEARCH: return 6;
+    case EL_CONTROL: return 7;
+    case EL_DATE: case EL_DATE_SOLAR: return 8;
+    case EL_CLOCK: return 9;
+    default: return -1;
+    }
+}
+
+static void layout_status_items(float *right)
+{
+    static const wchar_t *names[] = {
+        L"input", L"stats", L"weather", L"battery", L"wifi", L"volume", L"search", L"control", L"date", L"clock"
+    };
+    int order[ARRAYSIZE(names)], count = 0;
+    bool seen[ARRAYSIZE(names)] = {false};
+    const wchar_t *p = cfg()->mb_order;
+    while (*p) {
+        while (*p == L' ' || *p == L'\t' || *p == L',') p++;
+        const wchar_t *start = p;
+        while (*p && *p != L',') p++;
+        const wchar_t *end = p;
+        while (end > start && (end[-1] == L' ' || end[-1] == L'\t')) end--;
+        for (int j = 0; j < (int)ARRAYSIZE(names); j++)
+            if (!seen[j] && (size_t)(end - start) == wcslen(names[j]) &&
+                _wcsnicmp(start, names[j], (size_t)(end - start)) == 0) {
+                seen[j] = true;
+                order[count++] = j;
+                break;
+            }
+    }
+    for (int j = 0; j < (int)ARRAYSIZE(names); j++)
+        if (!seen[j]) order[count++] = j;  /* a typo or new icon never silently hides an item */
+    for (int j = count - 1; j >= 0; j--) {
+        for (int i = 0; i < b.nel; i++) {
+            El *e = &b.el[i];
+            if (!e->right || order_key(e->kind) != order[j]) continue;
+            if (*right - e->w < 0.f) {
+                mask_free(&e->mask);
+                e->w = 0.f;
+            } else {
+                *right -= e->w;
+                e->x = *right;
+            }
+        }
+    }
+}
+
 static void rebuild(void)
 {
     free_elements();
     float px = font_px();
     const wchar_t *icons = ui_icon_font();
-    add(EL_SYSTEM, L"", false, 0, false);
-    if (b.app_name[0]) add(EL_APPNAME, b.app_name, false, 0, false);
+    if (cfg()->mb_system) add(EL_SYSTEM, L"", false, 0, false);
+    if (cfg()->mb_app_name && b.app_name[0]) add(EL_APPNAME, b.app_name, false, 0, false);
 
-    HMENU menu = app_menu();
+    HMENU menu = cfg()->mb_app_menus ? app_menu() : NULL;
     int n = menu ? GetMenuItemCount(menu) : 0;
     for (int i = 0; i < n && i < 16; i++) {
         wchar_t raw[96] = L"", clean[96];
@@ -445,14 +523,16 @@ static void rebuild(void)
     }
 
     /* right side, from the right edge inwards */
-    add(EL_CLOCK, b.clock, true, 0, false);
+    if (b.clock[0]) add(EL_CLOCK, b.clock, true, 0, false);
+    if (b.solar[0]) add(EL_DATE_SOLAR, b.solar, true, 0, false);
+    if (b.date[0]) add(EL_DATE, b.date, true, 0, false);
     if (icons) {
-        add(EL_CONTROL, L"", true, 0, false);
-        add(EL_SEARCH, L"\xE721", true, 0, true);
-        add(EL_VOLUME, b.vol_glyph ? b.vol_glyph : L"\xE767", true, 0, true);
+        if (cfg()->mb_control) add(EL_CONTROL, L"", true, 0, false);
+        if (cfg()->mb_search) add(EL_SEARCH, L"\xE721", true, 0, true);
+        if (cfg()->mb_volume) add(EL_VOLUME, b.vol_glyph ? b.vol_glyph : L"\xE767", true, 0, true);
         const wchar_t *ng = b.net.kind == NET_ETHERNET ? GL_ETHERNET : b.net.kind == NET_WIFI ? GL_WIFI
                           : b.net.has_ethernet ? GL_NET_OFF : GL_WIFI_OFF;
-        add(EL_WIFI, ng, true, 0, true);
+        if (cfg()->mb_wifi) add(EL_WIFI, ng, true, 0, true);
     }
     if (b.battery >= 0) {
         wchar_t t[16];
@@ -461,10 +541,10 @@ static void rebuild(void)
     }
     if (cfg()->weather) add(EL_WEATHER, b.weather[0] ? b.weather : L"", true, 0, false);
     if (cfg()->st_menubar && (stats_items() > 0 || cfg()->st_gpu_temp)) add(EL_STATS, L"", true, 0, false);
-    add(EL_INPUT, b.lang, true, 0, false);
+    if (cfg()->mb_input) add(EL_INPUT, b.lang, true, 0, false);
 
     /* text masks and widths */
-    float s = b.s, gap = roundf(px * 0.72f);
+    float s = b.s, gap = bar_gap();
     for (int i = 0; i < b.nel; i++) {
         El *e = &b.el[i];
         if (e->kind == EL_SYSTEM) { e->w = roundf(px * 1.25f) + 2.f * gap; continue; }
@@ -484,14 +564,13 @@ static void rebuild(void)
     for (int i = 0; i < b.nel; i++)
         if (!b.el[i].right) { b.el[i].x = x; x += b.el[i].w; }
     float rx = (float)b.win_w - 8.f * s;
-    for (int i = 0; i < b.nel; i++)
-        if (b.el[i].right) { rx -= b.el[i].w; b.el[i].x = rx; }
+    layout_status_items(&rx);
     /* app menus that would run into the right side are dropped */
     for (int i = 0; i < b.nel; i++)
         if (!b.el[i].right && b.el[i].x + b.el[i].w > rx - 12.f * s) { mask_free(&b.el[i].mask); b.el[i].w = 0; }
     if (b.log_layout) {
         static const char *names[] = { "system", "appname", "menu", "input", "weather", "battery", "wifi", "volume",
-                                       "search", "control", "clock", "stats" };
+                                       "search", "control", "clock", "stats", "date", "persian-date" };
         b.log_layout = false;
         for (int i = 0; i < b.nel; i++)
             if (b.el[i].w > 0.f)
@@ -532,11 +611,11 @@ void menubar_usage_changed(void)
 
 static void refresh_facts(bool force)
 {
-    wchar_t clock[96], lang[16], wx[24];
+    wchar_t clock[96], date[96], solar[96], lang[16], wx[24];
     Battery bat;
     int code;
     bool day;
-    read_clock(clock, 96);
+    read_clock(clock, date, solar, 96);
     read_lang(lang, 16);
     battery_read(&bat);
     int pct = cfg()->mb_battery && bat.present ? bat.percent : -1;
@@ -548,9 +627,11 @@ static void refresh_facts(bool force)
     b.net = net;
     menubar_usage_changed();
     read_weather(wx, 24, &code, &day);
-    if (force || wcscmp(clock, b.clock) || wcscmp(lang, b.lang) || pct != b.battery || bat.charging != b.charging ||
+    if (force || wcscmp(clock, b.clock) || wcscmp(date, b.date) || wcscmp(solar, b.solar) || wcscmp(lang, b.lang) || pct != b.battery || bat.charging != b.charging ||
         vg != b.vol_glyph || wcscmp(wx, b.weather) || code != b.weather_code || day != b.weather_day || net_changed) {
         wcscpy(b.clock, clock);
+        wcscpy(b.date, date);
+        wcscpy(b.solar, solar);
         wcscpy(b.lang, lang);
         wcscpy(b.weather, wx);
         b.weather_code = code;
@@ -593,6 +674,7 @@ static int style(void)
 
 static bool dark_text_bg(void)
 {
+    if (cfg()->mb_contrast) return cfg()->mb_contrast == 1;
     int st = style();
     if (st == STYLE_GLASS || st == STYLE_FROSTED) return b.bg_dark;
     return app.dark;
@@ -634,7 +716,9 @@ static void render(void)
     int st = style();
     bool light_text = dark_text_bg();
 
-    if ((st == STYLE_GLASS || st == STYLE_FROSTED) && b.glass.src.px) {
+    if (st == STYLE_CLEAR) {
+        canvas_fill_rect(c, 0, 0, W, H, (Rgba){0.f, 0.f, 0.f, 1.f / 255.f});
+    } else if ((st == STYLE_GLASS || st == STYLE_FROSTED) && b.glass.src.px) {
         GlassParams p;
         p.dark = light_text;
         p.tint = (st == STYLE_FROSTED ? 0.30f : 0.08f) + cfg()->tint / 100.f * 0.5f;
@@ -653,7 +737,7 @@ static void render(void)
     Rgba text = light_text ? (Rgba){ 1.f, 1.f, 1.f, 0.96f } : (Rgba){ 0.06f, 0.06f, 0.07f, 0.92f };
     Rgba hl = light_text ? (Rgba){ 1.f, 1.f, 1.f, 0.18f } : (Rgba){ 0.f, 0.f, 0.f, 0.10f };
     float pill_h = H - 6.f * s;
-    float gap = roundf(font_px() * 0.72f);
+    float gap = bar_gap();
     for (int i = 0; i < b.nel; i++) {
         El *e = &b.el[i];
         if (e->w <= 0.f) continue;
@@ -1042,7 +1126,9 @@ static int open_one(int i, HWND target)
     case EL_WIFI:    next = panel_show(PANEL_WIFI, &ph); break;
     case EL_VOLUME:  next = panel_show(PANEL_SOUND, &ph); break;
     case EL_CONTROL: next = panel_show(PANEL_CONTROL, &ph); break;
-    case EL_CLOCK:   next = panel_show(PANEL_CALENDAR, &ph); break;
+    case EL_CLOCK:
+    case EL_DATE:
+    case EL_DATE_SOLAR: next = panel_show(PANEL_CALENDAR, &ph); break;
     case EL_STATS:   next = panel_show(PANEL_STATS, &ph); break;
     case EL_SEARCH:
         b.open = -1;
@@ -1072,7 +1158,8 @@ void menubar_open_panel(int which)
 {
     for (int i = 0; i < b.nel; i++)
         if ((which == PANEL_CONTROL && b.el[i].kind == EL_CONTROL) ||
-            (which == PANEL_CALENDAR && b.el[i].kind == EL_CLOCK)) {
+            (which == PANEL_CALENDAR && (b.el[i].kind == EL_CLOCK || b.el[i].kind == EL_DATE ||
+                                         b.el[i].kind == EL_DATE_SOLAR))) {
             if (hiding()) { b.reveal = 1.f; b.reveal_want = true; b.y_now = current_y(); b.dirty = true; render(); }
             open_element(i);
             return;
@@ -1172,7 +1259,9 @@ static LRESULT CALLBACK bar_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     case WM_RBUTTONUP: {
         int index = hit(GET_X_LPARAM(lp));
         if (index >= 0 && b.el[index].kind == EL_STATS) stats_context_menu(index);
-        else open_element(0);
+        else if (index >= 0 && (b.el[index].kind == EL_CLOCK || b.el[index].kind == EL_DATE ||
+                                b.el[index].kind == EL_DATE_SOLAR)) settings_open_group(GROUP_WEATHER);
+        else if (b.nel && b.el[0].kind == EL_SYSTEM) open_element(0);
         return 0;
     }
     case WM_TIMER:

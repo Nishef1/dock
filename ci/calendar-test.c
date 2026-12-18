@@ -1,0 +1,32 @@
+#include "core/calendar.h"
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
+#include <assert.h>
+#include <stdio.h>
+#include <wchar.h>
+
+static bool eq(CalDate t, int y, int m, int d)
+{
+    return t.year == y && t.month == m && t.day == d;
+}
+
+int main(void)
+{
+    assert(eq(solar_from_gregorian((CalDate){2024,3,20}), 1403,1,1));
+    assert(eq(solar_from_gregorian((CalDate){2025,3,20}), 1403,12,30));
+    assert(eq(solar_from_gregorian((CalDate){2025,3,21}), 1404,1,1));
+    assert(eq(solar_from_gregorian((CalDate){2026,12,18}), 1405,9,27));
+    assert(solar_month_days(1403, 12) == 30);
+    assert(solar_month_days(1404, 12) == 29);
+    CalDate start;
+    assert(solar_month_start(1405, 9, &start) && eq(start, 2026, 11, 22));
+    assert(gregorian_weekday(start) == 0);
+    wchar_t date[80];
+    solar_label((CalDate){1405,9,27}, 5, CAL_NUMERIC, false, false, date, 80);
+    assert(wcscmp(date, L"1405/09/27") == 0);
+    solar_label((CalDate){1405,9,27}, 5, CAL_NUMERIC, false, true, date, 80);
+    assert(wcscmp(date, L"\x06F1\x06F4\x06F0\x06F5/\x06F0\x06F9/\x06F2\x06F7") == 0);
+    puts("Calendar boundaries, grid and date labels passed.");
+    return 0;
+}

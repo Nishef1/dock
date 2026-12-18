@@ -98,7 +98,8 @@ static bool is_edit(const Setting *s)
 static bool is_font(const Setting *s) { return s->offset == offsetof(Config, font); }
 static bool is_wide(const Setting *s)
 {
-    return s->offset == offsetof(Config, lp_folders) || s->offset == offsetof(Config, sr_exclude);
+    return s->offset == offsetof(Config, lp_folders) || s->offset == offsetof(Config, sr_exclude) ||
+           s->offset == offsetof(Config, mb_order);
 }
 
 static int enum_label(const Setting *s, int k, wchar_t *out, int cap)
@@ -366,7 +367,7 @@ static void draw_row(int i, float bx, float y, float bw)
         }
         const wchar_t *ph = is_font(s) ? L"auto (Inter)" : s->type == SET_TEXT ? L"" : L"0.0000";
         bool enter = ui_text_field(u, ID_FIELD0 + i, fx, fy, fw, S(24), w.text[slot], TEXT_CAP, ph, NULL, false);
-        if (s->type == SET_TEXT && u->focus == ID_FIELD0 + i) commit_field(i, false);
+        if (s->type == SET_TEXT && s->offset != offsetof(Config, mb_order) && u->focus == ID_FIELD0 + i) commit_field(i, false);
         if (enter) {
             commit_field(i, true);
             if (place) w.act = ACT_FIND;

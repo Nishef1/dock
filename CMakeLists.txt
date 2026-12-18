@@ -112,6 +112,7 @@ file(CONFIGURE OUTPUT ${GEN}/assets.rc CONTENT
 set(LITEDOCK_SOURCES
   src/app/main.c
   src/core/config.c
+  src/core/calendar.c
   src/core/platform.c
   src/render/canvas.c
   src/render/glass.c
@@ -176,4 +177,10 @@ if(BUILD_TESTING)
     set_property(TARGET customization-test PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
   endif()
   add_test(NAME customization COMMAND customization-test)
+  add_executable(calendar-test ci/calendar-test.c src/core/calendar.c)
+  target_include_directories(calendar-test PRIVATE src)
+  if(MSVC)
+    set_property(TARGET calendar-test PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+  endif()
+  add_test(NAME calendar COMMAND calendar-test)
 endif()
