@@ -19,6 +19,9 @@ public static class W {
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetClassName(IntPtr h, System.Text.StringBuilder s, int n);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr other, int x, int y, int w, int hgt, uint flags);
   [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, int d, IntPtr e);
   public static void Click(int x, int y) { SetCursorPos(x, y); System.Threading.Thread.Sleep(80); mouse_event(2, 0, 0, 0, IntPtr.Zero); mouse_event(4, 0, 0, 0, IntPtr.Zero); }
   public static void RightClick(int x, int y) { SetCursorPos(x, y); System.Threading.Thread.Sleep(80); mouse_event(8, 0, 0, 0, IntPtr.Zero); mouse_event(16, 0, 0, 0, IntPtr.Zero); }
@@ -291,7 +294,26 @@ Stop-Process -Id $np1.Id, $np2.Id -Force -ErrorAction SilentlyContinue
 Start-Process -FilePath $exe -ArgumentList "--settings" | Out-Null
 Start-Sleep -Seconds 2
 $set = WinRect "LiteDockSettings"
-if ($set) { Shot "05-settings" (Pad $set 8) } else { "Settings window: not visible" }
+if (-not $set) { Diagnose "Settings window did not open" }
+Shot "05-settings" (Pad $set 8)
+$settingsWindow = [W]::FindWindow("LiteDockSettings", [IntPtr]::Zero)
+[W]::SetForegroundWindow($settingsWindow) | Out-Null
+[System.Windows.Forms.SendKeys]::SendWait("^fspace between dock icons")
+Start-Sleep -Milliseconds 600
+Shot "32-settings-search" (Pad $set 8)
+[System.Windows.Forms.SendKeys]::SendWait("{TAB}{RIGHT}")
+Start-Sleep -Milliseconds 1600
+$iniText = Get-Content -Raw $ini
+if ($iniText -notmatch '(?ms)^\[dock\](?:(?!^\[).)*?^spacing\s*=\s*7(?:\.0+)?\s*$') {
+    Diagnose "Keyboard did not adjust Dock icon spacing after settings search"
+}
+[System.Windows.Forms.SendKeys]::SendWait("{ESC}")
+$dpiScale = [Math]::Max(1.0, ([W]::GetDpiForWindow($settingsWindow) / 96.0))
+[W]::SetWindowPos($settingsWindow, [IntPtr]::Zero, 0, 0, [int](500*$dpiScale), [int](410*$dpiScale), 0x16) | Out-Null
+Start-Sleep -Milliseconds 500
+$smallSettings = WinRect "LiteDockSettings"
+if (-not $smallSettings) { Diagnose "Settings disappeared during resize" }
+Shot "33-settings-compact" (Pad $smallSettings 8)
 
 # dark theme and the left position, through dock.ini (the dock reloads it live)
 if (Test-Path $ini) {

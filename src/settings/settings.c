@@ -11,6 +11,7 @@
  * a moment later.
  */
 #include "settings.h"
+#include "settings_model.h"
 #include "core/platform.h"
 #include "system/system.h"
 #include "render/canvas.h"
@@ -29,17 +30,21 @@
 #define WIN_W      780.f
 #define WIN_H      580.f
 #define SIDE_W     216.f
-#define BAR_H      52.f
-#define MAX_TEXT   16
+#define BAR_H      88.f
+#define MIN_W      470.f
+#define MIN_H      325.f
+#define FOCUS_CAP  512
+#define MAX_TEXT   48
 #define TEXT_CAP   1024
 
 enum {
     ID_CLOSE = 10, ID_MIN, ID_DEFAULTS, ID_EDITINI, ID_STARTUP, ID_FIND, ID_ADDFOLDER,
     ID_APP_ADD, ID_APP_SEPARATOR, ID_APP_DEL, ID_APP_UP, ID_APP_DOWN, ID_APP_ICON, ID_APP_ICON_RESET,
+    ID_QUERY = 80, ID_CATEGORY = 81,
     ID_SIDE0 = 100, ID_APP0 = 300, ID_CTRL0 = 1000, ID_FIELD0 = 3000
 };
 
-enum { ACT_NONE, ACT_ENUM, ACT_DISPLAY, ACT_COLOR, ACT_ADD_APP, ACT_ADD_SEPARATOR, ACT_CHOOSE_ICON, ACT_RESET_ICON, ACT_ADD_FOLDER, ACT_DEFAULTS, ACT_EDITINI, ACT_FIND, ACT_CLOSE, ACT_MIN };
+enum { ACT_NONE, ACT_ENUM, ACT_DISPLAY, ACT_COLOR, ACT_CATEGORY, ACT_ADD_APP, ACT_ADD_SEPARATOR, ACT_CHOOSE_ICON, ACT_RESET_ICON, ACT_ADD_FOLDER, ACT_DEFAULTS, ACT_EDITINI, ACT_FIND, ACT_CLOSE, ACT_MIN };
 
 static struct {
     HWND    wnd;
@@ -48,7 +53,10 @@ static struct {
     float   s;
     int     group;
     float   scroll, content_h;
-    bool    tracking, active;
+    bool    tracking, active, compact, body;
+    int     key_id, nstop;
+    struct { int id; float y, h; bool body; } stops[FOCUS_CAP];
+    wchar_t query[128];
     /* text fields: one buffer per text or fine number setting on the page */
     int     text_setting[MAX_TEXT];
     wchar_t text[MAX_TEXT][TEXT_CAP];
@@ -73,7 +81,7 @@ static float fit_scale(float dpi_scale, RECT work)
 {
     float width = (float)(work.right - work.left);
     float height = (float)(work.bottom - work.top);
-    return fmaxf(0.25f, fminf(dpi_scale, fminf(width / WIN_W, height / WIN_H)));
+    return fmaxf(0.25f, fminf(dpi_scale, fminf(width / MIN_W, height / MIN_H)));
 }
 static int px13(void) { return (int)lroundf(13.f * w.s); }
 
@@ -179,11 +187,70 @@ static void commit_field(int setting, bool final)
     if (final && s->offset == offsetof(Config, lp_folders)) launchpad_refresh();
 }
 
+static void stop(int id, float x, float y, float wide, float tall)
+{
+    if (id <= 0) return;
+    if (w.nstop < FOCUS_CAP) {
+        int n = w.nstop++;
+        w.stops[n].id = id;
+        w.stops[n].y = y;
+        w.stops[n].h = tall;
+        w.stops[n].body = w.body;
+    }
+    if (w.u.pressed && ui_inside(&w.u, x, y, wide, tall)) w.key_id = id;
+}
+
+static void outline(int id, float x, float y, float wide, float tall)
+{
+    if (w.key_id != id || id == w.u.focus) return;
+    Rgba none = {0};
+    canvas_rrect(w.u.c, x - S(2), y - S(2), wide + S(4), tall + S(4), S(7),
+                 none, w.u.th.accent, fmaxf(1.f, S(1.5f)));
+}
+
+static void change_focus(int id)
+{
+    Ui *u = &w.u;
+    if (u->focus >= ID_FIELD0 && u->focus != id) commit_field(u->focus - ID_FIELD0, true);
+    w.key_id = id;
+    u->focus = (id >= ID_FIELD0 || id == ID_QUERY) ? id : 0;
+    w.last_focus = u->focus;
+}
+
+static void navigate_tab(int dir)
+{
+    int from = -1;
+    for (int i = 0; i < w.nstop; i++) if (w.stops[i].id == w.key_id) { from = i; break; }
+    int k = settings_next_focus(from, w.nstop, dir);
+    if (k < 0) return;
+    int id = w.stops[k].id;
+    if (w.stops[k].body) {
+        float y = w.stops[k].y, h = w.stops[k].h;
+        if (y < S(BAR_H+4)) w.scroll = fmaxf(0.f, w.scroll + y - S(BAR_H+8));
+        else if (y+h > w.cv.h-S(8)) w.scroll += y+h - w.cv.h + S(12);
+    }
+    change_focus(id);
+}
+
+static void select_group(int group)
+{
+    change_focus(0);
+    w.group = group;
+    w.query[0] = 0;
+    w.scroll = 0.f;
+    w.ntext = 0;
+    w.place_msg[0] = 0;
+}
+
 /* ---------- macOS controls ---------- */
 
 static bool clicked(int id, bool inside)
 {
     Ui *u = &w.u;
+    if (w.key_id == id && !u->focus && (u->key == VK_RETURN || u->key == VK_SPACE)) {
+        u->key = 0;
+        return true;
+    }
     if (inside) u->hot = id;
     if (inside && u->pressed && !u->consumed) u->active = id;
     if (u->released && u->active == id) {
@@ -198,6 +265,7 @@ static bool mac_switch(int id, float x, float cy, bool on)
 {
     Ui *u = &w.u;
     float ww = S(36), hh = S(20), y = cy - hh * 0.5f;
+    stop(id, x, y, ww, hh);
     bool inside = ui_inside(u, x, y, ww, hh);
     bool hit = clicked(id, inside);
     Rgba off = u->th.dark ? rgba(1.f, 1.f, 1.f, 0.16f) : rgba(0.f, 0.f, 0.f, 0.10f);
@@ -207,13 +275,14 @@ static bool mac_switch(int id, float x, float cy, bool on)
     float k = hh - S(4), kx = on ? x + ww - S(2) - k : x + S(2);
     canvas_rrect_shadow(u->c, kx, y + S(2), k, k, k * 0.5f, S(3), S(1), 0.28f);
     canvas_rrect(u->c, kx, y + S(2), k, k, k * 0.5f, rgb(1.f, 1.f, 1.f), rgba(0.f, 0.f, 0.f, 0.06f), S(0.5f));
+    outline(id, x, y, ww, hh);
     return hit;
 }
 
 static float button_w(const wchar_t *text, const wchar_t *glyph, float minw)
 {
     float tw = text ? ui_text_w(text, px13(), FW_NORMAL) : 0.f;
-    return fmaxf(minw, tw + (glyph ? S(text ? 34 : 26) : S(24)));
+    return fmaxf(minw, tw + (glyph ? S(text ? 34.f : 26.f) : S(24)));
 }
 
 /* a push button; primary = accent */
@@ -221,6 +290,7 @@ static bool mac_button(int id, float x, float cy, const wchar_t *text, const wch
 {
     Ui *u = &w.u;
     float ww = button_w(text, glyph, minw), hh = S(24), y = cy - hh * 0.5f;
+    stop(id, x, y, ww, hh);
     bool inside = ui_inside(u, x, y, ww, hh);
     bool hit = clicked(id, inside);
     Rgba fill, edge, tc;
@@ -233,6 +303,7 @@ static bool mac_button(int id, float x, float cy, const wchar_t *text, const wch
     if (glyph) ui_draw_glyph(u->c, glyph, text ? x + S(14) : x + ww * 0.5f, cy, (int)lroundf(S(13)), tc);
     if (text) ui_draw_text(u->c, text, glyph ? x + S(26) : x + ww * 0.5f, cy, px13(), FW_NORMAL, tc,
                            glyph ? UI_LEFT : UI_CENTER, 0.f);
+    outline(id, x, y, ww, hh);
     return hit;
 }
 
@@ -242,14 +313,15 @@ static bool mac_popup(int id, float xr, float cy, const wchar_t *text, RECT *scr
 {
     Ui *u = &w.u;
     float tw = ui_text_w(text, px13(), FW_NORMAL);
-    float ww = tw + S(32), hh = S(24), x = xr - ww, y = cy - hh * 0.5f;
+    float ww = fminf(tw + S(32), S(240)), hh = S(24), x = xr - ww, y = cy - hh * 0.5f;
+    stop(id, x, y, ww, hh);
     bool inside = ui_inside(u, x, y, ww, hh);
     bool hit = clicked(id, inside);
     if (inside || u->active == id) {
         Rgba bg = u->th.dark ? rgba(1.f, 1.f, 1.f, 0.10f) : rgba(0.f, 0.f, 0.f, 0.06f);
         canvas_rrect(u->c, x, y, ww, hh, S(6), bg, bg, 0.f);
     }
-    ui_draw_text(u->c, text, x + S(9), cy, px13(), FW_NORMAL, u->th.text, UI_LEFT, 0.f);
+    ui_draw_text(u->c, text, x + S(9), cy, px13(), FW_NORMAL, u->th.text, UI_LEFT, ww - S(35));
     ui_draw_glyph(u->c, GL_UPDOWN, x + ww - S(12), cy, (int)lroundf(S(12)), u->th.text2);
     if (hit && screen) {
         POINT a = { (LONG)x, (LONG)y }, b = { (LONG)(x + ww), (LONG)(y + hh) };
@@ -257,6 +329,7 @@ static bool mac_popup(int id, float xr, float cy, const wchar_t *text, RECT *scr
         ClientToScreen(w.wnd, &b);
         screen->left = a.x; screen->top = a.y; screen->right = b.x; screen->bottom = b.y;
     }
+    outline(id, x, y, ww, hh);
     return hit;
 }
 
@@ -265,6 +338,7 @@ static bool mac_slider(int id, float x, float cy, float ww, float *t)
 {
     Ui *u = &w.u;
     float kd = S(18), th = S(4), y = cy - kd * 0.5f;
+    stop(id, x, y, ww, kd);
     bool inside = ui_inside(u, x - S(4), y, ww + S(8), kd);
     if (inside) u->hot = id;
     if (inside && u->pressed && !u->consumed) { u->active = id; u->consumed = true; }
@@ -274,6 +348,22 @@ static bool mac_slider(int id, float x, float cy, float ww, float *t)
         float nv = fminf(1.f, fmaxf(0.f, (u->mx - x - kd * 0.5f) / fmaxf(1.f, ww - kd)));
         if (fabsf(nv - v) > 0.0005f) { v = nv; changed = true; }
     }
+    if (w.key_id == id && !u->focus) {
+        int i = id - ID_CTRL0;
+        if (i >= 0 && i < kSettingCount) {
+            const Setting *s = &kSettings[i];
+            float delta = s->hi > s->lo ? s->step / (s->hi - s->lo) : 0.f;
+            float next = v;
+            switch (u->key) {
+            case VK_LEFT: case VK_DOWN: next -= delta; break;
+            case VK_RIGHT: case VK_UP: next += delta; break;
+            case VK_HOME: next = 0.f; break;
+            case VK_END: next = 1.f; break;
+            default: break;
+            }
+            if (next != v) { v = fminf(1.f, fmaxf(0.f, next)); changed = true; u->key = 0; }
+        }
+    }
     if (u->active == id && u->released) u->active = 0;
     Rgba tr = u->th.dark ? rgba(1.f, 1.f, 1.f, 0.16f) : rgba(0.f, 0.f, 0.f, 0.12f);
     canvas_rrect(u->c, x, cy - th * 0.5f, ww, th, th * 0.5f, tr, tr, 0.f);
@@ -281,6 +371,7 @@ static bool mac_slider(int id, float x, float cy, float ww, float *t)
     canvas_rrect(u->c, x, cy - th * 0.5f, kx - x + kd * 0.5f, th, th * 0.5f, u->th.accent, u->th.accent, 0.f);
     canvas_rrect_shadow(u->c, kx, y, kd, kd, kd * 0.5f, S(3), S(1), 0.30f);
     canvas_rrect(u->c, kx, y, kd, kd, kd * 0.5f, rgb(1.f, 1.f, 1.f), rgba(0.f, 0.f, 0.f, 0.10f), S(0.5f));
+    outline(id, x, y, ww, kd);
     *t = v;
     return changed;
 }
@@ -293,6 +384,8 @@ static Rgba box_edge(void) { return w.u.th.dark ? rgba(1.f, 1.f, 1.f, 0.07f) : r
 static float row_height(const Setting *s)
 {
     if (is_wide(s)) return 76.f;
+    if (w.compact && s->offset == offsetof(Config, weather_place)) return 94.f;
+    if (w.compact) return 67.f;
     if (s->offset == offsetof(Config, weather_place)) return 64.f;
     return 40.f;
 }
@@ -303,13 +396,13 @@ static void draw_row(int i, float bx, float y, float bw)
     Ui *u = &w.u;
     const Setting *s = &kSettings[i];
     float xl = bx + S(14), xr = bx + bw - S(14);
-    float cy = y + S(20);
+    float cy = y + S(w.compact && !is_wide(s) ? 47.f : 20.f);
     int px = px13();
     Config cfg = app.cfg;
     float v = setting_get(&cfg, s);
 
-    ui_draw_text(u->c, s->title, xl, cy, px, FW_NORMAL, u->th.text, UI_LEFT,
-                 is_wide(s) ? 0.f : (xr - xl) * 0.5f);
+    ui_draw_text(u->c, s->title, xl, y + S(20), px, FW_NORMAL, u->th.text, UI_LEFT,
+                 is_wide(s) || w.compact ? xr - xl : (xr - xl) * 0.49f);
 
     if (is_color(s)) {
         const wchar_t *value = setting_text(&cfg, s);
@@ -366,6 +459,7 @@ static void draw_row(int i, float bx, float y, float bw)
                 w.act = ACT_ADD_FOLDER;
         }
         const wchar_t *ph = is_font(s) ? L"auto (Inter)" : s->type == SET_TEXT ? L"" : L"0.0000";
+        stop(ID_FIELD0 + i, fx, fy, fw, S(24));
         bool enter = ui_text_field(u, ID_FIELD0 + i, fx, fy, fw, S(24), w.text[slot], TEXT_CAP, ph, NULL, false);
         if (s->type == SET_TEXT && s->offset != offsetof(Config, mb_order) && u->focus == ID_FIELD0 + i) commit_field(i, false);
         if (enter) {
@@ -376,13 +470,13 @@ static void draw_row(int i, float bx, float y, float bw)
             if (mac_button(ID_FIND, xr - S(52), cy, L"Find", NULL, false, S(52))) w.act = ACT_FIND;
             const wchar_t *msg = w.place_msg[0] ? w.place_msg
                                  : L"Type a city and press Find, or enter latitude and longitude.";
-            ui_draw_text(u->c, msg, xl, y + S(47), (int)lroundf(S(11.5f)), FW_NORMAL, u->th.text2, UI_LEFT, xr - xl);
+            ui_draw_text(u->c, msg, xl, y + S(w.compact ? 76.f : 47.f), (int)lroundf(S(11.5f)), FW_NORMAL, u->th.text2, UI_LEFT, xr - xl);
         }
     } else {
         /* slider and its value */
         wchar_t val[64];
         format_value(s, v, val, 64);
-        float vw = S(74), sw = S(180), sx = xr - vw - sw - S(10);
+        float vw = S(74), sw = w.compact ? fmaxf(S(90), (xr-xl) - S(90)) : S(180), sx = xr - vw - sw - S(10);
         ui_draw_text(u->c, val, xr, cy, px, FW_NORMAL, u->th.text2, UI_RIGHT, 0.f);
         float t = (s->hi > s->lo) ? (v - s->lo) / (s->hi - s->lo) : 0.f;
         if (mac_slider(ID_CTRL0 + i, sx, cy, sw, &t)) {
@@ -400,16 +494,24 @@ static void draw_box(float bx, float y, float bw, float h)
     canvas_rrect(w.u.c, bx, y, bw, h, S(10), box_fill(), box_edge(), S(0.75f));
 }
 
-static float draw_settings_box(float bx, float y, float bw, bool wide_only)
+static float draw_settings_box(float bx, float y, float bw, bool wide_only, int group, bool searching, int *matched)
 {
     int rows[64], n = 0;
     for (int i = 0; i < kSettingCount && n < 64; i++) {
         const Setting *s = &kSettings[i];
         if (s->offset == offsetof(Config, auto_separator) && !app.cfg.show_running) continue;
-        if (s->group == w.group && is_wide(s) == wide_only) rows[n++] = i;
+        if (s->group == group && is_wide(s) == wide_only &&
+            (!searching || settings_match(w.query, s->title, kGroupTitles[group], s->key))) rows[n++] = i;
     }
-    bool startup = !wide_only && w.group == GROUP_BEHAVIOUR;
+    bool startup = !wide_only && group == GROUP_BEHAVIOUR &&
+                   (!searching || settings_match(w.query, L"Start LiteDock with Windows", kGroupTitles[group], "startup"));
+    if (matched) *matched += n + (startup ? 1 : 0);
     if (!n && !startup) return y;
+    if (searching) {
+        ui_draw_text(w.u.c, kGroupTitles[group], bx + S(4), y + S(10), (int)lroundf(S(11)),
+                     FW_SEMIBOLD, w.u.th.text2, UI_LEFT, bw - S(8));
+        y += S(24);
+    }
     float h = 0.f;
     for (int k = 0; k < n; k++) h += S(row_height(&kSettings[rows[k]]));
     if (startup) h += S(40);
@@ -465,11 +567,13 @@ static float draw_apps(float bx, float y, float bw)
         const AppEntry *e = &app.apps[i];
         float ry = y + (float)i * rh;
         bool sel = i == w.app_sel;
+        stop(ID_APP0 + i, bx + S(4), ry + S(2), bw - S(8), rh - S(4));
         bool inside = ui_inside(u, bx, ry, bw, rh);
         if (clicked(ID_APP0 + i, inside)) w.app_sel = i;
         if (sel) canvas_rrect(u->c, bx + S(4), ry + S(2), bw - S(8), rh - S(4), S(6), u->th.accent, u->th.accent, 0.f);
         else if (i && i - 1 != w.app_sel) ui_separator(u, bx + S(14), ry, bw - S(28));
         Rgba tc = sel ? rgb(1.f, 1.f, 1.f) : u->th.text, t2 = sel ? rgba(1.f, 1.f, 1.f, 0.75f) : u->th.text2;
+        outline(ID_APP0 + i, bx + S(6), ry + S(4), bw - S(12), rh - S(8));
         if (e->separator) {
             ui_draw_text(u->c, L"Separator", bx + S(14), ry + rh * 0.5f, px13(), FW_NORMAL, t2, UI_LEFT, 0.f);
             continue;
@@ -485,11 +589,11 @@ static float draw_apps(float bx, float y, float bw)
     float x = bx, cy = y + S(12);
     if (mac_button(ID_APP_ADD, x, cy, L"Add App\x2026", GL_ADD, false, 0.f)) w.act = ACT_ADD_APP;
     x += button_w(L"Add App\x2026", GL_ADD, 0.f) + S(8);
-    if (mac_button(ID_APP_DEL, x, cy, NULL, GL_MINUS, false, S(30))) remove_app();
+    if (w.app_sel >= 0 && w.app_sel < app.napps && mac_button(ID_APP_DEL, x, cy, NULL, GL_MINUS, false, S(30))) remove_app();
     x += S(38);
-    if (mac_button(ID_APP_UP, x, cy, NULL, GL_UP, false, S(30))) move_app(-1);
+    if (w.app_sel > 0 && w.app_sel < app.napps && mac_button(ID_APP_UP, x, cy, NULL, GL_UP, false, S(30))) move_app(-1);
     x += S(38);
-    if (mac_button(ID_APP_DOWN, x, cy, NULL, GL_DOWN, false, S(30))) move_app(1);
+    if (w.app_sel >= 0 && w.app_sel+1 < app.napps && mac_button(ID_APP_DOWN, x, cy, NULL, GL_DOWN, false, S(30))) move_app(1);
     x += S(44);
     if (app.napps < APP_MAX_ITEMS && mac_button(ID_APP_SEPARATOR, x, cy, L"Add Separator", NULL, false, 0.f))
         w.act = ACT_ADD_SEPARATOR;
@@ -557,14 +661,11 @@ static void draw_sidebar(float H)
     for (int g = 0; g < GROUP_COUNT; g++) {
         float x = S(10), wdt = SW - S(20);
         bool inside = ui_inside(u, x, y, wdt, rh);
-        if (clicked(ID_SIDE0 + g, inside) && g != w.group) {
-            if (u->focus) commit_field(u->focus - ID_FIELD0, true);
-            w.group = g;
-            w.scroll = 0.f;
-            w.ntext = 0;
-            u->focus = 0;
-            w.last_focus = 0;
-            w.place_msg[0] = 0;
+        stop(ID_SIDE0 + g, x, y, wdt, rh);
+        if (clicked(ID_SIDE0 + g, inside) && (g != w.group || w.query[0])) {
+            select_group(g);
+            w.key_id = ID_SIDE0 + g;
+            u->again = true;
         }
         bool sel = g == w.group;
         if (sel) canvas_rrect(u->c, x, y, wdt, rh, S(6), u->th.accent, u->th.accent, 0.f);
@@ -575,6 +676,7 @@ static void draw_sidebar(float H)
         ui_draw_glyph(u->c, group_glyph(g), ix + iz * 0.5f, iy + iz * 0.5f, (int)lroundf(S(13)), rgb(1.f, 1.f, 1.f));
         ui_draw_text(u->c, kGroupTitles[g], ix + iz + S(9), y + rh * 0.5f, px13(), FW_NORMAL,
                      sel ? rgb(1.f, 1.f, 1.f) : u->th.text, UI_LEFT, wdt - iz - S(20));
+        outline(ID_SIDE0 + g, x, y, wdt, rh);
         y += rh + S(2);
     }
 
@@ -606,36 +708,79 @@ static void frame(void)
     canvas_fill_rect(&w.cv, 0.f, 0.f, (float)W, (float)H, bg);
     w.act = ACT_NONE;
 
-    /* the page, scrolled; the toolbar strip covers its top */
-    float SW = S(SIDE_W), x0 = SW + S(28), bw = (float)W - SW - S(56);
+    w.compact = settings_compact((float)W/w.s, (float)H/w.s);
+    w.nstop = 0;
+    w.body = false;
+    float SW = w.compact ? 0.f : S(SIDE_W), x0 = SW + S(w.compact ? 16.f : 28.f);
+    float bw = (float)W - x0 - S(w.compact ? 16.f : 28.f);
     float real_my = u->my;
+    wchar_t prior[128]; wcscpy(prior, w.query);
+    ui_text_field(u, ID_QUERY, x0, S(46), bw, S(29), w.query, ARRAYSIZE(w.query),
+                  L"Search settings  (Ctrl+F)", GL_SEARCH, false);
+    stop(ID_QUERY, x0, S(46), bw, S(29));
+    if (wcscmp(prior, w.query)) { w.scroll = 0.f; w.ntext = 0; }
+    bool searching = settings_query_active(w.query);
     if (u->my < S(BAR_H) || u->mx < SW) u->my = -1e6f;
+    w.body = true;
     float y = S(BAR_H) + S(8) - w.scroll, top = y;
-    if (w.group == GROUP_APPS) y = draw_apps(x0, y, bw);
-    y = draw_settings_box(x0, y, bw, false);
-    y = draw_settings_box(x0, y, bw, true);
-    w.content_h = y - top;
-    u->my = real_my;
-
-    canvas_fill_rect(&w.cv, SW, 0.f, (float)W - SW, S(BAR_H), bg);
-    if (w.scroll > 0.5f) canvas_fill_rect(&w.cv, SW, S(BAR_H) - S(0.75f), (float)W - SW, S(0.75f), u->th.sep);
-    ui_draw_text(&w.cv, kGroupTitles[w.group], x0, S(BAR_H) * 0.5f, (int)lroundf(S(15)), FW_BOLD, u->th.text, UI_LEFT, 0.f);
-
-    float max = fmaxf(0.f, w.content_h - ((float)H - S(BAR_H) - S(16)));
-    if (u->mx >= SW && u->wheel != 0.f) {
-        w.scroll = fminf(max, fmaxf(0.f, w.scroll - u->wheel * S(60)));
-        u->again = true;                       /* draw again at the new position */
+    if (!searching) {
+        if (w.group == GROUP_APPS) y = draw_apps(x0, y, bw);
+        y = draw_settings_box(x0, y, bw, false, w.group, false, NULL);
+        y = draw_settings_box(x0, y, bw, true, w.group, false, NULL);
+    } else {
+        int matched = 0;
+        for (int g = 0; g < GROUP_COUNT; g++) {
+            y = draw_settings_box(x0, y, bw, false, g, true, &matched);
+            y = draw_settings_box(x0, y, bw, true, g, true, &matched);
+        }
+        if (!matched) ui_draw_text(u->c, L"No matching settings. Try a different term.", x0, y + S(14),
+                                   px13(), FW_NORMAL, u->th.text2, UI_LEFT, bw);
     }
-    if (w.scroll > max) w.scroll = max;
+    w.content_h = y - top;
+    w.body = false;
+    u->my = real_my;
+    /* Cover scrolled content above the fixed header. The field was already fed input. */
+    canvas_fill_rect(&w.cv, SW, 0.f, (float)W - SW, S(BAR_H), bg);
+    ui_draw_text(&w.cv, searching ? L"Search results" : w.compact ? L"Settings" : kGroupTitles[w.group],
+                 w.compact ? S(82) : x0, S(23), (int)lroundf(S(15)), FW_BOLD, u->th.text, UI_LEFT, S(215));
+    bool was_pressed = u->pressed;
+    u->pressed = false;
+    ui_text_field(u, ID_QUERY, x0, S(46), bw, S(29), w.query, ARRAYSIZE(w.query),
+                  L"Search settings  (Ctrl+F)", GL_SEARCH, false);
+    u->pressed = was_pressed;
+    if (w.scroll > 0.5f) canvas_fill_rect(&w.cv, SW, S(BAR_H) - S(0.75f), (float)W - SW, S(0.75f), u->th.sep);
+
+    float viewport = fmaxf(1.f, (float)H - S(BAR_H) - S(16));
+    float max = fmaxf(0.f, w.content_h - viewport);
+    float scroll = w.scroll;
+    if (u->mx >= SW && u->wheel != 0.f) w.scroll -= u->wheel * S(60);
+    if (!u->focus && u->key == VK_NEXT) w.scroll += viewport * 0.85f;
+    if (!u->focus && u->key == VK_PRIOR) w.scroll -= viewport * 0.85f;
+    w.scroll = fminf(max, fmaxf(0.f, w.scroll));
+    if (fabsf(scroll - w.scroll) > 0.01f) u->again = true;
+    if (max > 0.f) {
+        float thumb = fmaxf(S(18), viewport * viewport / w.content_h);
+        float at = S(BAR_H + 8) + (viewport - thumb) * w.scroll / max;
+        canvas_rrect(u->c, (float)W-S(5), at, S(2), thumb, S(1), u->th.track, u->th.track, 0.f);
+    }
     u->wheel = 0.f;
-    draw_sidebar((float)H);
+    if (!w.compact) draw_sidebar((float)H);
+    else {
+        traffic_light(ID_CLOSE, S(20), S(20), rgb(1.f, 0.37f, 0.34f), GL_CLOSE, true, true);
+        traffic_light(ID_MIN, S(40), S(20), rgb(1.f, 0.74f, 0.18f), GL_MINUS, true, true);
+        RECT a;
+        if (mac_popup(ID_CATEGORY, (float)W - S(14), S(23), L"Categories", &a)) {
+            w.act = ACT_CATEGORY;
+            w.act_anchor = a;
+        }
+    }
 
     HDC dc = GetDC(w.wnd);
     BitBlt(dc, 0, 0, W, H, w.cv.dc, 0, 0, SRCCOPY);
     ReleaseDC(w.wnd, dc);
 
     /* a click outside every field takes the keyboard away from it */
-    if (u->pressed && !u->consumed && u->focus && u->hot < ID_FIELD0) u->focus = 0;
+    if (u->pressed && !u->consumed && u->focus && u->hot < ID_FIELD0 && u->hot != ID_QUERY) u->focus = 0;
     if (w.last_focus && w.last_focus != u->focus) commit_field(w.last_focus - ID_FIELD0, true);
     w.last_focus = u->focus;
 
@@ -650,6 +795,22 @@ static void run_action(void)
     int act = w.act;
     w.act = ACT_NONE;
     switch (act) {
+    case ACT_CATEGORY: {
+        HMENU m = CreatePopupMenu();
+        if (!m) break;
+        for (int i = 0; i < GROUP_COUNT; i++)
+            AppendMenuW(m, MF_STRING | (i == w.group && !w.query[0] ? MF_CHECKED : 0), i + 1, kGroupTitles[i]);
+        AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+        AppendMenuW(m, MF_STRING, GROUP_COUNT + 1, L"Open dock.ini");
+        AppendMenuW(m, MF_STRING, GROUP_COUNT + 2, L"Restore Defaults\x2026");
+        int r = menu_track_at(m, w.act_anchor, POP_BELOW_RIGHT);
+        DestroyMenu(m);
+        if (!w.wnd) break;
+        if (r > 0 && r <= GROUP_COUNT) select_group(r - 1);
+        else if (r == GROUP_COUNT + 1) app_edit_ini();
+        else if (r == GROUP_COUNT + 2) { w.act = ACT_DEFAULTS; run_action(); }
+        break;
+    }
     case ACT_ENUM: {
         const Setting *s = &kSettings[w.act_setting];
         HMENU m = CreatePopupMenu();
@@ -766,6 +927,8 @@ static void run_action(void)
         break;
     }
     case ACT_DEFAULTS: {
+        if (MessageBoxW(w.wnd, L"Reset all settings to their defaults? Pinned Dock items will be kept.",
+                        L"Restore LiteDock defaults", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) break;
         Config c;
         config_defaults(&c);
         w.u.focus = w.last_focus = 0;
@@ -843,8 +1006,25 @@ static LRESULT CALLBACK settings_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     case WM_NCHITTEST: {
         POINT pt = { GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
         ScreenToClient(h, &pt);
-        if (pt.y < (LONG)S(BAR_H) && !(pt.x < (LONG)S(72) && pt.y < (LONG)S(34))) return HTCAPTION;
+        RECT c;
+        GetClientRect(h, &c);
+        int edge = (int)fmaxf(5.f, S(6));
+        bool l = pt.x < edge, r = pt.x >= c.right - edge;
+        bool t = pt.y < edge, b = pt.y >= c.bottom - edge;
+        if (t) return l ? HTTOPLEFT : r ? HTTOPRIGHT : HTTOP;
+        if (b) return l ? HTBOTTOMLEFT : r ? HTBOTTOMRIGHT : HTBOTTOM;
+        if (l) return HTLEFT;
+        if (r) return HTRIGHT;
+        if (pt.y < (LONG)S(40) && pt.x >= (LONG)S(72) &&
+            (!w.compact || pt.x < c.right - (LONG)S(180))) return HTCAPTION;
         return HTCLIENT;
+    }
+    case WM_GETMINMAXINFO: {
+        MINMAXINFO *m = (MINMAXINFO *)lp;
+        float scale = w.s > 0.f ? w.s : 1.f;
+        m->ptMinTrackSize.x = (LONG)lroundf(MIN_W * scale);
+        m->ptMinTrackSize.y = (LONG)lroundf(MIN_H * scale);
+        return 0;
     }
     case WM_ACTIVATE:
         w.active = LOWORD(wp) != WA_INACTIVE;
@@ -856,7 +1036,8 @@ static LRESULT CALLBACK settings_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         info.cbSize = sizeof info;
         if (GetMonitorInfoW(MonitorFromRect(r, MONITOR_DEFAULTTONEAREST), &info)) {
             w.s = fit_scale((float)HIWORD(wp) / 96.f, info.rcWork);
-            int ww = (int)lroundf(S(WIN_W)), wh = (int)lroundf(S(WIN_H));
+            int ww = (int)fminf((float)(info.rcWork.right - info.rcWork.left), fmaxf(S(MIN_W), (float)(r->right-r->left)));
+            int wh = (int)fminf((float)(info.rcWork.bottom - info.rcWork.top), fmaxf(S(MIN_H), (float)(r->bottom-r->top)));
             int x = (int)fmaxf((float)info.rcWork.left, fminf((float)r->left, (float)(info.rcWork.right - ww)));
             int y = (int)fmaxf((float)info.rcWork.top, fminf((float)r->top, (float)(info.rcWork.bottom - wh)));
             SetWindowPos(h, NULL, x, y, ww, wh, SWP_NOZORDER | SWP_NOACTIVATE);
@@ -915,6 +1096,16 @@ static LRESULT CALLBACK settings_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     }
     case WM_KEYDOWN:
+        if (wp == VK_TAB) {
+            navigate_tab((GetKeyState(VK_SHIFT) & 0x8000) ? -1 : 1); step(); return 0;
+        }
+        if (wp == 'F' && (GetKeyState(VK_CONTROL) & 0x8000)) {
+            change_focus(ID_QUERY); step(); return 0;
+        }
+        if (wp == VK_ESCAPE && (w.query[0] || u->focus == ID_QUERY)) {
+            w.query[0] = 0; w.scroll = 0.f; w.ntext = 0;
+            change_focus(0); step(); return 0;
+        }
         if (wp == VK_ESCAPE && !u->focus) { DestroyWindow(h); return 0; }
         if (wp == 'V' && (GetKeyState(VK_CONTROL) & 0x8000)) paste();
         u->key = (int)wp;
@@ -999,10 +1190,7 @@ void settings_open_group(int page)
 {
     settings_open();
     if (!w.wnd || page < 0 || page >= GROUP_COUNT) return;
-    w.group = page;
-    w.scroll = 0.f;
-    w.u.focus = w.last_focus = 0;
-    w.ntext = 0;
+    select_group(page);
     frame();
 }
 
@@ -1030,8 +1218,9 @@ void settings_open(void)
     RECT mon, work;
     display_area(&mon, &work);
     w.s = fit_scale((float)win_dpi(NULL) / 96.f, work);
-    int ww = (int)lroundf(S(WIN_W)), wh = (int)lroundf(S(WIN_H));
-    DWORD style = WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
+    int ww = (int)fminf(S(WIN_W), (float)(work.right - work.left));
+    int wh = (int)fminf(S(WIN_H), (float)(work.bottom - work.top));
+    DWORD style = WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_THICKFRAME | WS_CLIPCHILDREN;
     w.u.mx = w.u.my = -1e6f;
     w.app_sel = 0;
     w.wnd = CreateWindowExW(WS_EX_APPWINDOW, L"LiteDockSettings", L"LiteDock Settings", style,
@@ -1042,8 +1231,8 @@ void settings_open(void)
     float s2 = fit_scale((float)win_dpi(w.wnd) / 96.f, work);
     if (fabsf(s2 - w.s) > 0.01f) {
         w.s = s2;
-        ww = (int)lroundf(S(WIN_W));
-        wh = (int)lroundf(S(WIN_H));
+        ww = (int)fminf(S(WIN_W), (float)(work.right - work.left));
+        wh = (int)fminf(S(WIN_H), (float)(work.bottom - work.top));
     }
     /* keep the system shadow and, on Windows 11, the rounded corners */
     MARGINS m = { 0, 0, 1, 0 };

@@ -19,6 +19,7 @@ One small executable, no runtime, no background CPU when you are not touching it
 - Mac-style icon tiles, with bundled glyphs for common system apps and recognizable app logos. Custom ICOs are unframed. Turn tiles off in Appearance for plain Windows icons.
 
 **Dock**
+- Settings: use **Ctrl+F** to find controls by title or category, **Tab / Shift+Tab** to move between controls, and **Arrow keys** to adjust a focused slider. Narrow windows use a Categories menu. Restore Defaults asks for confirmation and does not unpin apps.
 - Mac-style magnification (smooth, gaussian or linear), hover by default. Pick click-only in Settings → Magnification if preferred.
 - Bottom, left or right of the screen. **Appearance → Display** moves the dock and menu bar together. If the selected display is disconnected, they fall back to the primary display.
 - The main dock shows pinned items and the optional **Launchpad** icon. Open but unpinned apps only appear if you turn on **Behaviour → Show unpinned apps while open**. Closed apps are never kept there. Windows tray icons stay in the top menu bar.
