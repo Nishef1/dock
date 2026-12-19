@@ -72,12 +72,16 @@ static bool owner_at(HWND tray, LONG x, LONG y)
     return a && a == b;
 }
 
-static bool grab_icon(Shot *s, HWND tray, RECT b, UINT dpi, TrayMirrorEntry *out)
+typedef enum ShotResult {
+    SHOT_OK, SHOT_BOUNDS, SHOT_OWNER, SHOT_COPY, SHOT_MATTE, SHOT_COUNT
+} ShotResult;
+
+static ShotResult grab_icon(Shot *s, HWND tray, RECT b, UINT dpi, TrayMirrorEntry *out)
 {
     int want = MulDiv(19, (int)dpi, 96);
-    if (want < 8 || want > 96) return false;
+    if (want < 8 || want > 96) return SHOT_BOUNDS;
     int w = (int)(b.right - b.left), h = (int)(b.bottom - b.top);
-    if (w < 4 || h < 4 || w > 8 * want || h > 8 * want) return false;
+    if (w < 4 || h < 4 || w > 8 * want || h > 8 * want) return SHOT_BOUNDS;
     if (w < want) want = w;
     if (h < want) want = h;
     int x = (int)b.left + (w - want) / 2, y = (int)b.top + (h - want) / 2;
@@ -85,12 +89,13 @@ static bool grab_icon(Shot *s, HWND tray, RECT b, UINT dpi, TrayMirrorEntry *out
     /* Never sample a covered icon, another window or content outside the taskbar. */
     if (!owner_at(tray, x, y) || !owner_at(tray, x + edge, y) ||
         !owner_at(tray, x, y + edge) || !owner_at(tray, x + edge, y + edge) ||
-        !owner_at(tray, x + want / 2, y + want / 2)) return false;
+        !owner_at(tray, x + want / 2, y + want / 2)) return SHOT_OWNER;
     /* Capture at the icon's native size when it fits the buffer: resampling
        here would soften what the menu bar is about to downscale anyway. */
     int n = want < TRAY_PX ? want : TRAY_PX;
     memset(out->px, 0, sizeof out->px);
     out->size = n;
+    bool copied_any = false;
     const DWORD rops[] = { SRCCOPY | CAPTUREBLT, SRCCOPY };
     for (int i = 0; i < (int)ARRAYSIZE(rops); i++) {
         BOOL copied;
@@ -102,13 +107,14 @@ static bool grab_icon(Shot *s, HWND tray, RECT b, UINT dpi, TrayMirrorEntry *out
             copied = StretchBlt(s->dc, 0, 0, TRAY_PX, TRAY_PX, s->screen, x, y, want, want, rops[i]);
         }
         if (!copied) continue;
+        copied_any = true;
         GdiFlush();
         if (!owner_at(tray, x, y) || !owner_at(tray, x+edge, y) ||
             !owner_at(tray, x, y+edge) || !owner_at(tray, x+edge, y+edge) ||
-            !owner_at(tray, x+want/2, y+want/2)) return false;
-        if (tray_pixels(s->bits, n, out->px)) return true;
+            !owner_at(tray, x+want/2, y+want/2)) return SHOT_OWNER;
+        if (tray_pixels(s->bits, n, out->px)) return SHOT_OK;
     }
-    return false;
+    return copied_any ? SHOT_MATTE : SHOT_COPY;
 }
 
 static uint64_t runtime_id(IUIAutomationElement *e)
@@ -255,23 +261,27 @@ static int scan(IUIAutomation *u, TrayMirrorEntry *out, int limit, bool refresh,
     bool use_shot = refresh && n > 0 && begin_shot(&shot);
     UINT dpi = win_dpi(shell);
     int result = refresh ? (n < limit ? n : limit) : 0;
-    int captured = 0;
+    int shot_results[SHOT_COUNT] = {0};
     for (int i = 0; i < n; i++) {
         Candidate *a = &found[i];
         if (i < result) {
             TrayMirrorEntry *x = &out[i];
             x->id = a->id;
             wcscpy(x->name, a->name);
-            x->has_pixels = use_shot && grab_icon(&shot, shell, a->rect, dpi, x);
-            if (x->has_pixels) captured++;
-            else memset(x->px, 0, sizeof x->px);
+            ShotResult shot_result = use_shot ? grab_icon(&shot, shell, a->rect, dpi, x) : SHOT_COPY;
+            shot_results[shot_result]++;
+            x->has_pixels = shot_result == SHOT_OK;
+            if (!x->has_pixels) memset(x->px, 0, sizeof x->px);
         }
         if (click && click == a->id && wcscmp(name, a->name) == 0 && !*clicked)
             *clicked = right_click ? native_context(shell, a, from, at) : invoke(a->element);
         IUIAutomationElement_Release(a->element);
     }
     end_shot(&shot);
-    if (refresh && result) trace("tray mirror: artwork captured %d/%d", captured, result);
+    if (refresh && result)
+        trace("tray mirror: artwork captured %d/%d (bounds=%d owner=%d copy=%d matte=%d dpi=%u)",
+              shot_results[SHOT_OK], result, shot_results[SHOT_BOUNDS], shot_results[SHOT_OWNER],
+              shot_results[SHOT_COPY], shot_results[SHOT_MATTE], dpi);
     return result;
 }
 
