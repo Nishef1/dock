@@ -24,5 +24,6 @@ bool  display_selected_available(void);
 bool  is_fullscreen_window(HWND h);
 
 void  trace(const char *fmt, ...);
+uint64_t trace_time_us(void);
 
 #endif

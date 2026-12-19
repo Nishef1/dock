@@ -217,12 +217,32 @@ bool is_fullscreen_window(HWND fg)
     return r.left <= mon.left && r.top <= mon.top && r.right >= mon.right && r.bottom >= mon.bottom;
 }
 
+static const wchar_t *trace_path(void)
+{
+    static bool checked;
+    static wchar_t path[MAX_PATH];
+    if (!checked) {
+        checked = true;
+        DWORD length = GetEnvironmentVariableW(L"LITEDOCK_TRACE", path, ARRAYSIZE(path));
+        if (!length || length >= ARRAYSIZE(path)) path[0] = 0;
+    }
+    return path[0] ? path : NULL;
+}
+
+uint64_t trace_time_us(void)
+{
+    if (!trace_path()) return 0;
+    static LARGE_INTEGER frequency;
+    LARGE_INTEGER now;
+    if (!frequency.QuadPart && !QueryPerformanceFrequency(&frequency)) return 0;
+    if (!QueryPerformanceCounter(&now)) return 0;
+    return (uint64_t)((double)now.QuadPart * 1000000.0 / (double)frequency.QuadPart);
+}
+
 void trace(const char *fmt, ...)
 {
-    static int state;
-    static wchar_t path[MAX_PATH];
-    if (state == 0) state = GetEnvironmentVariableW(L"LITEDOCK_TRACE", path, MAX_PATH) ? 2 : 1;
-    if (state != 2) return;
+    const wchar_t *path = trace_path();
+    if (!path) return;
     FILE *f = _wfopen(path, L"a");
     if (!f) return;
     va_list ap;

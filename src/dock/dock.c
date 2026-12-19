@@ -73,6 +73,8 @@ static struct {
     bool  settings_listed;
     float mouse_u, mouse_v;
     float hover_amt, hover_vel, hide_amt, hide_vel, hide_target;
+    uint64_t slide_start, slide_draw_max, slide_present_max, slide_first;
+    unsigned slide_frames;
     ULONGLONG zoom_until;
     int   hot, pressed;
 
@@ -141,10 +143,22 @@ static float bounce_offset(float t)
     return amp * 4.f * f * (1.f - f);
 }
 
+static RECT dock_bounds(void)
+{
+    return (RECT){ d.win_x, d.win_y, d.win_x + d.win_w, d.win_y + d.win_h };
+}
+
+static bool dock_has_glass(void)
+{
+    RECT bounds = dock_bounds();
+    return d.glass.src.px && EqualRect(&bounds, &d.glass.rc);
+}
+
 static int style(void)
 {
     int s = cfg()->style;
-    if ((s == STYLE_GLASS || s == STYLE_FROSTED) && d.glass.when && !d.glass.clean) s = STYLE_BLUR;
+    if ((s == STYLE_GLASS || s == STYLE_FROSTED) && d.glass.when && !d.glass.clean && !dock_has_glass())
+        s = STYLE_BLUR;
     return s;
 }
 
@@ -655,13 +669,14 @@ static void place_backdrop(float x, float y, float w, float h, bool show)
 }
 
 
-static void capture_background(void)
+static void capture_background(bool first_frame)
 {
     d.need_capture = false;
     int st = cfg()->style;
     if (st != STYLE_GLASS && st != STYLE_FROSTED) return;
-    if (app.fullscreen || !IsWindowVisible(d.hwnd) || d.hide_amt > 0.995f || popup_covers(d.hwnd)) return;
-    RECT rc = { d.win_x, d.win_y, d.win_x + d.win_w, d.win_y + d.win_h };
+    if (app.fullscreen || (!first_frame && !IsWindowVisible(d.hwnd)) ||
+        (d.hide_target > 0.5f && d.hide_amt > 0.995f) || popup_covers(d.hwnd)) return;
+    RECT rc = dock_bounds();
     float blur = st == STYLE_FROSTED ? fmaxf(cfg()->blur, 16.f) : cfg()->blur;
     HWND self[8];
     int n = app_windows(self, 8);
@@ -678,7 +693,7 @@ static void draw_shelf(Canvas *c, float x, float y, float w, float h)
     float shadow_a = t->shadow * cfg()->shadow / 70.f;
     canvas_rrect_shadow(c, x, y, w, h, d.radius, d.shadow, 4.f * s, shadow_a);
 
-    if ((st == STYLE_GLASS || st == STYLE_FROSTED) && d.glass.src.px) {
+    if ((st == STYLE_GLASS || st == STYLE_FROSTED) && dock_has_glass()) {
         bool frosted = st == STYLE_FROSTED;
         GlassParams p;
         p.dark = app.dark;
@@ -767,6 +782,7 @@ static void render(void)
 {
     Canvas *c = &d.cv;
     if (!c->px) return;
+    uint64_t render_started = d.slide_start ? trace_time_us() : 0;
     canvas_clear(c);
     build_slots();
 
@@ -872,8 +888,23 @@ static void render(void)
         canvas_fill_rect(c, x, y, w, h, (Rgba){ 0.f, 0.f, 0.f, 1.f / 255.f });
     }
 
+    uint64_t rendered = render_started ? trace_time_us() : 0;
     canvas_present(c, d.hwnd, d.win_x, d.win_y);
     place_backdrop(shx, shy, shw, shh, !hidden && d.nslots > 0 && off < d.shelf_h);
+    if (rendered) {
+        uint64_t finished = trace_time_us();
+        uint64_t draw = rendered - render_started, present = finished - rendered;
+        if (draw > d.slide_draw_max) d.slide_draw_max = draw;
+        if (present > d.slide_present_max) d.slide_present_max = present;
+        if (d.slide_frames++ == 0) d.slide_first = finished - d.slide_start;
+        if (d.hide_amt == d.hide_target && fabsf(d.hide_vel) < 0.02f) {
+            trace("dock slide: %s frames=%u first=%llu us total=%llu us draw_max=%llu us submit_max=%llu us",
+                  d.hide_target > 0.5f ? "hide" : "show", d.slide_frames,
+                  (unsigned long long)d.slide_first, (unsigned long long)(finished - d.slide_start),
+                  (unsigned long long)d.slide_draw_max, (unsigned long long)d.slide_present_max);
+            d.slide_start = 0;
+        }
+    }
     d.dirty = false;
 }
 
@@ -891,6 +922,10 @@ static void set_hide_target(float fraction)
 {
     if (d.hide_target == fraction) return;
     d.hide_target = fraction;
+    if (fraction == 0.f && !dock_has_glass()) d.need_capture = true;
+    d.slide_start = trace_time_us();
+    d.slide_frames = 0;
+    d.slide_draw_max = d.slide_present_max = 0;
     d.animating = true;
     app_wake();
 }
@@ -955,7 +990,6 @@ static void tick(float dt)
     float before = d.hide_amt;
     moving |= animate(&d.hide_amt, &d.hide_vel, d.hide_target, dt, c->hide_speed / 1000.f, spring);
     if (before != d.hide_amt) d.dirty = true;
-    if (before > 0.99f && d.hide_amt <= 0.99f) d.need_capture = true;
 
     bool removed = false;
     int w = 0;
@@ -1814,10 +1848,8 @@ bool dock_frame(float dt)
 {
     if (!d.hwnd) return false;
     if (d.need_capture) {
-        RECT bounds = { d.win_x, d.win_y, d.win_x + d.win_w, d.win_y + d.win_h };
         bool sliding = d.hide_amt != d.hide_target || fabsf(d.hide_vel) >= 0.02f;
-        bool matching = d.glass.src.px && d.glass.clean && EqualRect(&bounds, &d.glass.rc);
-        if (!hide_defer_capture(sliding, d.hide_target > 0.5f, matching)) capture_background();
+        if (!hide_defer_capture(sliding, d.hide_target > 0.5f, dock_has_glass())) capture_background(false);
     }
     tick(dt);
     if (d.dirty || d.animating) render();
@@ -1916,10 +1948,12 @@ bool dock_create(void)
     dock_apply(true);
     trace("dock: %d items, window %d,%d %dx%d", d.count, d.win_x, d.win_y, d.win_w, d.win_h);
     for (int i = 0; i < d.count; i++) d.items[i].presence = d.items[i].presence_target;
-    ShowWindow(d.hwnd, SW_SHOWNOACTIVATE);
-    capture_background();
+    capture_background(true);
     trace("dock: background captured, clean %d", (int)d.glass.clean);
-    render();
+    bool first_glass = dock_has_glass();
+    if (first_glass) render();
+    ShowWindow(d.hwnd, SW_SHOWNOACTIVATE);
+    if (!first_glass) render();
     trace("dock: first frame drawn, visible %d", (int)IsWindowVisible(d.hwnd));
 
     d.msg_shellhook = RegisterWindowMessageW(L"SHELLHOOK");

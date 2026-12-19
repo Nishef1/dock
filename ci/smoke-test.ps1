@@ -161,9 +161,12 @@ function WaitOverlap([int]$expected) {
 $center = [int](($dock.Left+$dock.Right)/2)
 $fixture.SetBounds($center-105, $dock.Bottom-75, 210, 95)
 if (-not (WaitOverlap 1)) { $fixture.Dispose(); Diagnose "IntelliHide did not detect foreground overlap" }
+Start-Sleep -Milliseconds 650
 $fixture.SetBounds(60, 100, 210, 126)
 if (-not (WaitOverlap 0)) { $fixture.Dispose(); Diagnose "IntelliHide did not clear after moving the window away" }
 $fixture.Dispose()
+Start-Sleep -Milliseconds 650
+Get-Content $env:LITEDOCK_TRACE | Where-Object { $_ -match "dock slide:|glass timing:" } | Select-Object -Last 16
 "IntelliHide detected foreground overlap and cleared after window movement."
 SetIni "intellihide" "0"
 Start-Sleep -Milliseconds 500

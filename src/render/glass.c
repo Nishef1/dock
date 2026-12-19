@@ -1,4 +1,5 @@
 #include "glass.h"
+#include "core/platform.h"
 #include <dwmapi.h>
 #include <math.h>
 #include <stdlib.h>
@@ -46,6 +47,7 @@ typedef BOOL (WINAPI *SetAffinityFn)(HWND, DWORD);
 
 bool glass_capture_reduced(Glass *g, RECT rc, int blur_px, const HWND *exclude, int nexclude, int divisor)
 {
+    uint64_t capture_started = trace_time_us();
     int full_w = rc.right - rc.left, full_h = rc.bottom - rc.top;
     if (divisor < 1) divisor = 1;
     int w = (full_w + divisor - 1) / divisor, h = (full_h + divisor - 1) / divisor;
@@ -94,6 +96,7 @@ bool glass_capture_reduced(Glass *g, RECT rc, int blur_px, const HWND *exclude, 
     g->clean = clean && ok;
     if (!ok) return false;
     GdiFlush();
+    uint64_t captured = capture_started ? trace_time_us() : 0;
 
     uint32_t *px = (uint32_t *)g->bits;
     size_t n = (size_t)w * (size_t)h;
@@ -101,7 +104,11 @@ bool glass_capture_reduced(Glass *g, RECT rc, int blur_px, const HWND *exclude, 
     for (size_t i = 0; i < n; i += 13) sum = (sum ^ (px[i] & 0xFFFFFFu)) * 16777619u;
     bool same = g->src.px && g->src.w == w && g->src.h == h && sum == g->sum &&
                 blur_px == g->blur && EqualRect(&rc, &g->rc);
-    if (same) return false;
+    if (same) {
+        if (captured) trace("glass timing: capture=%llu us unchanged buffer=%dx%d",
+                            (unsigned long long)(captured - capture_started), w, h);
+        return false;
+    }
 
     if (g->src.w != w || g->src.h != h) {
         image_free(&g->src);
@@ -112,6 +119,9 @@ bool glass_capture_reduced(Glass *g, RECT rc, int blur_px, const HWND *exclude, 
     g->sum = sum;
     g->blur = blur_px;
     g->rc = rc;
+    if (captured) trace("glass timing: capture=%llu us process=%llu us buffer=%dx%d",
+                        (unsigned long long)(captured - capture_started),
+                        (unsigned long long)(trace_time_us() - captured), w, h);
     return true;
 }
 
