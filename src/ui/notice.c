@@ -102,7 +102,7 @@ static void paint(void)
         RECT rc = {N.x, N.y, N.x+c->w, N.y+c->h};
         glass_capture(&g, rc, (int)roundf(30.f*s), exclude, n);
     }
-    ui_panel(c, &g, N.x, N.y, p, p, w, h, 17.f*s, s, app.dark, app.cfg.style == 4 ? 4 : 0);
+    ui_panel(c, &g, N.x, N.y, p, p, w, h, 17.f*s, s);
     glass_free(&g);
 
     Rgba purple = {0.25f, 0.40f, 0.82f, 1.f}, blue = {0.20f, 0.51f, 0.93f, 1.f};

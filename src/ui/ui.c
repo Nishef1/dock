@@ -159,23 +159,18 @@ void ui_draw_glyph(Canvas *c, const wchar_t *g, float cx, float cy, int px, Rgba
 
 
 void ui_panel(Canvas *c, const Glass *g, int ox, int oy, float x, float y, float w, float h,
-              float r, float s, bool dark, int style)
+              float r, float s)
 {
-    bool menu = style == 1;
-    canvas_rrect_shadow(c, x, y, w, h, r, (menu ? 19.f : 26.f) * s,
-                        (menu ? 5.f : 8.f) * s, dark ? 0.45f : 0.24f);
-    bool glassy = g && g->src.px && g->clean && style != 4;
+    bool dark = app.dark;
+    canvas_rrect_shadow(c, x, y, w, h, r, 23.f * s, 6.f * s, dark ? 0.45f : 0.24f);
+    bool glassy = g && g->src.px && g->clean && app.cfg.style != STYLE_SOLID;
     if (glassy) {
         GlassParams p;
         p.dark = dark;
         p.tint = (dark ? 0.40f : 0.48f) + app.cfg.tint / 100.f * 0.25f;
         p.refraction = app.cfg.refraction / 100.f * 7.f * s;
         p.highlight = app.cfg.highlight / 100.f * 0.55f;
-        p.saturation = menu ? 1.18f : 1.36f;
-        if (menu) {
-            p.tint = fmaxf(0.58f, p.tint);
-            p.refraction *= 0.48f;
-        }
+        p.saturation = 1.28f;
         p.scale = s;
         glass_rrect(c, g, ox, oy, x, y, w, h, r, &p);
     } else {

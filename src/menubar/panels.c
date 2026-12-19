@@ -1487,7 +1487,9 @@ int panel_show(int which, const PanelHost *h)
     SecureZeroMemory(S.pass, sizeof S.pass);
     go(which);
     S.sound_at.QuadPart = 0;
-    if (which == PANEL_KEYBOARD || which == PANEL_SOUND) read_system();
+    if (which == PANEL_WIFI) wifi_scan();
+    if (which == PANEL_CONTROL || which == PANEL_BLUETOOTH) radio_refresh();
+    if (!S.read_at) read_system();
     if (which == PANEL_WEATHER && have_place()) {
         Weather w;
         weather_get(&w);

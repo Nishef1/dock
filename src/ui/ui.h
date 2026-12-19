@@ -113,7 +113,7 @@ float ui_draw_text(Canvas *c, const wchar_t *s, float x, float cy, int px, int w
 void ui_draw_glyph(Canvas *c, const wchar_t *g, float cx, float cy, int px, Rgba col);
 
 void ui_panel(Canvas *c, const Glass *g, int ox, int oy, float x, float y, float w, float h,
-              float r, float s, bool dark, int style);
+              float r, float s);
 
 
 typedef struct Ui {

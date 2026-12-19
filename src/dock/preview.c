@@ -274,7 +274,7 @@ static void render(void)
     float s = P.s;
     UiTheme th;
     ui_theme(&th, app.dark);
-    ui_panel(c, &P.glass, P.x, P.y, P.ox, P.oy, P.bw, P.bh, 14.f * s, s, app.dark, app.cfg.style == 4 ? 4 : 0);
+    ui_panel(c, &P.glass, P.x, P.y, P.ox, P.oy, P.bw, P.bh, 14.f * s, s);
     int px = (int)roundf(12.5f * s);
     for (int i = 0; i < P.n; i++) {
         Box *b = &P.box[i];
