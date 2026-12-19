@@ -1023,7 +1023,27 @@ static void draw_memory(Popup *p, Ui *u)
     }
     if (!t->process_count)
         ui_draw_text(u->c, L"No readings yet", x + 14.f * s, oy + 231.f * s, px, FW_NORMAL, u->th.text2, UI_LEFT, 0);
-    p->h = 350.f;
+    float last = 350.f;
+    if (t->valid && t->dimm_count > 0) {
+        card(u, x, oy + last*s, w, (35.f + 23.f*(float)t->dimm_count)*s);
+        ui_draw_text(u->c, L"Memory modules", x + 14.f*s, oy + (last+18.f)*s, px, FW_SEMIBOLD, u->th.text, UI_LEFT, 0);
+        for (int i = 0; i < t->dimm_count && i < STAT_DIMM_MAX; i++) {
+            const MemoryDevice *d = &t->dimms[i];
+            float y = oy + (last+40.f+23.f*(float)i)*s;
+            wchar_t label[76], info[50];
+            if (d->locator[0] || d->vendor[0])
+                swprintf(label, ARRAYSIZE(label), L"%hs%ls%hs", d->locator,
+                         d->locator[0] && d->vendor[0] ? L"  " : L"", d->vendor);
+            else swprintf(label, ARRAYSIZE(label), L"Module %d", i+1);
+            if (d->bytes) stats_size_text(d->bytes, used, 24); else wcscpy(used, L"Unknown");
+            if (d->speed) swprintf(info, ARRAYSIZE(info), L"%ls  %u MT/s", used, d->speed);
+            else wcscpy(info, used);
+            ui_draw_text(u->c, label, x+14.f*s, y, px, FW_NORMAL, u->th.text, UI_LEFT, 145.f*s);
+            ui_draw_text(u->c, info, xr, y, (int)lroundf(12.f*s), FW_SEMIBOLD, u->th.text, UI_RIGHT, 0);
+        }
+        last += 46.f + 23.f*(float)t->dimm_count;
+    }
+    p->h = last;
 }
 
 static void draw_thermals(Popup *p, Ui *u)

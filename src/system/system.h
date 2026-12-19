@@ -95,6 +95,8 @@ typedef struct ProcessMemory {
     unsigned long long bytes;
 } ProcessMemory;
 
+#include "memory_devices.h"
+#define STAT_DIMM_MAX 4
 typedef struct Stats {
     bool   valid;
     float  pct[STAT_COUNT];                       /* 0..100; gpu or disk < 0 if unknown */
@@ -107,7 +109,8 @@ typedef struct Stats {
     unsigned long long disk_free, disk_total;     /* system drive, bytes */
     double net_down, net_up;                      /* bytes per second */
     double net_hist_down[STAT_HISTORY], net_hist_up[STAT_HISTORY];
-    int    process_count;
+    int    dimm_count, process_count;
+    MemoryDevice dimms[STAT_DIMM_MAX];
     ProcessMemory processes[STAT_PROCESS_MAX];  /* working set, sampled only for Activity */
     int    cores;
     wchar_t cpu_name[96], gpu_name[96];

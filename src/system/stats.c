@@ -30,6 +30,18 @@ static Stats cur;
 static volatile LONG want, holds, running, use_gpu, use_nv, interval = 1000;
 static HANDLE wake_ev;
 
+static void read_dimms(Stats *s)
+{
+    const DWORD provider = 0x52534d42u;   /* RSMB */
+    UINT bytes = GetSystemFirmwareTable(provider, 0, NULL, 0);
+    if (bytes < 8 || bytes > 1024u * 1024u) return;
+    uint8_t *raw = malloc(bytes);
+    if (!raw) return;
+    UINT actual = GetSystemFirmwareTable(provider, 0, raw, bytes);
+    if (actual <= bytes) s->dimm_count = memory_devices(raw, actual, s->dimms, STAT_DIMM_MAX);
+    free(raw);
+}
+
 static void read_process_memory(Stats *s)
 {
     s->process_count = 0;
@@ -300,6 +312,7 @@ static DWORD WINAPI thread(void *arg)
     read_net(&r, &s);
     WaitForSingleObject(wake_ev, 300);              /* a first reading soon */
     ULONGLONG process_at = 0;
+    bool dimms_read = false;
     while (active()) {
         if (r.pdh) PdhCollectQueryData(r.q);
         float cpu = read_cpu(&r);
@@ -324,6 +337,7 @@ static DWORD WINAPI thread(void *arg)
         bool held = InterlockedCompareExchange(&holds, 0, 0) > 0;
         bool gpu_shown = held || InterlockedCompareExchange(&use_gpu, 0, 0);
         ULONGLONG now = GetTickCount64();
+        if (held && !dimms_read) { read_dimms(&s); dimms_read = true; }
         if (held && (!process_at || now - process_at >= 5000)) {
             read_process_memory(&s);
             process_at = now;
