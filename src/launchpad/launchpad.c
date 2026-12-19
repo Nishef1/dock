@@ -1,5 +1,7 @@
 #include "launchpad.h"
 #include "icon_queue.h"
+#include "catalog.h"
+#include "ui/menu.h"
 #include "app/app.h"
 #include "dock/dock.h"
 #include "menubar/menubar.h"
@@ -20,7 +22,12 @@
 typedef struct LpApp {
     wchar_t name[96];
     wchar_t path[300];
+    wchar_t artwork[MAX_PATH];
+    int category;
 } LpApp;
+
+typedef struct ScanFolders { wchar_t apps[1024], games[1024]; } ScanFolders;
+typedef struct CategoryOverride { char key[17]; int category; } CategoryOverride;
 
 typedef struct IconSlot {
     wchar_t  path[300];
@@ -36,9 +43,15 @@ static struct {
     LpApp  *list;
     int     n;
     volatile LONG busy;
+    ScanFolders *pending;
+    CategoryOverride overrides[LP_MAX];
+    int override_count;
+    bool context_pending, pick_game_folder, filter_dirty;
+    POINT context_at;
+    LpApp context_app;
     wchar_t query[96];
     int     page;
-    int     float_category, float_selected;
+    int     float_category, float_selected, category_scroll;
     float   slide, slide_v;
     bool    focus_search, started;
     bool    armed;
@@ -77,16 +90,23 @@ static bool skip_entry(const wchar_t *name, const wchar_t *target)
     return false;
 }
 
-static void add_app(LpApp *list, int *n, const wchar_t *name, const wchar_t *path)
+static void add_app(LpApp *list, int *n, const wchar_t *name, const wchar_t *path, bool game, const wchar_t *art)
 {
-    if (*n >= LP_MAX || !name[0] || !path[0]) return;
-    for (int i = 0; i < *n; i++)
-        if (!_wcsicmp(list[i].name, name)) return;
+    if (*n >= LP_MAX || !name[0] || !path[0] || wcslen(path) >= ARRAYSIZE(list[0].path)) return;
+    for (int i = 0; i < *n; i++) {
+        LpApp *a = &list[i];
+        if (!_wcsicmp(a->path, path)) {
+            if (game) a->category = LP_GAMES;
+            if (art && !a->artwork[0]) wcsncpy(a->artwork, art, ARRAYSIZE(a->artwork) - 1);
+            return;
+        }
+        if (!game && !_wcsicmp(a->name, name)) return;
+    }
     LpApp *a = &list[(*n)++];
-    wcsncpy(a->name, name, 95);
-    a->name[95] = 0;
-    wcsncpy(a->path, path, 299);
-    a->path[299] = 0;
+    wcsncpy(a->name, name, ARRAYSIZE(a->name) - 1);
+    wcscpy(a->path, path);
+    a->category = lp_category(name, path, game);
+    if (art) wcsncpy(a->artwork, art, ARRAYSIZE(a->artwork) - 1);
 }
 
 static void read_apps_folder(LpApp *list, int *n)
@@ -104,7 +124,7 @@ static void read_apps_folder(LpApp *list, int *n)
                 wchar_t path[300];
                 _snwprintf(path, 299, L"shell:AppsFolder\\%ls", id);
                 path[299] = 0;
-                add_app(list, n, name, path);
+                add_app(list, n, name, path, false, NULL);
             }
             CoTaskMemFree(name);
             CoTaskMemFree(id);
@@ -116,38 +136,126 @@ static void read_apps_folder(LpApp *list, int *n)
     IShellItem_Release(folder);
 }
 
-static void read_folder(LpApp *list, int *n, const wchar_t *dir, int depth)
+static bool local_folder(const wchar_t *path)
 {
-    if (depth > 3 || *n >= LP_MAX) return;
+    return wcslen(path) > 3 && path[1] == L':' && (path[2] == L'\\' || path[2] == L'/');
+}
+
+static bool game_shortcut(const wchar_t *path, wchar_t steam[64])
+{
+    wchar_t url[512];
+    GetPrivateProfileStringW(L"InternetShortcut", L"URL", L"", url, ARRAYSIZE(url), path);
+    const wchar_t *id = NULL;
+    if (!_wcsnicmp(url, L"steam://run/", 12)) id = url + 12;
+    else if (!_wcsnicmp(url, L"steam://rungameid/", 18)) id = url + 18;
+    if (id && *id && wcslen(id) <= 10 && wcsspn(id, L"0123456789") == wcslen(id))
+        swprintf(steam, 64, L"steam://run/%ls", id);
+    return id || !_wcsnicmp(url, L"com.epicgames.launcher://apps/", 30) || !_wcsnicmp(url, L"goggalaxy://launch/", 19);
+}
+
+static void read_folder(LpApp *list, int *n, const wchar_t *dir, int depth, int limit,
+                        bool games, bool shortcuts, unsigned *budget)
+{
+    if (depth > limit || *n >= LP_MAX || !*budget) return;
     wchar_t pat[MAX_PATH];
-    _snwprintf(pat, MAX_PATH - 1, L"%ls\\*", dir);
-    pat[MAX_PATH - 1] = 0;
+    int size = swprintf(pat, ARRAYSIZE(pat), L"%ls\\*", dir);
+    if (size < 0 || size >= (int)ARRAYSIZE(pat)) return;
     WIN32_FIND_DATAW fd;
     HANDLE h = FindFirstFileExW(pat, FindExInfoBasic, &fd, FindExSearchNameMatch, NULL, FIND_FIRST_EX_LARGE_FETCH);
     if (h == INVALID_HANDLE_VALUE) return;
     do {
-        if (fd.cFileName[0] == L'.') continue;
-        if (fd.dwFileAttributes & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM)) continue;
+        --*budget;
+        if (fd.cFileName[0] == L'.' || (fd.dwFileAttributes & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM))) continue;
         wchar_t full[MAX_PATH];
-        _snwprintf(full, MAX_PATH - 1, L"%ls\\%ls", dir, fd.cFileName);
-        full[MAX_PATH - 1] = 0;
+        size = swprintf(full, ARRAYSIZE(full), L"%ls\\%ls", dir, fd.cFileName);
+        if (size < 0 || size >= (int)ARRAYSIZE(full)) continue;
         if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
-            if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) read_folder(list, n, full, depth + 1);
+            if (!shortcuts && !(fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) &&
+                _wcsicmp(fd.cFileName, L"_CommonRedist") && _wcsicmp(fd.cFileName, L"redist"))
+                read_folder(list, n, full, depth + 1, limit, games, false, budget);
             continue;
         }
-        if (!ends_with(fd.cFileName, L".exe") && !ends_with(fd.cFileName, L".lnk")) continue;
+        bool exe = !shortcuts && ends_with(fd.cFileName, L".exe");
+        wchar_t steam[64] = L"";
+        bool game_link = ends_with(fd.cFileName, L".url") && game_shortcut(full, steam);
+        if (!exe && !game_link && !ends_with(fd.cFileName, L".lnk")) continue;
         wchar_t name[96];
         wcsncpy(name, fd.cFileName, 95);
         name[95] = 0;
         wchar_t *dot = wcsrchr(name, L'.');
         if (dot) *dot = 0;
-        if (ends_with(fd.cFileName, L".exe")) {
+        if (exe && games && (contains_i(name, L"unins") || contains_i(name, L"crashreport") ||
+                             contains_i(name, L"crashpad") || contains_i(name, L"setup") ||
+                             contains_i(name, L"redistributable") || !_wcsicmp(name, L"updater"))) continue;
+        if (exe) {
             wchar_t desc[96];
             if (exe_description(full, desc, 96) && desc[0]) wcscpy(name, desc);
         }
-        if (!skip_entry(name, full)) add_app(list, n, name, full);
-    } while (*n < LP_MAX && FindNextFileW(h, &fd));
+        if (game_link || !skip_entry(name, full))
+            add_app(list, n, name, steam[0] ? steam : full, games || game_link, steam[0] ? full : NULL);
+    } while (*budget && *n < LP_MAX && FindNextFileW(h, &fd));
     FindClose(h);
+}
+
+static void read_desktop(LpApp *list, int *n, REFKNOWNFOLDERID folder)
+{
+    PWSTR path = NULL;
+    unsigned budget = 2000;
+    if (SUCCEEDED(SHGetKnownFolderPath(folder, 0, NULL, &path)) && path)
+        read_folder(list, n, path, 0, 0, false, true, &budget);
+    CoTaskMemFree(path);
+}
+
+static bool read_registry_text(HKEY key, const wchar_t *name, wchar_t value[MAX_PATH])
+{
+    DWORD bytes = MAX_PATH * sizeof(wchar_t);
+    return RegGetValueW(key, NULL, name, RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ, NULL, value, &bytes) == ERROR_SUCCESS &&
+           value[0] != 0;
+}
+
+static void read_steam_games(LpApp *list, int *n, HKEY root, REGSAM view)
+{
+    HKEY uninst;
+    if (RegOpenKeyExW(root, L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall", 0,
+                      KEY_READ | view, &uninst) != ERROR_SUCCESS) return;
+    for (DWORD i = 0; i < 4096 && *n < LP_MAX; ++i) {
+        wchar_t sub[256];
+        DWORD len = ARRAYSIZE(sub);
+        LONG status = RegEnumKeyExW(uninst, i, sub, &len, NULL, NULL, NULL, NULL);
+        if (status == ERROR_NO_MORE_ITEMS) break;
+        if (status != ERROR_SUCCESS || wcsncmp(sub, L"Steam App ", 10)) continue;
+        const wchar_t *id = sub + 10;
+        if (!*id || wcsspn(id, L"0123456789") != wcslen(id) || wcslen(id) > 10) continue;
+        HKEY entry;
+        if (RegOpenKeyExW(uninst, sub, 0, KEY_QUERY_VALUE, &entry) != ERROR_SUCCESS) continue;
+        wchar_t name[MAX_PATH], location[MAX_PATH], art[MAX_PATH] = L"", url[64];
+        if (read_registry_text(entry, L"DisplayName", name) && !contains_i(name, L"Steamworks Common Redistributables") &&
+            read_registry_text(entry, L"InstallLocation", location) && local_folder(location)) {
+            DWORD attrs = GetFileAttributesW(location);
+            if (attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY) &&
+                swprintf(url, ARRAYSIZE(url), L"steam://run/%ls", id) > 0) {
+                read_registry_text(entry, L"DisplayIcon", art);
+                if (!local_folder(art) || GetFileAttributesW(art) == INVALID_FILE_ATTRIBUTES) art[0] = 0;
+                add_app(list, n, name, url, true, art[0] ? art : NULL);
+            }
+        }
+        RegCloseKey(entry);
+    }
+    RegCloseKey(uninst);
+}
+
+static void read_configured_folders(LpApp *list, int *n, wchar_t *folders, bool games)
+{
+    unsigned budget = 16000;
+    for (wchar_t *ctx = NULL, *tok = wcstok_s(folders, L";|", &ctx); tok && budget; tok = wcstok_s(NULL, L";|", &ctx)) {
+        while (*tok == L' ') tok++;
+        wchar_t dir[MAX_PATH];
+        DWORD size = ExpandEnvironmentStringsW(tok, dir, ARRAYSIZE(dir));
+        if (!size || size > ARRAYSIZE(dir)) continue;
+        size_t len = wcslen(dir);
+        while (len && (dir[len - 1] == L'\\' || dir[len - 1] == L'/' || dir[len - 1] == L' ')) dir[--len] = 0;
+        if (local_folder(dir)) read_folder(list, n, dir, 0, games ? 6 : 3, games, false, &budget);
+    }
 }
 
 static int by_name(const void *a, const void *b)
@@ -158,35 +266,37 @@ static int by_name(const void *a, const void *b)
 
 static DWORD WINAPI scan_thread(void *arg)
 {
-    wchar_t *folders = arg;
+    ScanFolders *folders = arg;
     HRESULT co = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
-    LpApp *list = calloc(LP_MAX, sizeof *list);
-    int n = 0;
-    if (list) {
-        DWORD t0 = GetTickCount();
-        read_apps_folder(list, &n);
-        int from_shell = n;
-        for (wchar_t *ctx = NULL, *tok = wcstok_s(folders, L";|", &ctx); tok; tok = wcstok_s(NULL, L";|", &ctx)) {
-            while (*tok == L' ') tok++;
-            wchar_t dir[MAX_PATH];
-            if (!ExpandEnvironmentStringsW(tok, dir, MAX_PATH)) continue;
-            size_t len = wcslen(dir);
-            while (len && (dir[len - 1] == L'\\' || dir[len - 1] == L'/' || dir[len - 1] == L' ')) dir[--len] = 0;
-            if (len) read_folder(list, &n, dir, 0);
+    while (folders) {
+        LpApp *list = calloc(LP_MAX, sizeof *list);
+        int n = 0;
+        if (list) {
+            DWORD t0 = GetTickCount();
+            read_apps_folder(list, &n);
+            int from_shell = n;
+            read_steam_games(list, &n, HKEY_CURRENT_USER, 0);
+            read_steam_games(list, &n, HKEY_LOCAL_MACHINE, KEY_WOW64_32KEY);
+            read_steam_games(list, &n, HKEY_LOCAL_MACHINE, KEY_WOW64_64KEY);
+            read_desktop(list, &n, &FOLDERID_Desktop);
+            read_desktop(list, &n, &FOLDERID_PublicDesktop);
+            read_configured_folders(list, &n, folders->games, true);
+            read_configured_folders(list, &n, folders->apps, false);
+            qsort(list, (size_t)n, sizeof *list, by_name);
+            trace("launchpad: %d apps (%d from the Applications folder) in %lu ms", n, from_shell, GetTickCount() - t0);
         }
-        qsort(list, (size_t)n, sizeof *list, by_name);
-        trace("launchpad: %d apps (%d from the Applications folder) in %lu ms", n, from_shell, GetTickCount() - t0);
+        free(folders);
         EnterCriticalSection(&L.lock);
-        LpApp *old = L.list;
-        L.list = list;
-        L.n = n;
+        LpApp *old = list ? L.list : NULL;
+        if (list) { L.list = list; L.n = n; }
+        folders = L.pending;
+        L.pending = NULL;
+        if (!folders) InterlockedExchange(&L.busy, 0);
         LeaveCriticalSection(&L.lock);
         free(old);
+        popup_invalidate();
     }
-    free(folders);
     if (SUCCEEDED(co)) CoUninitialize();
-    InterlockedExchange(&L.busy, 0);
-    popup_invalidate();
     return 0;
 }
 
@@ -196,16 +306,48 @@ void launchpad_refresh(void)
         InitializeCriticalSection(&L.lock);
         L.lock_ok = true;
     }
-    if (InterlockedCompareExchange(&L.busy, 1, 0) != 0) return;
-    wchar_t *folders = _wcsdup(app.cfg.lp_folders);
-    HANDLE t = folders ? CreateThread(NULL, 0, scan_thread, folders, 0, NULL) : NULL;
-    if (t) CloseHandle(t);
-    else {
-        free(folders);
-        InterlockedExchange(&L.busy, 0);
+    ScanFolders *folders = malloc(sizeof *folders);
+    if (!folders) return;
+    wcscpy(folders->apps, app.cfg.lp_folders);
+    wcscpy(folders->games, app.cfg.lp_game_folders);
+    EnterCriticalSection(&L.lock);
+    if (InterlockedCompareExchange(&L.busy, 1, 0) != 0) {
+        free(L.pending);
+        L.pending = folders;
+        LeaveCriticalSection(&L.lock);
+        return;
     }
+    HANDLE thread = CreateThread(NULL, 0, scan_thread, folders, 0, NULL);
+    if (thread) CloseHandle(thread);
+    else { free(folders); InterlockedExchange(&L.busy, 0); }
+    LeaveCriticalSection(&L.lock);
 }
 
+void launchpad_add_folder(HWND owner, bool games)
+{
+    wchar_t dir[MAX_PATH];
+    if (!folder_pick(owner, games ? L"Choose a game folder (not the whole drive)" : L"Choose a folder with apps", dir)) return;
+    if (!local_folder(dir) || wcspbrk(dir, L";|")) {
+        MessageBoxW(owner, L"Choose a local subfolder, not a drive root or network location.", L"Launchpad", MB_OK | MB_ICONINFORMATION);
+        return;
+    }
+    Config cfg = app.cfg;
+    wchar_t *value = games ? cfg.lp_game_folders : cfg.lp_folders;
+    wchar_t existing[1024];
+    wcscpy(existing, value);
+    for (wchar_t *ctx = NULL, *tok = wcstok_s(existing, L";|", &ctx); tok; tok = wcstok_s(NULL, L";|", &ctx))
+        if (!_wcsicmp(tok, dir)) return;
+    size_t len = wcslen(value);
+    if (len + wcslen(dir) + 2 > ARRAYSIZE(cfg.lp_folders)) {
+        MessageBoxW(owner, L"The folder list is full. Remove an unused folder in Launchpad settings first.",
+                    L"Launchpad", MB_OK | MB_ICONINFORMATION);
+        return;
+    }
+    if (len) wcscat(value, L"|");
+    wcscat(value, dir);
+    app_set_config(&cfg);
+    launchpad_refresh();
+}
 
 enum { ICON_CACHE = 192, ICON_EMPTY = 0, ICON_WAIT, ICON_LOAD, ICON_READY };
 static IconSlot icon_cache[ICON_CACHE];
@@ -412,11 +554,66 @@ const Image *launchpad_icon(const wchar_t *path, float px, int *budget, bool *pe
 }
 
 
+static const wchar_t *category_label(int category)
+{
+    static const wchar_t *const labels[] = {L"All apps", L"Games", L"Work & development", L"Web browsers",
+                                            L"Media", L"System tools", L"Other apps", L"Projects", L"Favorites"};
+    if (category >= LP_CUSTOM_1 && category < LP_GROUPS) {
+        const wchar_t *name = app.cfg.lp_group_names[category - LP_CUSTOM_1];
+        if (*name) return name;
+    }
+    return labels[category];
+}
+
+static void read_category(void *ctx, const char *key, const char *value)
+{
+    (void)ctx;
+    char *end;
+    long category = strtol(value, &end, 10);
+    if (strlen(key) != 16 || *end || end == value || category <= LP_ALL || category >= LP_GROUPS ||
+        L.override_count >= LP_MAX) return;
+    CategoryOverride *entry = &L.overrides[L.override_count++];
+    memcpy(entry->key, key, sizeof entry->key);
+    entry->category = (int)category;
+}
+
+static int by_category_key(const void *a, const void *b)
+{
+    return strcmp(((const CategoryOverride *)a)->key, ((const CategoryOverride *)b)->key);
+}
+
+static void read_categories(void)
+{
+    L.override_count = 0;
+    config_read_section(app.cfg_path, "launchpad-categories", read_category, NULL);
+    qsort(L.overrides, (size_t)L.override_count, sizeof L.overrides[0], by_category_key);
+}
+
+static int app_category(const LpApp *a)
+{
+    if (!L.override_count) return a->category;
+    CategoryOverride key = {0};
+    lp_category_key(a->path, key.key);
+    CategoryOverride *entry = bsearch(&key, L.overrides, (size_t)L.override_count, sizeof L.overrides[0], by_category_key);
+    return entry ? entry->category : a->category;
+}
+
 static void filter(void)
 {
     L.nf = 0;
-    for (int i = 0; i < L.n && L.nf < LP_MAX; i++)
-        if (contains_i(L.list[i].name, L.query)) L.filtered[L.nf++] = i;
+    for (int i = 0; i < L.n; i++) {
+        LpApp *a = &L.list[i];
+        if ((!L.float_category || app_category(a) == L.float_category) && contains_i(a->name, L.query))
+            L.filtered[L.nf++] = i;
+    }
+}
+
+static void request_context(Popup *p, Ui *u, const LpApp *a)
+{
+    L.context_pending = u->again = true;
+    L.context_at = (POINT){(LONG)u->mx, (LONG)u->my};
+    ClientToScreen(p->hwnd, &L.context_at);
+    L.context_app = a ? *a : (LpApp){0};
 }
 
 static DWORD WINAPI launch_worker(void *arg)
@@ -428,6 +625,12 @@ static DWORD WINAPI launch_worker(void *arg)
     sei.fMask = SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC;
     sei.lpVerb = L"open";
     sei.lpFile = path;
+    wchar_t dir[MAX_PATH];
+    if (local_folder(path) && wcslen(path) < ARRAYSIZE(dir)) {
+        wcscpy(dir, path);
+        wchar_t *slash = wcsrchr(dir, L'\\');
+        if (slash) { slash[slash == dir + 2] = 0; sei.lpDirectory = dir; }
+    }
     sei.nShow = SW_SHOWNORMAL;
     if (!ShellExecuteExW(&sei)) trace("launchpad: could not open %ls (%lu)", path, GetLastError());
     free(path);
@@ -442,6 +645,74 @@ static bool launch(const LpApp *a)
     if (!h) { free(path); return false; }
     CloseHandle(h);
     return true;
+}
+
+enum { LP_OPEN = 1, LP_PIN, LP_REVEAL, LP_REFRESH, LP_ADD_GAMES, LP_ADD_APPS,
+       LP_SET_CATEGORY = 100, LP_SHOW_CATEGORY = 200 };
+
+static void context_menu(Popup *p)
+{
+    L.context_pending = false;
+    LpApp a = L.context_app;
+    HMENU m = CreatePopupMenu();
+    if (!m) return;
+    if (a.path[0]) {
+        AppendMenuW(m, MF_STRING, LP_OPEN, L"Open");
+        bool can_pin = app.napps < APP_MAX_ITEMS && !contains_i(a.path, L"://");
+        for (int i = 0; i < app.napps && can_pin; ++i)
+            if (!app.apps[i].separator && !_wcsicmp(app.apps[i].path, a.path)) can_pin = false;
+        if (can_pin) AppendMenuW(m, MF_STRING, LP_PIN, L"Pin to Dock");
+        if (local_folder(a.path)) AppendMenuW(m, MF_STRING, LP_REVEAL, L"Show in File Explorer");
+        HMENU categories = CreatePopupMenu();
+        if (categories) {
+            AppendMenuW(categories, MF_STRING, LP_SET_CATEGORY, L"Automatic");
+            int selected = app_category(&a);
+            for (int i = 1; i < LP_GROUPS; i++)
+                AppendMenuW(categories, MF_STRING | (selected == i ? MF_CHECKED : 0), LP_SET_CATEGORY + i, category_label(i));
+            if (!AppendMenuW(m, MF_POPUP, (UINT_PTR)categories, L"Move to category")) DestroyMenu(categories);
+        }
+    } else {
+        HMENU categories = CreatePopupMenu();
+        if (categories) {
+            for (int i = 0; i < LP_GROUPS; i++)
+                AppendMenuW(categories, MF_STRING | (L.float_category == i ? MF_CHECKED : 0),
+                            LP_SHOW_CATEGORY + i, category_label(i));
+            if (!AppendMenuW(m, MF_POPUP, (UINT_PTR)categories, L"Categories")) DestroyMenu(categories);
+        }
+        AppendMenuW(m, MF_STRING, LP_ADD_GAMES, L"Add game folder…");
+        AppendMenuW(m, MF_STRING, LP_ADD_APPS, L"Add app folder…");
+        AppendMenuW(m, MF_STRING, LP_REFRESH, L"Refresh apps");
+    }
+    POINT pt = L.context_at;
+    RECT anchor = {pt.x, pt.y, pt.x + 1, pt.y + 1};
+    if (a.path[0]) trace("launchpad: context for %ls (category=%ls)", a.name, category_label(app_category(&a)));
+    int choice = menu_track_child(m, p, anchor);
+    DestroyMenu(m);
+    if (choice == LP_OPEN) p->done = launch(&a);
+    else if (choice == LP_PIN && config_pin(app.cfg_path, a.path)) app_reload();
+    else if (choice == LP_REVEAL) {
+        wchar_t args[340];
+        if (swprintf(args, ARRAYSIZE(args), L"/select,\"%ls\"", a.path) > 0)
+            ShellExecuteW(p->hwnd, L"open", L"explorer.exe", args, NULL, SW_SHOWNORMAL);
+    } else if (choice == LP_REFRESH) launchpad_refresh();
+    else if (choice == LP_ADD_GAMES || choice == LP_ADD_APPS) launchpad_add_folder(p->hwnd, choice == LP_ADD_GAMES);
+    else if (choice >= LP_SET_CATEGORY && choice < LP_SET_CATEGORY + LP_GROUPS) {
+        char key[17];
+        wchar_t value[12];
+        lp_category_key(a.path, key);
+        swprintf(value, ARRAYSIZE(value), L"%d", choice - LP_SET_CATEGORY);
+        if (config_set(app.cfg_path, "launchpad-categories", key, value)) read_categories();
+        else MessageBoxW(p->hwnd, L"Launchpad could not save the category.", L"Launchpad", MB_OK | MB_ICONERROR);
+        L.page = L.float_selected = 0;
+        L.slide = 0.f;
+        L.filter_dirty = true;
+    } else if (choice >= LP_SHOW_CATEGORY && choice < LP_SHOW_CATEGORY + LP_GROUPS) {
+        L.float_category = choice - LP_SHOW_CATEGORY;
+        L.page = L.float_selected = 0;
+        L.slide = 0.f;
+        L.filter_dirty = true;
+    }
+    p->dirty = true;
 }
 
 static void body(Popup *p, Canvas *c)
@@ -556,7 +827,7 @@ static void layer_draw(Layer *l, int pg, int *budget, unsigned icons)
         float cx = G.gx + (float)(k % G.cols) * G.cellw, cy = (float)(k / G.cols) * G.cellh;
         float isz = G.isz;
         float ix = cx + (G.cellw - isz) * 0.5f, iy = cy + 10.f * s;
-        IconSlot *slot = icon_for(a->path, (int)isz, budget, true);
+        IconSlot *slot = icon_for(a->artwork[0] ? a->artwork : a->path, (int)isz, budget, true);
         if (slot && slot->ok) {
             const Image *im = icon_pick(&slot->mips, isz);
             if (im) canvas_image(c, im, ix, iy, isz, 1.f, 1.f);
@@ -607,7 +878,8 @@ static void layer_patch(Layer *l, int pg, int *budget, unsigned icons)
         if (!(l->pending & bit)) continue;
         int idx = pg * G.per + k;
         if (idx >= L.nf) break;
-        IconSlot *slot = icon_for(L.list[L.filtered[idx]].path, (int)G.isz, budget, true);
+        const LpApp *a = &L.list[L.filtered[idx]];
+        IconSlot *slot = icon_for(a->artwork[0] ? a->artwork : a->path, (int)G.isz, budget, true);
         if (!slot) continue;
         l->pending &= ~bit;
         const Image *im = slot->ok ? icon_pick(&slot->mips, G.isz) : NULL;
@@ -667,7 +939,10 @@ static void layers_update(void)
             if (pg < 0 || pg >= G.pages || (pg >= first && pg <= last)) continue;
             for (int row = 0; row < G.per && budget > 0; row++) {
                 int i = pg * G.per + row;
-                if (i < L.nf) icon_for(L.list[L.filtered[i]].path, (int)G.isz, &budget, false);
+                if (i < L.nf) {
+                    const LpApp *a = &L.list[L.filtered[i]];
+                    icon_for(a->artwork[0] ? a->artwork : a->path, (int)G.isz, &budget, false);
+                }
             }
         }
     }
@@ -733,8 +1008,9 @@ static void draw(Popup *p, Ui *u)
 
     EnterCriticalSection(&L.lock);
     static const LpApp *seen_list;
-    if (!G.stamp || wcscmp(before, L.query) || seen_list != L.list) {
+    if (!G.stamp || L.filter_dirty || wcscmp(before, L.query) || seen_list != L.list) {
         seen_list = L.list;
+        L.filter_dirty = false;
         filter();
         L.page = 0;
         G.stamp++;
@@ -771,6 +1047,9 @@ static void draw(Popup *p, Ui *u)
             if (lx > 8.f * s && lx < G.cellw - 8.f * s && ly < G.cellh - 8.f * s && idx < L.nf) hot_idx = idx;
         }
     }
+
+    if (u->context_click && !on_field)
+        request_context(p, u, hot_idx < 0 ? NULL : &L.list[L.filtered[hot_idx]]);
 
     if (u->pressed && !on_field) {
         G.drag_armed = true;
@@ -859,20 +1138,6 @@ static void draw(Popup *p, Ui *u)
     if (u->released && !u->consumed && !on_field) p->done = true;
 }
 
-static int float_category(const wchar_t *path)
-{
-    const wchar_t uri[] = L"shell:AppsFolder\\";
-    if (_wcsnicmp(path, uri, ARRAYSIZE(uri) - 1)) return 3;
-    const wchar_t *bang = wcschr(path + ARRAYSIZE(uri) - 1, L'!');
-    if (bang && bang - path > 14 && bang[-14] == L'_') {
-        bool family = true;
-        for (const wchar_t *c = bang - 13; c < bang; c++)
-            if (!((*c >= L'a' && *c <= L'z') || (*c >= L'0' && *c <= L'9'))) family = false;
-        if (family) return 1;
-    }
-    return 2;
-}
-
 static bool float_profile;
 static int64_t float_render_total, float_render_max;
 static unsigned float_render_count;
@@ -891,26 +1156,38 @@ static void draw_floating(Popup *p, Ui *u)
     bool enter = ui_text_field(u, 1, x + 16.f*s, y + 14.f*s, w - 32.f*s, 34.f*s,
                                L.query, 96, L"Search apps", GL_SEARCH, false);
     bool reset = wcscmp(previous, L.query) != 0;
-    static const wchar_t *const labels[] = {L"All apps", L"Packaged", L"Other installed", L"Custom folders"};
-    float rail = fminf(w * 0.34f, 142.f*s), start = x + rail + 16.f*s, usable = w - rail - 28.f*s;
+    float rail = fminf(w * 0.34f, 172.f*s), start = x + rail + 16.f*s, usable = w - rail - 28.f*s;
     ui_draw_text(u->c, L"Categories", x + 19.f*s, y + 74.f*s,
                  (int)lroundf(11.f*s), FW_SEMIBOLD, u->th.text2, UI_LEFT, rail - 20.f*s);
-    for (int i = 0; i < (int)ARRAYSIZE(labels); i++) {
-        if (ui_row(u, 41 + i, x + 9.f*s, y + (87.f+29.f*i)*s, rail - 8.f*s, 27.f*s,
-                   NULL, labels[i], NULL, false, true, L.float_category == i)) {
+    int visible_groups = (int)fmaxf(1.f, fminf((float)LP_GROUPS, floorf((h / s - 133.f) / 29.f)));
+    if (ui_inside(u, x, y + 80.f*s, rail, h - 80.f*s) && u->wheel != 0.f) {
+        L.category_scroll += u->wheel < 0.f ? 1 : -1;
+        u->wheel = 0.f;
+    }
+    if (L.category_scroll < 0) L.category_scroll = 0;
+    if (L.category_scroll > LP_GROUPS - visible_groups) L.category_scroll = LP_GROUPS - visible_groups;
+    for (int row = 0; row < visible_groups; row++) {
+        int i = L.category_scroll + row;
+        if (ui_row(u, 41 + i, x + 9.f*s, y + (87.f+29.f*row)*s, rail - 8.f*s, 27.f*s,
+                   NULL, category_label(i), NULL, false, true, L.float_category == i)) {
             L.float_category = i;
             reset = true;
         }
+    }
+    if (ui_row(u, 59, x + 9.f*s, y + h - 42.f*s, rail - 8.f*s, 27.f*s,
+               GL_FOLDER, L"Add game folder…", NULL, false, true, false)) {
+        L.context_pending = L.pick_game_folder = u->again = true;
     }
     int cols = (int)fmaxf(1.f, fminf(6.f, floorf(usable/(91.f*s))));
     int rows = (int)fmaxf(1.f, fminf(4.f, floorf((h - 112.f*s)/(84.f*s))));
     int per = cols * rows;
     EnterCriticalSection(&L.lock);
     const bool all_apps = !L.float_category && !L.query[0];
-    L.nf = all_apps ? L.n : 0;
-    if (!all_apps) for (int i = 0; i < L.n; i++)
-        if ((!L.float_category || float_category(L.list[i].path) == L.float_category) &&
-            contains_i(L.list[i].name, L.query)) L.filtered[L.nf++] = i;
+    static const LpApp *seen_list;
+    if (all_apps) L.nf = L.n;
+    else if (reset || L.filter_dirty || seen_list != L.list) filter();
+    seen_list = L.list;
+    L.filter_dirty = false;
     if (reset) L.float_selected = L.page = 0;
     int pages = L.nf ? (L.nf + per - 1) / per : 1;
     int delta_page = (u->wheel < 0.f || u->key == VK_NEXT) - (u->wheel > 0.f || u->key == VK_PRIOR);
@@ -938,6 +1215,7 @@ static void draw_floating(Popup *p, Ui *u)
     }
     float cell = usable / (float)cols;
     int budget = per;
+    const LpApp *context_app = NULL;
     for (int j = 0; j < per && L.page*per+j < L.nf; j++) {
         int k = L.page*per+j, ident = 100+j;
         const LpApp *a = &L.list[all_apps ? k : L.filtered[k]];
@@ -948,12 +1226,14 @@ static void draw_floating(Popup *p, Ui *u)
             L.float_selected = k;
             p->done = launch(a);
         }
-        const Image *im = launchpad_icon(a->path, sz, &budget, NULL);
+        if (u->context_click && ui_inside(u, left + 2.f*s, top, cell - 4.f*s, 76.f*s)) context_app = a;
+        const Image *im = launchpad_icon(a->artwork[0] ? a->artwork : a->path, sz, &budget, NULL);
         if (im) canvas_image(u->c, im, cx - sz*0.5f, top + 4.f*s, sz, 1.f, 1.f);
         else ui_draw_glyph(u->c, GL_APPWINDOW, cx, top + 28.f*s, (int)lroundf(24.f*s), u->th.text2);
         ui_draw_text(u->c, a->name, cx, top + 63.f*s, (int)lroundf(11.f*s),
                      FW_MEDIUM, u->th.text, UI_CENTER, cell - 9.f*s);
     }
+    if (u->context_click) request_context(p, u, context_app);
     if (enter && L.nf && !p->done) p->done = launch(&L.list[all_apps ? L.float_selected : L.filtered[L.float_selected]]);
     if (!L.nf) ui_draw_text(u->c, L.n ? L"No matching apps" : L"Finding your apps…",
                             start + usable*0.5f, y + h*0.49f, (int)lroundf(14.f*s),
@@ -979,8 +1259,11 @@ void launchpad_show(bool search)
     if (open) return;
     open = true;
     launchpad_refresh();
+    read_categories();
+    L.context_pending = L.pick_game_folder = false;
+    L.filter_dirty = true;
     L.query[0] = 0;
-    L.page = L.float_category = L.float_selected = 0;
+    L.page = L.float_category = L.float_selected = L.category_scroll = 0;
     L.slide = 0.f;
     L.slide_v = 0.f;
     L.started = false;
@@ -996,6 +1279,7 @@ void launchpad_show(bool search)
     float_render_count = 0;
     float_render_total = float_render_max = 0;
     p.draw = floating ? draw_floating : draw;
+    p.separate_context_click = true;
     p.body_draw = floating ? NULL : body;
     p.on_alpha = floating ? NULL : on_alpha;
     p.place = floating ? POP_CENTER : POP_FULLSCREEN;
@@ -1010,7 +1294,17 @@ void launchpad_show(bool search)
     p.anchor.bottom = pt.y + 1;
     p.w = floating ? 790.f : 100.f;
     p.h = floating ? 455.f : 100.f;
-    popup_run(&p);
+    if (popup_open(&p)) {
+        while (popup_step(&p)) {
+            if (!L.context_pending) continue;
+            if (L.pick_game_folder) {
+                L.context_pending = L.pick_game_folder = false;
+                launchpad_add_folder(p.hwnd, true);
+                p.dirty = true;
+            } else context_menu(&p);
+        }
+        popup_close(&p);
+    }
     if (float_profile && float_render_count) {
         LARGE_INTEGER freq;
         if (QueryPerformanceFrequency(&freq) && freq.QuadPart) {

@@ -163,7 +163,10 @@ const Setting kSettings[] = {
     { "dock", "launchpad_icon",     NULL,            SET_BOOL,  OFF(launchpad_icon),     1,    0,    1,    1,  "",   NULL, NULL, L"Launchpad icon in the dock", GROUP_LAUNCHPAD },
     { "dock", "launchpad_floating", NULL, SET_BOOL, OFF(launchpad_floating), 1, 0, 1, 1, "", NULL, NULL, L"Open Launchpad as a floating panel", GROUP_LAUNCHPAD },
     { "dock", "vscode_projects",    NULL,            SET_TEXT,  OFF(vscode_projects),    0,    0, MAX_PATH, 0, "", "", NULL, L"VS Code projects folder", GROUP_APPS },
-    { "dock", "launchpad_folders",  NULL,            SET_TEXT,  OFF(lp_folders),         0,    0,    1024, 0,  "",   "", NULL, L"Extra folders to scan, separated by |", GROUP_LAUNCHPAD },
+    { "dock", "launchpad_folders",  NULL,            SET_TEXT,  OFF(lp_folders),         0,    0,    1024, 0,  "",   "", NULL, L"Extra app folders, separated by |", GROUP_LAUNCHPAD },
+    { "dock", "launchpad_game_folders", NULL, SET_TEXT, OFF(lp_game_folders), 0, 0, 1024, 0, "", "", NULL, L"Game folders, separated by |", GROUP_LAUNCHPAD },
+    { "dock", "launchpad_group_1", NULL, SET_TEXT, OFF(lp_group_names[0]), 0, 0, 40, 0, "", "Projects", NULL, L"First custom category", GROUP_LAUNCHPAD },
+    { "dock", "launchpad_group_2", NULL, SET_TEXT, OFF(lp_group_names[1]), 0, 0, 40, 0, "", "Favorites", NULL, L"Second custom category", GROUP_LAUNCHPAD },
 
     { "dock", "popup_speed",        NULL,            SET_FLOAT, OFF(popup_speed),        200,  0,    800,  10, "ms", NULL, NULL, L"Menus and panels open in", GROUP_ANIM },
     { "dock", "launchpad_speed",    NULL,            SET_FLOAT, OFF(lp_speed),           380,  100,  1200, 10, "ms", NULL, NULL, L"Launchpad pages slide in", GROUP_LAUNCHPAD },
@@ -608,6 +611,24 @@ static int on_ini(void *user, const char *section, const char *name, const char 
         }
     }
     return 1;
+}
+
+typedef struct { const char *section; ConfigSectionEntry entry; void *ctx; } SectionReader;
+
+static int on_section_entry(void *ctx, const char *section, const char *key, const char *value)
+{
+    SectionReader *reader = ctx;
+    if (key && value && !_stricmp(section, reader->section)) reader->entry(reader->ctx, key, value);
+    return 1;
+}
+
+void config_read_section(const wchar_t *file, const char *section, ConfigSectionEntry entry, void *ctx)
+{
+    char *text = read_bytes(file, NULL);
+    if (!text) return;
+    SectionReader reader = { section, entry, ctx };
+    ini_parse_string(text, on_section_entry, &reader);
+    free(text);
 }
 
 bool config_load(const wchar_t *file, Config *c, AppEntry *apps, int *napps, int cap)

@@ -30,7 +30,7 @@
 #define TEXT_CAP   1024
 
 enum {
-    ID_CLOSE = 10, ID_MIN, ID_DEFAULTS, ID_EDITINI, ID_STARTUP, ID_FIND, ID_ADDFOLDER,
+    ID_CLOSE = 10, ID_MIN, ID_DEFAULTS, ID_EDITINI, ID_STARTUP, ID_FIND, ID_ADDFOLDER, ID_ADDGAMEFOLDER,
     ID_APP_ADD, ID_APP_SEPARATOR, ID_APP_DEL, ID_APP_UP, ID_APP_DOWN, ID_APP_ICON, ID_APP_ICON_RESET,
     ID_QUERY = 80, ID_CATEGORY = 81, ID_NOTICE_PREVIEW = 82, ID_TRAY_COPY = 83,
     ID_SIDE0 = 100, ID_APP0 = 300, ID_CTRL0 = 1000, ID_FIELD0 = 3000
@@ -97,7 +97,7 @@ static bool is_edit(const Setting *s)
 static bool is_font(const Setting *s) { return s->offset == offsetof(Config, font); }
 static bool is_wide(const Setting *s)
 {
-    return s->offset == offsetof(Config, lp_folders) || s->offset == offsetof(Config, sr_exclude) ||
+    return s->offset == offsetof(Config, lp_folders) || s->offset == offsetof(Config, lp_game_folders) || s->offset == offsetof(Config, sr_exclude) ||
            s->offset == offsetof(Config, mb_order) || s->offset == offsetof(Config, mb_date_template) ||
            s->offset == offsetof(Config, mb_solar_template);
 }
@@ -170,12 +170,12 @@ static void commit_field(int setting, bool final)
     }
     if (is_font(s) && _wcsicmp(buf, L"auto") && buf[0] && !ui_font_exists(buf)) return;
     if (!wcscmp(buf, setting_text(&cfg, s))) {
-        if (final && s->offset == offsetof(Config, lp_folders)) launchpad_refresh();
+        if (final && (s->offset == offsetof(Config, lp_folders) || s->offset == offsetof(Config, lp_game_folders))) launchpad_refresh();
         return;
     }
     setting_put_text(&cfg, s, buf);
     apply(&cfg);
-    if (final && s->offset == offsetof(Config, lp_folders)) launchpad_refresh();
+    if (final && (s->offset == offsetof(Config, lp_folders) || s->offset == offsetof(Config, lp_game_folders))) launchpad_refresh();
 }
 
 static void stop(int id, float x, float y, float wide, float tall)
@@ -435,11 +435,14 @@ static void draw_row(int i, float bx, float y, float bw)
         if (is_wide(s)) { fx = xl; fw = xr - xl; fy = y + S(38); }
         else if (place) { fw = S(220); fx = xr - fw - S(60); fy = cy - S(12); }
         else { fw = s->type == SET_TEXT ? S(220) : S(140); fx = xr - fw; fy = cy - S(12); }
-        if (s->offset == offsetof(Config, lp_folders)) {
+        if (s->offset == offsetof(Config, lp_folders) || s->offset == offsetof(Config, lp_game_folders)) {
             float bwid = button_w(L"Add Folder\x2026", GL_FOLDER, 0.f);
             fw -= bwid + S(8);
-            if (mac_button(ID_ADDFOLDER, xr - bwid, fy + S(12), L"Add Folder\x2026", GL_FOLDER, false, 0.f))
+            if (mac_button(s->offset == offsetof(Config, lp_game_folders) ? ID_ADDGAMEFOLDER : ID_ADDFOLDER, xr - bwid, fy + S(12),
+                           L"Add Folder\x2026", GL_FOLDER, false, 0.f)) {
                 w.act = ACT_ADD_FOLDER;
+                w.act_setting = i;
+            }
         }
         const wchar_t *ph = is_font(s) ? L"auto (Microsoft YaHei UI)" : s->type == SET_TEXT ? L"" : L"0.0000";
         stop(ID_FIELD0 + i, fx, fy, fw, S(24));
@@ -921,18 +924,9 @@ static void run_action(void)
         if (settings_pin_picker(w.wnd)) w.app_sel = app.napps - 1;
         break;
     }
-    case ACT_ADD_FOLDER: {
-        wchar_t dir[MAX_PATH];
-        if (!folder_pick(w.wnd, L"Choose a folder with apps for Launchpad", dir)) break;
-        Config cfg = app.cfg;
-        size_t len = wcslen(cfg.lp_folders);
-        if (len + wcslen(dir) + 2 >= sizeof cfg.lp_folders / sizeof cfg.lp_folders[0]) break;
-        if (len) wcscat(cfg.lp_folders, L"|");
-        wcscat(cfg.lp_folders, dir);
-        apply(&cfg);
-        launchpad_refresh();
+    case ACT_ADD_FOLDER:
+        launchpad_add_folder(w.wnd, kSettings[w.act_setting].offset == offsetof(Config, lp_game_folders));
         break;
-    }
     case ACT_DEFAULTS: {
         if (MessageBoxW(w.wnd, L"Reset all settings to their defaults? Pinned Dock items will be kept.",
                         L"Restore " APP_NAME L" defaults", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) break;

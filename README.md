@@ -57,12 +57,10 @@ One small executable, no runtime, no background CPU when you are not touching it
 - Open and close speeds for menus and Launchpad are in Settings → Animation.
 
 **Launchpad**
-- A full-screen grid of every app on the PC: everything Windows lists under
-  `shell:AppsFolder` (Start menu shortcuts and Store apps), plus any folders you add
-  (for example `D:\Tools`), searched three levels deep for programs.
-- Type to search, Enter opens the first match, scroll or use the arrow keys to turn
-  pages. Opens from the dock icon, the menu bar's search, a hot corner, or the
-  Control Center.
+- The grid includes apps Windows publishes to Start, shortcuts on the user and public desktops, and Steam games registered in Windows with an existing install folder. Recognized Steam, Epic and GOG desktop shortcuts are included under **Games**. This is not a scan of every installed store library or drive.
+- Add a specific local game folder such as `D:\Games` with **Add game folder**; add utility folders in Launchpad settings. Folder discovery runs outside the UI, skips junctions, and has depth and entry limits. Add a specific subfolder if a wider library does not expose its launcher.
+- Left-click opens an app. Right-click opens its actions, including **Move to category** and **Automatic** to undo an override. Rename **Projects** and **Favorites** under Launchpad settings. Category assignments are stored per app in `dock.ini`. Right-click empty space for categories, folder shortcuts and refresh.
+- Search by typing, switch pages by scrolling, and press Enter to open the selection.
 
 **Menu bar** (same process, same exe)
 - **Drive connection banners** show a small notification when a local volume becomes available. Open the drive from its banner, or turn the feature off in Menu bar settings. **Menu bar → Notifications → Preview Notification** shows a sample email without reading an inbox. The position, slide direction and optional chime settings apply to Dock banners. No network volumes are announced and no drive is opened automatically.

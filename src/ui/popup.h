@@ -24,7 +24,7 @@ struct Popup {
     float     w, h;
     float     radius;
     int       tick_ms;
-    bool      no_activate;
+    bool      no_activate, separate_context_click;
     bool      first_glass, menubar_surface;
     int       surface_style;
     unsigned  appearance_version;

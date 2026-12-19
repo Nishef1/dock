@@ -1,4 +1,6 @@
 #include "launchpad/icon_queue.h"
+#include "launchpad/catalog.h"
+#include <string.h>
 #undef NDEBUG
 #include <assert.h>
 
@@ -13,5 +15,16 @@ int main(void)
     assert(!lp_icon_before(9, 1, 10, 80, 10));
     assert(lp_icon_before(10, 1, 10, 3, 10));
     assert(!lp_icon_before(10, 3, 10, 1, 10));
+    assert(lp_category(L"Portable title", L"D:\\Games\\Title\\game.exe", true) == LP_GAMES);
+    assert(lp_category(L"Installed title", L"steam://run/420", false) == LP_GAMES);
+    assert(lp_category(L"Google Chrome", L"chrome.exe", false) == LP_WEB);
+    assert(lp_category(L"Visual Studio Code", L"code.exe", false) == LP_WORK);
+    assert(lp_category(L"Registry Editor", L"regedit.exe", false) == LP_SYSTEM);
+    assert(lp_category(L"Unknown", L"C:\\app.exe", false) == LP_OTHER);
+    char one[17], two[17], three[17];
+    lp_category_key(L"D:/Games/Test.exe", one);
+    lp_category_key(L"d:\\games\\test.exe", two);
+    lp_category_key(L"d:\\tools\\test.exe", three);
+    assert(!strcmp(one, two) && strcmp(one, three));
     return 0;
 }

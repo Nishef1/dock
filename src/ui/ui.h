@@ -134,7 +134,7 @@ typedef struct Ui {
     float    mx, my;
     bool     down;
     bool     pressed;
-    bool     released;
+    bool     released, context_click;
     float    wheel;
     int      hot, active;
     int      focus;

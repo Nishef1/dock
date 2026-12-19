@@ -51,7 +51,7 @@ typedef struct Config {
     bool  previews, preview_peek, scroll_cycle, launchpad_icon, launchpad_floating;
     float preview_delay;
     int   corner_tl, corner_tr, corner_bl, corner_br;
-    wchar_t lp_folders[1024];
+    wchar_t lp_folders[1024], lp_game_folders[1024], lp_group_names[2][40];
     wchar_t vscode_projects[MAX_PATH];
     float popup_speed;
     float lp_speed;
@@ -116,6 +116,8 @@ bool config_write_default(const wchar_t *file);
 
 bool config_save(const wchar_t *file, const Config *c);
 bool config_set(const wchar_t *file, const char *section, const char *key, const wchar_t *value);
+typedef void (*ConfigSectionEntry)(void *ctx, const char *key, const char *value);
+void config_read_section(const wchar_t *file, const char *section, ConfigSectionEntry entry, void *ctx);
 bool config_pin(const wchar_t *file, const wchar_t *path);
 bool config_unpin(const wchar_t *file, const wchar_t *path);
 bool config_separator(const wchar_t *file, int entry, bool remove);

@@ -8,6 +8,11 @@
 
 #define CHECK(x) do { if (!(x)) { fprintf(stderr, "Line %d: %s\n", __LINE__, #x); return false; } } while (0)
 
+static void check_launchpad_category(void *ctx, const char *key, const char *value)
+{
+    if (!strcmp(key, "0123456789abcdef") && !strcmp(value, "7")) *(bool *)ctx = true;
+}
+
 static bool test_settings(const wchar_t *path)
 {
     Config cfg;
@@ -78,6 +83,11 @@ static bool test_settings(const wchar_t *path)
     CHECK(config_set(path, "dock", "preview_delay", L"1000"));
     CHECK(config_load(path, &cfg, apps, &n, 4) && (int)cfg.preview_delay == 1000);
     CHECK(cfg.launchpad_floating);
+    CHECK(config_set(path, "dock", "launchpad_game_folders", L"D:\\Games"));
+    CHECK(config_set(path, "dock", "launchpad_group_1", L"Local projects"));
+    CHECK(config_set(path, "launchpad-categories", "0123456789abcdef", L"7"));
+    CHECK(config_load(path, &cfg, apps, &n, 4));
+    CHECK(!wcscmp(cfg.lp_game_folders, L"D:\\Games") && !wcscmp(cfg.lp_group_names[0], L"Local projects"));
     CHECK(config_set(path, "menubar", "gregorian_template", L"{year}/{month}/{day}"));
     CHECK(config_set(path, "menubar", "date_color", L"#E2731A"));
     CHECK(config_load(path, &cfg, apps, &n, 4) && !wcscmp(cfg.mb_date_template, L"{year}/{month}/{day}") &&
@@ -105,6 +115,9 @@ static bool test_settings(const wchar_t *path)
         CHECK(cfg.tint == 27.25f && cfg.blur == 18.5f && cfg.highlight == 69.75f && cfg.refraction == 52.5f);
     }
     CHECK(config_save(path, &cfg));
+    bool launcher_category = false;
+    config_read_section(path, "launchpad-categories", check_launchpad_category, &launcher_category);
+    CHECK(launcher_category);
     CHECK(config_load(path, &cfg, apps, &n, 4));
     CHECK((int)cfg.spacing == 7 && (int)cfg.mb_gap == 11);
     CHECK(cfg.mb_clock_position == 2 && cfg.mb_weather_position == 1);

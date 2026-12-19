@@ -6,6 +6,7 @@
 
 void launchpad_show(bool search);
 void launchpad_refresh(void);
+void launchpad_add_folder(HWND owner, bool games);
 
 typedef struct AppHit {
     wchar_t name[96];

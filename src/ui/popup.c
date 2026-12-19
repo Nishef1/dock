@@ -501,10 +501,11 @@ static void render(Popup *p)
         }
         w0 = p->w;
         h0 = p->h;
-        u->pressed = u->released = false;
+        u->pressed = u->released = u->context_click = false;
     }
     Ui *u = &p->ui;
     u->pressed = u->released = false;
+    u->context_click = false;
     u->wheel = 0.f;
     u->key = 0;
     u->key_control = false;
@@ -572,7 +573,10 @@ static void feed(Popup *p, const MSG *m)
         if (GetCapture() == p->hwnd) ReleaseCapture();
         break;
     case WM_RBUTTONUP:
-        u->pressed = u->released = true;
+        u->mx = (float)GET_X_LPARAM(m->lParam);
+        u->my = (float)GET_Y_LPARAM(m->lParam);
+        if (p->separate_context_click) u->context_click = true;
+        else u->pressed = u->released = true;
         break;
     case WM_MOUSEWHEEL:
         u->wheel += (float)GET_WHEEL_DELTA_WPARAM(m->wParam) / 120.f;

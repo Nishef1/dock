@@ -400,6 +400,14 @@ OpenBar "stats-cpu" "25-activity-cpu" 480 500
 OpenBar "stats-gpu" "27-activity-gpu" 480 500
 Shot "26-tray" (New-Object System.Drawing.Rectangle ($screen.Width - 520), ($screen.Height - 70), 520, 70)
 
+$gameDir = Join-Path $env:RUNNER_TEMP "litedock-games"
+New-Item -ItemType Directory -Force -Path $gameDir | Out-Null
+$shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $gameDir "LiteDockFixtureGame.lnk"))
+$shortcut.TargetPath = Join-Path $env:WINDIR "System32\notepad.exe"
+$shortcut.Save()
+SetIni "launchpad_game_folders" $gameDir
+Start-Sleep -Seconds 2
+
 Start-Process -FilePath $exe -ArgumentList "--launchpad" | Out-Null
 Start-Sleep -Seconds 4
 $launchPanel = WinRect "LiteDockPopup"
@@ -415,6 +423,20 @@ if ($p.HasExited) { throw "dock.exe crashed while switching Launchpad pages" }
 [System.Windows.Forms.SendKeys]::SendWait("note")
 Start-Sleep -Seconds 1
 Shot "21-launchpad-search" $null
+[System.Windows.Forms.SendKeys]::SendWait("{BACKSPACE 4}LiteDockFixtureGame")
+Start-Sleep -Seconds 1
+$launchHandle = [W]::FindWindow("LiteDockPopup", [IntPtr]::Zero)
+$launchScale = [W]::GetDpiForWindow($launchHandle) / 96.0
+[W]::RightClick([int]($launchPanel.Left + 260 * $launchScale),
+                [int]($launchPanel.Top + 126 * $launchScale))
+Start-Sleep -Milliseconds 650
+if (([regex]::Matches([W]::Windows([uint32]$p.Id), "LiteDockPopup visible=True")).Count -lt 2 -or
+    -not (Select-String -Path $env:LITEDOCK_TRACE -Pattern "launchpad: context for LiteDockFixtureGame \\(category=Games\\)" -Quiet)) {
+    Diagnose "Launchpad did not open a context menu for a game discovered in a custom folder"
+}
+"Launchpad showed a separate right-click menu for a game in a configured folder."
+[System.Windows.Forms.SendKeys]::SendWait("{ESC}")
+Start-Sleep -Milliseconds 300
 [System.Windows.Forms.SendKeys]::SendWait("{ESC}")
 Start-Sleep -Milliseconds 600
 if ($p.HasExited) { throw "dock.exe crashed in Launchpad (code $($p.ExitCode))" }

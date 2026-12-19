@@ -20,6 +20,7 @@ typedef struct MenuOpts {
 
 int menu_track(HMENU m, const MenuOpts *o, int *switch_to);
 
+int menu_track_child(HMENU m, Popup *parent, RECT anchor);
 int menu_track_at(HMENU m, RECT anchor, int place);
 
 #endif

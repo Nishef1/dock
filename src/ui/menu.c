@@ -347,6 +347,13 @@ int menu_track(HMENU menu, const MenuOpts *o, int *switch_to)
     return run(menu, o, NULL, NULL, o->anchor, o->place, switch_to);
 }
 
+int menu_track_child(HMENU m, Popup *parent, RECT anchor)
+{
+    MenuOpts o = {0};
+    RECT keep = {parent->x, parent->y, parent->x + parent->cw, parent->y + parent->ch};
+    return run(m, &o, parent, &keep, anchor, POP_BELOW, NULL);
+}
+
 int menu_track_at(HMENU m, RECT anchor, int place)
 {
     MenuOpts o;
