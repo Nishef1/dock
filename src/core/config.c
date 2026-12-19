@@ -958,21 +958,22 @@ bool config_save(const wchar_t *file, const Config *c)
 {
     Lines L;
     if (!lines_read(file, &L)) return false;
-    static wchar_t lines_buf[64][1200];
-    const char *keys[64], *aliases[64];
-    wchar_t *vals[64];
+    wchar_t (*lines_buf)[1200] = malloc(ARRAYSIZE(kSettings) * sizeof *lines_buf);
+    if (!lines_buf) { lines_free(&L); return false; }
+    const char *keys[ARRAYSIZE(kSettings)], *aliases[ARRAYSIZE(kSettings)];
+    wchar_t *vals[ARRAYSIZE(kSettings)];
     bool ok = true;
     for (int si = 0; si < kSectionCount && ok; si++) {
         int n = 0;
-        for (int i = 0; i < kSettingCount && n < 64; i++) {
+        for (int i = 0; i < kSettingCount; i++) {
             const Setting *s = &kSettings[i];
             if (strcmp(s->section, kSections[si])) continue;
             wchar_t v[1100];
             setting_format(c, s, v, 1100);
-            swprintf(lines_buf[n], 1200, L"%-18hs = %ls", s->key, v);
+            swprintf(lines_buf[i], 1200, L"%-18hs = %ls", s->key, v);
             keys[n] = s->key;
             aliases[n] = s->alias;
-            vals[n] = lines_buf[n];
+            vals[n] = lines_buf[i];
             n++;
         }
         /* an old alias line (e.g. bottom_margin) would shadow the new key: rename it */
@@ -980,5 +981,6 @@ bool config_save(const wchar_t *file, const Config *c)
     }
     ok = ok && lines_write(file, &L);
     lines_free(&L);
+    free(lines_buf);
     return ok;
 }
