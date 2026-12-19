@@ -26,6 +26,8 @@ typedef struct Item {
     IconMips icon;
     bool     has_icon;
 
+    HWND     transient_window;
+    DWORD    transient_pid;
     HWND     wins[ITEM_MAX_WINDOWS];
     int      nwin;
     bool     attention;           /* a window flashed: show a badge until it is activated */

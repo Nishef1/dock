@@ -18,7 +18,7 @@ static bool test_settings(const wchar_t *path)
     CHECK(fprintf(f, "[dock]\nmonitor = primary\nshow_running = 1\nshow_recent = 8\n[apps]\n; keep this comment\napp = %ls | Other\nseparator =\napp = %ls | Fixture | --one | --two ; inline comment stays\n", exe, exe) > 0);
     CHECK(fclose(f) == 0);
     CHECK(config_load(path, &cfg, apps, &n, 4) && n == 3 && apps[1].separator);
-    CHECK(!cfg.show_running);
+    CHECK(cfg.show_running);
     CHECK(config_set(path, "dock", "show_unpinned_windows", L"1"));
     CHECK(config_load(path, &cfg, apps, &n, 4) && cfg.show_running && n == 3);
     CHECK(config_set(path, "dock", "show_unpinned_windows", L"0"));

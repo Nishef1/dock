@@ -100,7 +100,7 @@ static bool is_app_window(HWND h)
     int cloaked = 0;
     if (SUCCEEDED(DwmGetWindowAttribute(h, DWMWA_CLOAKED, &cloaked, sizeof cloaked)) && cloaked)
         return false;
-    if (GetWindowTextLengthW(h) == 0) return false;
+    if (!(ex & WS_EX_APPWINDOW) && GetWindowTextLengthW(h) == 0) return false;
     wchar_t cls[64];
     if (GetClassNameW(h, cls, 64)) {
         if (!wcscmp(cls, L"Progman") || !wcscmp(cls, L"WorkerW") ||
@@ -129,10 +129,8 @@ static BOOL CALLBACK enum_cb(HWND h, LPARAM lp)
     DWORD pid = 0;
     GetWindowThreadProcessId(h, &pid);
     const ProcInfo *pi = proc_info(c, pid);
-    if (!pi || !pi->exe[0]) return TRUE;
-
-    const wchar_t *exe = pi->exe;
-    const wchar_t *pkg = pi->aumid;
+    const wchar_t *exe = pi ? pi->exe : L"";
+    const wchar_t *pkg = pi ? pi->aumid : L"";
     wchar_t waumid[256];
     window_aumid(h, waumid, 256);
 
@@ -149,22 +147,27 @@ static BOOL CALLBACK enum_cb(HWND h, LPARAM lp)
             exe = L"";
             pkg = waumid;
         } else {
-            return TRUE;
+            exe = L"";
+            pkg = L"";
         }
     }
+    if (!pkg[0] && !exe[0] && wcschr(waumid, L'!')) pkg = waumid;
 
     Item *items = c->items;
-    int found = -1;
+    int found = -1, by_exe = -1;
     for (int i = 0; i < *c->count && found < 0; i++) {
         Item *it = &items[i];
         if (it->kind != ITEM_APP) continue;
-        if (it->match_aumid[0] &&
-            ((pkg[0] && !_wcsicmp(it->match_aumid, pkg)) ||
-             (waumid[0] && !_wcsicmp(it->match_aumid, waumid))))
-            found = i;
-        else if (it->match_exe[0] && exe[0] && !wcscmp(it->match_exe, exe))
-            found = i;
+        if (it->transient_window == h && it->transient_pid == pid) {
+            if (!pkg[0] && !exe[0]) found = i;
+            else if (by_exe < 0) by_exe = i;
+        } else if (it->match_aumid[0] &&
+                   ((pkg[0] && !_wcsicmp(it->match_aumid, pkg)) ||
+                    (waumid[0] && !_wcsicmp(it->match_aumid, waumid)))) found = i;
+        else if (!it->match_aumid[0] && it->match_exe[0] && exe[0] &&
+                 !wcscmp(it->match_exe, exe) && by_exe < 0) by_exe = i;
     }
+    if (found < 0) found = by_exe;
 
     if (found < 0) {
         if (!c->show_running || *c->count >= c->cap) return TRUE;
@@ -179,10 +182,17 @@ static BOOL CALLBACK enum_cb(HWND h, LPARAM lp)
         it->entry = -1;
         if (pkg[0])
             swprintf(it->path, PATH_CAP, L"shell:AppsFolder\\%ls", pkg);
-        else
+        else if (exe[0])
             wcsncpy(it->path, exe, PATH_CAP - 1);
-        item_resolve(it);
-        if (pkg[0] && exe[0]) wcsncpy(it->match_exe, exe, MAX_PATH - 1);
+        if (it->path[0]) {
+            item_resolve(it);
+            if (pkg[0] && exe[0]) wcsncpy(it->match_exe, exe, MAX_PATH - 1);
+        } else {
+            it->transient_window = h;
+            it->transient_pid = pid;
+            GetWindowTextW(h, it->label, ARRAYSIZE(it->label));
+            if (!it->label[0]) wcscpy(it->label, L"Open window");
+        }
         found = (*c->count)++;
         c->added = true;
     }

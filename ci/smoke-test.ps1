@@ -192,8 +192,7 @@ $idle = $p.TotalProcessorTime.TotalMilliseconds - $cpu
 # search: only the user's folders on the runner (every drive would take minutes)
 if (Test-Path $ini) { SetIni "scope" "folders" }
 
-# ---- window previews: opt in to unpinned window tiles for this fixture ----
-SetIni "show_unpinned_windows" "1"
+# ---- window previews with default running-window visibility ----
 $np1 = Start-Process notepad.exe -PassThru
 $np2 = Start-Process notepad.exe -PassThru
 Start-Sleep -Seconds 3

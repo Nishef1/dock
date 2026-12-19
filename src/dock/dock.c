@@ -15,6 +15,7 @@
 #include <dwmapi.h>
 #include "core/platform.h"
 #include "render/canvas.h"
+#include "render/icon_source.h"
 #include "ui/ui.h"
 #include "render/glass.h"
 #include "shell/shell.h"
@@ -501,6 +502,24 @@ static void make_icon_tile(Item *it)
     image_free(&image);
 }
 
+static bool fallback_window_icon(Item *it)
+{
+    HICON icon = NULL;
+    if (it->nwin && IsWindow(it->wins[0])) {
+        HWND h = it->wins[0];
+        DWORD_PTR result = 0;
+        if (SendMessageTimeoutW(h, WM_GETICON, ICON_BIG, 0, SMTO_ABORTIFHUNG | SMTO_BLOCK, 30, &result))
+            icon = (HICON)result;
+        if (!icon) icon = (HICON)GetClassLongPtrW(h, GCLP_HICON);
+        if (!icon) icon = (HICON)GetClassLongPtrW(h, GCLP_HICONSM);
+    }
+    Image image = {0};
+    if (!icon_render_hicon(icon, &image) && !icon_render_hicon(LoadIconW(NULL, IDI_APPLICATION), &image)) return false;
+    bool ok = icon_from_image(&image, &it->icon);
+    image_free(&image);
+    return ok;
+}
+
 static void load_missing_icons(void)
 {
     for (int i = 0; i < d.count; i++) {
@@ -510,7 +529,7 @@ static void load_missing_icons(void)
         else if (it->icon_file[0] && icon_load_file(it->icon_file, d.icon_px, &it->icon))
             it->has_icon = true;
         else {
-            it->has_icon = load_windows_art(it);
+            it->has_icon = (it->path[0] && load_windows_art(it)) || fallback_window_icon(it);
             if (it->has_icon && cfg()->icon_tiles) make_icon_tile(it);
         }
     }
@@ -1175,7 +1194,7 @@ static void drag_finish(void)
            a running app that is moved by hand is kept in the dock where it was dropped */
         static wchar_t paths[APP_MAX_ITEMS][PATH_CAP];
         int entries[APP_MAX_ITEMS], n = 0;
-        bool pin_new = it->kind == ITEM_APP && !it->pinned;
+        bool pin_new = it->kind == ITEM_APP && !it->pinned && it->path[0];
         for (int i = 0; i < d.count; i++) {
             const Item *x = &d.items[i];
             if (is_launchpad(x) || !(x->pinned || x == it)) continue;
@@ -1350,12 +1369,12 @@ static void show_menu(int idx)
         }
         if (windows) AppendMenuW(m, MF_SEPARATOR, 0, NULL);
         bool bin = is_recycle_bin(selected.path);
-        AppendMenuW(m, MF_STRING, ID_OPEN, bin ? L"Open Recycle Bin" : selected.nwin ? L"Open Again" : L"Open");
+        if (selected.path[0]) AppendMenuW(m, MF_STRING, ID_OPEN, bin ? L"Open Recycle Bin" : selected.nwin ? L"Open Again" : L"Open");
         if (!is_shell_path(selected.path) && GetFileAttributesW(selected.path) != INVALID_FILE_ATTRIBUTES)
             AppendMenuW(m, MF_STRING, ID_SHOWFOLDER, L"Show in File Explorer");
         if (selected.nwin) AppendMenuW(m, MF_STRING, ID_QUIT_APP,
                                       selected.nwin == 1 ? L"Close Window" : L"Close App Windows");
-        if (selected.pinned || app.napps < APP_MAX_ITEMS) {
+        if (selected.pinned || (selected.path[0] && app.napps < APP_MAX_ITEMS)) {
             AppendMenuW(m, MF_SEPARATOR, 0, NULL);
             if (selected.pinned) {
                 HMENU options = CreatePopupMenu();
