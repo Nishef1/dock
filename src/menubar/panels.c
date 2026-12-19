@@ -1407,6 +1407,8 @@ int panel_show(int which, const PanelHost *h)
     Popup p;
     memset(&p, 0, sizeof p);
     p.draw = draw;
+    p.profile_name = which == PANEL_SOUND ? "sound" : which == PANEL_KEYBOARD ? "keyboard" :
+                     which == PANEL_CPU ? "cpu-panel" : which == PANEL_MEMORY ? "memory-panel" : NULL;
     p.anchor = h->anchor;
     p.place = POP_BELOW_RIGHT;
     if (which == PANEL_KEYBOARD) p.place = POP_BELOW;

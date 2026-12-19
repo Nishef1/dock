@@ -171,8 +171,23 @@ static void layout(Popup *p)
     p->oy = M;
 }
 
+static LONGLONG profile_tick(void)
+{
+    LARGE_INTEGER now;
+    QueryPerformanceCounter(&now);
+    return now.QuadPart;
+}
+
+static double profile_ms(LONGLONG ticks)
+{
+    LARGE_INTEGER freq;
+    if (!QueryPerformanceFrequency(&freq) || !freq.QuadPart) return 0.0;
+    return (double)ticks * 1000.0 / (double)freq.QuadPart;
+}
+
 static void capture(Popup *p)
 {
+    LONGLONG began = p->profile_start ? profile_tick() : 0;
     HWND ex[MAX_STACK + 4];
     int n = app_windows(ex, 4);
     for (int i = 0; i < g_depth && n < MAX_STACK + 4; i++)
@@ -180,10 +195,17 @@ static void capture(Popup *p)
     RECT rc = { p->x, p->y, p->x + p->cw, p->y + p->ch };
     int blur = (int)lroundf((p->plain ? 46.f : p->menu_surface ? 34.f : 30.f) * p->s);
     glass_capture_reduced(&p->glass, rc, blur, ex, n, p->place == POP_FULLSCREEN && p->plain ? 4 : 1);
+    if (began) {
+        LONGLONG elapsed = profile_tick() - began;
+        if (elapsed > p->profile_glass_max) p->profile_glass_max = elapsed;
+        p->profile_glass_captures++;
+    }
 }
 
 bool popup_open(Popup *p)
 {
+    if (p->profile_name && GetEnvironmentVariableW(L"LITEDOCK_TRACE", NULL, 0))
+        p->profile_start = profile_tick();
     register_class();
     if (g_depth >= MAX_STACK) return false;
     if (p->radius <= 0.f) p->radius = 12.f;
@@ -233,6 +255,11 @@ bool popup_open(Popup *p)
 
 void popup_close(Popup *p)
 {
+    if (p->profile_start && p->profile_first)
+        trace("popup perf: %s first_render_ms=%.2f render_max_ms=%.2f renders=%u open_steps=%u open_gap_max_ms=%.2f glass_max_ms=%.2f captures=%u",
+              p->profile_name, profile_ms(p->profile_first - p->profile_start), profile_ms(p->profile_render_max),
+              p->profile_renders, p->profile_open_steps, profile_ms(p->profile_gap_max),
+              profile_ms(p->profile_glass_max), p->profile_glass_captures);
     int at = -1;
     for (int i = 0; i < g_depth; i++)
         if (g_stack[i] == p) at = i;
@@ -635,8 +662,24 @@ static void pump(void)
 bool popup_step(Popup *p)
 {
     if (p->done || !p->hwnd) return false;
-    if (p->dirty) render(p);
-    else if (p->t < 1.f) { advance(p); animate_frame(p); }
+    LONGLONG began = p->profile_start ? profile_tick() : 0;
+    if (began && p->t < 1.f) {
+        if (p->profile_prev_open) {
+            LONGLONG delta = began - p->profile_prev_open;
+            if (delta > p->profile_gap_max) p->profile_gap_max = delta;
+        }
+        p->profile_prev_open = began;
+        p->profile_open_steps++;
+    }
+    if (p->dirty) {
+        render(p);
+        if (began && p->painted) {
+            LONGLONG ended = profile_tick();
+            if (!p->profile_first) p->profile_first = ended;
+            if (ended - began > p->profile_render_max) p->profile_render_max = ended - began;
+            p->profile_renders++;
+        }
+    } else if (p->t < 1.f) { advance(p); animate_frame(p); }
     if (p->done) return false;
 
     /* a submenu closes when the pointer rests on another row of its parent */

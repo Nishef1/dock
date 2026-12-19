@@ -437,6 +437,7 @@ void spotlight_toggle(void)
     Popup p;
     memset(&p, 0, sizeof p);
     p.draw = draw;
+    p.profile_name = "spotlight";
     p.place = POP_BELOW;
     p.anchor.left = cx - bw / 2;
     p.anchor.right = p.anchor.left + 1;

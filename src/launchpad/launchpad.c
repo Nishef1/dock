@@ -982,6 +982,7 @@ void launchpad_show(bool search)
     memset(&p, 0, sizeof p);
     const bool floating = app.cfg.launchpad_floating;
     p.draw = floating ? draw_floating : draw;
+    p.profile_name = floating ? "launchpad-floating" : "launchpad-full";
     p.body_draw = floating ? NULL : body;
     p.on_alpha = floating ? NULL : on_alpha;
     p.place = floating ? POP_CENTER : POP_FULLSCREEN;

@@ -392,6 +392,21 @@ if (Test-Path $ini) {
     if ($p.HasExited) { throw "dock.exe exited after a settings change (code $($p.ExitCode))" }
 }
 
+# Keep timings in the runner log without conflating them with displayed FPS.
+$popupPerf = Get-Content $env:LITEDOCK_TRACE | Where-Object { $_ -match 'popup perf:' }
+$popupPerf
+foreach ($view in @("spotlight", "launchpad-floating")) {
+    $samples = $popupPerf | Where-Object { $_ -match "popup perf: $view first_render_ms=([0-9.]+)" }
+    if (-not $samples) { Diagnose "Popup performance missing for $view" }
+    foreach ($sample in $samples) {
+        if ($sample -match 'first_render_ms=([0-9.]+).*renders=([0-9]+)') {
+            if ([double]$Matches[1] -gt 1500 -or [int]$Matches[2] -lt 1) {
+                Diagnose "Popup rendering stalled on the Windows runner: $sample"
+            }
+        }
+    }
+}
+
 # idle cost again, now with the usage monitor running and the index built
 [W]::SetCursorPos(400, 300) | Out-Null
 Start-Sleep -Seconds 2
