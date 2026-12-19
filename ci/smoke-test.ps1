@@ -295,6 +295,19 @@ if ($preview) {
     "Preview window: {0},{1} - {2},{3}" -f $preview.Left, $preview.Top, $preview.Right, $preview.Bottom
     $area = New-Object System.Drawing.Rectangle 0, ($preview.Top - 10), $screen.Width, ($screen.Height - $preview.Top + 10)
     Shot "09-preview" $area
+    $handoff = Select-String -Path $env:LITEDOCK_TRACE -Pattern 'dock: preview handoff test x=(-?\d+)' |
+        Select-Object -Last 1
+    if ($handoff) {
+        $newX = [int]$handoff.Matches[0].Groups[1].Value
+        [W]::SetCursorPos($newX, $previewY) | Out-Null
+        Start-Sleep -Milliseconds 220
+        if (WinRect "LiteDockPreview") { Diagnose "The old preview stayed open over the Launchpad icon" }
+        "Dock closed the old preview when hovering a different icon without windows."
+        [W]::SetCursorPos($previewTileX, $previewY) | Out-Null
+        Start-Sleep -Milliseconds 1700
+        $preview = WinRect "LiteDockPreview"
+        if (-not $preview) { Diagnose "Window preview did not reopen after returning to its icon" }
+    }
     [W]::SetCursorPos($preview.Left + 96, $preview.Top + 80) | Out-Null
     Start-Sleep -Milliseconds 450
     $peek = WinRect "LiteDockWindowSpotlight"
@@ -307,10 +320,20 @@ if ($preview) {
             ([W]::IsWindowVisible($backdrop) -and -not [W]::Above($backdrop, $peekHwnd))) {
             Diagnose "Window spotlight was painted in front of Dock or its preview/backdrop"
         }
+        $desktop = [W]::FindWindow("LiteDockPeekDesktop", [IntPtr]::Zero)
+        if (Select-String -Path $env:LITEDOCK_TRACE -SimpleMatch "preview: native desktop layer=1" -Quiet) {
+            if ($desktop -eq [IntPtr]::Zero -or -not [W]::IsWindowVisible($desktop) -or
+                -not [W]::Above($peekHwnd, $desktop)) {
+                Diagnose "Desktop Peek layer was not visible below the selected window"
+            }
+            "Window Peek placed the native desktop below the selected window."
+        } else { "The native desktop thumbnail was not available on this runner." }
         Shot "09b-window-spotlight" $null
         [W]::SetCursorPos(400, 300) | Out-Null
-        Start-Sleep -Milliseconds 500
-        if (WinRect "LiteDockWindowSpotlight") { Diagnose "Window spotlight did not hide when the pointer left" }
+        Start-Sleep -Milliseconds 650
+        if ((WinRect "LiteDockWindowSpotlight") -or (WinRect "LiteDockPeekDesktop")) {
+            Diagnose "Window Peek did not hide both layers when the pointer left"
+        }
     } else { "Window spotlight unavailable on this runner" }
 
     $beforeContext = @(Get-Content $env:LITEDOCK_TRACE).Count

@@ -23,8 +23,8 @@ typedef struct Box {
 } Box;
 
 static struct {
-    HWND    hwnd, peek, peek_source, peek_foreground;
-    HTHUMBNAIL peek_thumb;
+    HWND    hwnd, peek, peek_desktop, peek_source, peek_foreground;
+    HTHUMBNAIL peek_thumb, desktop_thumb;
     Canvas  cv;
     Glass   glass;
     bool    visible, tracking;
@@ -49,8 +49,10 @@ static void stop_peek(void)
 {
     if (P.hwnd) KillTimer(P.hwnd, TIMER_PEEK);
     if (P.peek) ShowWindow(P.peek, SW_HIDE);
+    if (P.peek_desktop) ShowWindow(P.peek_desktop, SW_HIDE);
     if (P.peek_thumb) DwmUnregisterThumbnail(P.peek_thumb);
-    P.peek_thumb = NULL;
+    if (P.desktop_thumb) DwmUnregisterThumbnail(P.desktop_thumb);
+    P.peek_thumb = P.desktop_thumb = NULL;
     P.peek_source = P.peek_foreground = NULL;
 }
 
@@ -85,6 +87,78 @@ static HWND peek_after(void)
     return after;
 }
 
+static HWND create_peek_layer(const wchar_t *name)
+{
+    WNDCLASSEXW wc = {0};
+    wc.cbSize = sizeof wc;
+    wc.hInstance = app.inst;
+    wc.lpfnWndProc = peek_proc;
+    wc.lpszClassName = name;
+    RegisterClassExW(&wc);
+    HWND hwnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW |
+                               WS_EX_TOPMOST | WS_EX_NOACTIVATE, name, L"", WS_POPUP,
+                               0, 0, 1, 1, NULL, NULL, app.inst, NULL);
+    if (hwnd) SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA);
+    return hwnd;
+}
+
+static bool copy_desktop(HWND source, const RECT *monitor)
+{
+    RECT rect, clip;
+    if (!source || !GetWindowRect(source, &rect) || !IntersectRect(&clip, &rect, monitor) ||
+        !EqualRect(&clip, monitor) || IsRectEmpty(&rect)) return false;
+    HTHUMBNAIL thumb = NULL;
+    if (FAILED(DwmRegisterThumbnail(P.peek_desktop, source, &thumb))) return false;
+    SIZE size;
+    if (FAILED(DwmQueryThumbnailSourceSize(thumb, &size)) || size.cx <= 0 || size.cy <= 0) {
+        DwmUnregisterThumbnail(thumb);
+        return false;
+    }
+    DWM_THUMBNAIL_PROPERTIES props = {0};
+    props.dwFlags = DWM_TNP_RECTDESTINATION | DWM_TNP_RECTSOURCE | DWM_TNP_VISIBLE | DWM_TNP_OPACITY;
+    props.rcDestination = (RECT){0, 0, clip.right - clip.left, clip.bottom - clip.top};
+    props.rcSource = (RECT){MulDiv(clip.left - rect.left, size.cx, rect.right - rect.left),
+                            MulDiv(clip.top - rect.top, size.cy, rect.bottom - rect.top),
+                            MulDiv(clip.right - rect.left, size.cx, rect.right - rect.left),
+                            MulDiv(clip.bottom - rect.top, size.cy, rect.bottom - rect.top)};
+    props.fVisible = TRUE;
+    props.opacity = 255;
+    if (IsRectEmpty(&props.rcSource) || FAILED(DwmUpdateThumbnailProperties(thumb, &props))) {
+        DwmUnregisterThumbnail(thumb);
+        return false;
+    }
+    P.desktop_thumb = thumb;
+    return true;
+}
+
+typedef struct DesktopLayer { DWORD pid; const RECT *monitor; } DesktopLayer;
+
+static BOOL CALLBACK copy_desktop_host(HWND window, LPARAM data)
+{
+    DesktopLayer *layer = (DesktopLayer *)data;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(window, &pid);
+    if (pid != layer->pid || !FindWindowExW(window, NULL, L"SHELLDLL_DefView", NULL)) return TRUE;
+    return !copy_desktop(window, layer->monitor);
+}
+
+static bool place_desktop_layer(const RECT *monitor)
+{
+    HWND shell = GetShellWindow();
+    DesktopLayer layer = {0, monitor};
+    if (!shell || !GetWindowThreadProcessId(shell, &layer.pid) || !layer.pid) return false;
+    if (!P.peek_desktop) P.peek_desktop = create_peek_layer(L"LiteDockPeekDesktop");
+    if (!P.peek_desktop ||
+        !SetWindowPos(P.peek_desktop, P.peek, monitor->left, monitor->top, monitor->right - monitor->left,
+                      monitor->bottom - monitor->top, SWP_NOACTIVATE | SWP_NOOWNERZORDER)) return false;
+    if (FindWindowExW(shell, NULL, L"SHELLDLL_DefView", NULL)) copy_desktop(shell, monitor);
+    if (!P.desktop_thumb) EnumWindows(copy_desktop_host, (LPARAM)&layer);
+    if (!P.desktop_thumb) copy_desktop(shell, monitor);
+    if (!P.desktop_thumb) return false;
+    return SetWindowPos(P.peek_desktop, P.peek, 0, 0, 0, 0, SWP_SHOWWINDOW | SWP_NOMOVE |
+                        SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER) != 0;
+}
+
 static void peek_at(HWND source)
 {
     if (!app.cfg.preview_peek || !P.visible || !IsWindow(source) || popup_any_open()) return;
@@ -93,18 +167,8 @@ static void peek_at(HWND source)
     mi.cbSize = sizeof mi;
     if (!GetMonitorInfoW(MonitorFromRect(&P.anchor, MONITOR_DEFAULTTONEAREST), &mi)) return;
     RECT m = mi.rcMonitor;
-    if (!P.peek) {
-        WNDCLASSEXW wc = {0};
-        wc.cbSize = sizeof wc;
-        wc.hInstance = app.inst;
-        wc.lpfnWndProc = peek_proc;
-        wc.lpszClassName = L"LiteDockWindowSpotlight";
-        RegisterClassExW(&wc);
-        P.peek = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
-                                  wc.lpszClassName, L"", WS_POPUP, m.left, m.top, 1, 1, NULL, NULL, app.inst, NULL);
-        if (!P.peek) return;
-        SetLayeredWindowAttributes(P.peek, 0, 255, LWA_ALPHA);
-    }
+    if (!P.peek) P.peek = create_peek_layer(L"LiteDockWindowSpotlight");
+    if (!P.peek) return;
     if (FAILED(DwmRegisterThumbnail(P.peek, source, &P.peek_thumb))) return;
     SIZE size;
     if (FAILED(DwmQueryThumbnailSourceSize(P.peek_thumb, &size)) || size.cx <= 0 || size.cy <= 0) {
@@ -123,13 +187,15 @@ static void peek_at(HWND source)
     int x = fit.left - m.left + ((int)w - ww) / 2, y = fit.top - m.top + ((int)h - hh) / 2;
     DWM_THUMBNAIL_PROPERTIES props = {0};
     props.dwFlags = DWM_TNP_RECTDESTINATION | DWM_TNP_VISIBLE | DWM_TNP_OPACITY;
-    props.rcDestination = (RECT){x, y, x + ww, y + hh};
+    props.rcDestination = (RECT){0, 0, ww, hh};
     props.fVisible = TRUE;
     props.opacity = 255;
     HWND after = peek_after();
-    if (!SetWindowPos(P.peek, after, m.left, m.top, m.right - m.left, m.bottom - m.top,
+    if (!SetWindowPos(P.peek, after, m.left + x, m.top + y, ww, hh,
                       SWP_NOACTIVATE | SWP_NOOWNERZORDER)) { stop_peek(); return; }
     if (FAILED(DwmUpdateThumbnailProperties(P.peek_thumb, &props))) { stop_peek(); return; }
+    bool desktop = place_desktop_layer(&m);
+    trace("preview: native desktop layer=%d", (int)desktop);
     P.peek_source = source;
     P.peek_foreground = GetForegroundWindow();
     InvalidateRect(P.peek, NULL, FALSE);

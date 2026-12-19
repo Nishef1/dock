@@ -46,6 +46,11 @@ static inline TaskbarWindowAction taskbar_window_action(bool enabled, bool visib
     return TASKBAR_WINDOW_LEAVE;
 }
 
+static inline bool hover_preview_dismiss(bool visible, bool over_item, bool same_owner)
+{
+    return visible && over_item && !same_owner;
+}
+
 static inline uint64_t hover_preview_delay_left(uint64_t deadline, uint64_t now)
 {
     return deadline > now ? deadline - now : 0;

@@ -1972,6 +1972,15 @@ static void open_preview(int idx)
     int place;
     RECT a = item_anchor(idx, &place);
     preview_show(&d.items[idx], a, place);
+    if (preview_visible() && trace_time_us()) {
+        for (int i = 0; i < d.count; ++i) {
+            if (!is_launchpad(&d.items[i]) || !slot_of(i)) continue;
+            int edge;
+            RECT target = item_anchor(i, &edge);
+            trace("dock: preview handoff test x=%ld", (target.left + target.right) / 2);
+            break;
+        }
+    }
     d.dirty = true;
 }
 
@@ -1989,17 +1998,19 @@ static bool preview_blocked(void)
            (GetKeyState(VK_RBUTTON) & 0x8000) != 0;
 }
 
-static void preview_hover(void)
+static void preview_hover(int hot)
 {
     if (preview_blocked()) { preview_cancel_wait(); return; }
-    int hot = hit_test(d.mouse_u);
-    bool ok = has_windows(hot);
-    if (preview_visible()) {
-        if (!ok || preview_is_for(&d.items[hot])) return;
+    bool over_item = hot >= 0 && hot < d.count;
+    bool visible = preview_visible();
+    bool same = visible && over_item && preview_is_for(&d.items[hot]);
+    if (hover_preview_dismiss(visible, over_item, same)) {
         preview_hide();
-    }
-    if (!ok) {
         preview_cancel_wait();
+        d.dirty = true;
+    }
+    if (!has_windows(hot) || same) {
+        if (d.preview_wait >= 0) preview_cancel_wait();
     } else if (hot != d.preview_wait) {
         UINT delay = (UINT)fmaxf(cfg()->preview_delay, 10.f);
         d.preview_wait = hot;
@@ -2026,8 +2037,7 @@ static void scroll_windows(int idx, int delta)
 
 static void end_hover(HWND h)
 {
-    KillTimer(h, TIMER_PREVIEW);
-    d.preview_wait = -1;
+    preview_cancel_wait();
     d.hovering = false;
     d.pressed = -1;
     if (wants_hide() && !d.menu_open)
@@ -2107,7 +2117,7 @@ static LRESULT CALLBACK dock_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         if (!d.dragging && recent_item >= 0 && recent_item < d.count &&
             d.items[recent_item].kind == ITEM_APP)
             project_recent_refresh(&d.items[recent_item], project_recent_source(&d.items[recent_item]));
-        preview_hover();
+        preview_hover(recent_item);
         if (cfg()->autohide || d.overlaps_active) {
             KillTimer(h, TIMER_HIDE);
             KillTimer(h, TIMER_AUTOHIDE0);
@@ -2213,7 +2223,12 @@ static LRESULT CALLBACK dock_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
                     SetTimer(h, TIMER_PREVIEW, (UINT)left, NULL);
                     return 0;
                 }
-                open_preview(d.preview_wait);
+                POINT cursor;
+                if (GetCursorPos(&cursor) && WindowFromPoint(cursor) == h && ScreenToClient(h, &cursor)) {
+                    float u, v;
+                    from_canvas(cursor.x, cursor.y, &u, &v);
+                    if (hit_test(u) == d.preview_wait) open_preview(d.preview_wait);
+                }
             }
             preview_cancel_wait();
         } else if (wp == TIMER_SCAN) {
