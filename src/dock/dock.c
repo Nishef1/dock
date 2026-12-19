@@ -102,6 +102,7 @@ static struct {
 
     bool  bin_empty;
     int   preview_wait;
+    ULONGLONG preview_due;
     UINT  msg_shellhook, msg_taskbar;
 } d;
 
@@ -1692,21 +1693,35 @@ static void open_preview(int idx)
     d.dirty = true;
 }
 
+static void preview_cancel_wait(void)
+{
+    KillTimer(d.hwnd, TIMER_PREVIEW);
+    d.preview_wait = -1;
+    d.preview_due = 0;
+}
+
+static bool preview_blocked(void)
+{
+    return !cfg()->previews || d.dragging || d.pressed >= 0 || d.menu_open ||
+           (GetKeyState(VK_RBUTTON) & 0x8000) != 0;
+}
+
 static void preview_hover(void)
 {
-    if (!cfg()->previews || d.dragging || d.pressed >= 0 || d.menu_open) return;
+    if (preview_blocked()) { preview_cancel_wait(); return; }
     int hot = hit_test(d.mouse_u);
     bool ok = has_windows(hot);
     if (preview_visible()) {
-        if (ok && !preview_is_for(&d.items[hot])) open_preview(hot);
-        return;
+        if (!ok || preview_is_for(&d.items[hot])) return;
+        preview_hide();
     }
     if (!ok) {
-        KillTimer(d.hwnd, TIMER_PREVIEW);
-        d.preview_wait = -1;
+        preview_cancel_wait();
     } else if (hot != d.preview_wait) {
+        UINT delay = (UINT)fmaxf(cfg()->preview_delay, 10.f);
         d.preview_wait = hot;
-        SetTimer(d.hwnd, TIMER_PREVIEW, (UINT)fmaxf(cfg()->preview_delay, 10.f), NULL);
+        d.preview_due = GetTickCount64() + delay;
+        SetTimer(d.hwnd, TIMER_PREVIEW, delay, NULL);
     }
 }
 
@@ -1876,7 +1891,13 @@ static LRESULT CALLBACK dock_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         on_click(hit_test(d.mouse_u), true);
         return 0;
 
+    case WM_RBUTTONDOWN:
+        preview_cancel_wait();
+        preview_hide();
+        return 0;
+
     case WM_RBUTTONUP:
+        preview_cancel_wait();
         set_mouse(lp);
         show_menu(hit_slot(d.mouse_u, true));
         recheck_hover(h);
@@ -1899,9 +1920,15 @@ static LRESULT CALLBACK dock_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         KillTimer(h, wp);
         if (wp == TIMER_PREVIEW) {
             if (d.hovering && d.preview_wait >= 0 && hit_test(d.mouse_u) == d.preview_wait &&
-                has_windows(d.preview_wait) && d.pressed < 0 && !d.dragging)
+                has_windows(d.preview_wait) && !preview_blocked()) {
+                uint64_t left = hover_preview_delay_left(d.preview_due, GetTickCount64());
+                if (left) {
+                    SetTimer(h, TIMER_PREVIEW, (UINT)left, NULL);
+                    return 0;
+                }
                 open_preview(d.preview_wait);
-            d.preview_wait = -1;
+            }
+            preview_cancel_wait();
         } else if (wp == TIMER_SCAN) {
             scan_apps(true);
         } else if (wp == TIMER_HIDE || wp == TIMER_AUTOHIDE0) {

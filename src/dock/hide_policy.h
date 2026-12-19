@@ -2,6 +2,7 @@
 #define LITEDOCK_HIDE_POLICY_H
 
 #include <stdbool.h>
+#include <stdint.h>
 typedef struct HideRect { long left, top, right, bottom; } HideRect;
 
 static inline bool hide_intersects(HideRect a, HideRect b, long threshold)
@@ -32,6 +33,11 @@ static inline TaskbarAction taskbar_autohide_action(bool enabled, bool owns_auto
     if (enabled && !active) return TASKBAR_ENABLE;
     if (!enabled && owns_autohide && active) return TASKBAR_RESTORE;
     return TASKBAR_LEAVE;
+}
+
+static inline uint64_t hover_preview_delay_left(uint64_t deadline, uint64_t now)
+{
+    return deadline > now ? deadline - now : 0;
 }
 
 #endif

@@ -2,6 +2,7 @@
 #include "core/platform.h"
 #include <shellapi.h>
 #include <shobjidl.h>
+#include <shlobj.h>
 #include <propsys.h>
 #include <dwmapi.h>
 #include <string.h>
@@ -276,10 +277,65 @@ void apps_close(Item *it)
         PostMessageW(it->wins[i], WM_CLOSE, 0, 0);
 }
 
+static bool packaged_target(const Item *it)
+{
+    return it->match_aumid[0] || _wcsnicmp(it->path, L"shell:AppsFolder\\", 17) == 0;
+}
+
+static bool packaged_runas(const Item *it, HWND owner, bool launch)
+{
+    wchar_t target[PATH_CAP];
+    const wchar_t *path = it->path;
+    if (it->match_aumid[0]) {
+        int n = swprintf(target, ARRAYSIZE(target), L"shell:AppsFolder\\%ls", it->match_aumid);
+        if (n < 0 || (size_t)n >= ARRAYSIZE(target)) return false;
+        path = target;
+    }
+    PIDLIST_ABSOLUTE pidl = NULL;
+    if (FAILED(SHParseDisplayName(path, NULL, &pidl, 0, NULL)) || !pidl) return false;
+    IShellFolder *folder = NULL;
+    PCUITEMID_CHILD child = NULL;
+    IContextMenu *verbs = NULL;
+    if (SUCCEEDED(SHBindToParent(pidl, &IID_IShellFolder, (void **)&folder, &child)) && folder && child)
+        IShellFolder_GetUIObjectOf(folder, owner, 1, &child, &IID_IContextMenu, NULL, (void **)&verbs);
+    bool supported = false;
+    HMENU menu = verbs ? CreatePopupMenu() : NULL;
+    if (menu) {
+        HRESULT queried = IContextMenu_QueryContextMenu(verbs, menu, 0, 1, 0x7fff, CMF_EXTENDEDVERBS);
+        if (SUCCEEDED(queried)) {
+            for (UINT i = 0; i < (UINT)HRESULT_CODE(queried); i++) {
+                wchar_t verb[64] = {0};
+                if (FAILED(IContextMenu_GetCommandString(verbs, i, GCS_VERBW, NULL,
+                                                         (LPSTR)verb, ARRAYSIZE(verb))) ||
+                    _wcsicmp(verb, L"runas") != 0) continue;
+                supported = true;
+                if (launch) {
+                    CMINVOKECOMMANDINFOEX command = {0};
+                    command.cbSize = sizeof command;
+                    command.fMask = CMIC_MASK_UNICODE;
+                    command.hwnd = owner;
+                    command.lpVerb = MAKEINTRESOURCEA(i);
+                    command.lpVerbW = MAKEINTRESOURCEW(i);
+                    command.lpParametersW = it->args[0] ? it->args : NULL;
+                    command.nShow = SW_SHOWNORMAL;
+                    supported = SUCCEEDED(IContextMenu_InvokeCommand(verbs, (LPCMINVOKECOMMANDINFO)&command));
+                }
+                break;
+            }
+        }
+        DestroyMenu(menu);
+    }
+    if (verbs) IContextMenu_Release(verbs);
+    if (folder) IShellFolder_Release(folder);
+    CoTaskMemFree(pidl);
+    return supported;
+}
+
 bool apps_can_run_as_admin(const Item *it)
 {
-    if (!it || it->kind != ITEM_APP || !it->path[0] || it->match_aumid[0] ||
-        is_shell_path(it->path)) return false;
+    if (!it || it->kind != ITEM_APP || !it->path[0]) return false;
+    if (packaged_target(it)) return packaged_runas(it, NULL, false);
+    if (is_shell_path(it->path)) return false;
     const wchar_t *ext = wcsrchr(it->path, L'.');
     if (!ext) return false;
     if (!_wcsicmp(ext, L".exe")) return true;
@@ -322,5 +378,7 @@ bool launch_item(const Item *it)
 
 bool apps_run_as_admin(const Item *it, HWND owner)
 {
+    if (!it || it->kind != ITEM_APP || !it->path[0]) return false;
+    if (packaged_target(it)) return packaged_runas(it, owner, true);
     return apps_can_run_as_admin(it) && shell_launch(it, owner, L"runas");
 }

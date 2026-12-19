@@ -190,7 +190,7 @@ SetIni "intellihide" "0"
 Start-Sleep -Milliseconds 500
 
 $cx = [int](($dock.Left + $dock.Right) / 2)
-$cy = $dock.Bottom - 30
+$cy = $dock.Bottom - 17
 [W]::SetCursorPos($cx, $cy) | Out-Null
 Start-Sleep -Seconds 1
 Shot "3-hover" $bottom
@@ -216,9 +216,10 @@ $np2 = Start-Process notepad.exe -PassThru
 Start-Sleep -Seconds 3
 $dock = WinRect "LiteDock"
 $preview = $null
-for ($x = $dock.Right - 40; $x -gt $dock.Left + 20 -and -not $preview; $x -= 30) {
-    [W]::SetCursorPos($x, $dock.Bottom - 30) | Out-Null
-    Start-Sleep -Milliseconds 1200
+$previewY = $dock.Bottom - 17
+for ($x = $dock.Right - 20; $x -gt $dock.Left + 12 -and -not $preview; $x -= 17) {
+    [W]::SetCursorPos($x, $previewY) | Out-Null
+    Start-Sleep -Milliseconds 1650
     $preview = WinRect "LiteDockPreview"
     if ($preview) { $previewTileX = $x }
 }
@@ -244,9 +245,10 @@ if ($preview) {
         if (WinRect "LiteDockWindowSpotlight") { Diagnose "Window spotlight did not hide when the pointer left" }
     } else { "Window spotlight unavailable on this runner" }
 
-    [W]::RightClick($previewTileX, ($dock.Bottom - 30))
+    [W]::RightClick($previewTileX, $previewY)
     Start-Sleep -Milliseconds 600
     $context = WinRect "LiteDockPopup"
+    if ($context -and (WinRect "LiteDockPreview")) { Diagnose "Preview overlapped the right-click menu" }
     if ($context) {
         Shot "09c-app-context" (Pad $context 20)
         [System.Windows.Forms.SendKeys]::SendWait("{ESC}")

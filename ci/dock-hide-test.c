@@ -31,5 +31,9 @@ int main(void)
     assert(taskbar_autohide_action(false, true, false) == TASKBAR_LEAVE);
     assert(taskbar_autohide_action(false, false, true) == TASKBAR_LEAVE);
     assert(taskbar_autohide_action(false, false, false) == TASKBAR_LEAVE);
+    assert(hover_preview_delay_left(2500, 1000) == 1500);
+    assert(hover_preview_delay_left(2500, 2499) == 1);
+    assert(hover_preview_delay_left(2500, 2500) == 0);
+    assert(hover_preview_delay_left(2500, 2550) == 0);
     return 0;
 }

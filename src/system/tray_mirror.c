@@ -27,6 +27,7 @@ typedef struct TrayDiagnostics {
     int listed, visible, attempted, outcomes[SHOT_COUNT];
     const wchar_t *source;
     ContextResult context;
+    bool authoritative;
 } TrayDiagnostics;
 
 static SRWLOCK lock = SRWLOCK_INIT;
@@ -237,15 +238,22 @@ static int scan(IUIAutomation *u, TrayMirrorEntry *out, int limit, bool refresh,
     RECT area;
     report->source = !u ? L"UI Automation unavailable" : L"Windows taskbar not found or not visible";
     if (!u || !shell || !IsWindowVisible(shell) || !GetWindowRect(shell, &area)) return 0;
+    MONITORINFO monitor = {sizeof monitor};
+    HMONITOR output = MonitorFromWindow(shell, MONITOR_DEFAULTTONEAREST);
+    POINT center = {area.left + (area.right - area.left) / 2, area.top + (area.bottom - area.top) / 2};
+    if (!output || !GetMonitorInfoW(output, &monitor) || !PtInRect(&monitor.rcMonitor, center)) {
+        report->source = L"Windows taskbar temporarily off screen";
+        return 0;
+    }
     report->source = L"No tray elements";
     report->dpi = win_dpi(shell);
     IUIAutomationElementArray *list = items(u, shell, UIA_AutomationIdPropertyId, L"NotifyItemIcon");
     int total = 0;
-    if (list) IUIAutomationElementArray_get_Length(list, &total);
+    bool queried = list && SUCCEEDED(IUIAutomationElementArray_get_Length(list, &total));
     if (!total) {
         if (list) IUIAutomationElementArray_Release(list);
         list = items(u, shell, UIA_ClassNamePropertyId, L"SystemTray.NotifyIconView");
-        if (list) IUIAutomationElementArray_get_Length(list, &total);
+        if (list && SUCCEEDED(IUIAutomationElementArray_get_Length(list, &total))) queried = true;
     }
     if (!total) {
         if (list) IUIAutomationElementArray_Release(list);
@@ -254,8 +262,9 @@ static int scan(IUIAutomation *u, TrayMirrorEntry *out, int limit, bool refresh,
         HWND pager = zone ? FindWindowExW(zone, NULL, L"SysPager", NULL) : NULL;
         HWND toolbar = pager ? FindWindowExW(pager, NULL, L"ToolbarWindow32", NULL) : NULL;
         if (toolbar) list = items(u, toolbar, UIA_ControlTypePropertyId, NULL);
-        if (list) IUIAutomationElementArray_get_Length(list, &total);
+        if (list && SUCCEEDED(IUIAutomationElementArray_get_Length(list, &total))) queried = true;
     }
+    report->authoritative = queried;
     if (!list) return 0;
     report->listed = total;
     report->source = L"Scanned Windows tray";
@@ -288,6 +297,7 @@ static int scan(IUIAutomation *u, TrayMirrorEntry *out, int limit, bool refresh,
     bool use_shot = refresh && n > 0 && begin_shot(&shot);
     UINT dpi = report->dpi;
     int result = refresh ? (n < limit ? n : limit) : 0;
+    if (total > 0 && n == 0) report->authoritative = false;
     report->visible = n;
     report->attempted = result;
     int *shot_results = report->outcomes;
@@ -376,7 +386,8 @@ static DWORD WINAPI work(void *unused)
                 }
             }
         }
-        if (refresh && same_target && (T.count != n || memcmp(view, T.snapshot, (size_t)n * sizeof view[0]))) {
+        if (refresh && same_target && report.authoritative &&
+            (T.count != n || memcmp(view, T.snapshot, (size_t)n * sizeof view[0]))) {
             T.count = n;
             memcpy(T.snapshot, view, (size_t)n * sizeof view[0]);
             changed = true;
