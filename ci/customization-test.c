@@ -51,7 +51,10 @@ static bool test_settings(const wchar_t *path)
     CHECK(config_load(path, &cfg, apps, &n, 4) && n == 3 && apps[1].separator);
     CHECK(cfg.zoom_trigger == 0 && cfg.fast_popups);
     CHECK(cfg.intellihide);
-    CHECK(cfg.st_gpu_temp && cfg.mb_calendar == 2 && cfg.mb_solar_words);
+    CHECK(cfg.st_gpu_temp && cfg.mb_calendar == 2 && !cfg.mb_solar_words && cfg.mb_date_digits == 1);
+    CHECK(config_set(path, "menubar", "persian_day_words", L"1"));
+    CHECK(config_set(path, "menubar", "date_digits", L"persian"));
+    CHECK(config_load(path, &cfg, apps, &n, 4) && cfg.mb_solar_words && cfg.mb_date_digits == 2);
     CHECK(cfg.mb_volume_feedback && cfg.mb_reserve_space);
     CHECK(cfg.launchpad_floating);
     CHECK(config_set(path, "menubar", "gregorian_template", L"{year}/{month}/{day}"));
