@@ -12,6 +12,8 @@ void dock_destroy(void);
 void dock_apply(bool apps_changed);
 void dock_theme_changed(void);
 void dock_fullscreen_changed(void);
+void dock_foreground_changed(HWND active);
+void dock_preview_closed(void);
 /* the screen behind the dock may have changed */
 void dock_background_changed(void);
 /* advance animations by dt and draw if needed; true while animating */

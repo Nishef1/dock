@@ -11,6 +11,7 @@
  * pointer leaves both the icon and the preview.
  */
 #include "preview.h"
+#include "dock.h"
 #include "app/app.h"
 #include "core/platform.h"
 #include "shell/shell.h"
@@ -145,6 +146,7 @@ void preview_hide(void)
     ShowWindow(P.hwnd, SW_HIDE);
     glass_free(&P.glass);
     P.n = 0;
+    dock_preview_closed();
     app_wake();
 }
 

@@ -269,12 +269,15 @@ void app_set_startup(bool on)
 
 static void check_fullscreen(void)
 {
-    bool fs = app.cfg.hide_on_fullscreen && is_fullscreen_window(GetForegroundWindow());
-    if (fs == app.fullscreen) return;
-    app.fullscreen = fs;
-    dock_fullscreen_changed();
-    menubar_fullscreen_changed();
-    app_wake();
+    HWND fg = GetForegroundWindow();
+    bool fs = app.cfg.hide_on_fullscreen && is_fullscreen_window(fg);
+    if (fs != app.fullscreen) {
+        app.fullscreen = fs;
+        dock_fullscreen_changed();
+        menubar_fullscreen_changed();
+        app_wake();
+    }
+    dock_foreground_changed(fg);
 }
 
 static void background_changed_soon(void)
@@ -309,6 +312,7 @@ static void CALLBACK on_win_event(HWINEVENTHOOK hook, DWORD ev, HWND h, LONG obj
         menubar_foreground_changed(h);
         background_changed_soon();
     } else if (ev == EVENT_SYSTEM_MINIMIZEEND || ev == EVENT_SYSTEM_MINIMIZESTART) {
+        SetTimer(m.wnd, T_FULLSCREEN, 60, NULL);
         background_changed_soon();
     } else if (ev == EVENT_OBJECT_LOCATIONCHANGE && obj == OBJID_WINDOW && child == CHILDID_SELF &&
                h == GetForegroundWindow()) {

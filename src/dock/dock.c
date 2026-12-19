@@ -11,6 +11,8 @@
  * the screen edge, so the same code serves the bottom, left and right edges.
  */
 #include "dock.h"
+#include "hide_policy.h"
+#include <dwmapi.h>
 #include "core/platform.h"
 #include "render/canvas.h"
 #include "ui/ui.h"
@@ -40,7 +42,7 @@
 
 enum {
     ID_OPEN = 100, ID_SHOWFOLDER, ID_PIN, ID_UNPIN, ID_QUIT_APP, ID_EMPTY_BIN,
-    ID_AUTOHIDE, ID_MAGNIFY, ID_POS_LEFT, ID_POS_BOTTOM, ID_POS_RIGHT,
+    ID_AUTOHIDE, ID_INTELLIHIDE, ID_MAGNIFY, ID_POS_LEFT, ID_POS_BOTTOM, ID_POS_RIGHT,
     ID_SETTINGS, ID_EXIT, ID_ADD_SEPARATOR, ID_REMOVE_SEPARATOR,
     ID_PICK_APP, ID_EDIT_ICON, ID_RESET_ICON, ID_SHORTCUT0 = 200,
     ID_WINDOW0 = 300,       /* + window index */
@@ -94,7 +96,8 @@ static struct {
     /* last layout */
     Slot  slots[APP_MAX_ITEMS + 1];
     int   nslots;
-    float shelf_u, shelf_w;
+    float shelf_u, shelf_w, rest_w;
+    bool overlaps_active;
 
     Theme theme;
 
@@ -370,6 +373,7 @@ static float needed_length(void)
     build_slots();
     float su, sw;
     layout(0.f, 0.f, 0.f, false, &su, &sw);
+    d.rest_w = d.nslots ? sw : 0.f;
     float lo = su, hi = su + sw, overhang = 0.f;
     if (d.M > d.B) {
         float step = d.B * 0.25f;
@@ -641,6 +645,7 @@ static void update_geometry(void)
     d.win_w = w;
     d.win_h = h;
     canvas_resize(&d.cv, w, h);
+    dock_foreground_changed(GetForegroundWindow());
     d.need_capture = true;
     d.dirty = true;
 }
@@ -896,7 +901,7 @@ static void render(void)
     }
 
     /* auto-hide: an invisible 2 px strip at the screen edge brings the dock back */
-    if (cfg()->autohide) {
+    if (cfg()->autohide || (cfg()->intellihide && !cfg()->reserve_space)) {
         float bw = fmaxf(sw, d.B * 3.f), x, y, w, h;
         to_canvas(d.along * 0.5f - bw * 0.5f, 0.f, bw, 2.f, &x, &y, &w, &h);
         canvas_fill_rect(c, x, y, w, h, (Rgba){ 0.f, 0.f, 0.f, 1.f / 255.f });
@@ -905,6 +910,70 @@ static void render(void)
     canvas_present(c, d.hwnd, d.win_x, d.win_y);
     place_backdrop(shx, shy, shw, shh, !hidden && d.nslots > 0 && off < d.shelf_h);
     d.dirty = false;
+}
+
+static bool wants_hide(void)
+{
+    return hide_requested(cfg()->autohide, cfg()->intellihide, cfg()->reserve_space, d.overlaps_active);
+}
+
+static bool dock_interacting(void)
+{
+    return d.hovering || d.dragging || d.drag_armed || d.pressed >= 0 || d.menu_open || preview_visible();
+}
+
+static void set_hide_target(float fraction)
+{
+    if (d.hide_target == fraction) return;
+    d.hide_target = fraction;
+    d.animating = true;
+    app_wake();
+}
+
+static bool foreground_overlaps(HWND fg)
+{
+    if (!fg || fg == GetShellWindow() || fg == GetDesktopWindow() || app_owns(fg) ||
+        !IsWindowVisible(fg) || IsIconic(fg) || d.rest_w <= 0.f) return false;
+    wchar_t cls[32] = L"";
+    GetClassNameW(fg, cls, ARRAYSIZE(cls));
+    if (!wcscmp(cls, L"Progman") || !wcscmp(cls, L"WorkerW") ||
+        !wcscmp(cls, L"Shell_TrayWnd") || !wcscmp(cls, L"Shell_SecondaryTrayWnd")) return false;
+    DWORD cloaked = 0;
+    if (SUCCEEDED(DwmGetWindowAttribute(fg, DWMWA_CLOAKED, &cloaked, sizeof cloaked)) && cloaked) return false;
+    RECT r;
+    if (FAILED(DwmGetWindowAttribute(fg, DWMWA_EXTENDED_FRAME_BOUNDS, &r, sizeof r)) && !GetWindowRect(fg, &r))
+        return false;
+    float x, y, w, h, length = fminf(d.rest_w, d.along);
+    to_canvas((d.along - length)*0.5f, d.margin, length, d.shelf_h, &x, &y, &w, &h);
+    HideRect visible = {d.win_x + (long)floorf(x), d.win_y + (long)floorf(y),
+                        d.win_x + (long)ceilf(x+w), d.win_y + (long)ceilf(y+h)};
+    long threshold = (long)fmaxf(1.f, roundf((d.overlaps_active ? 1.f : 2.f)*d.scale));
+    return hide_intersects(visible, (HideRect){r.left,r.top,r.right,r.bottom}, threshold);
+}
+
+void dock_foreground_changed(HWND active)
+{
+    if (!d.hwnd || app.fullscreen) return;
+    if (app_owns(active)) return;                 /* our menus do not change the underlying overlap */
+    bool previous = d.overlaps_active;
+    d.overlaps_active = cfg()->intellihide && !cfg()->autohide && !cfg()->reserve_space &&
+                        foreground_overlaps(active);
+    if (previous != d.overlaps_active)
+        trace("dock: IntelliHide overlap=%d", (int)d.overlaps_active);
+    if (cfg()->autohide) return;
+    if (!wants_hide()) {
+        KillTimer(d.hwnd, TIMER_HIDE);
+        set_hide_target(0.f);
+    } else if (!dock_interacting() && d.hide_target == 0.f) {
+        KillTimer(d.hwnd, TIMER_HIDE);
+        set_hide_target(1.f);
+    }
+}
+
+void dock_preview_closed(void)
+{
+    if (d.hwnd && !app.fullscreen && wants_hide() && !dock_interacting())
+        SetTimer(d.hwnd, TIMER_HIDE, (UINT)cfg()->hide_delay, NULL);
 }
 
 /* ---------- animation ---------- */
@@ -1349,6 +1418,7 @@ static void show_menu(int idx)
             AppendMenuW(m, MF_POPUP, (UINT_PTR)posm, L"Position on Screen");
         }
         AppendMenuW(m, MF_STRING | (cfg()->autohide ? MF_CHECKED : 0), ID_AUTOHIDE, L"Automatically Hide Dock\tCtrl+Alt+D");
+        AppendMenuW(m, MF_STRING | (cfg()->intellihide ? MF_CHECKED : 0), ID_INTELLIHIDE, L"IntelliHide on Overlap");
         AppendMenuW(m, MF_STRING | (cfg()->magnify ? MF_CHECKED : 0), ID_MAGNIFY, L"Magnification");
         AppendMenuW(m, MF_SEPARATOR, 0, NULL);
         AppendMenuW(m, MF_STRING, ID_SETTINGS, L"Dock Settings\x2026");
@@ -1414,6 +1484,7 @@ static void show_menu(int idx)
         if (config_separator(app.cfg_path, separator, true)) app_reload();
         break;
     case ID_AUTOHIDE:  c.autohide = !c.autohide; set_and_sync(&c); break;
+    case ID_INTELLIHIDE: c.intellihide = !c.intellihide; set_and_sync(&c); break;
     case ID_MAGNIFY:   c.magnify = !c.magnify;   set_and_sync(&c); break;
     case ID_POS_LEFT:  c.position = POS_LEFT;    set_and_sync(&c); break;
     case ID_POS_BOTTOM:c.position = POS_BOTTOM;  set_and_sync(&c); break;
@@ -1563,7 +1634,7 @@ static void end_hover(HWND h)
     d.preview_wait = -1;
     d.hovering = false;
     d.pressed = -1;
-    if (cfg()->autohide && !d.menu_open)
+    if (wants_hide() && !d.menu_open)
         SetTimer(h, TIMER_HIDE, (UINT)cfg()->hide_delay, NULL);
     d.animating = true;
     app_wake();
@@ -1638,7 +1709,7 @@ static LRESULT CALLBACK dock_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         if (d.dragging) drag_update();
         d.hovering = true;
         preview_hover();
-        if (cfg()->autohide) {
+        if (cfg()->autohide || d.overlaps_active) {
             KillTimer(h, TIMER_HIDE);
             KillTimer(h, TIMER_AUTOHIDE0);
             d.hide_target = 0.f;
@@ -1737,11 +1808,7 @@ static LRESULT CALLBACK dock_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         } else if (wp == TIMER_SCAN) {
             scan_apps(true);
         } else if (wp == TIMER_HIDE || wp == TIMER_AUTOHIDE0) {
-            if (!d.hovering && cfg()->autohide && !d.menu_open) {
-                d.hide_target = 1.f;
-                d.animating = true;
-                app_wake();
-            }
+            if (wants_hide() && !dock_interacting()) set_hide_target(1.f);
         }
         return 0;
 
@@ -1841,7 +1908,7 @@ void dock_apply(bool apps_changed)
     } else {
         KillTimer(d.hwnd, TIMER_HIDE);
         KillTimer(d.hwnd, TIMER_AUTOHIDE0);
-        d.hide_target = 0.f;
+        if (!wants_hide()) set_hide_target(0.f);
     }
     d.need_capture = true;
     d.dirty = true;

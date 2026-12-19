@@ -145,7 +145,9 @@ static void make_shadow(IconMips *m)
     m->shadow_pad = (float)pad / (float)n;
 }
 
-static bool finish_icon(Image src, int max_px, IconMips *out)
+static bool icon_levels(Image *base, bool shadow, IconMips *out);
+
+static bool finish_icon(Image src, int max_px, bool shadow, IconMips *out)
 {
     int T = 32;
     while (T < max_px && T < 512) T *= 2;
@@ -161,10 +163,10 @@ static bool finish_icon(Image src, int max_px, IconMips *out)
     }
     image_free(&src);
 
-    return icon_from_image(&base, out);
+    return icon_levels(&base, shadow, out);
 }
 
-bool icon_load(const wchar_t *path, int max_px, IconMips *out)
+static bool icon_load_shell(const wchar_t *path, int max_px, bool shadow, IconMips *out)
 {
     memset(out, 0, sizeof *out);
     int idx = sys_icon_index(path);
@@ -194,7 +196,17 @@ bool icon_load(const wchar_t *path, int max_px, IconMips *out)
         }
     }
     if (!src.px) return false;
-    return finish_icon(src, max_px, out);
+    return finish_icon(src, max_px, shadow, out);
+}
+
+bool icon_load(const wchar_t *path, int max_px, IconMips *out)
+{
+    return icon_load_shell(path, max_px, true, out);
+}
+
+bool icon_load_without_shadow(const wchar_t *path, int max_px, IconMips *out)
+{
+    return icon_load_shell(path, max_px, false, out);
 }
 
 bool icon_load_file(const wchar_t *path, int max_px, IconMips *out)
@@ -207,12 +219,12 @@ bool icon_load_file(const wchar_t *path, int max_px, IconMips *out)
     Image src = {0};
     bool ok = icon_render_hicon(h, &src);
     DestroyIcon(h);
-    return ok && finish_icon(src, max_px, out);
+    return ok && finish_icon(src, max_px, true, out);
 }
 
 /* an icon drawn by LiteDock itself (Launchpad): base is a square image whose
    side is a power of two; it is taken over */
-bool icon_from_image(Image *base, IconMips *out)
+static bool icon_levels(Image *base, bool shadow, IconMips *out)
 {
     memset(out, 0, sizeof *out);
     if (!base->px) return false;
@@ -224,8 +236,13 @@ bool icon_from_image(Image *base, IconMips *out)
         if (!downscale_area(prev, prev->w / 2, &out->lv[out->levels])) break;
         out->levels++;
     }
-    make_shadow(out);
+    if (shadow) make_shadow(out);
     return true;
+}
+
+bool icon_from_image(Image *base, IconMips *out)
+{
+    return icon_levels(base, true, out);
 }
 
 void icon_free(IconMips *m)

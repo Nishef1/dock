@@ -34,7 +34,7 @@ typedef struct LpApp {
 typedef struct IconSlot {
     wchar_t  path[300];
     IconMips mips;
-    unsigned touched;
+    unsigned touched, demand;
     int      px, state;
     bool     ok;
 } IconSlot;
@@ -222,7 +222,7 @@ void launchpad_refresh(void)
 enum { ICON_CACHE = 192, ICON_EMPTY = 0, ICON_WAIT, ICON_LOAD, ICON_READY };
 static IconSlot icon_cache[ICON_CACHE];
 static SRWLOCK icon_lock = SRWLOCK_INIT;
-static unsigned icon_clock, icon_revision;
+static unsigned icon_clock, icon_revision, icon_demand = 1;
 static bool icon_worker_running;
 
 static unsigned icons_version(void)
@@ -238,19 +238,25 @@ static DWORD WINAPI icon_worker(void *arg)
     (void)arg;
     HRESULT co = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
-    int batch = 0;
-    ULONGLONG ping = GetTickCount64();
+    int batch = 0, loaded = 0;
+    ULONGLONG ping = GetTickCount64(), start = ping;
     for (;;) {
         wchar_t path[300];
         int slot = -1, px = 0;
         AcquireSRWLockExclusive(&icon_lock);
-        for (int i = 0; i < ICON_CACHE; i++)
-            if (icon_cache[i].state == ICON_WAIT &&
-                (slot < 0 || icon_cache[i].touched > icon_cache[slot].touched)) slot = i;
+        for (int i = 0; i < ICON_CACHE; i++) {
+            IconSlot *cur = &icon_cache[i];
+            if (cur->state != ICON_WAIT) continue;
+            if (slot < 0) { slot = i; continue; }
+            const IconSlot *best = &icon_cache[slot];
+            bool urgent = cur->demand == icon_demand, best_urgent = best->demand == icon_demand;
+            if (urgent != best_urgent ? urgent : cur->touched < best->touched) slot = i;
+        }
         if (slot < 0) {
             icon_worker_running = false;
             ReleaseSRWLockExclusive(&icon_lock);
             if (batch) popup_invalidate();
+            if (loaded) trace("launchpad: decoded %d queued icons in %llu ms", loaded, GetTickCount64() - start);
             break;
         }
         IconSlot *item = &icon_cache[slot];
@@ -260,9 +266,8 @@ static DWORD WINAPI icon_worker(void *arg)
         ReleaseSRWLockExclusive(&icon_lock);
 
         IconMips data = {0};
-        bool ok = SUCCEEDED(co) && icon_load(path, px, &data);
-        /* Launchpad doesn't draw per-icon shadows. */
-        image_free(&data.shadow);
+        bool ok = SUCCEEDED(co) && icon_load_without_shadow(path, px, &data);
+        loaded++;
         AcquireSRWLockExclusive(&icon_lock);
         item->mips = data;
         item->ok = ok;
@@ -280,7 +285,7 @@ static DWORD WINAPI icon_worker(void *arg)
     return 0;
 }
 
-static IconSlot *icon_for(const wchar_t *path, int px, int *budget)
+static IconSlot *icon_for(const wchar_t *path, int px, int *budget, bool visible)
 {
     if (wcslen(path) >= ARRAYSIZE(icon_cache[0].path)) return NULL;
     int size = px <= 32 ? 32 : px <= 64 ? 64 : px <= 128 ? 128 : 256;
@@ -290,6 +295,10 @@ static IconSlot *icon_for(const wchar_t *path, int px, int *budget)
         IconSlot *item = &icon_cache[i];
         if (item->state && item->px >= size && !wcscmp(item->path, path)) {
             if (item->state == ICON_READY) item->touched = ++icon_clock;
+            else if (item->state == ICON_WAIT && visible && item->demand != icon_demand) {
+                item->demand = icon_demand;
+                item->touched = ++icon_clock;
+            }
             bool ready = item->state == ICON_READY;
             ReleaseSRWLockExclusive(&icon_lock);
             return ready ? item : NULL;
@@ -298,7 +307,8 @@ static IconSlot *icon_for(const wchar_t *path, int px, int *budget)
             (item->state == ICON_READY && (evict < 0 || (icon_cache[evict].state != ICON_EMPTY &&
                                                         item->touched < icon_cache[evict].touched))))
             evict = i;
-        if (item->state == ICON_WAIT && (least_pending < 0 || item->touched < icon_cache[least_pending].touched))
+        if (item->state == ICON_WAIT && item->demand != icon_demand &&
+            (least_pending < 0 || item->touched < icon_cache[least_pending].touched))
             least_pending = i;
     }
     if (evict < 0) evict = least_pending;
@@ -311,6 +321,7 @@ static IconSlot *icon_for(const wchar_t *path, int px, int *budget)
         item->px = size;
         item->touched = ++icon_clock;
         item->state = ICON_WAIT;
+        item->demand = visible ? icon_demand : 0;
         if (!icon_worker_running) {
             HANDLE h = CreateThread(NULL, 0, icon_worker, NULL, 0, NULL);
             if (h) { icon_worker_running = true; CloseHandle(h); }
@@ -374,7 +385,7 @@ int launchpad_find(const wchar_t *query, AppHit *out, int cap)
 
 const Image *launchpad_icon(const wchar_t *path, float px, int *budget, bool *pending)
 {
-    IconSlot *slot = icon_for(path, (int)px, budget);
+    IconSlot *slot = icon_for(path, (int)px, budget, true);
     if (!slot && pending) *pending = true;
     return slot && slot->ok ? icon_pick(&slot->mips, px) : NULL;
 }
@@ -476,8 +487,10 @@ static struct {
     int      alpha;
     HWND     owner;
     /* grid */
-    float    W, top, cellw, cellh, gx, isz;
+    float    scale, W, top, cellw, cellh, gx, isz;
     int      cols, rows, per, pages, label_px, lh;
+    unsigned demand_stamp;
+    int      demand_page;
     int      mx0, my0;      /* monitor origin */
     /* input */
     bool     dragging, drag_armed;
@@ -520,7 +533,7 @@ static int layer_y(void) { return G.my0 + (int)lroundf(G.top); }
 /* draw one page of icons into a layer */
 static void layer_draw(Layer *l, int pg, int *budget, unsigned icons)
 {
-    float s = (float)win_dpi(NULL) / 96.f;
+    float s = G.scale;
     int w = (int)G.W, h = G.lh;
     if (!canvas_resize(&l->cv, w, h)) return;
     canvas_clear(&l->cv);
@@ -534,7 +547,7 @@ static void layer_draw(Layer *l, int pg, int *budget, unsigned icons)
         float cx = G.gx + (float)(k % G.cols) * G.cellw, cy = (float)(k / G.cols) * G.cellh;
         float isz = G.isz;
         float ix = cx + (G.cellw - isz) * 0.5f, iy = cy + 10.f * s;
-        IconSlot *slot = icon_for(a->path, (int)isz, budget);
+        IconSlot *slot = icon_for(a->path, (int)isz, budget, true);
         if (slot && slot->ok) {
             const Image *im = icon_pick(&slot->mips, isz);
             if (im) canvas_image(c, im, ix, iy, isz, 1.f, 1.f);
@@ -612,7 +625,7 @@ static void layers_update(void)
             if (pg < 0 || pg >= G.pages || (pg >= first && pg <= last)) continue;
             for (int row = 0; row < G.per && budget > 0; row++) {
                 int i = pg * G.per + row;
-                if (i < L.nf) icon_for(L.list[L.filtered[i]].path, (int)G.isz, &budget);
+                if (i < L.nf) icon_for(L.list[L.filtered[i]].path, (int)G.isz, &budget, false);
             }
         }
     }
@@ -690,6 +703,7 @@ static void draw(Popup *p, Ui *u)
     }
 
     /* grid */
+    G.scale = s;
     G.W = W;
     G.cellw = 136.f * s;
     G.cellh = 128.f * s;
@@ -762,7 +776,16 @@ static void draw(Popup *p, Ui *u)
     if (enter && L.nf > 0 && !clicked_item) {
         p->done = launch(&L.list[L.filtered[0]]);
     }
-    if (!p->done && L.nf > 0) layers_update();
+    if (!p->done && L.nf > 0) {
+        if (G.demand_stamp != G.stamp || G.demand_page != L.page) {
+            G.demand_stamp = G.stamp;
+            G.demand_page = L.page;
+            AcquireSRWLockExclusive(&icon_lock);
+            if (!++icon_demand) ++icon_demand;
+            ReleaseSRWLockExclusive(&icon_lock);
+        }
+        layers_update();
+    }
     if (L.nf == 0)
         for (int i = 0; i < 3; i++)
             if (G.ly[i].visible) { ShowWindow(G.ly[i].h, SW_HIDE); G.ly[i].visible = false; }

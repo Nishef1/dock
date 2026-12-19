@@ -136,6 +136,37 @@ if ($bar) {
     else { "No visible Windows tray apps exposed by this runner" }
 }
 
+# Use a foreground fixture rather than relying on the shape of a particular app.
+# Check the change in both directions while the pointer stays away from the Dock.
+$fixture = New-Object System.Windows.Forms.Form
+$fixture.Text = "LiteDock overlap fixture"
+$fixture.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::None
+$fixture.StartPosition = [System.Windows.Forms.FormStartPosition]::Manual
+$fixture.SetBounds(60, 100, 210, 126)
+$fixture.Show()
+$fixture.Activate()
+[W]::SetForegroundWindow($fixture.Handle) | Out-Null
+Start-Sleep -Milliseconds 400
+function WaitOverlap([int]$expected) {
+    for ($attempt=0; $attempt -lt 20; $attempt++) {
+        [System.Windows.Forms.Application]::DoEvents()
+        $last = Get-Content $env:LITEDOCK_TRACE | Where-Object { $_ -match 'dock: IntelliHide overlap=' } | Select-Object -Last 1
+        if ($last -match "dock: IntelliHide overlap=$expected\s*$") { return $true }
+        Start-Sleep -Milliseconds 120
+    }
+    return $false
+}
+$center = [int](($dock.Left+$dock.Right)/2)
+$fixture.SetBounds($center-105, $dock.Bottom-75, 210, 95)
+if (-not (WaitOverlap 1)) { $fixture.Dispose(); Diagnose "IntelliHide did not detect foreground overlap" }
+$fixture.SetBounds(60, 100, 210, 126)
+if (-not (WaitOverlap 0)) { $fixture.Dispose(); Diagnose "IntelliHide did not clear after moving the window away" }
+$fixture.Dispose()
+"IntelliHide detected foreground overlap and cleared after window movement."
+# The remaining screenshot fixtures test an always-visible Dock.
+SetIni "intellihide" "0"
+Start-Sleep -Milliseconds 500
+
 # hover over the dock to show the magnification: the shelf is in the bottom part of the window
 $cx = [int](($dock.Left + $dock.Right) / 2)
 $cy = $dock.Bottom - 30

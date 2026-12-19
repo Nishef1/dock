@@ -50,12 +50,16 @@ static bool test_settings(const wchar_t *path)
     CHECK(config_separator(path, 3, true));
     CHECK(config_load(path, &cfg, apps, &n, 4) && n == 3 && apps[1].separator);
     CHECK(cfg.zoom_trigger == 0 && cfg.fast_popups);
+    CHECK(cfg.intellihide);
+    const AppEntry first = apps[0], last = apps[2];
     cfg.spacing = 7.f;
     cfg.mb_gap = 11.f;
     CHECK(config_save(path, &cfg));
     CHECK(config_load(path, &cfg, apps, &n, 4));
     CHECK((int)cfg.spacing == 7 && (int)cfg.mb_gap == 11);
-    CHECK(n == 3 && apps[1].separator && wcscmp(apps[2].args, L"--one | --two") == 0);
+    CHECK(n == 3 && apps[1].separator);
+    CHECK(!wcscmp(apps[0].label, first.label) && !wcscmp(apps[0].args, first.args));
+    CHECK(!wcscmp(apps[2].label, last.label) && !wcscmp(apps[2].args, last.args));
 
     CHECK(config_set(path, "stats", "memory_display", L"amount"));
     CHECK(config_set(path, "stats", "memory_color", L"#39aaff"));

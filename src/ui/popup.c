@@ -187,12 +187,18 @@ bool popup_open(Popup *p)
     memset(&p->ui, 0, sizeof p->ui);
     p->ui.mx = p->ui.my = -1e6f;
     layout(p);
-    if (p->plain || !app.cfg.fast_popups) capture(p);
-    else if (p->t < 1.f) p->t = 0.24f;
+    if (!p->plain && app.cfg.fast_popups && p->t < 1.f) p->t = 0.24f;
     DWORD ex = WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | (p->no_activate ? WS_EX_NOACTIVATE : 0);
     p->hwnd = CreateWindowExW(ex, L"LiteDockPopup", L"LiteDock", WS_POPUP, p->x, p->y, p->cw, p->ch,
                               NULL, NULL, app.inst, NULL);
     if (!p->hwnd) return false;
+    float actual = (float)win_dpi(p->hwnd) / 96.f;
+    if (fabsf(actual - p->s) > 0.01f) {
+        p->s = actual;
+        layout(p);
+        SetWindowPos(p->hwnd, NULL, p->x, p->y, p->cw, p->ch, SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+    if (p->plain || !app.cfg.fast_popups) capture(p);
     g_stack[g_depth++] = p;
     g_notify = p->hwnd;
     p->dirty = true;

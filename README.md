@@ -40,7 +40,7 @@ One small executable, no runtime, no background CPU when you are not touching it
 - Click like macOS: launch or bring forward; click the front app again to cycle its
   windows or minimise it.
 - Icons bounce while an app opens and when it asks for attention.
-- Auto-hide (Ctrl+Alt+D), reserve screen space, hide during full-screen apps and games.
+- IntelliHide (on by default) moves the Dock aside only when the foreground window overlaps it. Hover at the edge to reveal it. Always auto-hide (Ctrl+Alt+D), reserved space, and full-screen behavior remain separate settings.
 
 **Motion**
 - Menus, panels and Launchpad open and close with a fade and a short slide that runs
