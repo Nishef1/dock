@@ -32,6 +32,16 @@ bool apps_can_run_as_admin(const Item *it);
 bool apps_run_as_admin(const Item *it, HWND owner);
 
 
+typedef struct ProjectPath {
+    wchar_t path[MAX_PATH];
+    FILETIME modified;
+    bool folder;
+} ProjectPath;
+
+bool folder_pick(HWND owner, const wchar_t *title, wchar_t out[MAX_PATH]);
+int project_folders(const wchar_t *root, ProjectPath **out);
+bool vscode_app(const Item *it, bool *insiders);
+int vscode_recent(bool insiders, ProjectPath *out, int cap);
 bool folder_path(const wchar_t *path, wchar_t *out, int cap);
 bool is_recycle_bin(const wchar_t *path);
 bool recycle_bin_empty(void);

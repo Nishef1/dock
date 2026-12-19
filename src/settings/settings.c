@@ -1,4 +1,5 @@
 #include "settings.h"
+#include "shell/shell.h"
 #include "dock/dock.h"
 #include "ui/notice.h"
 #include "settings_model.h"
@@ -921,17 +922,8 @@ static void run_action(void)
         break;
     }
     case ACT_ADD_FOLDER: {
-        BROWSEINFOW bi;
-        memset(&bi, 0, sizeof bi);
-        bi.hwndOwner = w.wnd;
-        bi.lpszTitle = L"Choose a folder with apps for Launchpad";
-        bi.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE;
-        PIDLIST_ABSOLUTE pidl = SHBrowseForFolderW(&bi);
-        if (!pidl) break;
         wchar_t dir[MAX_PATH];
-        bool ok = SHGetPathFromIDListW(pidl, dir) != 0;
-        CoTaskMemFree(pidl);
-        if (!ok) break;
+        if (!folder_pick(w.wnd, L"Choose a folder with apps for Launchpad", dir)) break;
         Config cfg = app.cfg;
         size_t len = wcslen(cfg.lp_folders);
         if (len + wcslen(dir) + 2 >= sizeof cfg.lp_folders / sizeof cfg.lp_folders[0]) break;

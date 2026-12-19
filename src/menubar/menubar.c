@@ -8,6 +8,7 @@
 #include "core/calendar.h"
 #include "render/canvas.h"
 #include "render/glass.h"
+#include "render/font.h"
 #include "shell/shell.h"
 #include "system/system.h"
 #include "system/tray_mirror.h"
@@ -316,7 +317,7 @@ static void metric_amount(int k, wchar_t *out, int cap)
     else if (k == STAT_DISK && b.st.disk_total) stats_size_text(b.st.disk_total - b.st.disk_free, out, cap);
 }
 
-static int gpu_stack_font(void) { return (int)fmaxf(8.f, roundf(font_px() * 0.65f)); }
+static int gpu_stack_font(void) { return (int)fmaxf(10.f, roundf(font_px() * 0.77f)); }
 
 static float gpu_stack_width(void)
 {
@@ -329,7 +330,7 @@ static const wchar_t *stats_label(int kind)
     return kind == STAT_CPU ? L"CPU" : kind == STAT_RAM ? L"MEM" : NULL;
 }
 
-static int stats_label_font(void) { return (int)fmaxf(7.f, roundf(font_px() * 0.70f)); }
+static int stats_label_font(void) { return (int)fmaxf(10.f, roundf(font_px() * 0.85f)); }
 
 static float stats_marker_width(int kind)
 {
@@ -419,7 +420,9 @@ static void draw_stats_item(Canvas *c, const El *e, float H, Rgba text)
             if (known) swprintf(percent, ARRAYSIZE(percent), L"%.0f%%", v);
             if (b.st.valid && b.st.gpu_celsius >= 0) swprintf(t, ARRAYSIZE(t), L"%d °C", b.st.gpu_celsius);
             int font = gpu_stack_font();
-            float w = gpu_stack_width(), d = (float)font * 0.56f;
+            int rendered_size = font, rendered_weight = FW_SEMIBOLD;
+            font_render_style(&rendered_size, &rendered_weight);
+            float w = gpu_stack_width(), d = (float)rendered_size * 0.54f;
             if (style & USAGE_METER) {
                 Rgba bg = text, fill = lc;
                 bg.a *= 0.16f; fill.a *= 0.40f;
@@ -511,7 +514,7 @@ static void layout_status_items(float *right, float gap)
     }
     for (int j = 0; j < (int)ARRAYSIZE(names); j++)
         if (!seen[j]) order[count++] = j;
-    float tray_extra = roundf(cfg()->mb_tray_gap * b.s);
+    float tray_extra = roundf(gap * 0.375f + cfg()->mb_tray_gap * b.s);
     const El *previous = NULL;
     for (int j = count - 1; j >= 0; j--) {
         for (int i = 0; i < b.nel; i++) {

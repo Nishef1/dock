@@ -11,6 +11,8 @@ typedef struct MenuOpts {
     HWND  bar;
     int (*bar_hit)(POINT pt, void *ctx);
     void *bar_ctx;
+    const wchar_t *(*item_glyph)(UINT id, void *ctx);
+    void *item_ctx;
     int   bar_current, bar_count;
 } MenuOpts;
 

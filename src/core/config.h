@@ -48,6 +48,7 @@ typedef struct Config {
     float preview_delay;
     int   corner_tl, corner_tr, corner_bl, corner_br;
     wchar_t lp_folders[1024];
+    wchar_t vscode_projects[MAX_PATH];
     float popup_speed;
     float lp_speed;
     bool  st_menubar, st_colors, st_cpu, st_ram, st_gpu, st_disk, st_net;

@@ -33,9 +33,10 @@ enum {
     ID_OPEN = 100, ID_SHOWFOLDER, ID_PIN, ID_UNPIN, ID_QUIT_APP, ID_EMPTY_BIN,
     ID_AUTOHIDE, ID_INTELLIHIDE, ID_MAGNIFY, ID_POS_LEFT, ID_POS_BOTTOM, ID_POS_RIGHT,
     ID_SETTINGS, ID_EXIT, ID_ADD_SEPARATOR, ID_REMOVE_SEPARATOR,
-    ID_PICK_APP, ID_EDIT_ICON, ID_RESET_ICON, ID_RUN_AS_ADMIN, ID_SHORTCUT0 = 200,
+    ID_PICK_APP, ID_EDIT_ICON, ID_RESET_ICON, ID_RUN_AS_ADMIN, ID_VSCODE_PROJECTS, ID_VSCODE_RECENT,
+    ID_VSCODE_ROOT, ID_PROJECT_PREV, ID_PROJECT_NEXT, ID_SHORTCUT0 = 200,
     ID_WINDOW0 = 300,
-    ID_FILE0 = 400
+    ID_FILE0 = 400, ID_PROJECT0 = 1000
 };
 
 typedef struct Slot {
@@ -1246,17 +1247,22 @@ static RECT item_anchor(int idx, int *place)
     return r;
 }
 
-static int run_menu(HMENU m, int idx)
+static int run_menu_opts(HMENU m, int idx, const MenuOpts *extra)
 {
-    int place;
-    RECT a = item_anchor(idx, &place);
+    MenuOpts opts = extra ? *extra : (MenuOpts){0};
+    opts.anchor = item_anchor(idx, &opts.place);
     HWND prev = GetForegroundWindow();
     d.menu_open = true;
-    int cmd = menu_track_at(m, a, place);
+    int cmd = menu_track(m, &opts, NULL);
     d.menu_open = false;
     if (prev && IsWindow(prev) && !cmd && !app_owns(prev)) SetForegroundWindow(prev);
     app_wake();
     return cmd;
+}
+
+static int run_menu(HMENU m, int idx)
+{
+    return run_menu_opts(m, idx, NULL);
 }
 
 typedef struct StackFile { wchar_t name[MAX_PATH]; FILETIME t; } StackFile;
@@ -1307,6 +1313,91 @@ static bool show_stack(Item *it)
         ShellExecuteW(NULL, L"open", full, NULL, dir, SW_SHOWNORMAL);
     }
     return true;
+}
+
+
+static const wchar_t *project_glyph(UINT id, void *ctx)
+{
+    const ProjectPath *entries = ctx;
+    if (id < ID_PROJECT0) return NULL;
+    return entries[id - ID_PROJECT0].folder ? GL_FOLDER : GL_FILE;
+}
+
+static void project_label(const wchar_t *path, wchar_t out[MAX_PATH * 2])
+{
+    size_t len = wcslen(path);
+    while (len > 3 && path[len - 1] == L'\\') len--;
+    size_t start = len;
+    while (start > 0 && path[start - 1] != L'\\') start--;
+    if (start >= len) start = 0;
+    size_t n = 0;
+    for (size_t i = start; i < len; i++) {
+        if (path[i] == L'&') out[n++] = L'&';
+        out[n++] = path[i];
+    }
+    out[n] = 0;
+}
+
+static bool vscode_project_root(void)
+{
+    Config config = app.cfg;
+    if (!folder_pick(d.hwnd, L"Choose your main VS Code projects folder", config.vscode_projects)) return false;
+    set_and_sync(&config);
+    return true;
+}
+
+static void vscode_projects(const Item *editor, int idx, bool recent)
+{
+    bool insiders;
+    if (!vscode_app(editor, &insiders)) return;
+    enum { PAGE_SIZE = 48, RECENT_MAX = 64 };
+    ProjectPath *entries = NULL;
+    int count = 0;
+    if (recent) {
+        entries = calloc(RECENT_MAX, sizeof *entries);
+        if (entries) count = vscode_recent(insiders, entries, RECENT_MAX);
+    } else {
+        if (!cfg()->vscode_projects[0] && !vscode_project_root()) return;
+        count = project_folders(cfg()->vscode_projects, &entries);
+    }
+    MenuOpts opts = {0};
+    opts.item_glyph = project_glyph;
+    opts.item_ctx = entries;
+    for (int page = 0; page >= 0;) {
+        HMENU menu = CreatePopupMenu();
+        if (!menu) break;
+        AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, recent ? L"Recent workspaces" : L"Projects by last changed");
+        AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
+        if (!count) AppendMenuW(menu, MF_STRING | MF_GRAYED, 0,
+                                recent ? L"No local workspaces available" : L"No project folders found");
+        int first = page * PAGE_SIZE, end = first + PAGE_SIZE;
+        if (end > count) end = count;
+        for (int i = first; i < end; i++) {
+            wchar_t label[MAX_PATH * 2];
+            project_label(entries[i].path, label);
+            AppendMenuW(menu, MF_STRING, (UINT_PTR)(ID_PROJECT0 + i), label);
+        }
+        if (count > PAGE_SIZE) {
+            AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
+            if (page > 0) AppendMenuW(menu, MF_STRING, ID_PROJECT_PREV, L"Previous page");
+            if (end < count) AppendMenuW(menu, MF_STRING, ID_PROJECT_NEXT, L"Next page");
+        }
+        int command = run_menu_opts(menu, idx, &opts);
+        DestroyMenu(menu);
+        if (command == ID_PROJECT_NEXT && end < count) { page++; continue; }
+        if (command == ID_PROJECT_PREV && page > 0) { page--; continue; }
+        if (command >= ID_PROJECT0 && command - ID_PROJECT0 < count) {
+            const wchar_t *path = entries[command - ID_PROJECT0].path;
+            size_t length = wcslen(path);
+            Item target = {0};
+            wcscpy(target.path, editor->match_exe);
+            int args = swprintf(target.args, ARRAYSIZE(target.args), L"--new-window \"%ls%ls\"", path,
+                                length && path[length - 1] == L'\\' ? L"\\" : L"");
+            if (args > 0 && launch_item(&target)) dock_windows_changed();
+        }
+        break;
+    }
+    free(entries);
 }
 
 static void show_launchpad_menu(int idx)
@@ -1366,6 +1457,14 @@ static void show_menu(int idx)
         bool bin = is_recycle_bin(selected.path);
         if (selected.path[0]) AppendMenuW(m, MF_STRING, ID_OPEN, bin ? L"Open Recycle Bin" : selected.nwin ? L"Open Again" : L"Open");
         if (apps_can_run_as_admin(&selected)) AppendMenuW(m, MF_STRING, ID_RUN_AS_ADMIN, L"Run as administrator");
+        bool insiders;
+        if (vscode_app(&selected, &insiders)) {
+            AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+            AppendMenuW(m, MF_STRING, ID_VSCODE_RECENT, L"Recent workspaces");
+            if (cfg()->vscode_projects[0])
+                AppendMenuW(m, MF_STRING, ID_VSCODE_PROJECTS, L"Project folders");
+            AppendMenuW(m, MF_STRING, ID_VSCODE_ROOT, L"Choose projects folder...");
+        }
         if (!is_shell_path(selected.path) && GetFileAttributesW(selected.path) != INVALID_FILE_ATTRIBUTES)
             AppendMenuW(m, MF_STRING, ID_SHOWFOLDER, L"Show in File Explorer");
         if (selected.nwin) AppendMenuW(m, MF_STRING, ID_QUIT_APP,
@@ -1461,6 +1560,13 @@ static void show_menu(int idx)
         break;
     case ID_RUN_AS_ADMIN:
         if (it && apps_run_as_admin(&selected, d.hwnd)) dock_windows_changed();
+        break;
+    case ID_VSCODE_RECENT:
+    case ID_VSCODE_PROJECTS:
+        if (it) vscode_projects(&selected, idx, cmd == ID_VSCODE_RECENT);
+        break;
+    case ID_VSCODE_ROOT:
+        if (it && vscode_project_root()) vscode_projects(&selected, idx, false);
         break;
     case ID_SHOWFOLDER:
         if (it) {

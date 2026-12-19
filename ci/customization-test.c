@@ -1,5 +1,7 @@
 #include "core/config.h"
 #include "core/platform.h"
+#include "shell/shell.h"
+#include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
 #include <wchar.h>
@@ -19,6 +21,8 @@ static bool test_settings(const wchar_t *path)
     CHECK(fclose(f) == 0);
     CHECK(config_load(path, &cfg, apps, &n, 4) && n == 3 && apps[1].separator);
     CHECK(cfg.show_running);
+    CHECK(config_set(path, "dock", "vscode_projects", L"D:\\Data"));
+    CHECK(config_load(path, &cfg, apps, &n, 4) && !wcscmp(cfg.vscode_projects, L"D:\\Data"));
     CHECK(config_set(path, "dock", "show_unpinned_windows", L"1"));
     CHECK(config_load(path, &cfg, apps, &n, 4) && cfg.show_running && n == 3);
     CHECK(config_set(path, "dock", "show_unpinned_windows", L"0"));
@@ -118,12 +122,41 @@ static bool test_display(void)
     return true;
 }
 
+static bool test_projects(const wchar_t *root)
+{
+    wchar_t old[MAX_PATH], latest[MAX_PATH], ignored[MAX_PATH];
+    if (wcslen(root) > MAX_PATH - 16u) return false;
+    swprintf(old, MAX_PATH, L"%ls\\old", root);
+    swprintf(latest, MAX_PATH, L"%ls\\new", root);
+    swprintf(ignored, MAX_PATH, L"%ls\\file.txt", root);
+    if (!CreateDirectoryW(root, NULL)) return false;
+    bool made_old = CreateDirectoryW(old, NULL) != 0, made_latest = CreateDirectoryW(latest, NULL) != 0;
+    HANDLE file = CreateFileW(ignored, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
+    HANDLE old_handle = CreateFileW(old, FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                    NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    FILETIME earlier = { 0, 0x01D90000u };
+    bool timed = old_handle != INVALID_HANDLE_VALUE && SetFileTime(old_handle, NULL, NULL, &earlier);
+    if (old_handle != INVALID_HANDLE_VALUE) CloseHandle(old_handle);
+    ProjectPath *entries = NULL;
+    int n = project_folders(root, &entries);
+    bool ok = made_old && made_latest && file != INVALID_HANDLE_VALUE && timed && n == 2 &&
+              entries[0].folder && !wcscmp(entries[0].path, latest) && !wcscmp(entries[1].path, old);
+    free(entries);
+    DeleteFileW(ignored);
+    RemoveDirectoryW(old);
+    RemoveDirectoryW(latest);
+    RemoveDirectoryW(root);
+    return ok;
+}
+
 int main(void)
 {
     wchar_t dir[MAX_PATH], path[MAX_PATH];
     if (!GetTempPathW(MAX_PATH, dir) || !GetTempFileNameW(dir, L"LDK", 0, path)) return 1;
     bool ok = test_settings(path) && test_display();
     DeleteFileW(path);
+    ok = test_projects(path) && ok;
     if (ok) puts("Customization checks passed.");
     return ok ? 0 : 1;
 }

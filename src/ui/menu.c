@@ -260,7 +260,8 @@ static void draw_menu(Popup *p, Ui *u)
         } else if (inside) {
             m->hover_row = -1;
         }
-        bool hit = ui_row(u, 100 + i, x, y, w, h, NULL, it->text, it->sub ? L">" : it->key,
+        const wchar_t *glyph = o->item_glyph ? o->item_glyph(it->id, o->item_ctx) : NULL;
+        bool hit = ui_row(u, 100 + i, x, y, w, h, glyph, it->text, it->sub ? L">" : it->key,
                           it->checked, !it->disabled, m->sel == i);
         if (hit) {
             if (it->sub) m->want_sub = i;
