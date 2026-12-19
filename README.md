@@ -15,9 +15,9 @@ One small executable, no runtime, no background CPU when you are not touching it
   The shelf is a full capsule with no hard border. Also *Frosted glass*, *Windows
   blur*, *Windows acrylic* and *Solid*.
 - Light and dark themes, following Windows or set by hand.
-- Built-in **Inter** font and **Phosphor** icons, close in style to Apple's SF Pro and
-  SF Symbols (which Apple licenses for its own platforms only). They look the same on
-  every PC; any installed font can be chosen instead.
+- A bundled **Vazirmatn** font for Persian and Latin text, with one Windows shaping and
+  grayscale rendering path. **Phosphor** icons remain independent. You can still choose
+  an installed font.
 - Squircle frames around original Windows app icons, with no substituted graphics. Custom ICOs are unframed. Turn frames off in Appearance for plain Windows icons.
 
 **Dock**
@@ -152,7 +152,7 @@ disk activity. Network shows either transfer rate or adapter totals. See
   clock, Hot corners, Dock apps, Launchpad, Usage monitor and Search.
 
 **Menus**
-- macOS-style menus and submenus everywhere: 22-pixel rows, the Inter font, shortcuts
+- macOS-style menus and submenus everywhere: 22-pixel rows, consistent typography, shortcuts
   written as ⌃ ⌥ ⇧ ⌘ symbols, and typing a letter jumps to the matching item.
 
 ## Download

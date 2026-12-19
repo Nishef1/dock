@@ -473,47 +473,13 @@ void image_blur(Image *img, int r)
 
 /* ---------- text ---------- */
 
-/* Does the string hold Arabic-script characters? stb_truetype cannot shape them
-   (no contextual forms, no RTL runs), so such text goes to GDI - and to the
-   bundled Vazirmatn, which font.c registers privately for this process. */
-static bool has_arabic(const wchar_t *text)
-{
-    for (const wchar_t *p = text; *p; p++) {
-        uint32_t c = (uint32_t)*p;
-        if ((c >= 0x0600 && c <= 0x06FF) ||  /* Arabic */
-            (c >= 0x0750 && c <= 0x077F) ||  /* Arabic Supplement */
-            (c >= 0x0870 && c <= 0x08FF) ||  /* Arabic Extended-A and -B */
-            (c >= 0xFB50 && c <= 0xFDFF) ||  /* Presentation Forms-A */
-            (c >= 0xFE70 && c <= 0xFEFF))    /* Presentation Forms-B */
-            return true;
-    }
-    return false;
-}
-
-/*
- * Text is rendered once by GDI (white on black, grey-scale anti-aliasing)
- * into a scratch DIB; the brightness becomes a coverage mask that we tint and
- * composite ourselves, because GDI cannot write alpha into a layered surface.
- * DrawTextW handles complex and right-to-left scripts such as Persian.
- */
 bool text_mask(const wchar_t *text, const wchar_t *face, int px_height, int weight, Mask *out)
 {
     memset(out, 0, sizeof *out);
-    if (!text || !*text) return false;
-    if (font_is_builtin(face)) {
-        if (has_arabic(text)) {
-            /* shaped Arabic: the bundled Vazirmatn through GDI, Segoe UI if
-               that could not be registered */
-            face = font_persian();
-            if (!face) face = L"Segoe UI";
-        } else {
-            /* the bundled Inter, drawn the macOS way; GDI only for what it lacks */
-            if (font_mask(text, px_height, weight, out)) return true;
-            face = L"Segoe UI";
-        }
-    }
-
-    HFONT font = CreateFontW(-px_height, 0, 0, 0, weight ? weight : FW_MEDIUM, FALSE, FALSE, FALSE,
+    if (!text || !*text || px_height <= 0) return false;
+    const int sample = px_height <= 24 ? 2 : 1;
+    face = font_face(face);
+    HFONT font = CreateFontW(-px_height * sample, 0, 0, 0, weight ? weight : FW_MEDIUM, FALSE, FALSE, FALSE,
                              DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS,
                              ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_SWISS,
                              face ? face : L"Segoe UI");
@@ -522,13 +488,16 @@ bool text_mask(const wchar_t *text, const wchar_t *face, int px_height, int weig
     HDC screen = GetDC(NULL);
     HDC dc = CreateCompatibleDC(screen);
     ReleaseDC(NULL, screen);
+    if (!dc) { DeleteObject(font); return false; }
     HGDIOBJ oldf = SelectObject(dc, font);
 
-    RECT rc = { 0, 0, 4096, 256 };
+    RECT rc = { 0, 0, 4096 * sample, 256 * sample };
     UINT fmt = DT_SINGLELINE | DT_NOPREFIX | DT_LEFT | DT_TOP;
     DrawTextW(dc, text, -1, &rc, fmt | DT_CALCRECT);
-    int w = rc.right - rc.left + 2, h = rc.bottom - rc.top + 2;
-    if (w > 2000) w = 2000;
+    int mw = (rc.right - rc.left + sample - 1) / sample + 2;
+    int mh = (rc.bottom - rc.top + sample - 1) / sample + 2;
+    if (mw > 2000) mw = 2000;
+    int w = mw * sample, h = mh * sample;
 
     BITMAPINFO bi;
     memset(&bi, 0, sizeof bi);
@@ -546,25 +515,23 @@ bool text_mask(const wchar_t *text, const wchar_t *face, int px_height, int weig
         memset(bits, 0, (size_t)w * (size_t)h * 4u);
         SetBkMode(dc, TRANSPARENT);
         SetTextColor(dc, RGB(255, 255, 255));
-        RECT dr = { 1, 1, w - 1, h - 1 };
+        RECT dr = { sample, sample, w - sample, h - sample };
         DrawTextW(dc, text, -1, &dr, fmt | DT_END_ELLIPSIS);
         GdiFlush();
-        out->a = (uint8_t *)malloc((size_t)w * (size_t)h);
+        out->a = (uint8_t *)malloc((size_t)mw * (size_t)mh);
         if (out->a) {
-            /* GDI's grey coverage looks thin next to macOS text; a mild gamma
-               curve gives strokes their proper weight */
-            static uint8_t lut[256];
-            if (!lut[255])
-                for (int k = 0; k < 256; k++) lut[k] = (uint8_t)lroundf(powf((float)k / 255.f, 0.78f) * 255.f);
-            const uint32_t *p = (const uint32_t *)bits;
-            for (int i = 0; i < w * h; i++) {
-                uint32_t v = p[i];
-                unsigned r = (v >> 16) & 255u, g = (v >> 8) & 255u, b = v & 255u;
-                unsigned m = r > g ? r : g;
-                out->a[i] = lut[m > b ? m : b];
+            const uint32_t *pixels = (const uint32_t *)bits;
+            const unsigned denom = 3u * (unsigned)(sample * sample);
+            for (int y = 0; y < mh; y++) for (int x = 0; x < mw; x++) {
+                unsigned total = 0;
+                for (int dy = 0; dy < sample; dy++) for (int dx = 0; dx < sample; dx++) {
+                    uint32_t v = pixels[(y * sample + dy) * w + x * sample + dx];
+                    total += ((v >> 16) & 255u) + ((v >> 8) & 255u) + (v & 255u);
+                }
+                out->a[y * mw + x] = (uint8_t)((total + denom / 2) / denom);
             }
-            out->w = w;
-            out->h = h;
+            out->w = mw;
+            out->h = mh;
             ok = true;
         }
         SelectObject(dc, oldb);

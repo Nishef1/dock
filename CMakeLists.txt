@@ -32,15 +32,6 @@ FetchContent_MakeAvailable(cjson)
 add_library(cjson STATIC ${cjson_SOURCE_DIR}/cJSON.c)
 target_include_directories(cjson PUBLIC ${cjson_SOURCE_DIR})
 
-# stb_truetype (public domain / MIT): draws text from the bundled Inter font,
-# unhinted like macOS text. Header-only; compiled once in src/render/font.c.
-FetchContent_Declare(stb
-  GIT_REPOSITORY https://github.com/nothings/stb.git
-  GIT_TAG        21866938dc8288aec83f31bb02e655a0d3847cd7
-  GIT_SHALLOW    FALSE
-  SOURCE_SUBDIR  do-not-build)
-FetchContent_MakeAvailable(stb)
-
 # NanoSVG (zlib): parses and rasterises the icon set. Header-only; compiled once
 # in src/ui/icons.c.
 FetchContent_Declare(nanosvg
@@ -73,18 +64,7 @@ FetchContent_Declare(phosphor
   SOURCE_SUBDIR  do-not-build)
 FetchContent_MakeAvailable(phosphor)
 
-# Inter (SIL OFL 1.1): the UI font, a close match for Apple's San Francisco.
-# Three weights are bundled as resources; nothing is installed on the PC.
-FetchContent_Declare(inter
-  URL      https://github.com/rsms/inter/releases/download/v4.1/Inter-4.1.zip
-  URL_HASH SHA256=9883fdd4a49d4fb66bd8177ba6625ef9a64aa45899767dde3d36aa425756b11e
-  DOWNLOAD_EXTRACT_TIMESTAMP TRUE
-  SOURCE_SUBDIR  do-not-build)
-FetchContent_MakeAvailable(inter)
-
-# Vazirmatn (SIL OFL 1.1): the Persian font, for the Arabic-script text Inter
-# cannot show. Three weights are bundled as resources, unpacked to %TEMP% and
-# registered privately at run time; nothing is installed on the PC.
+# Vazirmatn (SIL OFL 1.1): the bundled UI font, registered privately from resources.
 FetchContent_Declare(vazirmatn
   URL      https://github.com/rastikerdar/vazirmatn/releases/download/v33.003/vazirmatn-v33.003.zip
   URL_HASH SHA256=0a9afd41967e6f57096a56a181a23f81a2b999b62f1f2a4e4b26736580854fdb
@@ -111,13 +91,9 @@ foreach(line IN LISTS ICON_LINES)
 endforeach()
 string(APPEND ICON_C "};\nconst int kIconSvgCount = (int)(sizeof kIconSvgs / sizeof kIconSvgs[0]);\n")
 file(CONFIGURE OUTPUT ${GEN}/icons_data.c CONTENT "${ICON_C}" @ONLY)
-set(INTER_TTF ${inter_SOURCE_DIR}/extras/ttf)
 set(VAZIR_TTF ${vazirmatn_SOURCE_DIR}/fonts/ttf)
 file(CONFIGURE OUTPUT ${GEN}/assets.rc CONTENT
-"201 RCDATA \"${INTER_TTF}/Inter-Regular.ttf\"
-202 RCDATA \"${INTER_TTF}/Inter-Medium.ttf\"
-203 RCDATA \"${INTER_TTF}/Inter-SemiBold.ttf\"
-204 RCDATA \"${VAZIR_TTF}/Vazirmatn-Regular.ttf\"
+"204 RCDATA \"${VAZIR_TTF}/Vazirmatn-Regular.ttf\"
 205 RCDATA \"${VAZIR_TTF}/Vazirmatn-Medium.ttf\"
 206 RCDATA \"${VAZIR_TTF}/Vazirmatn-SemiBold.ttf\"
 " @ONLY)
@@ -166,7 +142,7 @@ set(LITEDOCK_SOURCES
   res/dock.rc)
 
 add_executable(dock WIN32 ${LITEDOCK_SOURCES})
-target_include_directories(dock PRIVATE src res ${stb_SOURCE_DIR} ${nanosvg_SOURCE_DIR}/src)
+target_include_directories(dock PRIVATE src res ${nanosvg_SOURCE_DIR}/src)
 target_compile_definitions(dock PRIVATE UNICODE _UNICODE)
 target_link_libraries(dock PRIVATE inih cjson fzy winhttp iphlpapi pdh
   user32 gdi32 shell32 ole32 oleaut32 dwmapi version advapi32 comctl32 comdlg32 uxtheme uuid winmm)
@@ -244,8 +220,8 @@ if(BUILD_TESTING)
     set_property(TARGET icon-win-test PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
   endif()
   add_test(NAME icon-win COMMAND icon-win-test)
-  add_executable(layered-animation-test ci/layered-animation-test.c src/render/canvas.c src/render/font.c)
-  target_include_directories(layered-animation-test PRIVATE src ${stb_SOURCE_DIR})
+  add_executable(layered-animation-test ci/layered-animation-test.c src/render/canvas.c src/render/font.c ${GEN}/assets.rc)
+  target_include_directories(layered-animation-test PRIVATE src)
   target_link_libraries(layered-animation-test PRIVATE user32 gdi32)
   if(MSVC)
     target_compile_options(layered-animation-test PRIVATE /D_CRT_SECURE_NO_WARNINGS)

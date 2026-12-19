@@ -1,6 +1,27 @@
 #include "render/canvas.h"
+#include "render/font.h"
+#include <wchar.h>
 #include <limits.h>
 #include <stdio.h>
+
+static bool text_edges(void)
+{
+    const wchar_t *samples[] = {L"Dock Settings", L"28 \x0622\x0630\x0631", L"English / \x0641\x0627\x0631\x0633\x06CC"};
+    if (wcscmp(font_face(L"auto"), FONT_BUILTIN) || wcscmp(font_face(L"Segoe UI"), L"Segoe UI"))
+        return false;
+    for (int px = 13; px <= 26; px += 13) for (int i = 0; i < (int)ARRAYSIZE(samples); i++) {
+        Mask m = {0};
+        bool ok = text_mask(samples[i], FONT_BUILTIN, px, FW_MEDIUM, &m);
+        int ink = 0, edges = 0;
+        for (int j = 0; ok && j < m.w * m.h; j++) {
+            ink += m.a[j] != 0;
+            edges += m.a[j] > 0 && m.a[j] < 255;
+        }
+        mask_free(&m);
+        if (!ok || ink < 10 || edges < 4) return false;
+    }
+    return true;
+}
 
 int main(void)
 {
@@ -20,7 +41,9 @@ int main(void)
              at.right - at.left == 24 && at.bottom - at.top == 24;
     }
     if (!ok) fprintf(stderr, "Layered opacity/position update failed: %lu\n", GetLastError());
+    bool fonts = text_edges();
+    if (!fonts) fputs("Bundled font or grayscale edges unavailable\n", stderr);
     canvas_free(&c);
     if (hwnd) DestroyWindow(hwnd);
-    return ok ? 0 : 1;
+    return ok && fonts ? 0 : 1;
 }

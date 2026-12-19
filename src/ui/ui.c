@@ -77,7 +77,7 @@ static void resolve_fonts(void)
     if (g_resolved) return;
     g_resolved = true;
     const wchar_t *want = app.cfg.font;
-    /* "auto" is the bundled Inter, the closest open font to Apple's San Francisco */
+    /* All default text goes through the bundled family. */
     if (want[0] && _wcsicmp(want, L"auto") && ui_font_exists(want))
         wcsncpy(g_font, want, 63);
     else
