@@ -76,6 +76,11 @@ static inline MenuBarBands menu_bar_bands(float width, float inset, float left, 
     return b;
 }
 
+static inline float menu_bar_metric_padding(float gap, float scale)
+{
+    return menu_bound(gap * 0.5f, 3.f*scale, 8.f*scale);
+}
+
 static inline float menu_drag_span(float start, float delta, int edge, float min, float max)
 {
     return edge ? menu_bound(start + 2.f*delta*(float)edge, min, max) : start;

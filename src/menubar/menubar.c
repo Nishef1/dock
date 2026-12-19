@@ -416,7 +416,7 @@ static float stats_width(int kind, bool compact)
 
 static void draw_stats_item(Canvas *c, const El *e, float H, Rgba text)
 {
-    float s = b.s, px = font_px(), x = e->x + bar_gap() * 0.5f, cy = H * 0.5f;
+    float s = b.s, px = font_px(), x = e->x + menu_bar_metric_padding(bar_gap(), b.s) * 0.5f, cy = H * 0.5f;
     int kind = e->index, text_px = stats_font();
     const wchar_t *glyphs[STAT_COUNT] = { GL_CPU, GL_MEMORY, GL_GPU, GL_DISK };
     float bh = roundf(px * 1.02f), by = cy - bh * 0.5f, iz = roundf(px * 1.05f);
@@ -586,7 +586,7 @@ static void layout_status_items(float *right, float floor, float gap)
             if (*right - e->w < floor && e->kind == EL_STATS &&
                 (e->index == ST_NETWORK || (gpu_temp_on(e->index) && cfg()->st_gpu))) {
                 e->compact = true;
-                e->w = stats_width(e->index, true) + gap;
+                e->w = stats_width(e->index, true) + menu_bar_metric_padding(gap, b.s);
             }
             if (*right - e->w < floor) {
                 mask_free(&e->mask);
@@ -744,7 +744,7 @@ static void rebuild(void)
         }
         if (e->kind == EL_APPNAME && !e->text[0]) { e->w = app_icon_size() + gap; continue; }
         if (e->kind == EL_STATS) {
-            e->w = stats_width(e->index, false) + gap;
+            e->w = stats_width(e->index, false) + menu_bar_metric_padding(gap, s);
             continue;
         }
         if (e->text[0] && e->glyph)

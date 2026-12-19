@@ -65,9 +65,9 @@ const Setting kSettings[] = {
       "hover|click", L"Hover|Click", L"Zoom trigger", GROUP_MAGNIFY },
     { "dock", "fast_popups", NULL, SET_BOOL, OFF(fast_popups), 1, 0, 1, 1, "", NULL, NULL, L"Open menus before capturing glass", GROUP_ANIM },
     { "dock", "bounce",             NULL,            SET_BOOL,  OFF(bounce),             1,    0,    1,    1,  "",   NULL, NULL, L"Bounce while an app opens", GROUP_ANIM },
-    { "dock", "bounce_height",      NULL,            SET_FLOAT, OFF(bounce_height),      50,   0,    150,  5,  "%",  NULL, NULL, L"Bounce height", GROUP_ANIM },
-    { "dock", "bounce_duration",    NULL,            SET_FLOAT, OFF(bounce_duration),    900,  200,  3000, 50, "ms", NULL, NULL, L"Bounce duration", GROUP_ANIM },
-    { "dock", "bounce_count",       NULL,            SET_FLOAT, OFF(bounce_count),       2,    1,    5,    1,  "",   NULL, NULL, L"Bounces", GROUP_ANIM },
+    { "dock", "bounce_height",      NULL,            SET_FLOAT, OFF(bounce_height),      65,   0,    150,  5,  "%",  NULL, NULL, L"Bounce height", GROUP_ANIM },
+    { "dock", "bounce_duration",    NULL,            SET_FLOAT, OFF(bounce_duration),    1050,  200,  3000, 50, "ms", NULL, NULL, L"Bounce duration", GROUP_ANIM },
+    { "dock", "bounce_count",       NULL,            SET_FLOAT, OFF(bounce_count),       3,    1,    5,    1,  "",   NULL, NULL, L"Bounces", GROUP_ANIM },
     { "dock", "fade_speed",         NULL,            SET_FLOAT, OFF(fade_speed),         320,  40,  1500, 10,  "ms", NULL, NULL, L"Icons appear and leave in", GROUP_ANIM },
     { "dock", "hide_speed",         NULL,            SET_FLOAT, OFF(hide_speed),         320,  40,  1500, 10,  "ms", NULL, NULL, L"Auto-hide slides in", GROUP_ANIM },
 
@@ -139,7 +139,7 @@ const Setting kSettings[] = {
       "auto|gregorian|persian", L"Follow the menu bar|Gregorian|Persian (Solar Hijri)", L"Calendar popup grid", GROUP_WEATHER },
     { "menubar", "text_size",       NULL,            SET_FLOAT, OFF(mb_text),            13,   10,   22,   0.5f, "px", NULL, NULL, L"Text size", GROUP_MENUBAR },
     { "menubar", "autohide",        NULL,            SET_BOOL,  OFF(mb_autohide),        0,    0,    1,    1,  "",   NULL, NULL, L"Hide the menu bar until the pointer reaches the top", GROUP_MENUBAR },
-    { "dock", "font",               NULL,            SET_TEXT,  OFF(font),               0,    0,    64,   0,  "",   "auto", NULL, L"Global font (auto = Segoe UI Variable)", GROUP_LOOK },
+    { "dock", "font",               NULL,            SET_TEXT,  OFF(font),               0,    0,    64,   0,  "",   "auto", NULL, L"Global font", GROUP_LOOK },
     { "dock", "font_quality",       NULL,            SET_BOOL,  OFF(font_quality),       1,    0,    1,    1,  "",   NULL, NULL, L"High-quality font rendering", GROUP_LOOK },
     { "dock", "font_bold",          NULL,            SET_BOOL,  OFF(font_bold),          0,    0,    1,    1,  "",   NULL, NULL, L"Always use bold font", GROUP_LOOK },
     { "dock", "font_scale",         NULL,            SET_FLOAT, OFF(font_scale),       100,   75,  125,    1,  "%",  NULL, NULL, L"Global font scale", GROUP_LOOK },
@@ -158,7 +158,7 @@ const Setting kSettings[] = {
 
     { "dock", "previews",           NULL,            SET_BOOL,  OFF(previews),           1,    0,    1,    1,  "",   NULL, NULL, L"Window previews on hover", GROUP_BEHAVIOUR },
     { "dock", "preview_peek", NULL, SET_BOOL, OFF(preview_peek), 1, 0, 1, 1, "", NULL, NULL, L"Spotlight a hovered window preview", GROUP_BEHAVIOUR },
-    { "dock", "preview_delay",      NULL,            SET_FLOAT, OFF(preview_delay),     1250,  0,    5000, 50, "ms", NULL, NULL, L"Preview hover delay", GROUP_BEHAVIOUR },
+    { "dock", "preview_hover_delay",      "preview_delay",            SET_FLOAT, OFF(preview_delay),     1000,  0,    5000, 50, "ms", NULL, NULL, L"Preview hover delay", GROUP_BEHAVIOUR },
     { "dock", "scroll_cycle",       NULL,            SET_BOOL,  OFF(scroll_cycle),       1,    0,    1,    1,  "",   NULL, NULL, L"Scroll over an icon to cycle its windows", GROUP_BEHAVIOUR },
     { "dock", "launchpad_icon",     NULL,            SET_BOOL,  OFF(launchpad_icon),     1,    0,    1,    1,  "",   NULL, NULL, L"Launchpad icon in the dock", GROUP_LAUNCHPAD },
     { "dock", "launchpad_width", NULL, SET_FLOAT, OFF(lp_width), 790, 540, 1160, 10, "px", NULL, NULL, L"Floating width", GROUP_LAUNCHPAD },
@@ -562,6 +562,7 @@ typedef struct LoadCtx {
     int      *n;
     int       cap;
     int       entry;
+    bool      preview_set;
 } LoadCtx;
 
 static int on_ini(void *user, const char *section, const char *name, const char *value)
@@ -604,9 +605,17 @@ static int on_ini(void *user, const char *section, const char *name, const char 
         if (_stricmp(section, s->section)) continue;
         if (!_stricmp(name, s->key)) {
             setting_parse(L->c, s, value);
+            if (s->offset == OFF(preview_delay)) L->preview_set = true;
             break;
         }
         if (s->alias && !_stricmp(name, s->alias)) {
+            if (s->offset == OFF(preview_delay)) {
+                if (!L->preview_set) {
+                    setting_parse(L->c, s, value);
+                    if (L->c->preview_delay == 1250.f) L->c->preview_delay = s->def;
+                }
+                break;
+            }
             if (strcmp(s->key, "style")) setting_parse(L->c, s, value);
             L->c->legacy_file = true;
             break;
@@ -639,7 +648,7 @@ bool config_load(const wchar_t *file, Config *c, AppEntry *apps, int *napps, int
     *napps = 0;
     char *text = read_bytes(file, NULL);
     if (!text) return false;
-    LoadCtx L = { c, apps, napps, cap, 0 };
+    LoadCtx L = { c, apps, napps, cap, 0, false };
     ini_parse_string(text, on_ini, &L);
     free(text);
     if (c->max_size < c->icon_size) c->max_size = c->icon_size;

@@ -1,4 +1,5 @@
 #include "render/icon_source.h"
+#include "render/font.h"
 #ifdef NDEBUG
 #undef NDEBUG
 #endif
@@ -38,5 +39,14 @@ int main(void)
     DeleteObject(mask);
     DeleteObject(colour);
     puts("Native Windows HICON render preserved transparency, alpha and colour.");
+    FontFamily *fonts = NULL;
+    int count = font_family_list(&fonts);
+    assert(fonts && count > 0);
+    for (int i = 0; i < count; i++) {
+        assert(fonts[i][0] && fonts[i][0] != L'@');
+        if (i) assert(_wcsicmp(fonts[i - 1], fonts[i]) < 0);
+    }
+    free(fonts);
+    puts("Installed Windows font families were enumerated in order without duplicates.");
     return 0;
 }

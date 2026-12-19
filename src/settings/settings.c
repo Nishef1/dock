@@ -7,6 +7,8 @@
 #include "system/system.h"
 #include "system/tray_mirror.h"
 #include "render/canvas.h"
+#include "render/font.h"
+#include "ui/menu_geometry.h"
 #include "ui/ui.h"
 #include "ui/menu.h"
 #include "launchpad/launchpad.h"
@@ -18,6 +20,8 @@
 #include <stdio.h>
 #include <string.h>
 #include <wchar.h>
+#include <wctype.h>
+#include <stdlib.h>
 
 #define WIN_W      780.f
 #define WIN_H      580.f
@@ -36,7 +40,7 @@ enum {
     ID_SIDE0 = 100, ID_APP0 = 300, ID_CTRL0 = 1000, ID_FIELD0 = 3000
 };
 
-enum { ACT_NONE, ACT_ENUM, ACT_DISPLAY, ACT_COLOR, ACT_CATEGORY, ACT_NOTICE_PREVIEW, ACT_TRAY_COPY, ACT_ADD_APP, ACT_ADD_SEPARATOR, ACT_CHOOSE_ICON, ACT_RESET_ICON, ACT_ADD_FOLDER, ACT_DEFAULTS, ACT_EDITINI, ACT_FIND, ACT_CLOSE, ACT_MIN };
+enum { ACT_NONE, ACT_ENUM, ACT_FONT, ACT_DISPLAY, ACT_COLOR, ACT_CATEGORY, ACT_NOTICE_PREVIEW, ACT_TRAY_COPY, ACT_ADD_APP, ACT_ADD_SEPARATOR, ACT_CHOOSE_ICON, ACT_RESET_ICON, ACT_ADD_FOLDER, ACT_DEFAULTS, ACT_EDITINI, ACT_FIND, ACT_CLOSE, ACT_MIN };
 
 static struct {
     HWND    wnd;
@@ -90,11 +94,12 @@ static bool is_color(const Setting *s)
             (s->offset >= offsetof(Config, st_color) &&
              s->offset < offsetof(Config, st_color) + sizeof app.cfg.st_color));
 }
+static bool is_font(const Setting *s) { return s->offset == offsetof(Config, font); }
 static bool is_edit(const Setting *s)
 {
-    return (s->type == SET_TEXT && !is_display(s) && !is_color(s)) || (s->type == SET_FLOAT && s->step < 0.01f);
+    return (s->type == SET_TEXT && !is_font(s) && !is_display(s) && !is_color(s)) ||
+           (s->type == SET_FLOAT && s->step < 0.01f);
 }
-static bool is_font(const Setting *s) { return s->offset == offsetof(Config, font); }
 static bool is_wide(const Setting *s)
 {
     return s->offset == offsetof(Config, lp_folders) || s->offset == offsetof(Config, lp_game_folders) || s->offset == offsetof(Config, sr_exclude) ||
@@ -168,7 +173,6 @@ static void commit_field(int setting, bool final)
         apply(&cfg);
         return;
     }
-    if (is_font(s) && _wcsicmp(buf, L"auto") && buf[0] && !ui_font_exists(buf)) return;
     if (!wcscmp(buf, setting_text(&cfg, s))) {
         if (final && (s->offset == offsetof(Config, lp_folders) || s->offset == offsetof(Config, lp_game_folders))) launchpad_refresh();
         return;
@@ -387,7 +391,16 @@ static void draw_row(int i, float bx, float y, float bw)
     ui_draw_text(u->c, s->title, xl, y + S(20), px, FW_NORMAL, u->th.text, UI_LEFT,
                  is_wide(s) || w.compact ? xr - xl : (xr - xl) * 0.49f);
 
-    if (is_color(s)) {
+    if (is_font(s)) {
+        const wchar_t *value = setting_text(&cfg, s);
+        const wchar_t *label = !value[0] || !_wcsicmp(value, L"auto") ? L"Automatic" : value;
+        RECT anchor;
+        if (mac_popup(ID_CTRL0 + i, xr + S(6), cy, label, &anchor)) {
+            w.act = ACT_FONT;
+            w.act_setting = i;
+            w.act_anchor = anchor;
+        }
+    } else if (is_color(s)) {
         const wchar_t *value = setting_text(&cfg, s);
         COLORREF color;
         bool custom = config_color(value, &color);
@@ -444,7 +457,7 @@ static void draw_row(int i, float bx, float y, float bw)
                 w.act_setting = i;
             }
         }
-        const wchar_t *ph = is_font(s) ? L"auto (Segoe UI Variable)" : s->type == SET_TEXT ? L"" : L"0.0000";
+        const wchar_t *ph = s->type == SET_TEXT ? L"" : L"0.0000";
         stop(ID_FIELD0 + i, fx, fy, fw, S(24));
         bool enter = ui_text_field(u, ID_FIELD0 + i, fx, fy, fw, S(24), w.text[slot], TEXT_CAP, ph, NULL, false);
         if (s->type == SET_TEXT && s->offset != offsetof(Config, mb_order) && u->focus == ID_FIELD0 + i) commit_field(i, false);
@@ -801,6 +814,95 @@ static void frame(void)
     if (u->again || u->focus) SetTimer(w.wnd, 1, u->focus && !u->down ? 530 : 16, NULL);
 }
 
+typedef struct FontPicker {
+    FontFamily *families;
+    int count, selected, saved, first, rows;
+} FontPicker;
+
+static const wchar_t *picker_font(const FontPicker *picker, int i)
+{
+    return i == 0 ? L"Automatic" : i == 1 ? FONT_BUILTIN : picker->families[i - 2];
+}
+
+static void draw_font_picker(Popup *p, Ui *u)
+{
+    FontPicker *f = p->ctx;
+    const int count = f->count + 2, last_first = count - f->rows;
+    const float s = u->s, left = p->ox, top = p->oy, width = p->w * s;
+    int next = f->selected;
+    switch (u->key) {
+    case VK_UP: next--; break;
+    case VK_DOWN: next++; break;
+    case VK_PRIOR: next -= f->rows; break;
+    case VK_NEXT: next += f->rows; break;
+    case VK_HOME: next = 0; break;
+    case VK_END: next = count - 1; break;
+    }
+    if (u->nchars == 1 && iswalpha(u->chars[0])) {
+        wint_t letter = towlower(u->chars[0]);
+        for (int i = 1; i <= count; i++) {
+            int index = (f->selected + i) % count;
+            if (towlower(picker_font(f, index)[0]) == letter) { next = index; break; }
+        }
+    }
+    next = (int)menu_bound((float)next, 0.f, (float)(count - 1));
+    if (next != f->selected) {
+        f->selected = next;
+        f->first = (int)menu_visible_offset((float)next, 1.f, (float)f->first, (float)f->rows, (float)count);
+    }
+    if (u->wheel != 0.f)
+        f->first = (int)menu_bound((float)f->first - roundf(u->wheel * 3.f), 0.f, (float)last_first);
+    float rows_top = top + 34.f * s;
+    ui_draw_text(u->c, L"Installed fonts", left + 14.f*s, top + 18.f*s, (int)roundf(12.f*s),
+                 FW_SEMIBOLD, u->th.text2, UI_LEFT, width - 28.f*s);
+    if (last_first > 0) {
+        float track = (float)f->rows * 28.f*s;
+        if (u->pressed && ui_inside(u, left + width - 16.f*s, rows_top, 16.f*s, track)) {
+            f->first = (int)roundf(menu_bound((u->my - rows_top)/track, 0.f, 1.f) * (float)last_first);
+            u->consumed = true;
+        }
+        float thumb = fmaxf(16.f*s, track * (float)f->rows / (float)count);
+        float y = rows_top + (track - thumb) * (float)f->first / (float)last_first;
+        canvas_rrect(u->c, left + width - 9.f*s, y, 3.f*s, thumb, 1.5f*s, u->th.sep, u->th.sep, 0.f);
+    }
+    for (int i = 0; i < f->rows; i++) {
+        int index = f->first + i;
+        if (ui_row(u, 10 + index, left + 6.f*s, rows_top + (float)i*28.f*s, width - 22.f*s, 27.f*s,
+                   f->saved == index ? GL_CHECK : NULL, picker_font(f, index), NULL, false, true, index == f->selected)) {
+            p->result = index + 1;
+            p->done = true;
+            return;
+        }
+    }
+    if (u->key == VK_RETURN) { p->result = f->selected + 1; p->done = true; }
+}
+
+static void choose_font(const Setting *s, RECT anchor)
+{
+    FontPicker f = {0};
+    f.count = font_family_list(&f.families);
+    const wchar_t *current = setting_text(&app.cfg, s);
+    for (int i = 1; i < f.count + 2; i++) if (!_wcsicmp(current, picker_font(&f, i))) {
+        f.selected = f.saved = i;
+        break;
+    }
+    if (f.saved == 0 && current[0] && _wcsicmp(current, L"auto")) f.saved = -1;
+    RECT work;
+    popup_work_area(&anchor, &work);
+    f.rows = (int)menu_bound(floorf(((float)(work.bottom - work.top)/w.s - 105.f)/28.f), 2.f, 12.f);
+    if (f.rows > f.count + 2) f.rows = f.count + 2;
+    f.first = (int)menu_visible_offset((float)f.selected, 1.f, 0.f, (float)f.rows, (float)(f.count + 2));
+    Popup p = {.draw = draw_font_picker, .ctx = &f, .anchor = anchor, .place = POP_BELOW_RIGHT,
+               .w = 294.f, .h = 43.f + 28.f*(float)f.rows, .first_glass = true};
+    int result = popup_run(&p);
+    if (result > 0 && result <= f.count + 2 && w.wnd) {
+        Config cfg = app.cfg;
+        setting_put_text(&cfg, s, result == 1 ? L"auto" : picker_font(&f, result - 1));
+        apply(&cfg);
+    }
+    free(f.families);
+}
+
 static void run_action(void)
 {
     int act = w.act;
@@ -827,6 +929,7 @@ static void run_action(void)
         else if (r == GROUP_COUNT + 2) { w.act = ACT_DEFAULTS; run_action(); }
         break;
     }
+    case ACT_FONT: choose_font(&kSettings[w.act_setting], w.act_anchor); break;
     case ACT_ENUM: {
         const Setting *s = &kSettings[w.act_setting];
         HMENU m = CreatePopupMenu();

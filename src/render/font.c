@@ -1,5 +1,6 @@
 #include "font.h"
 #include <wchar.h>
+#include <stdlib.h>
 
 static INIT_ONCE font_once = INIT_ONCE_STATIC_INIT;
 static bool registered;
@@ -60,6 +61,55 @@ bool font_available(const wchar_t *face)
     EnumFontFamiliesExW(dc, &lf, font_found, (LPARAM)&found, 0);
     ReleaseDC(NULL, dc);
     return found;
+}
+
+typedef struct FontList {
+    FontFamily *families;
+    int count, capacity;
+} FontList;
+
+static int CALLBACK collect_fonts(const LOGFONTW *font, const TEXTMETRICW *metric, DWORD type, LPARAM data)
+{
+    (void)metric; (void)type;
+    FontList *list = (FontList *)data;
+    const wchar_t *name = font->lfFaceName;
+    if (!*name || *name == L'@' || !_wcsicmp(name, FONT_BUILTIN)) return 1;
+    if (list->count == list->capacity) {
+        int capacity = list->capacity ? list->capacity * 2 : 128;
+        FontFamily *next = realloc(list->families, (size_t)capacity * sizeof *next);
+        if (!next) return 0;
+        list->families = next;
+        list->capacity = capacity;
+    }
+    wcscpy(list->families[list->count++], name);
+    return 1;
+}
+
+static int compare_font_names(const void *a, const void *b)
+{
+    return _wcsicmp((const wchar_t *)a, (const wchar_t *)b);
+}
+
+int font_family_list(FontFamily **families)
+{
+    FontList list = {0};
+    LOGFONTW all = {0};
+    all.lfCharSet = DEFAULT_CHARSET;
+    HDC dc = GetDC(NULL);
+    if (dc) {
+        EnumFontFamiliesExW(dc, &all, collect_fonts, (LPARAM)&list, 0);
+        ReleaseDC(NULL, dc);
+    }
+    if (list.count > 1)
+        qsort(list.families, (size_t)list.count, sizeof *list.families, compare_font_names);
+    int unique = 0;
+    for (int i = 0; i < list.count; i++)
+        if (!unique || _wcsicmp(list.families[i], list.families[unique - 1])) {
+            if (unique != i) wcscpy(list.families[unique], list.families[i]);
+            unique++;
+        }
+    *families = list.families;
+    return unique;
 }
 
 static BOOL CALLBACK load_default(PINIT_ONCE once, PVOID param, PVOID *ctx)
