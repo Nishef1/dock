@@ -188,7 +188,9 @@ void ui_draw_glyph(Canvas *c, const wchar_t *g, float cx, float cy, int px, Rgba
 void ui_panel(Canvas *c, const Glass *g, int ox, int oy, float x, float y, float w, float h,
               float r, float s, bool dark, int style)
 {
-    canvas_rrect_shadow(c, x, y, w, h, r, 26.f * s, 8.f * s, dark ? 0.45f : 0.22f);
+    bool menu = style == 1;
+    canvas_rrect_shadow(c, x, y, w, h, r, (menu ? 19.f : 26.f) * s,
+                        (menu ? 5.f : 8.f) * s, dark ? 0.45f : 0.24f);
     bool glassy = g && g->src.px && g->clean && style != 4;
     if (glassy) {
         GlassParams p;
@@ -196,7 +198,11 @@ void ui_panel(Canvas *c, const Glass *g, int ox, int oy, float x, float y, float
         p.tint = (dark ? 0.40f : 0.48f) + app.cfg.tint / 100.f * 0.25f;
         p.refraction = app.cfg.refraction / 100.f * 7.f * s;
         p.highlight = app.cfg.highlight / 100.f * 0.55f;
-        p.saturation = 1.7f;
+        p.saturation = menu ? 1.18f : 1.36f;
+        if (menu) {
+            p.tint = fmaxf(0.58f, p.tint);
+            p.refraction *= 0.48f;
+        }
         p.scale = s;
         glass_rrect(c, g, ox, oy, x, y, w, h, r, &p);
     } else {
@@ -207,6 +213,11 @@ void ui_panel(Canvas *c, const Glass *g, int ox, int oy, float x, float y, float
     Rgba none = { 0, 0, 0, 0 };
     Rgba edge = dark ? rgba(1.f, 1.f, 1.f, 0.10f) : rgba(0.f, 0.f, 0.f, 0.08f);
     canvas_rrect(c, x, y, w, h, r, none, edge, fmaxf(1.f, 0.75f * s));
+    if (w > 8.f * s && h > 8.f * s) {
+        Rgba rim = rgba(1.f, 1.f, 1.f, dark ? 0.08f : 0.39f);
+        canvas_rrect(c, x + s, y + s, w - 2.f * s, h - 2.f * s,
+                     fmaxf(1.f, r - s), none, rim, fmaxf(1.f, 0.65f * s));
+    }
 }
 
 /* ---------- widgets ---------- */

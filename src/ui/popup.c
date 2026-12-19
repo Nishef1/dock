@@ -7,6 +7,7 @@
  * popup, which closes them too.
  */
 #include "popup.h"
+#include "menu_geometry.h"
 #include "app/app.h"
 #include "core/platform.h"
 #include <windowsx.h>
@@ -18,6 +19,9 @@
 
 #define MAX_STACK 8
 #define WM_POPUP_DIRTY (WM_APP + 41)
+#define TIMER_POPUP_GLASS 552
+
+static void capture(Popup *p);
 
 static Popup *g_stack[MAX_STACK];
 static int g_depth;
@@ -65,6 +69,15 @@ static LRESULT CALLBACK popup_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         return (p && p->no_activate) ? MA_NOACTIVATE : MA_ACTIVATE;
     case WM_ACTIVATE:
         if (LOWORD(wp) == WA_INACTIVE && p && !find((HWND)lp)) popup_cancel_all();
+        return 0;
+    case WM_TIMER:
+        if (wp != TIMER_POPUP_GLASS) break;
+        if (!p || p->done) { KillTimer(h, wp); return 0; }
+        if (p->ui.down || p->t < 1.f || g_stack[g_depth - 1] != p) return 0;
+        KillTimer(h, wp);
+        capture(p);
+        image_free(&p->body);
+        p->dirty = true;
         return 0;
     case WM_POPUP_DIRTY:
         for (int i = 0; i < g_depth; i++) g_stack[i]->dirty = true;
@@ -154,7 +167,7 @@ static void capture(Popup *p)
     for (int i = 0; i < g_depth && n < MAX_STACK + 4; i++)
         if (g_stack[i]->hwnd) ex[n++] = g_stack[i]->hwnd;
     RECT rc = { p->x, p->y, p->x + p->cw, p->y + p->ch };
-    int blur = (int)lroundf((p->plain ? 46.f : 30.f) * p->s);
+    int blur = (int)lroundf((p->plain ? 46.f : p->menu_surface ? 34.f : 30.f) * p->s);
     glass_capture_reduced(&p->glass, rc, blur, ex, n, p->place == POP_FULLSCREEN && p->plain ? 4 : 1);
 }
 
@@ -191,6 +204,8 @@ bool popup_open(Popup *p)
         canvas_present_alpha(&p->cv, p->hwnd, p->x, p->y, 0);
     }
     ShowWindow(p->hwnd, SW_SHOWNOACTIVATE);
+    if (!p->plain && app.cfg.fast_popups && app.cfg.style != 4)
+        SetTimer(p->hwnd, TIMER_POPUP_GLASS, 130, NULL);
     if (!p->no_activate) {
         SetForegroundWindow(p->hwnd);
         SetFocus(p->hwnd);
@@ -210,6 +225,7 @@ void popup_close(Popup *p)
     g_notify = g_depth ? g_stack[g_depth - 1]->hwnd : NULL;
     if (GetCapture() == p->hwnd) ReleaseCapture();
     if (p->hwnd) {
+        KillTimer(p->hwnd, TIMER_POPUP_GLASS);
         /* a menu or panel fades out; switching to the next menu bar menu and
            closing a submenu are instant, as on a Mac */
         bool fade = !p->parent && p->switch_to < 0 && p->shown_alpha > 0;
@@ -341,6 +357,35 @@ static void restore_rect(Canvas *c, const Image *body, const RECT *r)
                (size_t)(x1 - x0) * 4u);
 }
 
+static void menu_marker(Popup *p, Canvas *c)
+{
+    bool above = p->place == POP_ABOVE;
+    if (p->parent || (!above && p->place != POP_BELOW && p->place != POP_BELOW_RIGHT)) return;
+    float s = p->s, w = p->w * s;
+    float anchor = (float)(p->anchor.left + (p->anchor.right - p->anchor.left) / 2 - p->x) - p->ox;
+    float center = p->ox + menu_tail_center(anchor, w, (p->radius + 12.f) * s);
+    int edge = above ? (int)roundf(p->oy + p->h * s) : (int)p->oy;
+    int from = above ? edge - 2 : edge + 1;
+    int len = (int)roundf(6.f * s);
+    for (int d = 0; d < len; d++) {
+        int to = above ? edge + d : edge - 1 - d;
+        if (to < 0 || to >= c->h || from < 0 || from >= c->h) break;
+        float half = menu_tail_width((float)d + 0.5f, (float)len, 8.5f * s);
+        for (int x = (int)floorf(center - half); x < (int)ceilf(center + half); x++) {
+            if (x < 0 || x >= c->w) continue;
+            float a = menu_bound(half + 0.5f - fabsf((float)x + 0.5f - center), 0.f, 1.f);
+            uint32_t v = c->px[(size_t)from * (size_t)c->w + (size_t)x], t = 0;
+            uint32_t *dest = &c->px[(size_t)to * (size_t)c->w + (size_t)x];
+            for (unsigned shift = 0; shift < 32; shift += 8) {
+                unsigned k = (unsigned)lroundf((float)((v >> shift) & 255u) * a +
+                                              (float)((*dest >> shift) & 255u) * (1.f - a));
+                t |= k << shift;
+            }
+            *dest = t;
+        }
+    }
+}
+
 static void render(Popup *p)
 {
     advance(p);
@@ -363,9 +408,10 @@ static void render(Popup *p)
             canvas_clear(c);
             if (!p->plain)
                 ui_panel(c, &p->glass, p->x, p->y, p->ox, p->oy, p->w * p->s, p->h * p->s,
-                         p->radius * p->s, p->s, app.dark, app.cfg.style == 4 ? 4 : 0);
+                         p->radius * p->s, p->s, app.dark, app.cfg.style == 4 ? 4 : p->menu_surface ? 1 : 0);
             else if (p->body_draw)
                 p->body_draw(p, c);
+            if (p->menu_surface) menu_marker(p, c);
             image_free(&p->body);
             if (image_alloc(&p->body, p->cw, p->ch)) memcpy(p->body.px, c->px, bytes);
         }
@@ -382,6 +428,10 @@ static void render(Popup *p)
         layout(p);
         image_free(&p->body);
         if (p->plain || !app.cfg.fast_popups) capture(p);
+        else if (app.cfg.style != 4) {
+            p->glass.clean = false;
+            SetTimer(p->hwnd, TIMER_POPUP_GLASS, 130, NULL);
+        }
         w0 = p->w;
         h0 = p->h;
         u->pressed = u->released = false;

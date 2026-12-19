@@ -47,7 +47,7 @@ static struct {
     float      bright;
     bool       have_bright, dark;
     float      warm;
-    bool first_read_pending;
+    bool first_read_pending, stats_on;
     /* radios and networks */
     WifiNet    nets[32];
     int        nnets;
@@ -125,18 +125,27 @@ static void open_uri(const wchar_t *u) { ShellExecuteW(NULL, L"open", u, NULL, N
 
 static void go(int view)
 {
+    bool hold = view >= PANEL_STATS;
+    if (hold != S.stats_on) {
+        stats_hold(hold);
+        S.stats_on = hold;
+        if (hold) net_read(&S.net);
+    }
     S.view = view;
     S.pass_for = -1;
     S.first_read_pending = false;
-    S.read_at = view == PANEL_CALENDAR || view == PANEL_WEATHER || view == PANEL_STATS ? GetTickCount64() : 0;
-    if (S.p) S.p->dirty = true;
+    S.read_at = view == PANEL_CALENDAR || view == PANEL_WEATHER || view >= PANEL_STATS ? GetTickCount64() : 0;
+    if (S.p) { S.p->dirty = true; S.p->ui.again = true; }
 }
 
 /* ---------- small pieces ---------- */
 
 static void card(Ui *u, float x, float y, float w, float h)
 {
-    canvas_rrect(u->c, x, y, w, h, 14.f * u->s, u->th.tile, u->th.tile, 0.f);
+    bool dark = u->th.dark;
+    Rgba fill = dark ? col4(0.13f, 0.17f, 0.24f, 0.75f) : col4(1.f, 1.f, 1.f, 0.54f);
+    Rgba edge = dark ? col4(0.81f, 0.89f, 1.f, 0.12f) : col4(1.f, 1.f, 1.f, 0.67f);
+    canvas_rrect(u->c, x, y, w, h, 13.f * u->s, fill, edge, fmaxf(1.f, 0.75f * u->s));
 }
 
 /* an iOS-style switch; returns true when flipped */
@@ -163,7 +172,7 @@ static bool header(Ui *u, Popup *p, const wchar_t *title, int sw, bool on, bool 
 {
     float s = u->s, x = p->ox + 14.f * s, cy = p->oy + 26.f * s;
     bool back = false;
-    if (S.root == PANEL_CONTROL) {
+    if (S.root == PANEL_CONTROL || S.view == PANEL_MEMORY || S.view == PANEL_THERMALS) {
         if (ui_round_button(u, 9001, x + 11.f * s, cy, 12.f * s, GL_BACK, false, true)) back = true;
         x += 30.f * s;
     }
@@ -977,6 +986,68 @@ static void draw_weather(Popup *p, Ui *u)
 
 /* ---------- Activity (usage monitor) ---------- */
 
+static void meter(Ui *u, float x, float y, float w, float fraction)
+{
+    float s = u->s;
+    canvas_rrect(u->c, x, y, w, 5.f * s, 2.5f * s, u->th.track, u->th.track, 0.f);
+    if (fraction > 0.f)
+        canvas_rrect(u->c, x, y, fminf(fraction, 1.f) * w, 5.f * s, 2.5f * s, u->th.accent, u->th.accent, 0.f);
+}
+
+static void draw_memory(Popup *p, Ui *u)
+{
+    float s = u->s, x = p->ox + 12.f * s, xr = p->ox + 304.f * s, oy = p->oy, w = 306.f * s;
+    p->w = 330.f;
+    if (header(u, p, L"Memory", 0, false, NULL)) { go(PANEL_STATS); return; }
+    const Stats *t = &S.st;
+    wchar_t used[24], total[24];
+    swprintf(used, ARRAYSIZE(used), L"\x2013");
+    swprintf(total, ARRAYSIZE(total), L"\x2013");
+    if (t->valid && t->ram_total) { stats_size_text(t->ram_used, used, 24); stats_size_text(t->ram_total, total, 24); }
+    int px = (int)lroundf(13.f * s);
+    card(u, x, oy + 59.f * s, w, 112.f * s);
+    ui_draw_text(u->c, L"Physical memory", x + 14.f * s, oy + 76.f * s, px, FW_SEMIBOLD, u->th.text, UI_LEFT, 0);
+    if (t->valid) sparkline(u->c, x + 14.f * s, oy + 90.f * s, w - 28.f * s, 30.f * s,
+                            t->hist[STAT_RAM], t->nhist, 100.f, u->th.accent, s);
+    meter(u, x + 14.f * s, oy + 128.f * s, w - 28.f * s, t->valid ? t->pct[STAT_RAM] / 100.f : 0.f);
+    ui_draw_text(u->c, used, x + 14.f * s, oy + 150.f * s, px, FW_SEMIBOLD, u->th.text, UI_LEFT, 0);
+    ui_draw_text(u->c, total, xr, oy + 150.f * s, px, FW_NORMAL, u->th.text2, UI_RIGHT, 0);
+    card(u, x, oy + 181.f * s, w, 158.f * s);
+    ui_draw_text(u->c, L"Top processes", x + 14.f * s, oy + 201.f * s, px, FW_SEMIBOLD, u->th.text, UI_LEFT, 0);
+    ui_draw_text(u->c, L"Working set", xr, oy + 201.f * s, (int)lroundf(11.f * s), FW_MEDIUM, u->th.text2, UI_RIGHT, 0);
+    for (int i = 0; i < t->process_count && i < STAT_PROCESS_MAX; i++) {
+        float y = oy + (225.f + 22.f * (float)i) * s;
+        stats_size_text(t->processes[i].bytes, used, 24);
+        ui_draw_text(u->c, t->processes[i].name, x + 14.f * s, y, px, FW_NORMAL, u->th.text, UI_LEFT, 194.f * s);
+        ui_draw_text(u->c, used, xr, y, px, FW_SEMIBOLD, u->th.text, UI_RIGHT, 0);
+    }
+    if (!t->process_count)
+        ui_draw_text(u->c, L"No readings yet", x + 14.f * s, oy + 231.f * s, px, FW_NORMAL, u->th.text2, UI_LEFT, 0);
+    p->h = 350.f;
+}
+
+static void draw_thermals(Popup *p, Ui *u)
+{
+    float s = u->s, x = p->ox + 12.f * s, w = 286.f * s, oy = p->oy;
+    p->w = 310.f;
+    if (header(u, p, L"Temperatures", 0, false, NULL)) { go(PANEL_STATS); return; }
+    const Stats *t = &S.st;
+    int px = (int)lroundf(13.f * s);
+    card(u, x, oy + 59.f * s, w, 92.f * s);
+    ui_draw_text(u->c, L"Processor", x + 14.f * s, oy + 76.f * s, px, FW_SEMIBOLD, u->th.text, UI_LEFT, 0);
+    if (t->valid) sparkline(u->c, x + 14.f * s, oy + 89.f * s, w - 28.f * s, 24.f * s,
+                            t->hist[STAT_CPU], t->nhist, 100.f, u->th.accent, s);
+    ui_draw_text(u->c, L"CPU temperature sensor unavailable", x + 14.f * s, oy + 132.f * s,
+                 (int)lroundf(11.f * s), FW_NORMAL, u->th.text2, UI_LEFT, w - 28.f * s);
+    card(u, x, oy + 161.f * s, w, 54.f * s);
+    wchar_t temp[32];
+    if (t->valid && t->gpu_celsius >= 0) swprintf(temp, ARRAYSIZE(temp), L"%d \x00B0" L"C", t->gpu_celsius);
+    else wcscpy(temp, L"Unavailable");
+    ui_draw_text(u->c, L"GPU Core", x + 14.f * s, oy + 188.f * s, px, FW_SEMIBOLD, u->th.text, UI_LEFT, 0);
+    ui_draw_text(u->c, temp, x + w - 14.f * s, oy + 188.f * s, px, FW_SEMIBOLD, u->th.text, UI_RIGHT, 0);
+    p->h = 226.f;
+}
+
 static void draw_stats(Popup *p, Ui *u)
 {
     float s = u->s, W = 330.f, ox = p->ox, oy = p->oy;
@@ -984,10 +1055,16 @@ static void draw_stats(Popup *p, Ui *u)
     if (header(u, p, L"Activity", 0, false, NULL)) { go(PANEL_CONTROL); return; }
     const Stats *t = &S.st;
     float y = 58.f;
+    if (ui_row(u, 1701, ox + 8.f*s, oy + y*s, 150.f*s, 28.f*s, GL_MEMORY, L"Memory", L">", false, true, false)) {
+        go(PANEL_MEMORY); return;
+    }
+    if (ui_row(u, 1702, ox + 166.f*s, oy + y*s, 156.f*s, 28.f*s, NULL, L"Temperatures", L">", false, true, false)) {
+        go(PANEL_THERMALS); return;
+    }
+    y += 36.f;
     if (!t->valid) {
         ui_draw_text(u->c, L"Reading\x2026", ox + 18.f * s, oy + (y + 14.f) * s, (int)lroundf(12.f * s), FW_NORMAL, u->th.text2, UI_LEFT, 0.f);
         p->h = y + 40.f;
-        u->again = true;
         return;
     }
     static const wchar_t *const names[STAT_COUNT] = { L"Processor", L"Memory", L"Graphics", L"Disk" };
@@ -1063,7 +1140,7 @@ static void draw(Popup *p, Ui *u)
         }
         read_system();
     }
-    if (S.view == PANEL_STATS) stats_get(&S.st);
+    if (S.view >= PANEL_STATS) stats_get(&S.st);
     else if (S.view == PANEL_WIFI && GetTickCount64() - S.read_at > 1800) read_system();
     switch (S.view) {
     case PANEL_CONTROL:   draw_control(p, u); break;
@@ -1075,6 +1152,8 @@ static void draw(Popup *p, Ui *u)
     case PANEL_CALENDAR:  draw_calendar(p, u); break;
     case PANEL_WEATHER:   draw_weather(p, u); break;
     case PANEL_STATS:     draw_stats(p, u); break;
+    case PANEL_MEMORY:    draw_memory(p, u); break;
+    case PANEL_THERMALS:  draw_thermals(p, u); break;
     }
 }
 
@@ -1094,8 +1173,6 @@ int panel_show(int which, const PanelHost *h)
             weather_refresh(cfg()->weather_lat, cfg()->weather_lon, cfg()->weather_units == 1);
     }
 
-    bool show_stats = which == PANEL_STATS;
-    if (show_stats) { stats_hold(true); net_read(&S.net); }
     Popup p;
     memset(&p, 0, sizeof p);
     p.draw = draw;
@@ -1111,7 +1188,7 @@ int panel_show(int which, const PanelHost *h)
     p.bar_ctx = h->bar_ctx;
     p.bar_current = h->bar_current;
     popup_run(&p);
-    if (show_stats) stats_hold(false);
+    if (S.stats_on) { stats_hold(false); S.stats_on = false; }
     S.p = NULL;
     SecureZeroMemory(S.pass, sizeof S.pass);
     return p.switch_to;

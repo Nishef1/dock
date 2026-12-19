@@ -42,6 +42,7 @@ enum {
     ID_OPEN = 100, ID_SHOWFOLDER, ID_PIN, ID_UNPIN, ID_QUIT_APP, ID_EMPTY_BIN,
     ID_AUTOHIDE, ID_MAGNIFY, ID_POS_LEFT, ID_POS_BOTTOM, ID_POS_RIGHT,
     ID_SETTINGS, ID_EXIT, ID_ADD_SEPARATOR, ID_REMOVE_SEPARATOR,
+    ID_PICK_APP, ID_EDIT_ICON, ID_RESET_ICON, ID_SHORTCUT0 = 200,
     ID_WINDOW0 = 300,       /* + window index */
     ID_FILE0 = 400          /* + stack entry  */
 };
@@ -1253,6 +1254,22 @@ static void show_launchpad_menu(int idx)
     else if (cmd == ID_SETTINGS) settings_open_group(GROUP_LAUNCHPAD);
 }
 
+static const struct {
+    const wchar_t *label, *path;
+} shortcuts[] = {
+    { L"Downloads", L"shell:Downloads" },
+    { L"This PC", L"shell:MyComputerFolder" },
+    { L"Control Panel", L"shell:ControlPanelFolder" },
+    { L"Recycle Bin", L"shell:RecycleBinFolder" },
+};
+
+static bool has_shortcut(const wchar_t *path)
+{
+    for (int i = 0; i < app.napps; i++)
+        if (!app.apps[i].separator && !_wcsicmp(app.apps[i].path, path)) return true;
+    return false;
+}
+
 static void show_menu(int idx)
 {
     preview_hide();
@@ -1280,13 +1297,24 @@ static void show_menu(int idx)
         AppendMenuW(m, MF_STRING, ID_OPEN, bin ? L"Open Recycle Bin" : selected.nwin ? L"Open Again" : L"Open");
         if (!is_shell_path(selected.path) && GetFileAttributesW(selected.path) != INVALID_FILE_ATTRIBUTES)
             AppendMenuW(m, MF_STRING, ID_SHOWFOLDER, L"Show in File Explorer");
-        if (bin) AppendMenuW(m, MF_STRING | (d.bin_empty ? MF_GRAYED : 0), ID_EMPTY_BIN, L"Empty Recycle Bin");
         if (selected.nwin) AppendMenuW(m, MF_STRING, ID_QUIT_APP,
                                       selected.nwin == 1 ? L"Close Window" : L"Close App Windows");
         if (selected.pinned || app.napps < APP_MAX_ITEMS) {
             AppendMenuW(m, MF_SEPARATOR, 0, NULL);
-            AppendMenuW(m, MF_STRING, selected.pinned ? ID_UNPIN : ID_PIN,
-                        selected.pinned ? L"Remove from Dock" : L"Pin to Dock");
+            if (selected.pinned) {
+                HMENU options = CreatePopupMenu();
+                if (options) {
+                    AppendMenuW(options, MF_STRING, ID_EDIT_ICON, L"Choose Icon\x2026");
+                    if (selected.icon_file[0]) AppendMenuW(options, MF_STRING, ID_RESET_ICON, L"Use Default Icon");
+                    AppendMenuW(options, MF_SEPARATOR, 0, NULL);
+                    AppendMenuW(options, MF_STRING, ID_UNPIN, L"Remove from Dock");
+                    AppendMenuW(m, MF_POPUP, (UINT_PTR)options, L"Dock Options");
+                } else AppendMenuW(m, MF_STRING, ID_UNPIN, L"Remove from Dock");
+            } else AppendMenuW(m, MF_STRING, ID_PIN, L"Pin to Dock");
+        }
+        if (bin) {
+            AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+            AppendMenuW(m, MF_STRING | (d.bin_empty ? MF_GRAYED : 0), ID_EMPTY_BIN, L"Empty Recycle Bin");
         }
     }
     int separator = idx >= 0 && idx < d.count && d.items[idx].kind == ITEM_SEPARATOR
@@ -1301,7 +1329,18 @@ static void show_menu(int idx)
     }
     if (separator >= 0) AppendMenuW(m, MF_STRING, ID_REMOVE_SEPARATOR, L"Remove Separator");
     if (!it && separator < 0) {
-        if (app.napps < APP_MAX_ITEMS) AppendMenuW(m, MF_STRING, ID_ADD_SEPARATOR, L"Add Separator Here");
+        if (app.napps < APP_MAX_ITEMS) {
+            AppendMenuW(m, MF_STRING, ID_PICK_APP, L"Add App or File\x2026");
+            HMENU shortcuts_menu = CreatePopupMenu();
+            if (shortcuts_menu) {
+                for (int i = 0; i < (int)ARRAYSIZE(shortcuts); i++)
+                    AppendMenuW(shortcuts_menu, MF_STRING | (has_shortcut(shortcuts[i].path) ? MF_GRAYED : 0),
+                                ID_SHORTCUT0 + i, shortcuts[i].label);
+                AppendMenuW(m, MF_POPUP, (UINT_PTR)shortcuts_menu, L"Add System Shortcut");
+            }
+            AppendMenuW(m, MF_STRING, ID_ADD_SEPARATOR, L"Add Separator Here");
+            AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+        }
         HMENU posm = CreatePopupMenu();
         if (posm) {
             AppendMenuW(posm, MF_STRING | (d.pos == POS_LEFT ? MF_CHECKED : 0), ID_POS_LEFT, L"Left");
@@ -1334,7 +1373,17 @@ static void show_menu(int idx)
         if (IsWindow(target) && apps_owns_window(it, target)) apps_activate(target);
         return;
     }
+    if (cmd >= ID_SHORTCUT0 && cmd < ID_SHORTCUT0 + (int)ARRAYSIZE(shortcuts)) {
+        const wchar_t *path = shortcuts[cmd - ID_SHORTCUT0].path;
+        if (app.napps < APP_MAX_ITEMS && !has_shortcut(path) && config_pin(app.cfg_path, path)) app_reload();
+        return;
+    }
     switch (cmd) {
+    case ID_PICK_APP: settings_pin_picker(d.hwnd); break;
+    case ID_EDIT_ICON:
+    case ID_RESET_ICON:
+        if (it && it->pinned) settings_edit_dock_icon(d.hwnd, selected.entry, selected.path, cmd == ID_RESET_ICON);
+        break;
     case ID_OPEN:
         if (it && launch_item(it)) start_bounce(it);
         break;

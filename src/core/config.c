@@ -71,7 +71,7 @@ const Setting kSettings[] = {
 
     { "dock", "zoom_trigger", NULL, SET_ENUM, OFF(zoom_trigger), 0, 0, 1, 1, "",
       "hover|click", L"Hover|Click", L"Zoom trigger", GROUP_MAGNIFY },
-    { "dock", "fast_popups", NULL, SET_BOOL, OFF(fast_popups), 1, 0, 1, 1, "", NULL, NULL, L"Instant menus and panels", GROUP_ANIM },
+    { "dock", "fast_popups", NULL, SET_BOOL, OFF(fast_popups), 1, 0, 1, 1, "", NULL, NULL, L"Open menus before capturing glass", GROUP_ANIM },
     { "dock", "bounce",             NULL,            SET_BOOL,  OFF(bounce),             1,    0,    1,    1,  "",   NULL, NULL, L"Bounce while an app opens", GROUP_ANIM },
     { "dock", "bounce_height",      NULL,            SET_FLOAT, OFF(bounce_height),      50,   0,    150,  5,  "%",  NULL, NULL, L"Bounce height", GROUP_ANIM },
     { "dock", "bounce_duration",    NULL,            SET_FLOAT, OFF(bounce_duration),    900,  200,  3000, 50, "ms", NULL, NULL, L"Bounce duration", GROUP_ANIM },

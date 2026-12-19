@@ -16,6 +16,8 @@
 #include <netioapi.h>
 #include <pdh.h>
 #include <pdhmsg.h>
+#include <tlhelp32.h>
+#include <psapi.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -27,6 +29,34 @@ static INIT_ONCE once = INIT_ONCE_STATIC_INIT;
 static Stats cur;
 static volatile LONG want, holds, running, use_gpu, use_nv, interval = 1000;
 static HANDLE wake_ev;
+
+static void read_process_memory(Stats *s)
+{
+    s->process_count = 0;
+    HANDLE list = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (list == INVALID_HANDLE_VALUE) return;
+    PROCESSENTRY32W row = {0};
+    row.dwSize = sizeof row;
+    if (Process32FirstW(list, &row)) do {
+        if (!row.th32ProcessID) continue;
+        HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, row.th32ProcessID);
+        if (!h) continue;
+        PROCESS_MEMORY_COUNTERS pm = {0};
+        pm.cb = sizeof pm;
+        BOOL ok = K32GetProcessMemoryInfo(h, &pm, sizeof pm);
+        CloseHandle(h);
+        if (!ok || !pm.WorkingSetSize) continue;
+        int n = s->process_count, at = 0;
+        while (at < n && s->processes[at].bytes >= pm.WorkingSetSize) at++;
+        if (at >= STAT_PROCESS_MAX) continue;
+        if (n < STAT_PROCESS_MAX) s->process_count = ++n;
+        for (int i = n - 1; i > at; i--) s->processes[i] = s->processes[i - 1];
+        s->processes[at].bytes = pm.WorkingSetSize;
+        wcsncpy(s->processes[at].name, row.szExeFile, ARRAYSIZE(s->processes[at].name) - 1);
+        s->processes[at].name[ARRAYSIZE(s->processes[at].name) - 1] = 0;
+    } while (Process32NextW(list, &row));
+    CloseHandle(list);
+}
 
 static BOOL CALLBACK init_lock(PINIT_ONCE o, PVOID p, PVOID *c)
 {
@@ -269,6 +299,7 @@ static DWORD WINAPI thread(void *arg)
     s.vram_total = s.vram_used = 0;
     read_net(&r, &s);
     WaitForSingleObject(wake_ev, 300);              /* a first reading soon */
+    ULONGLONG process_at = 0;
     while (active()) {
         if (r.pdh) PdhCollectQueryData(r.q);
         float cpu = read_cpu(&r);
@@ -290,12 +321,21 @@ static DWORD WINAPI thread(void *arg)
         /* the GPU counter lists every engine of every process, so it is read
            only when something shows it: each time while the Activity panel is
            open, every other time for the menu bar or tray */
-        bool gpu_shown = holds > 0 || InterlockedCompareExchange(&use_gpu, 0, 0);
-        if (r.gpu && gpu_shown && (holds > 0 || (r.tick & 1) == 0)) {
+        bool held = InterlockedCompareExchange(&holds, 0, 0) > 0;
+        bool gpu_shown = held || InterlockedCompareExchange(&use_gpu, 0, 0);
+        ULONGLONG now = GetTickCount64();
+        if (held && (!process_at || now - process_at >= 5000)) {
+            read_process_memory(&s);
+            process_at = now;
+        } else if (!held && process_at) {
+            process_at = 0;
+            s.process_count = 0;
+        }
+        if (r.gpu && gpu_shown && (held || (r.tick & 1) == 0)) {
             PdhCollectQueryData(r.qg);
             r.gpu_last = read_gpu(&r);
         }
-        if (InterlockedCompareExchange(&use_nv, 0, 0)) {
+        if (held || InterlockedCompareExchange(&use_nv, 0, 0)) {
             if (r.tick % 3 == 0 || !r.nv.attempted) nv_read(&r.nv, &s);
         } else {
             s.gpu_celsius = -1;
@@ -352,6 +392,7 @@ void stats_hold(bool on)
     InterlockedAdd(&holds, on ? 1 : -1);
     if (holds < 0) InterlockedExchange(&holds, 0);
     update();
+    if (wake_ev) SetEvent(wake_ev);
 }
 
 void stats_get(Stats *out)

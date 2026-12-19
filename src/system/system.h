@@ -89,6 +89,11 @@ void net_speed_text(unsigned long long bps, wchar_t *out, int cap);
 
 enum { STAT_CPU = 0, STAT_RAM, STAT_GPU, STAT_DISK, STAT_COUNT };
 #define STAT_HISTORY 60
+#define STAT_PROCESS_MAX 5
+typedef struct ProcessMemory {
+    wchar_t name[96];
+    unsigned long long bytes;
+} ProcessMemory;
 
 typedef struct Stats {
     bool   valid;
@@ -102,6 +107,8 @@ typedef struct Stats {
     unsigned long long disk_free, disk_total;     /* system drive, bytes */
     double net_down, net_up;                      /* bytes per second */
     double net_hist_down[STAT_HISTORY], net_hist_up[STAT_HISTORY];
+    int    process_count;
+    ProcessMemory processes[STAT_PROCESS_MAX];  /* working set, sampled only for Activity */
     int    cores;
     wchar_t cpu_name[96], gpu_name[96];
 } Stats;

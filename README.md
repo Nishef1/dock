@@ -35,7 +35,7 @@ One small executable, no runtime, no background CPU when you are not touching it
 - Scroll over an icon to step through that app's windows.
 - Drop a file on an app to open it there; drop an app or folder on the dock to pin it.
 - Pinned folders such as Downloads can open as stacks; Recycle Bin opens in Explorer.
-- Right-click an app for its open windows, launch or close actions, and pinning. Right-click a separator to remove it, or the empty dock for position, hiding, magnification and Dock Settings. Startup is in Behaviour.
+- Right-click an app for open windows, launch/close actions and Dock Options for its icon. The empty dock can pin an app, file or system shortcut. Right-click a separator to remove it, or the empty dock for position, hiding, magnification and Dock Settings. Startup is in Behaviour.
 - Click like macOS: launch or bring forward; click the front app again to cycle its
   windows or minimise it.
 - Icons bounce while an app opens and when it asks for attention.
@@ -66,6 +66,7 @@ One small executable, no runtime, no background CPU when you are not touching it
   - **The front app's icon, name and menus:** its real menus for classic Windows apps,
     and File / Edit / View / Window menus that send the usual shortcuts for others.
     Hover across the menus to switch between them, like macOS.
+  - **Activity:** A dedicated memory pane shows usage history and the working set of top processes. Temperatures shows supported GPU readings and labels unavailable sensors.
   - **Control Center:** Wi-Fi, Bluetooth, dark mode, Night Shift (warmer colours),
     display brightness, volume and output device, and media keys.
   - **Network:** shows the connection you actually use. Ethernet first, with its

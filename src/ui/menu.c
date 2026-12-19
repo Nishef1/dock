@@ -6,6 +6,7 @@
  * own File / Edit / View menus in LiteDock's style.
  */
 #include "menu.h"
+#include "menu_geometry.h"
 #include "app/app.h"
 #include <math.h>
 #include <stdlib.h>
@@ -37,7 +38,7 @@ typedef struct MenuCtx {
     float      lmx, lmy;          /* last pointer position, to tell hover from stillness */
     float      row_h, sep_h, pad;
     float      row_y[MAX_ITEMS];
-    bool       any_check;
+    float      scroll, content;
 } MenuCtx;
 
 static void clean_text(const wchar_t *raw, wchar_t *text, int tcap, wchar_t *key, int kcap)
@@ -131,7 +132,6 @@ static void read_menu(MenuCtx *m)
         it->sub = mii.hSubMenu;
         it->disabled = (mii.fState & (MFS_DISABLED | MFS_GRAYED)) != 0;
         it->checked = (mii.fState & MFS_CHECKED) != 0;
-        if (it->checked) m->any_check = true;
         m->n++;
     }
     while (m->n && m->it[m->n - 1].sep) m->n--;
@@ -140,12 +140,11 @@ static void read_menu(MenuCtx *m)
 static void measure(MenuCtx *m, Popup *p)
 {
     float s = (float)win_dpi(NULL) / 96.f;
-    m->row_h = 22.f;                  /* macOS: 22 pt rows, 5 pt inset, 9 pt separators */
+    m->row_h = 27.f;
     m->sep_h = 9.f;
-    m->pad = 5.f;
+    m->pad = 6.f;
     int px = (int)lroundf(13.f * s);
     float wmax = 0.f, kmax = 0.f;
-    bool glyph_col = false;
     float y = m->pad;
     for (int i = 0; i < m->n; i++) {
         MItem *it = &m->it[i];
@@ -157,9 +156,14 @@ static void measure(MenuCtx *m, Popup *p)
         float k = it->sub ? 14.f : (it->key[0] ? ui_text_w(it->key, px, FW_NORMAL) / s : 0.f);
         if (k > kmax) kmax = k;
     }
-    (void)glyph_col;
     p->w = fminf(460.f, fmaxf(180.f, 10.f + 22.f + wmax + (kmax > 0.f ? kmax + 34.f : 16.f) + 12.f));
-    p->h = y + m->pad;
+    m->content = y - m->pad;
+    MONITORINFO mon = {0};
+    mon.cbSize = sizeof mon;
+    if (GetMonitorInfoW(MonitorFromRect(&p->anchor, MONITOR_DEFAULTTONEAREST), &mon)) {
+        p->w = fminf(p->w, (float)(mon.rcWork.right - mon.rcWork.left) / s - 24.f);
+        p->h = fminf(y + m->pad, (float)(mon.rcWork.bottom - mon.rcWork.top) / s - 32.f);
+    } else p->h = y + m->pad;
 }
 
 static int next_row(const MenuCtx *m, int from, int dir)
@@ -176,7 +180,23 @@ static void draw_menu(Popup *p, Ui *u)
     MenuCtx *m = (MenuCtx *)p->ctx;
     const MenuOpts *o = m->o;
     float s = u->s;
-    float x = p->ox + 5.f * s, w = p->w * s - 10.f * s;
+    float x = p->ox + 6.f * s, w = p->w * s - 12.f * s;
+    float viewport = p->h - 2.f * m->pad;
+    float limit = menu_scroll_limit(viewport, m->content);
+    if (u->wheel) {
+        float target = menu_bound(m->scroll - u->wheel * 3.f * m->row_h, 0.f, limit);
+        if (target > 0.f && target < limit) {
+            int row = 0;
+            while (row + 1 < m->n &&
+                   fabsf(m->row_y[row + 1] - m->pad - target) < fabsf(m->row_y[row] - m->pad - target)) row++;
+            target = menu_bound(m->row_y[row] - m->pad, 0.f, limit);
+        }
+        m->scroll = target;
+        u->wheel = 0.f;
+        m->hover_row = m->sel = -1;
+    }
+    int prior = m->sel;
+    u->th.accent = (Rgba){ 0.14f, 0.35f, 0.79f, 1.f };
 
     /* keyboard */
     if (u->key == VK_DOWN) m->sel = next_row(m, m->sel < 0 ? -1 : m->sel, 1);
@@ -212,6 +232,14 @@ static void draw_menu(Popup *p, Ui *u)
         }
     }
     u->nchars = 0;
+    if (m->sel >= 0 && m->sel != prior)
+        m->scroll = menu_visible_offset(m->row_y[m->sel] - m->pad, m->row_h, m->scroll, viewport, m->content);
+    if (limit > 0.f) {
+        w -= 7.f * s;
+        float bar = fmaxf(14.f, viewport * viewport / m->content) * s;
+        float bar_y = p->oy + m->pad * s + (viewport * s - bar) * m->scroll / limit;
+        canvas_rrect(u->c, x + w + 3.f * s, bar_y, 2.f * s, bar, s, u->th.track, u->th.track, 0.f);
+    }
 
     bool moved = fabsf(u->mx - m->lmx) > 0.5f || fabsf(u->my - m->lmy) > 0.5f;
     m->lmx = u->mx;
@@ -219,12 +247,20 @@ static void draw_menu(Popup *p, Ui *u)
 
     for (int i = 0; i < m->n; i++) {
         MItem *it = &m->it[i];
-        float y = p->oy + m->row_y[i] * s;
+        float row = m->row_y[i] - m->pad - m->scroll;
+        float full = it->sep ? m->sep_h : m->row_h;
+        if (row < -0.01f || row + full > viewport + 0.01f) continue;
+        float y = p->oy + (m->row_y[i] - m->scroll) * s;
         if (it->sep) {
             ui_separator(u, x + 6.f * s, y + m->sep_h * s * 0.5f, w - 12.f * s);
             continue;
         }
         float h = m->row_h * s;
+        if (!o->target && i == 0 && it->disabled && !it->id) {
+            ui_draw_text(u->c, it->text, x + 13.f * s, y + h * 0.5f, (int)lroundf(12.f * s),
+                         FW_SEMIBOLD, u->th.text2, UI_LEFT, w - 22.f * s);
+            continue;
+        }
         bool inside = ui_inside(u, x, y, w, h);
         if (inside && moved) m->sel = it->disabled ? -1 : i;
         if (inside && !it->disabled && it->sub) {
@@ -269,7 +305,8 @@ static int run(HMENU menu, const MenuOpts *o, Popup *parent, const RECT *keep, R
     p.ctx = m;
     p.anchor = anchor;
     p.place = place;
-    p.radius = 10.f;
+    p.radius = 13.f;
+    p.menu_surface = true;
     p.parent = parent;
     if (keep) p.keep = *keep;
     p.no_activate = parent != NULL;
@@ -289,8 +326,8 @@ static int run(HMENU menu, const MenuOpts *o, Popup *parent, const RECT *keep, R
             m->want_sub = -1;
             m->hover_row = -1;
             float s = p.s;
-            RECT row = { p.x + (int)p.ox, p.y + (int)(p.oy + m->row_y[i] * s),
-                         p.x + p.cw - (int)p.ox, p.y + (int)(p.oy + (m->row_y[i] + m->row_h) * s) };
+            RECT row = { p.x + (int)p.ox, p.y + (int)(p.oy + (m->row_y[i] - m->scroll) * s),
+                         p.x + p.cw - (int)p.ox, p.y + (int)(p.oy + (m->row_y[i] - m->scroll + m->row_h) * s) };
             RECT a = row;
             a.right -= (int)lroundf(4.f * s);
             int sub_place = (place == POP_LEFT) ? POP_LEFT : POP_RIGHT;

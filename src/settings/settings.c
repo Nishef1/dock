@@ -730,28 +730,7 @@ static void run_action(void)
         int sel = w.app_sel;
         if (sel < 0 || sel >= app.napps || app.apps[sel].separator) break;
         AppEntry item = app.apps[sel];
-        wchar_t file[MAX_PATH] = L"";
-        if (act == ACT_CHOOSE_ICON) {
-            OPENFILENAMEW of = {0};
-            of.lStructSize = sizeof of;
-            of.hwndOwner = w.wnd;
-            of.lpstrFilter = L"Windows icon files (*.ico)\0*.ico\0";
-            of.lpstrFile = file;
-            of.nMaxFile = ARRAYSIZE(file);
-            of.lpstrDefExt = L"ico";
-            of.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
-            if (!GetOpenFileNameW(&of)) break;
-            size_t len = wcslen(file);
-            HICON test = len >= 4 && _wcsicmp(file + len - 4, L".ico") == 0
-                       ? (HICON)LoadImageW(NULL, file, IMAGE_ICON, 32, 32, LR_LOADFROMFILE) : NULL;
-            if (!test) {
-                MessageBoxW(w.wnd, L"Choose a valid Windows .ico file.", APP_NAME, MB_OK | MB_ICONWARNING);
-                break;
-            }
-            DestroyIcon(test);
-        }
-        if (!app_set_pin_icon(item.entry, item.path, file))
-            MessageBoxW(w.wnd, L"The icon could not be saved. Reopen Settings and try again.", APP_NAME, MB_OK | MB_ICONWARNING);
+        settings_edit_dock_icon(w.wnd, item.entry, item.path, act == ACT_RESET_ICON);
         break;
     }
     case ACT_ADD_SEPARATOR: {
@@ -762,19 +741,7 @@ static void run_action(void)
         break;
     }
     case ACT_ADD_APP: {
-        wchar_t file[MAX_PATH] = L"";
-        OPENFILENAMEW of;
-        memset(&of, 0, sizeof of);
-        of.lStructSize = sizeof of;
-        of.hwndOwner = w.wnd;
-        of.lpstrFilter = L"Apps and shortcuts\0*.exe;*.lnk\0All files\0*.*\0";
-        of.lpstrFile = file;
-        of.nMaxFile = MAX_PATH;
-        of.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NODEREFERENCELINKS | OFN_NOCHANGEDIR;
-        if (GetOpenFileNameW(&of) && config_pin(app.cfg_path, file)) {
-            app_reload();
-            w.app_sel = app.napps - 1;
-        }
+        if (settings_pin_picker(w.wnd)) w.app_sel = app.napps - 1;
         break;
     }
     case ACT_ADD_FOLDER: {
@@ -981,6 +948,51 @@ void settings_sync(void)
     set_window_dark_title(w.wnd, app.dark);
     if (w.app_sel >= app.napps) w.app_sel = app.napps - 1;
     frame();
+}
+
+bool settings_pin_picker(HWND owner)
+{
+    if (app.napps >= APP_MAX_ITEMS) return false;
+    wchar_t file[MAX_PATH] = L"";
+    OPENFILENAMEW of = {0};
+    of.lStructSize = sizeof of;
+    of.hwndOwner = owner;
+    of.lpstrFilter = L"Apps and shortcuts\0*.exe;*.lnk\0All files\0*.*\0";
+    of.lpstrFile = file;
+    of.nMaxFile = ARRAYSIZE(file);
+    of.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NODEREFERENCELINKS | OFN_NOCHANGEDIR;
+    if (!GetOpenFileNameW(&of) || app.napps >= APP_MAX_ITEMS) return false;
+    for (int i = 0; i < app.napps; i++)
+        if (!app.apps[i].separator && !_wcsicmp(app.apps[i].path, file)) return false;
+    if (!config_pin(app.cfg_path, file)) return false;
+    app_reload();
+    return true;
+}
+
+void settings_edit_dock_icon(HWND owner, int entry, const wchar_t *path, bool reset)
+{
+    wchar_t file[MAX_PATH] = L"";
+    if (!reset) {
+        OPENFILENAMEW of = {0};
+        of.lStructSize = sizeof of;
+        of.hwndOwner = owner;
+        of.lpstrFilter = L"Windows icon files (*.ico)\0*.ico\0";
+        of.lpstrFile = file;
+        of.nMaxFile = ARRAYSIZE(file);
+        of.lpstrDefExt = L"ico";
+        of.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+        if (!GetOpenFileNameW(&of)) return;
+        size_t len = wcslen(file);
+        HICON test = len >= 4 && _wcsicmp(file + len - 4, L".ico") == 0
+                   ? (HICON)LoadImageW(NULL, file, IMAGE_ICON, 32, 32, LR_LOADFROMFILE) : NULL;
+        if (!test) {
+            MessageBoxW(owner, L"Choose a valid Windows .ico file.", APP_NAME, MB_OK | MB_ICONWARNING);
+            return;
+        }
+        DestroyIcon(test);
+    }
+    if (!app_set_pin_icon(entry, path, file))
+        MessageBoxW(owner, L"The selected Dock item changed or could not be saved.", APP_NAME, MB_OK | MB_ICONWARNING);
 }
 
 void settings_open_group(int page)
