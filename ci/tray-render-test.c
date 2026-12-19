@@ -1,4 +1,5 @@
 #include "system/tray_pixels.h"
+#include "system/tray_input.h"
 #ifdef NDEBUG
 #undef NDEBUG
 #endif
@@ -35,6 +36,11 @@ int main(void)
     assert(tray_pixels(bg, TRAY_PX, px));
     assert(px[c] == 0xfff08020u);
     assert(px[c + 1] == 0);
+    assert(tray_pointer_stayed(-1918, 1024, -1920, 1024, 30));
+    assert(!tray_pointer_stayed(-1890, 1024, -1920, 1024, 30));
+    assert(!tray_pointer_stayed(-1920, 1024, -1920, 1024, 1101));
+    assert(tray_absolute_axis(-960, -1920, 3840) == 16392);
+    assert(tray_absolute_axis(1600, -1920, 5760) < 65536);
     puts("Tray pixels preserve a coloured icon and omit empty background.");
     return 0;
 }

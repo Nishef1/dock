@@ -1,4 +1,5 @@
 #include "tray_mirror.h"
+#include "tray_input.h"
 #include <uiautomationclient.h>
 #include <oleauto.h>
 #include <stdlib.h>
@@ -18,6 +19,9 @@ static struct {
     unsigned epoch;
     bool busy, refresh;
     uint64_t request_id;
+    bool right_click;
+    POINT click_from;
+    ULONGLONG click_at;
     wchar_t request_name[96];
     TrayMirrorEntry snapshot[TRAY_MIRROR_MAX];
 } T;
@@ -163,7 +167,27 @@ static bool invoke(IUIAutomationElement *e)
     return false;
 }
 
-static int scan(IUIAutomation *u, TrayMirrorEntry *out, int limit, bool refresh, uint64_t click, const wchar_t *name, bool *clicked)
+static bool native_context(HWND tray, const Candidate *a, POINT from, ULONGLONG at)
+{
+    POINT now;
+    if (!GetCursorPos(&now) || !tray_pointer_stayed(now.x, now.y, from.x, from.y, GetTickCount64()-at) ||
+        (GetAsyncKeyState(VK_LBUTTON) & 0x8000) || (GetAsyncKeyState(VK_RBUTTON) & 0x8000)) return false;
+    POINT p = {a->rect.left + (a->rect.right-a->rect.left)/2, a->rect.top + (a->rect.bottom-a->rect.top)/2};
+    if (!owner_at(tray, p.x, p.y)) return false;
+    int x = GetSystemMetrics(SM_XVIRTUALSCREEN), y = GetSystemMetrics(SM_YVIRTUALSCREEN);
+    int w = GetSystemMetrics(SM_CXVIRTUALSCREEN), h = GetSystemMetrics(SM_CYVIRTUALSCREEN);
+    if (w <= 0 || h <= 0 || p.x < x || p.y < y || p.x >= x+w || p.y >= y+h) return false;
+    INPUT in[3] = {0};
+    for (int i = 0; i < 3; i++) in[i].type = INPUT_MOUSE;
+    in[0].mi.dx = tray_absolute_axis(p.x, x, w);
+    in[0].mi.dy = tray_absolute_axis(p.y, y, h);
+    in[0].mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
+    in[1].mi.dwFlags = MOUSEEVENTF_RIGHTDOWN;
+    in[2].mi.dwFlags = MOUSEEVENTF_RIGHTUP;
+    return SendInput(ARRAYSIZE(in), in, sizeof in[0]) == ARRAYSIZE(in);
+}
+
+static int scan(IUIAutomation *u, TrayMirrorEntry *out, int limit, bool refresh, uint64_t click, const wchar_t *name, bool right_click, POINT from, ULONGLONG at, bool *clicked)
 {
     HWND shell = FindWindowW(L"Shell_TrayWnd", NULL);
     RECT area;
@@ -224,7 +248,8 @@ static int scan(IUIAutomation *u, TrayMirrorEntry *out, int limit, bool refresh,
             x->has_pixels = use_shot && grab_icon(&shot, shell, a->rect, dpi, x);
             if (!x->has_pixels) memset(x->px, 0, sizeof x->px);
         }
-        if (click && click == a->id && wcscmp(name, a->name) == 0 && !*clicked) *clicked = invoke(a->element);
+        if (click && click == a->id && wcscmp(name, a->name) == 0 && !*clicked)
+            *clicked = right_click ? native_context(shell, a, from, at) : invoke(a->element);
         IUIAutomationElement_Release(a->element);
     }
     end_shot(&shot);
@@ -255,6 +280,9 @@ static DWORD WINAPI work(void *unused)
         unsigned epoch = T.epoch;
         int limit = T.limit;
         uint64_t click = T.request_id;
+        bool right_click = T.right_click;
+        POINT from = T.click_from;
+        ULONGLONG at = T.click_at;
         wchar_t name[96];
         wcscpy(name, T.request_name);
         bool refresh = T.refresh;
@@ -263,10 +291,20 @@ static DWORD WINAPI work(void *unused)
         ReleaseSRWLockExclusive(&lock);
         TrayMirrorEntry view[TRAY_MIRROR_MAX] = {0};
         bool clicked = false;
-        int n = scan(u, view, limit, refresh, click, name, &clicked);
+        int n = scan(u, view, limit, refresh, click, name, right_click, from, at, &clicked);
         AcquireSRWLockExclusive(&lock);
         bool same_target = T.notify == notify && T.epoch == epoch;
         bool changed = false;
+        if (refresh && same_target) for (int i = 0; i < n; i++) {
+            if (view[i].has_pixels) continue;
+            for (int j = 0; j < T.count; j++) {
+                const TrayMirrorEntry *prev = &T.snapshot[j];
+                if (prev->has_pixels && view[i].id == prev->id && !wcscmp(view[i].name, prev->name)) {
+                    view[i] = *prev;  /* an obscured taskbar must not replace a known image */
+                    break;
+                }
+            }
+        }
         if (refresh && same_target && (T.count != n || memcmp(view, T.snapshot, (size_t)n * sizeof view[0]))) {
             T.count = n;
             memcpy(T.snapshot, view, (size_t)n * sizeof view[0]);
@@ -303,17 +341,25 @@ void tray_mirror_request(HWND notify, int limit)
     ReleaseSRWLockExclusive(&lock);
 }
 
-void tray_mirror_invoke(const TrayMirrorEntry *item)
+static void request_click(const TrayMirrorEntry *item, bool right)
 {
     if (!item || !item->id) return;
+    POINT from = {0};
+    if (right && !GetCursorPos(&from)) return;
     AcquireSRWLockExclusive(&lock);
     if (T.notify) {
         T.request_id = item->id;
+        T.right_click = right;
+        T.click_from = from;
+        T.click_at = GetTickCount64();
         wcscpy(T.request_name, item->name);
         wake_locked();
     }
     ReleaseSRWLockExclusive(&lock);
 }
+
+void tray_mirror_invoke(const TrayMirrorEntry *item) { request_click(item, false); }
+void tray_mirror_open_context(const TrayMirrorEntry *item) { request_click(item, true); }
 
 int tray_mirror_snapshot(TrayMirrorEntry *out)
 {

@@ -1,0 +1,23 @@
+name: Notification companion
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'extras/notification-companion/**'
+      - '.github/workflows/notice-companion.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build and validate unsigned MSIX
+        shell: pwsh
+        run: ./extras/notification-companion/pack.ps1 -Out "$env:RUNNER_TEMP/notice-companion"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: LiteDock-Notifications-unsigned-development
+          path: ${{ runner.temp }}/notice-companion/*.msix
+          if-no-files-found: error

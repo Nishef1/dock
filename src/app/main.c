@@ -38,6 +38,7 @@ static struct {
     HWND          wnd;             /* hidden message window */
     bool          wake;
     UINT          msg_open_settings;
+    bool          background_pending, overlap_pending;
     FILETIME      cfg_time;
     wchar_t       cfg_dir[MAX_PATH];
     HANDLE        dir_change;
@@ -283,7 +284,14 @@ static void check_fullscreen(void)
 
 static void background_changed_soon(void)
 {
-    SetTimer(m.wnd, T_BACKGROUND, 120, NULL);
+    if (!m.background_pending)
+        m.background_pending = SetTimer(m.wnd, T_BACKGROUND, 72, NULL) != 0;
+}
+
+static void overlap_changed_soon(void)
+{
+    if (!m.overlap_pending)
+        m.overlap_pending = SetTimer(m.wnd, T_FULLSCREEN, 32, NULL) != 0;
 }
 
 static void CALLBACK on_win_event(HWINEVENTHOOK hook, DWORD ev, HWND h, LONG obj, LONG child,
@@ -313,11 +321,11 @@ static void CALLBACK on_win_event(HWINEVENTHOOK hook, DWORD ev, HWND h, LONG obj
         menubar_foreground_changed(h);
         background_changed_soon();
     } else if (ev == EVENT_SYSTEM_MINIMIZEEND || ev == EVENT_SYSTEM_MINIMIZESTART) {
-        SetTimer(m.wnd, T_FULLSCREEN, 60, NULL);
+        overlap_changed_soon();
         background_changed_soon();
     } else if (ev == EVENT_OBJECT_LOCATIONCHANGE && obj == OBJID_WINDOW && child == CHILDID_SELF &&
                h == GetForegroundWindow()) {
-        SetTimer(m.wnd, T_FULLSCREEN, 60, NULL);
+        overlap_changed_soon();
         background_changed_soon();
     }
 }
@@ -353,8 +361,12 @@ static LRESULT CALLBACK app_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         if (wp != T_GLASS) KillTimer(h, wp);
         if (wp == T_SAVE) save_now();
         else if (wp == T_RELOAD) app_reload();
-        else if (wp == T_FULLSCREEN) check_fullscreen();
+        else if (wp == T_FULLSCREEN) {
+            m.overlap_pending = false;
+            check_fullscreen();
+        }
         else if (wp == T_BACKGROUND || wp == T_GLASS) {
+            if (wp == T_BACKGROUND) m.background_pending = false;
             dock_background_changed();
             menubar_background_changed();
         }

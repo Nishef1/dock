@@ -1236,19 +1236,7 @@ static void stats_context_menu(int index)
 
 static void tray_context_menu(int index)
 {
-    El *e = &b.el[index];
-    TrayMirrorEntry item = b.tray[e->index];
-    HMENU menu = CreatePopupMenu();
-    if (!menu) return;
-    wchar_t title[96];
-    wcscpy(title, item.name);
-    for (wchar_t *p = title; *p; p++) if (*p == L'\t' || *p == L'\r' || *p == L'\n') *p = L' ';
-    AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, title);
-    AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
-    AppendMenuW(menu, MF_STRING, 4200, L"Activate Tray Icon");
-    int id = menu_track_at(menu, item_rect(e), POP_BELOW_RIGHT);
-    DestroyMenu(menu);
-    if (id == 4200) tray_mirror_invoke(&item);
+    tray_mirror_open_context(&b.tray[b.el[index].index]);
 }
 
 static void tray_schedule(void)

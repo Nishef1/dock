@@ -1,0 +1,9 @@
+# LiteDock Notifications (optional companion)
+
+LiteDock's portable executable can display its own drive-connection banners. Reading existing browser and email **application toasts** is separate and uses Windows' [UserNotificationListener](https://learn.microsoft.com/en-us/windows/apps/develop/notifications/app-notifications/notification-listener) and the [package capability](https://learn.microsoft.com/en-us/uwp/schemas/appxpackage/uapmanifestschema/element-uap3-capability-manual). No scraping, database reads, OS notification removal, or network transfer.
+
+- Requires Windows 10/11 x64 (19041+), .NET 8 Desktop Runtime, and the installed, signed companion MSIX. The portable LiteDock download remains unchanged.
+- Build on Windows with the .NET 8 SDK and Windows SDK: `pwsh -File extras/notification-companion/pack.ps1`. It creates an **unsigned** developer artifact, not an installable release.
+- An authorized publisher can use `-CertificateThumbprint` with its existing deployment-trusted code-signing certificate in the current user's Personal store. Do not disable certificate verification or run as administrator to grant notification access.
+- Launch **LiteDock Notifications** from Start, choose the browser/email categories, then click **Enable with Windows permission** and approve in Windows. Minimize to keep it running. Stop or close it to stop mirroring. Optional message text is off by default; existing and original Windows notifications are not replayed or changed. Supported app names are defined in `Allowed` in the source. The companion has its own banner and no changes to the native taskbar menus.
+- Runtime acceptance: enable with the installed package, send a fresh test notification from one browser and one email app, check that the banners appear only for new items, and revoke access to verify that mirroring stops. A successful build alone does not satisfy this check.

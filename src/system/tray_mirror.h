@@ -17,6 +17,7 @@ typedef struct TrayMirrorEntry {
 
 void tray_mirror_request(HWND notify, int limit);
 void tray_mirror_invoke(const TrayMirrorEntry *item);
+void tray_mirror_open_context(const TrayMirrorEntry *item);
 int  tray_mirror_snapshot(TrayMirrorEntry *out);
 void tray_mirror_stop(void);
 
