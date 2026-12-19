@@ -166,47 +166,73 @@ static bool finish_icon(Image src, int max_px, bool shadow, IconMips *out)
     return icon_levels(&base, shadow, out);
 }
 
-static bool icon_load_shell(const wchar_t *path, int max_px, bool shadow, IconMips *out)
+static int64_t icon_tick(void)
+{
+    LARGE_INTEGER now;
+    QueryPerformanceCounter(&now);
+    return now.QuadPart;
+}
+
+static HICON timed_icon_from_list(int list, int idx, IconLoadTiming *timing)
+{
+    int64_t started = timing ? icon_tick() : 0;
+    HICON h = icon_from_list(list, idx);
+    if (timing) timing->acquire += icon_tick() - started;
+    return h;
+}
+
+static void read_icon_pixels(HICON h, Image *src, bool reject_padding, IconLoadTiming *timing)
+{
+    if (!h) return;
+    int64_t started = timing ? icon_tick() : 0;
+    bool got = icon_render_hicon(h, src);
+    DestroyIcon(h);
+    if (got && reject_padding && src->w >= 128) {
+        int r, b;
+        opaque_extent(src, &r, &b);
+        if (r <= 64 && b <= 64) image_free(src);
+    }
+    if (timing) timing->convert += icon_tick() - started;
+}
+
+static bool icon_load_shell(const wchar_t *path, int max_px, bool shadow, IconMips *out, IconLoadTiming *timing)
 {
     memset(out, 0, sizeof *out);
+    int64_t started = timing ? icon_tick() : 0;
     int idx = sys_icon_index(path);
-    Image src = { 0, 0, NULL };
-    HICON h = idx >= 0 ? icon_from_list(SHIL_JUMBO, idx) : NULL;
-    if (h) {
-        bool got = icon_render_hicon(h, &src);
-        DestroyIcon(h);
-        if (got && src.w >= 128) {
-            int r, b;
-            opaque_extent(&src, &r, &b);
-            if (r <= 64 && b <= 64) image_free(&src);   /* padded small icon */
-        }
-    }
+    if (timing) timing->lookup += icon_tick() - started;
+    Image src = {0};
+    if (idx >= 0) read_icon_pixels(timed_icon_from_list(SHIL_JUMBO, idx, timing), &src, true, timing);
     const int sizes[] = { SHIL_EXTRALARGE, SHIL_LARGE, SHIL_SMALL };
-    for (int i = 0; idx >= 0 && i < (int)ARRAYSIZE(sizes) && !src.px; i++) {
-        h = icon_from_list(sizes[i], idx);
-        if (!h) continue;
-        icon_render_hicon(h, &src);
-        DestroyIcon(h);
-    }
+    for (int i = 0; idx >= 0 && i < (int)ARRAYSIZE(sizes) && !src.px; i++)
+        read_icon_pixels(timed_icon_from_list(sizes[i], idx, timing), &src, false, timing);
     if (!src.px && !is_shell_path(path)) {
         HICON large = NULL;
-        if (ExtractIconExW(path, 0, &large, NULL, 1) && large) {
-            icon_render_hicon(large, &src);
-            DestroyIcon(large);
-        }
+        started = timing ? icon_tick() : 0;
+        UINT count = ExtractIconExW(path, 0, &large, NULL, 1);
+        if (timing) timing->acquire += icon_tick() - started;
+        if (count && large) read_icon_pixels(large, &src, false, timing);
     }
     if (!src.px) return false;
-    return finish_icon(src, max_px, shadow, out);
+    started = timing ? icon_tick() : 0;
+    bool ok = finish_icon(src, max_px, shadow, out);
+    if (timing) timing->finish += icon_tick() - started;
+    return ok;
 }
 
 bool icon_load(const wchar_t *path, int max_px, IconMips *out)
 {
-    return icon_load_shell(path, max_px, true, out);
+    return icon_load_shell(path, max_px, true, out, NULL);
+}
+
+bool icon_load_timed(const wchar_t *path, int max_px, IconMips *out, IconLoadTiming *timing)
+{
+    return icon_load_shell(path, max_px, false, out, timing);
 }
 
 bool icon_load_without_shadow(const wchar_t *path, int max_px, IconMips *out)
 {
-    return icon_load_shell(path, max_px, false, out);
+    return icon_load_timed(path, max_px, out, NULL);
 }
 
 bool icon_load_file(const wchar_t *path, int max_px, IconMips *out)

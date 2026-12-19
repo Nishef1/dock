@@ -12,6 +12,8 @@
 /* the shell's icon for a path, as a mip chain whose largest level is at
    least max_px, plus a soft shadow silhouette */
 bool icon_load(const wchar_t *path, int max_px, IconMips *out);
+typedef struct { int64_t lookup, acquire, convert, finish; } IconLoadTiming;
+bool icon_load_timed(const wchar_t *path, int max_px, IconMips *out, IconLoadTiming *timing);
 bool icon_load_without_shadow(const wchar_t *path, int max_px, IconMips *out);
 bool icon_load_file(const wchar_t *path, int max_px, IconMips *out);
 void icon_free(IconMips *m);

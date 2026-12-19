@@ -227,6 +227,7 @@ static SRWLOCK icon_lock = SRWLOCK_INIT;
 static unsigned icon_clock, icon_revision, icon_demand = 1;
 static unsigned icon_workers, announced_demand, icon_batch_loaded, icon_batch_peak;
 static ULONGLONG icon_batch_start;
+static IconLoadTiming icon_batch_timing;
 
 static unsigned icons_version(void)
 {
@@ -241,6 +242,9 @@ static DWORD WINAPI icon_worker(void *arg)
     (void)arg;
     HRESULT co = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+    bool profiling = GetEnvironmentVariableW(L"LITEDOCK_TRACE", NULL, 0) != 0;
+    LARGE_INTEGER freq;
+    QueryPerformanceFrequency(&freq);
     int batch = 0;
     ULONGLONG ping = GetTickCount64();
     for (;;) {
@@ -259,10 +263,16 @@ static DWORD WINAPI icon_worker(void *arg)
             bool complete = --icon_workers == 0;
             unsigned count = icon_batch_loaded, peak = icon_batch_peak;
             ULONGLONG began = icon_batch_start;
+            IconLoadTiming sums = icon_batch_timing;
             ReleaseSRWLockExclusive(&icon_lock);
             if (batch) popup_invalidate();
             if (complete && count) trace("launchpad: decoded %u queued icons in %llu ms (%u workers)",
                                          count, GetTickCount64() - began, peak);
+            if (complete && count && profiling && freq.QuadPart) {
+                double ms = 1000.0 / (double)freq.QuadPart;
+                trace("launchpad: icon stages %u samples (worker sums): lookup=%.1fms fetch=%.1fms pixels=%.1fms resize=%.1fms",
+                      count, sums.lookup*ms, sums.acquire*ms, sums.convert*ms, sums.finish*ms);
+            }
             break;
         }
         IconSlot *item = &icon_cache[slot];
@@ -272,9 +282,16 @@ static DWORD WINAPI icon_worker(void *arg)
         ReleaseSRWLockExclusive(&icon_lock);
 
         IconMips data = {0};
-        bool ok = SUCCEEDED(co) && icon_load_without_shadow(path, px, &data);
+        IconLoadTiming timing = {0};
+        bool ok = SUCCEEDED(co) && icon_load_timed(path, px, &data, profiling ? &timing : NULL);
         AcquireSRWLockExclusive(&icon_lock);
         icon_batch_loaded++;
+        if (profiling) {
+            icon_batch_timing.lookup += timing.lookup;
+            icon_batch_timing.acquire += timing.acquire;
+            icon_batch_timing.convert += timing.convert;
+            icon_batch_timing.finish += timing.finish;
+        }
         item->mips = data;
         item->ok = ok;
         item->state = ICON_READY;
@@ -340,6 +357,7 @@ static IconSlot *icon_for(const wchar_t *path, int px, int *budget, bool visible
                 if (!icon_workers) {
                     icon_batch_start = GetTickCount64();
                     icon_batch_loaded = icon_batch_peak = 0;
+                    icon_batch_timing = (IconLoadTiming){0};
                 }
                 if (++icon_workers > icon_batch_peak) icon_batch_peak = icon_workers;
                 CloseHandle(h);
@@ -894,8 +912,14 @@ static int float_category(const wchar_t *path)
     return 2;
 }
 
+static bool float_profile;
+static int64_t float_render_total, float_render_max;
+static unsigned float_render_count;
+
 static void draw_floating(Popup *p, Ui *u)
 {
+    LARGE_INTEGER began;
+    if (float_profile) QueryPerformanceCounter(&began);
     float s = u->s, x = p->ox, y = p->oy, w = p->w * s, h = p->h * s;
     if (!L.started) {
         L.started = true;
@@ -978,6 +1002,14 @@ static void draw_floating(Popup *p, Ui *u)
     swprintf(count, ARRAYSIZE(count), L"%d / %d", L.page+1, pages);
     ui_draw_text(u->c, count, start + usable*0.5f, y + h - 29.f*s, (int)lroundf(11.f*s),
                  FW_MEDIUM, u->th.text2, UI_CENTER, 0);
+    if (float_profile) {
+        LARGE_INTEGER ended;
+        QueryPerformanceCounter(&ended);
+        int64_t elapsed = ended.QuadPart - began.QuadPart;
+        float_render_total += elapsed;
+        if (elapsed > float_render_max) float_render_max = elapsed;
+        float_render_count++;
+    }
 }
 
 void launchpad_show(bool search)
@@ -999,6 +1031,9 @@ void launchpad_show(bool search)
     Popup p;
     memset(&p, 0, sizeof p);
     const bool floating = app.cfg.launchpad_floating;
+    float_profile = floating && GetEnvironmentVariableW(L"LITEDOCK_TRACE", NULL, 0);
+    float_render_count = 0;
+    float_render_total = float_render_max = 0;
     p.draw = floating ? draw_floating : draw;
     p.body_draw = floating ? NULL : body;
     p.on_alpha = floating ? NULL : on_alpha;
@@ -1015,6 +1050,14 @@ void launchpad_show(bool search)
     p.w = floating ? 790.f : 100.f;
     p.h = floating ? 455.f : 100.f;
     popup_run(&p);
+    if (float_profile && float_render_count) {
+        LARGE_INTEGER freq;
+        if (QueryPerformanceFrequency(&freq) && freq.QuadPart) {
+            double ms = 1000.0 / (double)freq.QuadPart;
+            trace("launchpad: floating content draw frames=%u avg=%.2fms max=%.2fms",
+                  float_render_count, float_render_total*ms/float_render_count, float_render_max*ms);
+        }
+    }
     layers_free(false);    /* already faded out with the popup, if it faded */
     dock_background_changed();
     menubar_background_changed();
