@@ -4,10 +4,24 @@ Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type @"
 using System; using System.Runtime.InteropServices;
 public struct RECT { public int Left, Top, Right, Bottom; }
+[StructLayout(LayoutKind.Sequential)]
+public struct APPBARDATA {
+  public uint Size;
+  public IntPtr Window;
+  public uint Callback, Edge;
+  public RECT Rect;
+  public IntPtr Param;
+}
 public static class W {
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, IntPtr title);
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+  [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint message, IntPtr w, IntPtr l);
+  [DllImport("shell32.dll")] static extern UIntPtr SHAppBarMessage(uint message, ref APPBARDATA data);
+  public static bool TaskbarAutoHide() {
+    var data = new APPBARDATA { Size = (uint)Marshal.SizeOf(typeof(APPBARDATA)) };
+    return (SHAppBarMessage(4, ref data).ToUInt64() & 1) != 0;
+  }
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint direction);
   public static bool Above(IntPtr above, IntPtr below) {
@@ -120,9 +134,13 @@ function Diagnose($why) {
 
 $env:LITEDOCK_TRACE = Join-Path $env:RUNNER_TEMP "litedock-trace.txt"
 [W]::SetCursorPos(400, 300) | Out-Null
+$taskbarPresent = [W]::FindWindow("Shell_TrayWnd", [IntPtr]::Zero) -ne [IntPtr]::Zero
+$taskbarWasAutoHidden = $taskbarPresent -and [W]::TaskbarAutoHide()
 $p = Start-Process -FilePath $exe -PassThru
 Start-Sleep -Seconds 4
 if ($p.HasExited) { Diagnose "dock.exe exited right after start (code $($p.ExitCode))" }
+if ($taskbarPresent -and -not [W]::TaskbarAutoHide()) { Diagnose "LiteDock did not enable Windows taskbar auto-hide" }
+if (-not $taskbarPresent) { "Windows taskbar unavailable; native taskbar check skipped" }
 
 $dock = WinRect "LiteDock"
 if (-not $dock) { Diagnose "the dock window is not visible" }
@@ -430,5 +448,14 @@ Start-Sleep -Seconds 1
 if ((WinRect "LiteDockSettings") -or -not (Select-String -Path $env:LITEDOCK_TRACE -Pattern "dock: settings listed=0" -Quiet)) {
     Diagnose "Closing Settings did not remove its Dock entry"
 }
-Stop-Process -Id $p.Id -Force
+$app = [W]::FindWindow("LiteDockApp", [IntPtr]::Zero)
+if ($app -eq [IntPtr]::Zero -or -not [W]::PostMessage($app, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)) {
+    Diagnose "Could not close LiteDock normally"
+}
+if (-not $p.WaitForExit(8000)) { Diagnose "LiteDock did not exit after WM_CLOSE" }
+if ($p.ExitCode -ne 0) { throw "LiteDock exited with code $($p.ExitCode)" }
+if ($taskbarPresent) {
+    if ([W]::TaskbarAutoHide() -ne $taskbarWasAutoHidden) { throw "LiteDock did not restore Windows taskbar auto-hide" }
+    "Windows taskbar auto-hide enabled while LiteDock ran and restored on normal exit (prior=$taskbarWasAutoHidden)"
+}
 if (Test-Path $ini) { "dock.ini was created:"; Get-Content $ini | Select-Object -First 12 }

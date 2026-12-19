@@ -27,6 +27,7 @@ One small executable, no runtime, no background CPU when you are not touching it
 - Mac-style magnification (smooth, gaussian or linear), hover by default. Pick click-only in Settings → Magnification if preferred.
 - Bottom, left or right of the screen. **Appearance → Display** moves the dock and menu bar together. If the selected display is disconnected, they fall back to the primary display.
 - The main dock shows pinned items, the optional **Launchpad** icon, and open app windows. Unpinned windows disappear when they close and use a Windows fallback icon when original artwork is unavailable. Turn this off under **Behaviour → Show unpinned apps while open**. Tray icons stay in the top menu bar.
+- **Behaviour → Auto-hide the Windows taskbar while LiteDock runs** uses Windows' own auto-hide. It defaults to on, leaves an already auto-hidden taskbar alone, and restores the prior setting when LiteDock exits normally. A force-stop can bypass restoration.
 - **Drag any icon to reorder it**, including apps that are only running (they get
   pinned where you drop them). Drag a pinned icon off the dock to remove it. The
   Apps page in the settings window also moves, adds and removes apps.

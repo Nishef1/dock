@@ -4,6 +4,7 @@
 #include "app.h"
 #include "core/platform.h"
 #include "dock/dock.h"
+#include "dock/hide_policy.h"
 #include "menubar/menubar.h"
 #include "settings/settings.h"
 #include "system/system.h"
@@ -31,7 +32,8 @@ enum { T_SAVE = 1, T_RELOAD, T_BACKGROUND, T_GLASS, T_FULLSCREEN };
 static struct {
     HWND          wnd;
     bool          wake;
-    UINT          msg_open_settings;
+    UINT          msg_open_settings, msg_taskbar_created;
+    bool          taskbar_owns_autohide;
     bool          background_pending, overlap_pending;
     FILETIME      cfg_time;
     wchar_t       cfg_dir[MAX_PATH];
@@ -170,9 +172,37 @@ static void search_apply(void)
 
 static void check_fullscreen(void);
 
+static void taskbar_autohide(bool enabled)
+{
+    if (!enabled && !m.taskbar_owns_autohide) return;
+    HWND tray = FindWindowW(L"Shell_TrayWnd", NULL);
+    if (!tray) return;
+
+    APPBARDATA data = {0};
+    data.cbSize = sizeof data;
+    data.hWnd = tray;
+    UINT state = (UINT)SHAppBarMessage(ABM_GETSTATE, &data);
+    TaskbarAction action = taskbar_autohide_action(enabled, m.taskbar_owns_autohide,
+                                                  (state & ABS_AUTOHIDE) != 0);
+    if (action != TASKBAR_LEAVE) {
+        data.lParam = (LPARAM)(state & ABS_ALWAYSONTOP);
+        if (action == TASKBAR_ENABLE) data.lParam |= ABS_AUTOHIDE;
+        SHAppBarMessage(ABM_SETSTATE, &data);
+        state = (UINT)SHAppBarMessage(ABM_GETSTATE, &data);
+        m.taskbar_owns_autohide = (state & ABS_AUTOHIDE) != 0;
+        trace("taskbar autohide: %s active=%d",
+              action == TASKBAR_ENABLE ? "enable" : "restore", (int)m.taskbar_owns_autohide);
+    } else if (!enabled) {
+        m.taskbar_owns_autohide = false;
+    }
+}
+
+
 void app_reload(void)
 {
+    bool taskbar = app.cfg.windows_taskbar_autohide;
     if (!load_config()) return;
+    if (taskbar != app.cfg.windows_taskbar_autohide) taskbar_autohide(app.cfg.windows_taskbar_autohide);
     display_select(app.cfg.monitor);
     resolve_theme();
     dock_apply(true);
@@ -190,8 +220,10 @@ void app_set_config(const Config *c)
 {
     bool theme = c->theme != app.cfg.theme;
     bool changed_display = _wcsicmp(c->monitor, app.cfg.monitor) != 0;
+    bool taskbar_changed = c->windows_taskbar_autohide != app.cfg.windows_taskbar_autohide;
     apply_font_options(c);
     app.cfg = *c;
+    if (taskbar_changed) taskbar_autohide(app.cfg.windows_taskbar_autohide);
     if (changed_display) display_select(app.cfg.monitor);
     if (theme) resolve_theme();
     dock_apply(false);
@@ -234,6 +266,7 @@ void app_quit(void)
 {
     if (m.quitting) return;
     m.quitting = true;
+    taskbar_autohide(false);
     save_now();
     PostQuitMessage(0);
 }
@@ -334,7 +367,17 @@ static LRESULT CALLBACK app_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         else if (wp == 2) spotlight_toggle();
         return 0;
     }
+    if (msg == m.msg_taskbar_created && msg) {
+        if (!m.quitting && dock_hwnd()) taskbar_autohide(app.cfg.windows_taskbar_autohide);
+        return 0;
+    }
     switch (msg) {
+    case WM_CLOSE:
+        app_quit();
+        return 0;
+    case WM_ENDSESSION:
+        if (wp) taskbar_autohide(false);
+        return 0;
     case WM_DEVICECHANGE:
         notice_device_event(wp, lp);
         return TRUE;
@@ -432,7 +475,7 @@ static void frame(void)
     popup_fade_tick();
     notice_frame(dt);
     dock_frame(dt);
-    menubar_frame(dt);
+    menubar_frame(dt, dock_sliding());
 }
 
 void app_frame_now(void) { frame(); }
@@ -454,6 +497,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
     (void)prev; (void)show;
     bool want_settings = cmd && wcsstr(cmd, L"--settings");
     m.msg_open_settings = RegisterWindowMessageW(L"LiteDock.OpenSettings");
+    m.msg_taskbar_created = RegisterWindowMessageW(L"TaskbarCreated");
 
     HANDLE single = CreateMutexW(NULL, TRUE, L"LiteDock.SingleInstance");
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
@@ -497,6 +541,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
     trace("menu bar created: %d", (int)mb);
     if (!dock_create()) { trace("dock_create failed"); return 1; }
     trace("dock created");
+    taskbar_autohide(app.cfg.windows_taskbar_autohide);
     edges_apply();
     usage_apply();
     search_apply();
@@ -544,6 +589,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
         }
     }
 
+    taskbar_autohide(false);
     save_now();
     edges_stop();
     preview_hide();

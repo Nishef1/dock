@@ -14,6 +14,7 @@ void dock_preview_closed(void);
 void dock_background_changed(void);
 bool dock_frame(float dt);
 bool dock_busy(void);
+bool dock_sliding(void);
 HWND dock_hwnd(void);
 
 #endif

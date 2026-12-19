@@ -10,7 +10,7 @@ void menubar_theme_changed(void);
 void menubar_fullscreen_changed(void);
 void menubar_foreground_changed(HWND fg);
 void menubar_background_changed(void);
-bool menubar_frame(float dt);
+bool menubar_frame(float dt, bool dock_sliding);
 bool menubar_busy(void);
 HWND menubar_hwnd(void);
 void menubar_system_changed(void);

@@ -1950,12 +1950,17 @@ HWND dock_hwnd(void) { return d.hwnd; }
 
 bool dock_busy(void) { return d.dirty || d.animating || d.need_capture; }
 
+bool dock_sliding(void)
+{
+    return d.hwnd && (d.hide_amt != d.hide_target || fabsf(d.hide_vel) >= 0.02f);
+}
+
 bool dock_frame(float dt)
 {
     if (!d.hwnd) return false;
     if (d.need_capture) {
-        bool sliding = d.hide_amt != d.hide_target || fabsf(d.hide_vel) >= 0.02f;
-        if (!hide_defer_capture(sliding, d.hide_target > 0.5f, dock_has_glass())) capture_background(false);
+        if (!hide_defer_capture(dock_sliding(), d.hide_target > 0.5f, dock_has_glass()))
+            capture_background(false);
     }
     tick(dt);
     if (d.dirty || d.animating) render();

@@ -21,4 +21,17 @@ static inline bool hide_defer_capture(bool sliding, bool hiding, bool have_match
 {
     return sliding && (hiding || have_matching_background);
 }
+typedef enum TaskbarAction {
+    TASKBAR_LEAVE,
+    TASKBAR_ENABLE,
+    TASKBAR_RESTORE,
+} TaskbarAction;
+
+static inline TaskbarAction taskbar_autohide_action(bool enabled, bool owns_autohide, bool active)
+{
+    if (enabled && !active) return TASKBAR_ENABLE;
+    if (!enabled && owns_autohide && active) return TASKBAR_RESTORE;
+    return TASKBAR_LEAVE;
+}
+
 #endif

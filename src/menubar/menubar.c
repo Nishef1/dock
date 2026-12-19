@@ -1,4 +1,5 @@
 #include "menubar.h"
+#include "dock/hide_policy.h"
 #include "ui/icons.h"
 #include "panels.h"
 #include "system/sound_motion.h"
@@ -1446,7 +1447,7 @@ static LRESULT CALLBACK backdrop_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 }
 
 
-bool menubar_frame(float dt)
+bool menubar_frame(float dt, bool dock_sliding)
 {
     if (!b.shown) return false;
     if (cfg()->mb_volume && b.volume_drawn != b.volume) {
@@ -1465,7 +1466,10 @@ bool menubar_frame(float dt)
             }
         }
     }
-    if (b.need_capture) capture_background();
+    if (b.need_capture) {
+        bool have_glass = b.glass.clean && b.glass.src.w == b.win_w && b.glass.src.h == b.win_h;
+        if (!hide_defer_capture(dock_sliding, false, have_glass)) capture_background();
+    }
     if (b.dirty) render();
     return false;
 }
