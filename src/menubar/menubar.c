@@ -190,12 +190,16 @@ static void read_clock(wchar_t *time, wchar_t *date, wchar_t *solar, int cap)
         if (c->mb_date_format == CAL_NUMERIC) pattern = c->mb_weekday ? L"ddd yyyy/MM/dd" : L"yyyy/MM/dd";
         else if (c->mb_date_format == CAL_LONG) pattern = c->mb_weekday ? L"dddd, MMMM d, yyyy" : L"MMMM d, yyyy";
         else pattern = c->mb_weekday ? L"ddd MMM d" : L"MMM d";
-        GetDateFormatEx(L"en-US", 0, &now, pattern, date, cap, NULL);
+        CalDate d = {now.wYear, now.wMonth, now.wDay};
+        if (!calendar_template(c->mb_date_template, d, now.wDayOfWeek, false, false, date, cap))
+            GetDateFormatEx(L"en-US", 0, &now, pattern, date, cap, NULL);
     }
     if (c->mb_date && c->mb_calendar != 0) {
         CalDate d = solar_from_gregorian((CalDate){now.wYear, now.wMonth, now.wDay});
-        if (c->mb_solar_words) solar_words_label(d, solar, cap);
-        else solar_label(d, now.wDayOfWeek, c->mb_date_format, c->mb_weekday, c->mb_date_digits != 1, solar, cap);
+        if (!calendar_template(c->mb_solar_template, d, now.wDayOfWeek, true, c->mb_date_digits != 1, solar, cap)) {
+            if (c->mb_solar_words) solar_words_label(d, solar, cap);
+            else solar_label(d, now.wDayOfWeek, c->mb_date_format, c->mb_weekday, c->mb_date_digits != 1, solar, cap);
+        }
     }
     if (c->mb_date_digits == 2 || (c->mb_date_digits == 0 && c->mb_calendar == 1)) solar_digits(time);
     if (c->mb_date_digits == 2) solar_digits(date);
@@ -345,9 +349,12 @@ static void metric_amount(int k, wchar_t *out, int cap)
     else if (k == STAT_DISK && b.st.disk_total) stats_size_text(b.st.disk_total - b.st.disk_free, out, cap);
 }
 
-static float temp_width(void)
+static int gpu_stack_font(void) { return (int)fmaxf(8.f, roundf(font_px() * 0.65f)); }
+
+static float gpu_stack_width(void)
 {
-    return ui_text_w(L" · 100 °C", (int)roundf(font_px() * 0.86f), FW_SEMIBOLD);
+    int font = gpu_stack_font();
+    return fmaxf(ui_text_w(L"100%", font, FW_SEMIBOLD), ui_text_w(L"100 °C", font, FW_SEMIBOLD)) + 6.f*b.s;
 }
 
 static float stats_width(int kind)
@@ -357,10 +364,11 @@ static float stats_width(int kind)
     float w = icon;
     int style = usage_style(kind);
     if (style & USAGE_BAR) w += 8.f * s;
-    if (style & (USAGE_PCT | USAGE_METER)) w += stats_pct_w() + (style == USAGE_METER ? 8.f : 1.f) * s;
+    if (!gpu_temp_on(kind) && (style & (USAGE_PCT | USAGE_METER)))
+        w += stats_pct_w() + (style == USAGE_METER ? 8.f : 1.f) * s;
     if (style & USAGE_AMOUNT) w += stats_amount_w(kind) + 2.f * s;
     if (style & USAGE_GRAPH) w += 30.f * s;
-    if (gpu_temp_on(kind)) w += temp_width();
+    if (gpu_temp_on(kind)) w += gpu_stack_width();
     return w;
 }
 
@@ -379,7 +387,16 @@ static void draw_stats_item(Canvas *c, const El *e, float H, Rgba text)
         Rgba number = metric_color(kind, -1.f, text);
         /* Automatic colors belong to the fill. Text follows the bar contrast
            unless the user explicitly picked a color for this metric. */
-        ui_draw_glyph(c, glyphs[kind], x + iz * 0.5f, cy, (int)iz, number);
+        if (kind == STAT_CPU || kind == STAT_RAM) {
+            const wchar_t *tag = kind == STAT_CPU ? L"CPU" : L"MEM";
+            float span = fminf(4.8f*s, iz*0.29f);
+            int label_px = (int)fmaxf(6.f, roundf(span * 1.23f));
+            for (int j = 0; j < 3; j++) {
+                wchar_t letter[2] = {tag[j], 0};
+                ui_draw_text(c, letter, x + iz * 0.5f, cy + (float)(j-1)*span,
+                             label_px, FW_BOLD, number, UI_CENTER, 0);
+            }
+        } else ui_draw_glyph(c, glyphs[kind], x + iz * 0.5f, cy, (int)iz, number);
         x += iz + 3.f * s;
         if (style & USAGE_BAR) {
             Rgba track = text;
@@ -389,7 +406,7 @@ static void draw_stats_item(Canvas *c, const El *e, float H, Rgba text)
             if (fh > 0.f) canvas_rrect(c, x, by + bh - fh, 5.f * s, fh, 1.5f * s, lc, lc, 0.f);
             x += 8.f * s;
         }
-        if (style & (USAGE_PCT | USAGE_METER)) {
+        if (!gpu_temp_on(kind) && (style & (USAGE_PCT | USAGE_METER))) {
             wchar_t t[8];
             if (known) swprintf(t, 8, L"%.0f%%", v);
             else wcscpy(t, L"\x2014");
@@ -420,9 +437,21 @@ static void draw_stats_item(Canvas *c, const El *e, float H, Rgba text)
             x += 30.f * s;
         }
         if (gpu_temp_on(kind)) {
-            wchar_t t[24] = L" · —";
-            if (b.st.valid && b.st.gpu_celsius >= 0) swprintf(t, ARRAYSIZE(t), L" · %d °C", b.st.gpu_celsius);
-            ui_draw_text(c, t, x, cy, text_px, FW_SEMIBOLD, metric_color(5, -1.f, text), UI_LEFT, temp_width());
+            wchar_t t[16] = L"\x2014", percent[12] = L"\x2014";
+            if (known) swprintf(percent, ARRAYSIZE(percent), L"%.0f%%", v);
+            if (b.st.valid && b.st.gpu_celsius >= 0) swprintf(t, ARRAYSIZE(t), L"%d °C", b.st.gpu_celsius);
+            int font = gpu_stack_font();
+            float w = gpu_stack_width(), d = (float)font * 0.56f;
+            if (style & USAGE_METER) {
+                Rgba bg = text, fill = lc;
+                bg.a *= 0.16f; fill.a *= 0.40f;
+                float h = (float)font + 1.f*s, y = cy - d - h*0.5f;
+                canvas_rrect(c, x, y, w, h, 2.f*s, bg, bg, 0);
+                if (v > 0.f) canvas_rrect(c, x, y, w*v/100.f, h, 2.f*s, fill, fill, 0);
+            }
+            ui_draw_text(c, percent, x + w*0.5f, cy - d, font, FW_SEMIBOLD, number, UI_CENTER, 0);
+            ui_draw_text(c, t, x + w*0.5f, cy + d, font, FW_SEMIBOLD,
+                         metric_color(5, -1.f, text), UI_CENTER, 0);
         }
     } else if (kind == ST_NETWORK) {
         wchar_t d[24] = L"\x2014", u[24] = L"\x2014", l1[32], l2[32];
@@ -824,6 +853,9 @@ static void render(void)
             tx += e->icon_w;
         }
         Rgba tc = text;
+        COLORREF date_color;
+        if ((e->kind == EL_DATE || e->kind == EL_DATE_SOLAR) && config_color(cfg()->mb_date_color, &date_color))
+            tc = (Rgba){GetRValue(date_color)/255.f, GetGValue(date_color)/255.f, GetBValue(date_color)/255.f, 1.f};
         if (e->kind == EL_WIFI && b.net.kind == NET_NONE) tc.a *= 0.4f;
         if (e->mask.a)
             canvas_mask(c, &e->mask, (int)lroundf(tx), (int)lroundf((H - (float)e->mask.h) * 0.5f), tc);

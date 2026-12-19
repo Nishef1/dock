@@ -31,6 +31,11 @@ int main(void)
     assert(wcscmp(date, L"\x0628\x06CC\x0633\x062A \x0648 \x0647\x0641\x062A \x0622\x0630\x0631") == 0);
     solar_words_label((CalDate){1405,9,28}, date, 80);
     assert(wcscmp(date, L"\x0628\x06CC\x0633\x062A \x0648 \x0647\x0634\x062A \x0622\x0630\x0631") == 0);
+    assert(calendar_template(L"{year}/{month}/{day} | {weekday}", (CalDate){2026,12,19}, 6, false, false, date, 80));
+    assert(wcscmp(date, L"2026/12/19 | Saturday") == 0);
+    assert(calendar_template(L"{month}/{day}", (CalDate){1405,9,28}, 6, true, true, date, 80));
+    assert(wcscmp(date, L"\x06F0\x06F9/\x06F2\x06F8") == 0);
+    assert(!calendar_template(L"{year}/{month}/{day}", (CalDate){2026,12,19}, 6, false, false, date, 5));
     puts("Calendar boundaries, grid and date labels passed.");
     return 0;
 }

@@ -114,7 +114,12 @@ reading, input simulation, or persistent screen captures are used.
 **Weather and clock** controls Gregorian/Solar Hijri/both dates, date length, the
 weekday, numeral script, and 12/24-hour time or Windows defaults. The popup month
 grid can follow that selection or use an independent calendar. Right-click the
-date or clock to open these settings. The Persian month grid starts on Saturday
+date or clock to open these settings.
+For custom dates, set a separate template per calendar (for example,
+`{year}/{month}/{day}` or Persian `{day_words} {month_name}`).
+You can add literal text or separators and use `{weekday}`. A blank template
+uses the preset format. Date text also has an optional Orange or custom colour.
+ The Persian month grid starts on Saturday
 and reads right to left. The settings affect Dock only, not the Windows clock.
 
 Right-click the menu bar's usage strip for each metric's display mode; Usage Settings has a

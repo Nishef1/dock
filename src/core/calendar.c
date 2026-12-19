@@ -77,24 +77,26 @@ void solar_digits(wchar_t *s)
     for (; *s; s++) if (*s >= L'0' && *s <= L'9') *s = (wchar_t)(0x06F0 + (*s - L'0'));
 }
 
+static const wchar_t *const solar_week[] = {L"\x06CC\x06A9\x0634\x0646\x0628\x0647",L"\x062F\x0648\x0634\x0646\x0628\x0647",L"\x0633\x0647\x200C\x0634\x0646\x0628\x0647",L"\x0686\x0647\x0627\x0631\x0634\x0646\x0628\x0647",L"\x067E\x0646\x062C\x0634\x0646\x0628\x0647",L"\x062C\x0645\x0639\x0647",L"\x0634\x0646\x0628\x0647"};
+
 void solar_label(CalDate d, int wd, int form, bool show_weekday, bool eastern, wchar_t *out, int cap)
 {
     if (!out || cap <= 0) return;
     out[0] = 0;
     if (!d.year || d.month < 1 || d.month > 12) return;
-    const wchar_t *week[] = {L"\x06CC\x06A9\x0634\x0646\x0628\x0647",L"\x062F\x0648\x0634\x0646\x0628\x0647",L"\x0633\x0647\x200C\x0634\x0646\x0628\x0647",L"\x0686\x0647\x0627\x0631\x0634\x0646\x0628\x0647",L"\x067E\x0646\x062C\x0634\x0646\x0628\x0647",L"\x062C\x0645\x0639\x0647",L"\x0634\x0646\x0628\x0647"};
+
     wchar_t date[48];
     if (form == CAL_NUMERIC) swprintf(date, 48, L"%04d/%02d/%02d", d.year, d.month, d.day);
     else if (form == CAL_LONG) swprintf(date, 48, L"%d %ls %d", d.day, solar_month_name(d.month), d.year);
     else swprintf(date, 48, L"%d %ls", d.day, solar_month_name(d.month));
     int n = show_weekday && wd >= 0 && wd < 7
-        ? swprintf(out, (size_t)cap, L"%ls\x060C %ls", week[wd], date)
+        ? swprintf(out, (size_t)cap, L"%ls\x060C %ls", solar_week[wd], date)
         : swprintf(out, (size_t)cap, L"%ls", date);
     if (n < 0) out[0] = 0;
     if (eastern) solar_digits(out);
 }
 
-void solar_words_label(CalDate date, wchar_t *out, int cap)
+static const wchar_t *solar_day_name(int day)
 {
     static const wchar_t *const days[] = {
         L"\x06CC\x06A9", L"\x062F\x0648", L"\x0633\x0647",
@@ -109,9 +111,60 @@ void solar_words_label(CalDate date, wchar_t *out, int cap)
         L"\x0628\x06CC\x0633\x062A \x0648 \x0647\x0634\x062A", L"\x0628\x06CC\x0633\x062A \x0648 \x0646\x0647", L"\x0633\x06CC",
         L"\x0633\x06CC \x0648 \x06CC\x06A9"
     };
+    return day >= 1 && day <= 31 ? days[day - 1] : L"";
+}
+
+void solar_words_label(CalDate date, wchar_t *out, int cap)
+{
     if (!out || cap <= 0) return;
     out[0] = 0;
     if (!date.year || date.day < 1 || date.day > 31 || date.month < 1 || date.month > 12) return;
-    if (swprintf(out, (size_t)cap, L"%ls %ls", days[date.day - 1], solar_month_name(date.month)) < 0)
+    if (swprintf(out, (size_t)cap, L"%ls %ls", solar_day_name(date.day), solar_month_name(date.month)) < 0)
         out[0] = 0;
+}
+
+bool calendar_template(const wchar_t *pattern, CalDate d, int weekday, bool persian,
+                       bool eastern, wchar_t *out, int cap)
+{
+    if (!out || cap <= 0) return false;
+    out[0] = 0;
+    if (!pattern || !*pattern || d.year <= 0 || d.month < 1 || d.month > 12 || d.day < 1 || d.day > 31)
+        return false;
+    static const wchar_t *const months[] = {
+        L"January", L"February", L"March", L"April", L"May", L"June",
+        L"July", L"August", L"September", L"October", L"November", L"December"
+    };
+    static const wchar_t *const weekdays[] = {
+        L"Sunday", L"Monday", L"Tuesday", L"Wednesday", L"Thursday", L"Friday", L"Saturday"
+    };
+    wchar_t year[12], month[4], day[4];
+    swprintf(year, 12, L"%04d", d.year);
+    swprintf(month, 4, L"%02d", d.month);
+    swprintf(day, 4, L"%02d", d.day);
+    const struct { const wchar_t *token, *value; } fields[] = {
+        {L"{year}", year}, {L"{month}", month}, {L"{day}", day},
+        {L"{month_name}", persian ? solar_month_name(d.month) : months[d.month - 1]},
+        {L"{weekday}", weekday >= 0 && weekday < 7 ? (persian ? solar_week[weekday] : weekdays[weekday]) : L""},
+        {L"{day_words}", persian ? solar_day_name(d.day) : day}
+    };
+    size_t used = 0;
+    for (const wchar_t *p = pattern; *p;) {
+        const wchar_t *value = p;
+        size_t advance = 1, n = 1;
+        if (*p == L'{') for (size_t i = 0; i < sizeof(fields)/sizeof(fields[0]); i++) {
+            size_t len = wcslen(fields[i].token);
+            if (wcsncmp(p, fields[i].token, len) != 0) continue;
+            value = fields[i].value;
+            n = wcslen(value);
+            advance = len;
+            break;
+        }
+        if (used + n >= (size_t)cap) { out[0] = 0; return false; }
+        wmemcpy(out + used, value, n);
+        used += n;
+        p += advance;
+    }
+    out[used] = 0;
+    if (eastern) solar_digits(out);
+    return used != 0;
 }

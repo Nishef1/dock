@@ -45,6 +45,7 @@ typedef struct Config {
     bool  mb_tray_apps;
     float mb_gap, mb_tray_limit, mb_tray_gap;
     wchar_t mb_order[192];
+    wchar_t mb_date_template[96], mb_solar_template[96], mb_date_color[8];
     float mb_text;           /* menu bar text size, px at 100% */
     bool  mb_autohide;
     /* text */

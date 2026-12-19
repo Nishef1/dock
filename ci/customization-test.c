@@ -54,6 +54,10 @@ static bool test_settings(const wchar_t *path)
     CHECK(cfg.st_gpu_temp && cfg.mb_calendar == 2 && cfg.mb_solar_words);
     CHECK(cfg.mb_volume_feedback && cfg.mb_reserve_space);
     CHECK(cfg.launchpad_floating);
+    CHECK(config_set(path, "menubar", "gregorian_template", L"{year}/{month}/{day}"));
+    CHECK(config_set(path, "menubar", "date_color", L"#E2731A"));
+    CHECK(config_load(path, &cfg, apps, &n, 4) && !wcscmp(cfg.mb_date_template, L"{year}/{month}/{day}") &&
+          !wcscmp(cfg.mb_date_color, L"#E2731A"));
     CHECK(config_set(path, "stats", "cpu_display", L"graph"));
     CHECK(config_load(path, &cfg, apps, &n, 4) && cfg.st_display[0] == 6);
     const AppEntry first = apps[0], last = apps[2];

@@ -99,8 +99,10 @@ static void format_value(const Setting *s, float v, wchar_t *out, int cap)
 static bool is_display(const Setting *s) { return s->offset == offsetof(Config, monitor); }
 static bool is_color(const Setting *s)
 {
-    return s->type == SET_TEXT && s->offset >= offsetof(Config, st_color) &&
-           s->offset < offsetof(Config, st_color) + sizeof app.cfg.st_color;
+    return s->type == SET_TEXT &&
+           (s->offset == offsetof(Config, mb_date_color) ||
+            (s->offset >= offsetof(Config, st_color) &&
+             s->offset < offsetof(Config, st_color) + sizeof app.cfg.st_color));
 }
 static bool is_edit(const Setting *s)
 {
@@ -110,7 +112,8 @@ static bool is_font(const Setting *s) { return s->offset == offsetof(Config, fon
 static bool is_wide(const Setting *s)
 {
     return s->offset == offsetof(Config, lp_folders) || s->offset == offsetof(Config, sr_exclude) ||
-           s->offset == offsetof(Config, mb_order);
+           s->offset == offsetof(Config, mb_order) || s->offset == offsetof(Config, mb_date_template) ||
+           s->offset == offsetof(Config, mb_solar_template);
 }
 
 static int enum_label(const Setting *s, int k, wchar_t *out, int cap)
@@ -864,6 +867,8 @@ static void run_action(void)
         bool custom = config_color(setting_text(&app.cfg, s), &color);
         AppendMenuW(m, MF_STRING | (!custom ? MF_CHECKED : 0), 1, L"Automatic");
         AppendMenuW(m, MF_STRING, 2, L"Choose Colour\x2026");
+        if (s->offset == offsetof(Config, mb_date_color))
+            AppendMenuW(m, MF_STRING | (custom && color == RGB(226, 115, 26) ? MF_CHECKED : 0), 3, L"Orange");
         int selected = menu_track_at(m, w.act_anchor, POP_BELOW);
         DestroyMenu(m);
         wchar_t value[8] = L"";
@@ -879,7 +884,8 @@ static void run_action(void)
             swprintf(value, ARRAYSIZE(value), L"#%02X%02X%02X", (unsigned)GetRValue(cc.rgbResult),
                      (unsigned)GetGValue(cc.rgbResult), (unsigned)GetBValue(cc.rgbResult));
         }
-        if ((selected == 1 || selected == 2) && w.wnd) {
+        if (selected == 3) wcscpy(value, L"#E2731A");
+        if (selected >= 1 && selected <= 3 && w.wnd) {
             Config cfg = app.cfg;
             setting_put_text(&cfg, s, value);
             apply(&cfg);
