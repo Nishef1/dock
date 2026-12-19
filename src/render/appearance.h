@@ -1,0 +1,79 @@
+#ifndef LITEDOCK_APPEARANCE_H
+#define LITEDOCK_APPEARANCE_H
+
+#include <stdbool.h>
+
+enum { STYLE_GLASS = 0, STYLE_FROSTED, STYLE_BLUR, STYLE_ACRYLIC, STYLE_SOLID, STYLE_CLEAR };
+enum { THEME_AUTO = 0, THEME_LIGHT, THEME_DARK };
+
+typedef enum AppearanceSurface { SURFACE_DOCK, SURFACE_MENUBAR, SURFACE_POPUP } AppearanceSurface;
+
+typedef struct GlassParams {
+    bool dark;
+    float tint, refraction, highlight, saturation, scale;
+} GlassParams;
+
+static inline bool appearance_dark(int theme, bool system_dark)
+{
+    return theme == THEME_DARK || (theme == THEME_AUTO && system_dark);
+}
+
+static inline int appearance_popup_style(bool menu, int dock_style, int bar_style)
+{
+    int style = menu ? bar_style : dock_style;
+    return style == STYLE_CLEAR ? STYLE_GLASS : style;
+}
+
+static inline float appearance_blur(AppearanceSurface surface, int style, float blur)
+{
+    if (surface == SURFACE_POPUP) {
+        if (style == STYLE_FROSTED) return 36.f + blur;
+        if (style == STYLE_ACRYLIC) return 42.f + blur;
+        if (style == STYLE_BLUR) return 30.f + blur;
+        return 26.f + blur;
+    }
+    float minimum = style == STYLE_FROSTED ? 16.f : surface == SURFACE_MENUBAR ? 8.f : 0.f;
+    return blur < minimum ? minimum : blur;
+}
+
+static inline float appearance_fraction(float percent)
+{
+    if (!(percent > 0.f)) return 0.f;
+    return percent >= 100.f ? 1.f : percent / 100.f;
+}
+
+static inline GlassParams appearance_glass(AppearanceSurface surface, int style, bool dark,
+                                          float scale, float tint, float refraction, float highlight)
+{
+    float milk = appearance_fraction(tint), bend = appearance_fraction(refraction);
+    float shine = appearance_fraction(highlight);
+    bool frosted = style == STYLE_FROSTED;
+    GlassParams p = {dark, 0.f, 0.f, 0.f, 1.f, scale};
+    if (surface == SURFACE_DOCK) {
+        p.tint = milk * (frosted ? 1.6f : 0.75f) + (frosted ? 0.18f : 0.f);
+        p.refraction = bend * 10.f * scale * (frosted ? 0.3f : 1.f);
+        p.highlight = shine;
+        p.saturation = dark ? 1.12f : 1.23f;
+    } else if (surface == SURFACE_MENUBAR) {
+        p.tint = (frosted ? 0.30f : 0.08f) + milk * 0.5f;
+        p.refraction = bend * 6.f * scale;
+        p.highlight = shine * 0.6f;
+        p.saturation = 1.5f;
+    } else {
+        p.tint = (dark ? 0.40f : 0.48f) + milk * 0.25f;
+        p.refraction = bend * 7.f * scale;
+        p.highlight = shine * 0.55f;
+        p.saturation = 1.28f;
+        if (frosted) {
+            p.tint += 0.12f;
+            p.refraction *= 0.3f;
+        } else if (style == STYLE_BLUR || style == STYLE_ACRYLIC) {
+            p.tint += style == STYLE_ACRYLIC ? 0.16f : 0.04f;
+            p.refraction = 0.f;
+            p.highlight *= 0.2f;
+        }
+    }
+    return p;
+}
+
+#endif

@@ -158,6 +158,9 @@ disk activity. Network shows either transfer rate or adapter totals. See
 - macOS-style menus and submenus everywhere: 22-pixel rows, consistent typography, shortcuts
   written as ⌃ ⌥ ⇧ ⌘ symbols, and typing a letter jumps to the matching item.
 
+
+Theme selection (Follow Windows, Light or Dark) is shared. The Dock and menu bar retain independent material selections; a menu bar popup uses the menu bar material, while Clear affects only the bar itself. Glass controls use one profile for the selected surface and material. Popups use captured blur/acrylic variants; the shelf and menu bar can use the native Windows backdrop.
+
 ## Download
 
 Every push to `main` is built on GitHub's Windows machines and published as the

@@ -117,6 +117,8 @@ void ui_draw_glyph(Canvas *c, const wchar_t *g, float cx, float cy, int px, Rgba
 
 void ui_panel(Canvas *c, const Glass *g, int ox, int oy, float x, float y, float w, float h,
               float r, float s);
+void ui_panel_styled(Canvas *c, const Glass *g, int ox, int oy, float x, float y, float w, float h,
+                     float r, float s, int style);
 
 
 typedef struct UiMotion {

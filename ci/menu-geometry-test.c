@@ -1,4 +1,5 @@
 #include "ui/menu_geometry.h"
+#include "render/appearance.h"
 #include "render/glass_geometry.h"
 #include "system/memory_devices.h"
 #include "system/cpu_model.h"
@@ -12,6 +13,23 @@
 
 int main(void)
 {
+    assert(!appearance_dark(THEME_LIGHT, true));
+    assert(appearance_dark(THEME_DARK, false));
+    assert(appearance_dark(THEME_AUTO, true));
+    assert(!appearance_dark(THEME_AUTO, false));
+    assert(appearance_popup_style(true, STYLE_SOLID, STYLE_GLASS) == STYLE_GLASS);
+    assert(appearance_popup_style(true, STYLE_GLASS, STYLE_SOLID) == STYLE_SOLID);
+    assert(appearance_popup_style(true, STYLE_SOLID, STYLE_CLEAR) == STYLE_GLASS);
+    assert(appearance_popup_style(false, STYLE_FROSTED, STYLE_CLEAR) == STYLE_FROSTED);
+    GlassParams liquid = appearance_glass(SURFACE_POPUP, STYLE_GLASS, false, 1.f, 40.f, 80.f, 75.f);
+    GlassParams frosted = appearance_glass(SURFACE_POPUP, STYLE_FROSTED, false, 1.f, 40.f, 80.f, 75.f);
+    GlassParams doubled = appearance_glass(SURFACE_POPUP, STYLE_GLASS, false, 2.f, 40.f, 80.f, 75.f);
+    assert(liquid.tint < frosted.tint && liquid.refraction > frosted.refraction);
+    assert(doubled.refraction == 2.f * liquid.refraction && doubled.tint == liquid.tint);
+    assert(appearance_glass(SURFACE_POPUP, STYLE_ACRYLIC, true, 1.f, 40.f, 80.f, 75.f).refraction == 0.f);
+    assert(appearance_glass(SURFACE_POPUP, STYLE_BLUR, false, 1.f, 40.f, 80.f, 75.f).refraction == 0.f);
+    assert(appearance_blur(SURFACE_POPUP, STYLE_FROSTED, 6.f) >
+           appearance_blur(SURFACE_POPUP, STYLE_GLASS, 6.f));
     assert(glass_texel_scale(120, 240) == 0.5f);
     assert(glass_texel_position(210.f, -30.f, 0.5f) == 90.f);
     assert(glass_texel_position(210.f, -30.f, 1.f) == 180.f);

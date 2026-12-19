@@ -2,9 +2,8 @@
 #define LITEDOCK_CONFIG_H
 
 #include "common.h"
+#include "render/appearance.h"
 
-enum { STYLE_GLASS = 0, STYLE_FROSTED, STYLE_BLUR, STYLE_ACRYLIC, STYLE_SOLID, STYLE_CLEAR };
-enum { THEME_AUTO = 0, THEME_LIGHT, THEME_DARK };
 enum { POS_BOTTOM = 0, POS_LEFT, POS_RIGHT };
 enum { CURVE_COSINE = 0, CURVE_GAUSSIAN, CURVE_LINEAR };
 enum { EASE_SMOOTH = 0, EASE_SPRING };

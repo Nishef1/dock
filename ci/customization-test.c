@@ -74,6 +74,20 @@ static bool test_settings(const wchar_t *path)
     cfg.st_gpu_temp = false;
     cfg.st_marker[0] = 2;
     cfg.st_marker[1] = 1;
+    for (int style = STYLE_GLASS; style <= STYLE_CLEAR; style++) {
+        cfg.style = style == STYLE_CLEAR ? STYLE_SOLID : style;
+        cfg.mb_style = style;
+        cfg.theme = style % (THEME_DARK + 1);
+        cfg.tint = 27.25f;
+        cfg.blur = 18.5f;
+        cfg.highlight = 69.75f;
+        cfg.refraction = 52.5f;
+        CHECK(config_save(path, &cfg));
+        CHECK(config_load(path, &cfg, apps, &n, 4));
+        CHECK(cfg.style == (style == STYLE_CLEAR ? STYLE_SOLID : style) && cfg.mb_style == style);
+        CHECK(cfg.theme == style % (THEME_DARK + 1));
+        CHECK(cfg.tint == 27.25f && cfg.blur == 18.5f && cfg.highlight == 69.75f && cfg.refraction == 52.5f);
+    }
     CHECK(config_save(path, &cfg));
     CHECK(config_load(path, &cfg, apps, &n, 4));
     CHECK((int)cfg.spacing == 7 && (int)cfg.mb_gap == 11);

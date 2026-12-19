@@ -803,13 +803,8 @@ static void render(void)
     if (st == STYLE_CLEAR) {
         canvas_fill_rect(c, 0, 0, W, H, (Rgba){0.f, 0.f, 0.f, 1.f / 255.f});
     } else if ((st == STYLE_GLASS || st == STYLE_FROSTED) && b.glass.src.px) {
-        GlassParams p;
-        p.dark = light_text;
-        p.tint = (st == STYLE_FROSTED ? 0.30f : 0.08f) + cfg()->tint / 100.f * 0.5f;
-        p.refraction = cfg()->refraction / 100.f * 6.f * s;
-        p.highlight = cfg()->highlight / 100.f * 0.6f;
-        p.saturation = 1.5f;
-        p.scale = s;
+        GlassParams p = appearance_glass(SURFACE_MENUBAR, st, light_text, s, cfg()->tint,
+                                          cfg()->refraction, cfg()->highlight);
         glass_rrect(c, &b.glass, b.win_x, b.win_y, -40.f * s, -40.f * s, W + 80.f * s, H + 40.f * s, 0.f, &p);
     } else if (st == STYLE_SOLID) {
         canvas_fill_rect(c, 0, 0, W, H, app.dark ? (Rgba){ 0.11f, 0.11f, 0.12f, 0.96f } : (Rgba){ 0.97f, 0.97f, 0.97f, 0.96f });
@@ -954,7 +949,7 @@ static void capture_background(void)
     RECT rc = { b.win_x, b.win_y, b.win_x + b.win_w, b.win_y + b.win_h };
     HWND self[8];
     int n = app_windows(self, 8);
-    float blur = st == STYLE_FROSTED ? fmaxf(cfg()->blur, 16.f) : fmaxf(cfg()->blur, 8.f);
+    float blur = appearance_blur(SURFACE_MENUBAR, st, cfg()->blur);
     int before = style();
     bool changed = glass_capture(&b.glass, rc, (int)roundf(blur * b.s), self, n);
     if (before != style()) {
@@ -1287,6 +1282,7 @@ static void stats_context_menu(int index)
     opts.anchor = item_rect(&b.el[index]);
     opts.place = POP_BELOW_RIGHT;
     opts.first_glass = true;
+    opts.menubar_surface = true;
     int id = menu_track(menu, &opts, NULL);
     DestroyMenu(menu);
     if (id == 4103) {

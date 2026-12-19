@@ -3,14 +3,7 @@
 
 #include "canvas.h"
 
-typedef struct GlassParams {
-    bool  dark;
-    float tint;
-    float refraction;
-    float highlight;
-    float saturation;
-    float scale;
-} GlassParams;
+#include "appearance.h"
 
 typedef struct Glass {
     Image    src;

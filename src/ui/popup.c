@@ -42,6 +42,19 @@ void popup_invalidate(void)
     if (h) PostMessageW(h, WM_POPUP_DIRTY, 0, 0);
 }
 
+static unsigned g_appearance_version;
+
+void popup_appearance_changed(void)
+{
+    g_appearance_version++;
+    popup_invalidate();
+}
+
+static int popup_style(const Popup *p)
+{
+    return appearance_popup_style(p->menubar_surface, app.cfg.style, app.cfg.mb_style);
+}
+
 static Popup *find(HWND h)
 {
     for (int i = 0; i < g_depth; i++)
@@ -68,6 +81,7 @@ static LRESULT CALLBACK popup_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         if (!p || p->done) { KillTimer(h, wp); return 0; }
         if (p->ui.down || p->t < 1.f || g_stack[g_depth - 1] != p) return 0;
         KillTimer(h, wp);
+        if (!p->plain && popup_style(p) == STYLE_SOLID) return 0;
         capture(p);
         image_free(&p->body);
         p->dirty = true;
@@ -163,6 +177,17 @@ static void layout(Popup *p)
     p->oy = M;
 }
 
+static int capture_blur(const Popup *p)
+{
+    float blur = p->plain ? 46.f : appearance_blur(SURFACE_POPUP, popup_style(p), app.cfg.blur);
+    return (int)lroundf(blur * p->s);
+}
+
+static int capture_divisor(const Popup *p)
+{
+    return p->place == POP_FULLSCREEN && p->plain ? 4 : p->first_glass ? 2 : 1;
+}
+
 static void capture(Popup *p)
 {
     HWND ex[MAX_STACK + 4];
@@ -171,8 +196,7 @@ static void capture(Popup *p)
         if (g_stack[i]->hwnd) ex[n++] = g_stack[i]->hwnd;
     GlassBounds body = glass_body_bounds(p->x, p->y, p->cw, p->ch, (int)p->ox, (int)p->oy);
     RECT rc = { body.left, body.top, body.right, body.bottom };
-    int blur = (int)lroundf((p->plain ? 46.f : 32.f) * p->s);
-    glass_capture_reduced(&p->glass, rc, blur, ex, n, p->place == POP_FULLSCREEN && p->plain ? 4 : p->first_glass ? 2 : 1);
+    glass_capture_reduced(&p->glass, rc, capture_blur(p), ex, n, capture_divisor(p));
 }
 
 bool popup_open(Popup *p)
@@ -186,6 +210,8 @@ bool popup_open(Popup *p)
     p->result = 0;
     p->t = popup_anim_seconds() <= 0.f ? 1.f : 0.f;
     p->painted = false;
+    p->surface_style = popup_style(p);
+    p->appearance_version = g_appearance_version;
     p->shown_alpha = 0;
     p->shown_at.x = p->shown_at.y = INT_MIN;
     memset(&p->ui, 0, sizeof p->ui);
@@ -203,7 +229,7 @@ bool popup_open(Popup *p)
         SetWindowPos(p->hwnd, NULL, p->x, p->y, p->cw, p->ch, SWP_NOZORDER | SWP_NOACTIVATE);
     }
     bool measure_first = p->first_glass && !p->menu_surface && !p->plain;
-    if (p->plain || (!measure_first && app.cfg.style != STYLE_SOLID &&
+    if (p->plain || (!measure_first && p->surface_style != STYLE_SOLID &&
                      (!app.cfg.fast_popups || p->first_glass))) capture(p);
     g_stack[g_depth++] = p;
     InterlockedExchangePointer(&g_notify, p->hwnd);
@@ -216,7 +242,7 @@ bool popup_open(Popup *p)
         canvas_present_alpha(&p->cv, p->hwnd, p->x, p->y, 0);
     }
     ShowWindow(p->hwnd, SW_SHOWNOACTIVATE);
-    if (!p->plain && app.cfg.style != STYLE_SOLID &&
+    if (!p->plain && p->surface_style != STYLE_SOLID &&
         ((!p->first_glass && app.cfg.fast_popups) ||
          (p->first_glass && !measure_first && !p->glass.clean)))
         SetTimer(p->hwnd, TIMER_POPUP_GLASS, 130, NULL);
@@ -408,6 +434,20 @@ static void menu_marker(Popup *p, Canvas *c)
 
 static void render(Popup *p)
 {
+    if (p->appearance_version != g_appearance_version) {
+        int previous_style = p->surface_style;
+        p->surface_style = popup_style(p);
+        p->appearance_version = g_appearance_version;
+        image_free(&p->body);
+        if (!p->plain && p->surface_style != STYLE_SOLID) {
+            int divisor = capture_divisor(p);
+            int radius = (capture_blur(p) + divisor / 2) / divisor;
+            if (previous_style != p->surface_style || radius != p->glass.blur) {
+                capture(p);
+                if (!p->glass.clean) SetTimer(p->hwnd, TIMER_POPUP_GLASS, 130, NULL);
+            }
+        }
+    }
     advance(p);
     float w0 = p->w, h0 = p->h;
     bool partial = false;
@@ -427,8 +467,8 @@ static void render(Popup *p)
         } else {
             canvas_clear(c);
             if (!p->plain)
-                ui_panel(c, &p->glass, p->x, p->y, p->ox, p->oy, p->w * p->s, p->h * p->s,
-                         p->radius * p->s, p->s);
+                ui_panel_styled(c, &p->glass, p->x, p->y, p->ox, p->oy, p->w * p->s,
+                                p->h * p->s, p->radius * p->s, p->s, p->surface_style);
             else if (p->body_draw)
                 p->body_draw(p, c);
             if (p->menu_surface) menu_marker(p, c);
@@ -445,16 +485,16 @@ static void render(Popup *p)
         p->draw(p, u);
         bool resized = fabsf(p->w - w0) >= 0.5f || fabsf(p->h - h0) >= 0.5f;
         bool first_surface = !p->painted && p->first_glass && !p->glass.when &&
-                             app.cfg.style != STYLE_SOLID;
+                             p->surface_style != STYLE_SOLID;
         if (!resized && !first_surface) break;
         if (resized) layout(p);
         image_free(&p->body);
-        if (p->plain || (app.cfg.style != STYLE_SOLID && (!app.cfg.fast_popups || p->first_glass))) {
+        if (p->plain || (p->surface_style != STYLE_SOLID && (!app.cfg.fast_popups || p->first_glass))) {
             capture(p);
             if (first_surface) trace("popup: first glass after layout %dx%d ready=%d", p->cw, p->ch, (int)p->glass.clean);
             if (p->first_glass && !p->plain && !p->glass.clean)
                 SetTimer(p->hwnd, TIMER_POPUP_GLASS, 130, NULL);
-        } else if (app.cfg.style != STYLE_SOLID) {
+        } else if (p->surface_style != STYLE_SOLID) {
             p->glass.clean = false;
             SetTimer(p->hwnd, TIMER_POPUP_GLASS, 130, NULL);
         }

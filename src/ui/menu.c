@@ -299,6 +299,7 @@ static int run(HMENU menu, const MenuOpts *o, Popup *parent, const RECT *keep, R
     p.radius = 13.f;
     p.menu_surface = true;
     p.first_glass = o->first_glass || o->bar != NULL;
+    p.menubar_surface = o->menubar_surface || o->bar != NULL;
     p.parent = parent;
     if (keep) p.keep = *keep;
     p.no_activate = parent != NULL;

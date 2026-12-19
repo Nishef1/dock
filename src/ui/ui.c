@@ -159,20 +159,15 @@ void ui_draw_glyph(Canvas *c, const wchar_t *g, float cx, float cy, int px, Rgba
 }
 
 
-void ui_panel(Canvas *c, const Glass *g, int ox, int oy, float x, float y, float w, float h,
-              float r, float s)
+void ui_panel_styled(Canvas *c, const Glass *g, int ox, int oy, float x, float y, float w, float h,
+                     float r, float s, int style)
 {
     bool dark = app.dark;
     canvas_rrect_shadow(c, x, y, w, h, r, 23.f * s, 6.f * s, dark ? 0.45f : 0.24f);
-    bool glassy = g && g->src.px && g->clean && app.cfg.style != STYLE_SOLID;
+    bool glassy = g && g->src.px && g->clean && style != STYLE_SOLID;
     if (glassy) {
-        GlassParams p;
-        p.dark = dark;
-        p.tint = (dark ? 0.40f : 0.48f) + app.cfg.tint / 100.f * 0.25f;
-        p.refraction = app.cfg.refraction / 100.f * 7.f * s;
-        p.highlight = app.cfg.highlight / 100.f * 0.55f;
-        p.saturation = 1.28f;
-        p.scale = s;
+        GlassParams p = appearance_glass(SURFACE_POPUP, style, dark, s, app.cfg.tint,
+                                          app.cfg.refraction, app.cfg.highlight);
         glass_rrect(c, g, ox, oy, x, y, w, h, r, &p);
     } else {
         Rgba fill = dark ? rgba(0.15f, 0.15f, 0.16f, 0.985f) : rgba(0.96f, 0.96f, 0.97f, 0.985f);
@@ -188,6 +183,12 @@ void ui_panel(Canvas *c, const Glass *g, int ox, int oy, float x, float y, float
     }
 }
 
+
+void ui_panel(Canvas *c, const Glass *g, int ox, int oy, float x, float y, float w, float h,
+              float r, float s)
+{
+    ui_panel_styled(c, g, ox, oy, x, y, w, h, r, s, app.cfg.style);
+}
 
 static bool clicked(Ui *u, int id, bool inside)
 {

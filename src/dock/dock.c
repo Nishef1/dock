@@ -678,7 +678,7 @@ static void capture_background(bool first_frame)
     if (app.fullscreen || (!first_frame && !IsWindowVisible(d.hwnd)) ||
         (d.hide_target > 0.5f && d.hide_amt > 0.995f) || popup_covers(d.hwnd)) return;
     RECT rc = dock_bounds();
-    float blur = st == STYLE_FROSTED ? fmaxf(cfg()->blur, 16.f) : cfg()->blur;
+    float blur = appearance_blur(SURFACE_DOCK, st, cfg()->blur);
     HWND self[8];
     int n = app_windows(self, 8);
     int before = style();
@@ -695,14 +695,8 @@ static void draw_shelf(Canvas *c, float x, float y, float w, float h)
     canvas_rrect_shadow(c, x, y, w, h, d.radius, d.shadow, 4.f * s, shadow_a);
 
     if ((st == STYLE_GLASS || st == STYLE_FROSTED) && dock_has_glass()) {
-        bool frosted = st == STYLE_FROSTED;
-        GlassParams p;
-        p.dark = app.dark;
-        p.tint = cfg()->tint / 100.f * (frosted ? 1.6f : 0.75f) + (frosted ? 0.18f : 0.f);
-        p.refraction = cfg()->refraction / 100.f * 10.f * s * (frosted ? 0.3f : 1.f);
-        p.highlight = cfg()->highlight / 100.f;
-        p.saturation = app.dark ? 1.12f : 1.23f;
-        p.scale = s;
+        GlassParams p = appearance_glass(SURFACE_DOCK, st, app.dark, s, cfg()->tint,
+                                          cfg()->refraction, cfg()->highlight);
         glass_rrect(c, &d.glass, d.win_x, d.win_y, x, y, w, h, d.radius, &p);
         return;
     }

@@ -6,7 +6,7 @@
 typedef struct MenuOpts {
     RECT  anchor;
     int   place;
-    bool  first_glass;
+    bool  first_glass, menubar_surface;
     HWND  target;
     HWND  bar;
     int (*bar_hit)(POINT pt, void *ctx);
@@ -21,3 +21,4 @@ int menu_track(HMENU m, const MenuOpts *o, int *switch_to);
 int menu_track_at(HMENU m, RECT anchor, int place);
 
 #endif
+

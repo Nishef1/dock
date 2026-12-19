@@ -1549,6 +1549,7 @@ int panel_show(int which, const PanelHost *h)
     p.radius = 16.f;
     p.tick_ms = which == PANEL_SOUND ? 250 : 1000;
     p.first_glass = true;
+    p.menubar_surface = h->bar != NULL;
     p.bar = h->bar;
     p.bar_hit = h->bar_hit;
     p.bar_ctx = h->bar_ctx;

@@ -83,7 +83,7 @@ int app_windows(HWND *out, int cap)
 
 static void resolve_theme(void)
 {
-    app.dark = app.cfg.theme == THEME_DARK || (app.cfg.theme == THEME_AUTO && system_is_dark());
+    app.dark = appearance_dark(app.cfg.theme, app.cfg.theme == THEME_AUTO && system_is_dark());
 }
 
 
@@ -211,6 +211,7 @@ void app_reload(void)
     usage_apply();
     search_apply();
     settings_sync();
+    popup_appearance_changed();
     check_fullscreen();
     restart_glass_timer();
     app_wake();
@@ -221,11 +222,15 @@ void app_set_config(const Config *c)
     bool theme = c->theme != app.cfg.theme;
     bool changed_display = _wcsicmp(c->monitor, app.cfg.monitor) != 0;
     bool taskbar_changed = c->windows_taskbar_autohide != app.cfg.windows_taskbar_autohide;
+    bool appearance_change = theme || c->style != app.cfg.style || c->mb_style != app.cfg.mb_style ||
+                             c->blur != app.cfg.blur || c->tint != app.cfg.tint ||
+                             c->highlight != app.cfg.highlight || c->refraction != app.cfg.refraction;
     apply_font_options(c);
     app.cfg = *c;
     if (taskbar_changed) taskbar_autohide(app.cfg.windows_taskbar_autohide);
     if (changed_display) display_select(app.cfg.monitor);
     if (theme) resolve_theme();
+    if (appearance_change) popup_appearance_changed();
     dock_apply(false);
     menubar_apply();
     edges_apply();
@@ -440,6 +445,7 @@ static LRESULT CALLBACK app_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             if (was != app.dark) {
                 dock_theme_changed();
                 menubar_theme_changed();
+                popup_appearance_changed();
                 app_wake();
             }
         }

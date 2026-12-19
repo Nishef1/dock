@@ -25,7 +25,9 @@ struct Popup {
     float     radius;
     int       tick_ms;
     bool      no_activate;
-    bool      first_glass;
+    bool      first_glass, menubar_surface;
+    int       surface_style;
+    unsigned  appearance_version;
     bool      menu_surface;
     bool      plain;
     void    (*body_draw)(Popup *p, Canvas *c);
@@ -71,6 +73,7 @@ bool popup_any_open(void);
 bool popup_covers(HWND window);
 void popup_work_area(const RECT *anchor, RECT *work);
 void popup_invalidate(void);
+void popup_appearance_changed(void);
 void popup_fade_out(HWND h, Canvas *canvas, int from_alpha, float seconds);
 bool popup_fading(void);
 void popup_fade_tick(void);
