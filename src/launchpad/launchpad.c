@@ -9,6 +9,7 @@
  * A bounded background worker resolves and caches icons independently of painting.
  */
 #include "launchpad.h"
+#include "icon_queue.h"
 #include "app/app.h"
 #include "dock/dock.h"
 #include "menubar/menubar.h"
@@ -224,7 +225,8 @@ enum { ICON_CACHE = 192, ICON_EMPTY = 0, ICON_WAIT, ICON_LOAD, ICON_READY };
 static IconSlot icon_cache[ICON_CACHE];
 static SRWLOCK icon_lock = SRWLOCK_INIT;
 static unsigned icon_clock, icon_revision, icon_demand = 1;
-static bool icon_worker_running;
+static unsigned icon_workers, announced_demand, icon_batch_loaded, icon_batch_peak;
+static ULONGLONG icon_batch_start;
 
 static unsigned icons_version(void)
 {
@@ -239,9 +241,8 @@ static DWORD WINAPI icon_worker(void *arg)
     (void)arg;
     HRESULT co = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
-    int batch = 0, loaded = 0;
-    unsigned announced_demand = 0;
-    ULONGLONG ping = GetTickCount64(), start = ping;
+    int batch = 0;
+    ULONGLONG ping = GetTickCount64();
     for (;;) {
         wchar_t path[300];
         int slot = -1, px = 0;
@@ -251,14 +252,17 @@ static DWORD WINAPI icon_worker(void *arg)
             if (cur->state != ICON_WAIT) continue;
             if (slot < 0) { slot = i; continue; }
             const IconSlot *best = &icon_cache[slot];
-            bool urgent = cur->demand == icon_demand, best_urgent = best->demand == icon_demand;
-            if (urgent != best_urgent ? urgent : cur->touched < best->touched) slot = i;
+            if (lp_icon_before(cur->demand, cur->touched, best->demand, best->touched, icon_demand))
+                slot = i;
         }
         if (slot < 0) {
-            icon_worker_running = false;
+            bool complete = --icon_workers == 0;
+            unsigned count = icon_batch_loaded, peak = icon_batch_peak;
+            ULONGLONG began = icon_batch_start;
             ReleaseSRWLockExclusive(&icon_lock);
             if (batch) popup_invalidate();
-            if (loaded) trace("launchpad: decoded %d queued icons in %llu ms", loaded, GetTickCount64() - start);
+            if (complete && count) trace("launchpad: decoded %u queued icons in %llu ms (%u workers)",
+                                         count, GetTickCount64() - began, peak);
             break;
         }
         IconSlot *item = &icon_cache[slot];
@@ -269,8 +273,8 @@ static DWORD WINAPI icon_worker(void *arg)
 
         IconMips data = {0};
         bool ok = SUCCEEDED(co) && icon_load_without_shadow(path, px, &data);
-        loaded++;
         AcquireSRWLockExclusive(&icon_lock);
+        icon_batch_loaded++;
         item->mips = data;
         item->ok = ok;
         item->state = ICON_READY;
@@ -296,6 +300,7 @@ static IconSlot *icon_for(const wchar_t *path, int px, int *budget, bool visible
     if (wcslen(path) >= ARRAYSIZE(icon_cache[0].path)) return NULL;
     int size = px <= 32 ? 32 : px <= 64 ? 64 : px <= 128 ? 128 : 256;
     int evict = -1, least_pending = -1;
+    unsigned visible_waiting = 0;
     AcquireSRWLockExclusive(&icon_lock);
     for (int i = 0; i < ICON_CACHE; i++) {
         IconSlot *item = &icon_cache[i];
@@ -313,6 +318,7 @@ static IconSlot *icon_for(const wchar_t *path, int px, int *budget, bool visible
             (item->state == ICON_READY && (evict < 0 || (icon_cache[evict].state != ICON_EMPTY &&
                                                         item->touched < icon_cache[evict].touched))))
             evict = i;
+        if (item->state == ICON_WAIT && item->demand == icon_demand) visible_waiting++;
         if (item->state == ICON_WAIT && item->demand != icon_demand &&
             (least_pending < 0 || item->touched < icon_cache[least_pending].touched))
             least_pending = i;
@@ -328,10 +334,16 @@ static IconSlot *icon_for(const wchar_t *path, int px, int *budget, bool visible
         item->touched = ++icon_clock;
         item->state = ICON_WAIT;
         item->demand = visible ? icon_demand : 0;
-        if (!icon_worker_running) {
+        if (lp_icon_start(icon_workers, visible_waiting + (visible ? 1u : 0u), visible)) {
             HANDLE h = CreateThread(NULL, 0, icon_worker, NULL, 0, NULL);
-            if (h) { icon_worker_running = true; CloseHandle(h); }
-            else item->state = ICON_READY;
+            if (h) {
+                if (!icon_workers) {
+                    icon_batch_start = GetTickCount64();
+                    icon_batch_loaded = icon_batch_peak = 0;
+                }
+                if (++icon_workers > icon_batch_peak) icon_batch_peak = icon_workers;
+                CloseHandle(h);
+            } else if (!icon_workers) item->state = ICON_READY;
         }
         ReleaseSRWLockExclusive(&icon_lock);
         icon_free(&before);
