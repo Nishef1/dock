@@ -2,6 +2,8 @@
 #define LITEDOCK_SHELL_H
 
 #include "core/item.h"
+#include "workspace_policy.h"
+#include <stdint.h>
 
 
 bool icon_load(const wchar_t *path, int max_px, IconMips *out);
@@ -28,7 +30,18 @@ void apps_click(Item *it);
 void apps_close(Item *it);
 void apps_activate(HWND h);
 int apps_workspace_state(int *active);
-int apps_workspace_snapshot(HWND *windows, int cap, int *count, int *active);
+typedef struct WorkspaceWindow {
+    HWND window;
+    int desktop;
+} WorkspaceWindow;
+
+typedef struct WorkspaceSnapshot {
+    int count, current, n;
+    uint64_t overflow;
+    WorkspaceWindow windows[WORKSPACE_WINDOWS];
+} WorkspaceSnapshot;
+
+void apps_workspace_snapshot(WorkspaceSnapshot *snapshot);
 bool apps_workspace_contains(HWND window);
 bool launch_item(const Item *it);
 bool apps_can_run_as_admin(const Item *it);
