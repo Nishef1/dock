@@ -51,7 +51,8 @@ int main(void)
     assert(workspace_action(2, 1, 0) == WORKSPACE_PREVIOUS);
     assert(workspace_action(2, 1, 1) == WORKSPACE_KEEP);
     assert(workspace_action(0, -1, 0) == WORKSPACE_OVERVIEW);
-    assert(workspace_action(4, 0, 3) == WORKSPACE_OVERVIEW);
+    assert(workspace_action(4, 0, 3) == WORKSPACE_NEXT);
+    assert(workspace_action(4, 3, 0) == WORKSPACE_PREVIOUS);
     assert(menu_visible_offset(100, 26, 0, 80, 200) == 46);
     assert(menu_visible_offset(15, 26, 46, 80, 200) == 15);
     assert(menu_visible_offset(190, 26, 0, 80, 200) == 120);

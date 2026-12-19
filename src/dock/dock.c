@@ -1340,10 +1340,97 @@ static bool show_stack(Item *it)
 
 enum { VSCODE_RECENT_MAX = 64, VSCODE_RECENT_INLINE = 10 };
 
+typedef struct RecentProjects {
+    ProjectPath *entries;
+    int count;
+    bool busy;
+    ULONGLONG checked;
+} RecentProjects;
+
+static SRWLOCK recent_lock = SRWLOCK_INIT;
+static RecentProjects project_recents[2];
+
+static DWORD WINAPI project_recent_read(void *arg)
+{
+    bool insiders = arg != NULL;
+    ProjectPath *entries = calloc(VSCODE_RECENT_MAX, sizeof *entries);
+    int count = entries ? vscode_recent(insiders, entries, VSCODE_RECENT_MAX) : 0;
+    AcquireSRWLockExclusive(&recent_lock);
+    RecentProjects *cache = &project_recents[insiders];
+    if (entries) {
+        free(cache->entries);
+        cache->entries = entries;
+        cache->count = count;
+    }
+    cache->busy = false;
+    ReleaseSRWLockExclusive(&recent_lock);
+    return 0;
+}
+
+static void project_recent_refresh(bool insiders)
+{
+    ULONGLONG now = GetTickCount64();
+    AcquireSRWLockExclusive(&recent_lock);
+    RecentProjects *cache = &project_recents[insiders];
+    if (!cache->busy && (!cache->checked || now - cache->checked >= 3000)) {
+        cache->checked = now;
+        cache->busy = QueueUserWorkItem(project_recent_read, insiders ? &recent_lock : NULL, WT_EXECUTEDEFAULT) != 0;
+    }
+    ReleaseSRWLockExclusive(&recent_lock);
+}
+
+static int project_recent_copy(bool insiders, ProjectPath *out)
+{
+    AcquireSRWLockShared(&recent_lock);
+    RecentProjects *cache = &project_recents[insiders];
+    int count = cache->entries ? cache->count : -1;
+    if (count > 0) memcpy(out, cache->entries, (size_t)count * sizeof *out);
+    ReleaseSRWLockShared(&recent_lock);
+    return count;
+}
+
+
 typedef struct ProjectMenu {
     const ProjectPath *entries;
     int count;
+    Image folder, file;
 } ProjectMenu;
+
+static const Image *project_icon(UINT id, void *ctx)
+{
+    const ProjectMenu *list = ctx;
+    if (id < ID_PROJECT0 || id - ID_PROJECT0 >= (unsigned)list->count) return NULL;
+    const Image *icon = list->entries[id - ID_PROJECT0].folder ? &list->folder : &list->file;
+    return icon->px ? icon : NULL;
+}
+
+static void project_stock_icon(SHSTOCKICONID id, Image *out)
+{
+    SHSTOCKICONINFO info = {0};
+    info.cbSize = sizeof info;
+    if (SUCCEEDED(SHGetStockIconInfo(id, SHGSI_ICON | SHGSI_SMALLICON, &info)) && info.hIcon) {
+        icon_render_hicon(info.hIcon, out);
+        DestroyIcon(info.hIcon);
+    }
+}
+
+static ProjectMenu project_menu(const ProjectPath *entries, int count)
+{
+    ProjectMenu list = {0};
+    list.entries = entries;
+    list.count = count;
+    if (count) {
+        project_stock_icon(SIID_FOLDER, &list.folder);
+        project_stock_icon(SIID_DOCNOASSOC, &list.file);
+    }
+    return list;
+}
+
+static void project_menu_free(ProjectMenu *list)
+{
+    image_free(&list->folder);
+    image_free(&list->file);
+}
 
 static const wchar_t *project_glyph(UINT id, void *ctx)
 {
@@ -1434,15 +1521,16 @@ static void vscode_projects(const Item *editor, int idx, bool recent)
         if (!cfg()->vscode_projects[0] && !vscode_project_root()) return;
         count = project_folders(cfg()->vscode_projects, &entries);
     }
-    ProjectMenu list = {entries, count};
+    ProjectMenu list = project_menu(entries, count);
     MenuOpts opts = {0};
     opts.item_glyph = project_glyph;
+    opts.item_icon = project_icon;
     opts.item_ctx = &list;
     opts.max_width = 280.f;
     for (int page = 0; page >= 0;) {
         HMENU menu = CreatePopupMenu();
         if (!menu) break;
-        AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, recent ? L"Recent workspaces" : L"Projects by last changed");
+        AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, recent ? L"Recent Folders & Workspaces" : L"Projects by last changed");
         AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
         if (!count) AppendMenuW(menu, MF_STRING | MF_GRAYED, 0,
                                 recent ? L"No local workspaces available" : L"No project folders found");
@@ -1462,6 +1550,7 @@ static void vscode_projects(const Item *editor, int idx, bool recent)
             launch_vscode_project(editor, entries[command - ID_PROJECT0].path);
         break;
     }
+    project_menu_free(&list);
     free(entries);
 }
 
@@ -1508,10 +1597,30 @@ static void show_menu(int idx)
     bool insiders = false;
     bool editor = it && vscode_app(&selected, &insiders);
     ProjectPath *recent = editor ? calloc(VSCODE_RECENT_MAX, sizeof *recent) : NULL;
-    int recent_count = recent ? vscode_recent(insiders, recent, VSCODE_RECENT_MAX) : 0;
+    if (editor) project_recent_refresh(insiders);
+    int loaded = recent ? project_recent_copy(insiders, recent) : -1;
+    int recent_count = loaded > 0 ? loaded : 0;
     if (it) {
         wchar_t title[256];
         AppendMenuW(m, MF_STRING | MF_GRAYED, 0, selected.label);
+        AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+        bool bin = is_recycle_bin(selected.path);
+        if (editor) {
+            if (recent_count) {
+                AppendMenuW(m, MF_STRING | MF_GRAYED, 0, L"Recent Folders & Workspaces");
+                int end = recent_count < VSCODE_RECENT_INLINE ? recent_count : VSCODE_RECENT_INLINE;
+                append_projects(m, recent, 0, end);
+                if (recent_count > end) AppendMenuW(m, MF_STRING, ID_VSCODE_RECENT, L"All recent workspaces...");
+            }
+            if (loaded < 0) AppendMenuW(m, MF_STRING, ID_VSCODE_RECENT, L"Recent Folders & Workspaces...");
+            if (recent_count || loaded < 0) AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+            AppendMenuW(m, MF_STRING, ID_VSCODE_NEW, L"New Window");
+            if (cfg()->vscode_projects[0]) AppendMenuW(m, MF_STRING, ID_VSCODE_PROJECTS, L"Project folders...");
+            AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+            AppendMenuW(m, MF_STRING, ID_VSCODE_ROOT, L"Choose projects folder...");
+        } else if (selected.path[0]) {
+            AppendMenuW(m, MF_STRING, ID_OPEN, bin ? L"Open Recycle Bin" : selected.nwin ? L"Open Again" : L"Open");
+        }
         AppendMenuW(m, MF_SEPARATOR, 0, NULL);
         HWND fg = GetForegroundWindow();
         int windows = 0;
@@ -1524,22 +1633,6 @@ static void show_menu(int idx)
             windows++;
         }
         if (windows) AppendMenuW(m, MF_SEPARATOR, 0, NULL);
-        bool bin = is_recycle_bin(selected.path);
-        if (editor) {
-            AppendMenuW(m, MF_STRING, ID_VSCODE_NEW, L"New Window");
-            if (recent_count) {
-                AppendMenuW(m, MF_SEPARATOR, 0, NULL);
-                AppendMenuW(m, MF_STRING | MF_GRAYED, 0, L"Recent workspaces");
-                int end = recent_count < VSCODE_RECENT_INLINE ? recent_count : VSCODE_RECENT_INLINE;
-                append_projects(m, recent, 0, end);
-                if (recent_count > end) AppendMenuW(m, MF_STRING, ID_VSCODE_RECENT, L"All recent workspaces...");
-            }
-            if (cfg()->vscode_projects[0]) AppendMenuW(m, MF_STRING, ID_VSCODE_PROJECTS, L"Project folders...");
-            AppendMenuW(m, MF_SEPARATOR, 0, NULL);
-            AppendMenuW(m, MF_STRING, ID_VSCODE_ROOT, L"Choose projects folder...");
-        } else if (selected.path[0]) {
-            AppendMenuW(m, MF_STRING, ID_OPEN, bin ? L"Open Recycle Bin" : selected.nwin ? L"Open Again" : L"Open");
-        }
         if (apps_can_run_as_admin(&selected)) AppendMenuW(m, MF_STRING, ID_RUN_AS_ADMIN, L"Run as administrator");
         if (!is_shell_path(selected.path) && GetFileAttributesW(selected.path) != INVALID_FILE_ATTRIBUTES)
             AppendMenuW(m, MF_STRING, ID_SHOWFOLDER, L"Show in File Explorer");
@@ -1601,14 +1694,16 @@ static void show_menu(int idx)
         AppendMenuW(m, MF_STRING, ID_SETTINGS, L"Dock Settings\x2026");
         AppendMenuW(m, MF_STRING, ID_EXIT, L"Quit " APP_NAME);
     }
-    ProjectMenu list = {recent, recent_count};
+    ProjectMenu list = project_menu(recent, recent_count);
     MenuOpts opts = {0};
     if (editor) {
         opts.item_glyph = project_glyph;
+        opts.item_icon = project_icon;
         opts.item_ctx = &list;
         opts.max_width = 280.f;
     }
     int cmd = editor ? run_menu_opts(m, idx, &opts) : run_menu(m, idx);
+    project_menu_free(&list);
     DestroyMenu(m);
     if (editor && cmd >= ID_PROJECT0 && cmd - ID_PROJECT0 < recent_count) {
         launch_vscode_project(&selected, recent[cmd - ID_PROJECT0].path);
@@ -1917,6 +2012,11 @@ static LRESULT CALLBACK dock_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         }
         if (d.dragging) drag_update();
         d.hovering = true;
+        int recent_item = hit_test(d.mouse_u);
+        bool insiders;
+        if (!d.dragging && recent_item >= 0 && recent_item < d.count &&
+            d.items[recent_item].kind == ITEM_APP && vscode_app(&d.items[recent_item], &insiders))
+            project_recent_refresh(insiders);
         preview_hover();
         if (cfg()->autohide || d.overlaps_active) {
             KillTimer(h, TIMER_HIDE);

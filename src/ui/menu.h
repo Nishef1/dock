@@ -12,6 +12,7 @@ typedef struct MenuOpts {
     int (*bar_hit)(POINT pt, void *ctx);
     void *bar_ctx;
     const wchar_t *(*item_glyph)(UINT id, void *ctx);
+    const Image *(*item_icon)(UINT id, void *ctx);
     void *item_ctx;
     int   bar_current, bar_count;
     float max_width;

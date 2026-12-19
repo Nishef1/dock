@@ -38,6 +38,13 @@ jobs:
           ctest --test-dir build --output-on-failure
           ls -l build/dock.exe
 
+      - name: Check for global mouse hook regressions
+        run: |
+          if git grep -n 'WH_MOUSE_LL' -- src; then
+            echo "The dock must not hook system-wide mouse movement."
+            exit 1
+          fi
+
       - name: Run the dock and take screenshots
         shell: pwsh
         run: ./ci/smoke-test.ps1 -Exe build/dock.exe -Out shots

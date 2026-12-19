@@ -112,6 +112,22 @@ bool vscode_app(const Item *it, bool *insiders)
 typedef struct sqlite3 sqlite3;
 typedef struct sqlite3_stmt sqlite3_stmt;
 
+bool vscode_local_path(const char *uri, wchar_t path[MAX_PATH])
+{
+    wchar_t url[MAX_PATH * 4];
+    if (!uri || strncmp(uri, "file:", 5) ||
+        !MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, uri, -1, url, ARRAYSIZE(url))) return false;
+    size_t n = wcslen(url);
+    if (n >= 12 && !wcsncmp(url, L"file:///", 8) &&
+        ((url[8] >= L'A' && url[8] <= L'Z') || (url[8] >= L'a' && url[8] <= L'z')) &&
+        url[9] == L'%' && url[10] == L'3' && (url[11] == L'A' || url[11] == L'a')) {
+        url[9] = L':';
+        wmemmove(url + 10, url + 12, n - 11);
+    }
+    DWORD length = MAX_PATH;
+    return PathCreateFromUrlW(url, path, &length, 0) == S_OK && path[0] && path[1] == L':';
+}
+
 static int recent_paths(const unsigned char *json, int size, ProjectPath *out, int cap)
 {
     if (!json || size <= 0 || size > 524288) return 0;
@@ -128,12 +144,8 @@ static int recent_paths(const unsigned char *json, int size, ProjectPath *out, i
             item = cJSON_GetObjectItemCaseSensitive(workspace, "configPath");
         }
         const char *uri = cJSON_GetStringValue(item);
-        if (!uri || strncmp(uri, "file:", 5)) continue;
-        wchar_t url[MAX_PATH * 4], path[MAX_PATH];
-        DWORD length = ARRAYSIZE(path);
-        if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, uri, -1, url, ARRAYSIZE(url)) ||
-            PathCreateFromUrlW(url, path, &length, 0) != S_OK || path[1] != L':' ||
-            (!folder && !workspace_file(path))) continue;
+        wchar_t path[MAX_PATH];
+        if (!vscode_local_path(uri, path) || (!folder && !workspace_file(path))) continue;
         bool duplicate = false;
         for (int i = 0; i < count && !duplicate; i++)
             duplicate = !_wcsicmp(out[i].path, path);

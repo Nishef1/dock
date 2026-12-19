@@ -34,6 +34,7 @@
 #define TIMER_WEATHER 2
 #define TIMER_HIDE    3
 #define TIMER_TRAY    4
+#define TIMER_WORKSPACE_MOVE 5
 #define MAX_EL        64
 #define WORKSPACE_BUTTONS 6
 
@@ -102,6 +103,8 @@ static struct {
     TrayMirrorEntry tray[TRAY_MIRROR_MAX];
     int    tray_n;
     int    workspace_count, workspace_current;
+    int    workspace_move_target, workspace_move_expected, workspace_move_count;
+    ULONGLONG workspace_move_deadline;
     ULONGLONG device_poll;
     NetState net;
     Stats  st;
@@ -814,7 +817,7 @@ static void workspace_request(HWND target, bool foreground)
         workspace_job.requested = 0;
     }
     if (target && !workspace_job.busy &&
-        (!workspace_job.requested || now - workspace_job.requested >= (foreground ? 1000u : 4000u))) {
+        (!workspace_job.requested || now - workspace_job.requested >= (b.workspace_move_deadline ? 95u : foreground ? 1000u : 4000u))) {
         workspace_job.requested = now;
         workspace_job.busy = QueueUserWorkItem(workspace_scan, NULL, WT_EXECUTEDEFAULT) != FALSE;
     }
@@ -1536,20 +1539,67 @@ static void hide_check(void)
 }
 
 
+static void workspace_move_stop(void)
+{
+    KillTimer(b.hwnd, TIMER_WORKSPACE_MOVE);
+    b.workspace_move_deadline = 0;
+}
+
+static void workspace_move_step(const WorkspaceSnapshot *snapshot)
+{
+    if (!b.workspace_move_deadline || snapshot->current < 0) return;
+    if (snapshot->count != b.workspace_move_count ||
+        GetTickCount64() >= b.workspace_move_deadline) {
+        workspace_move_stop();
+        return;
+    }
+    if (snapshot->current != b.workspace_move_expected) return;
+    WorkspaceAction action = workspace_action(snapshot->count, snapshot->current, b.workspace_move_target);
+    if (action == WORKSPACE_KEEP || action == WORKSPACE_OVERVIEW) {
+        workspace_move_stop();
+        return;
+    }
+    int direction = action == WORKSPACE_PREVIOUS ? -1 : 1;
+    b.workspace_move_expected = snapshot->current + direction;
+    b.workspace_move_deadline = GetTickCount64() + 1300;
+    send_chord(VK_LWIN, VK_CONTROL, direction < 0 ? VK_LEFT : VK_RIGHT);
+}
+
 static void workspace_click(const El *item)
 {
+    workspace_move_stop();
     if (item->kind == EL_WORKSPACE_ADD) {
         send_chord(VK_LWIN, VK_CONTROL, 'D');
         return;
     }
-    int active = -1;
-    int count = apps_workspace_state(&active);
-    WorkspaceAction action = count == b.workspace_count && active == b.workspace_current
-        ? workspace_action(count, active, item->index) : WORKSPACE_OVERVIEW;
-    if (action == WORKSPACE_PREVIOUS || action == WORKSPACE_NEXT)
-        send_chord(VK_LWIN, VK_CONTROL, action == WORKSPACE_PREVIOUS ? VK_LEFT : VK_RIGHT);
-    else if (action == WORKSPACE_OVERVIEW)
+    WorkspaceAction action = workspace_action(b.workspace_count, b.workspace_current, item->index);
+    if (action == WORKSPACE_OVERVIEW) {
         send_chord(VK_LWIN, 0, VK_TAB);
+    } else if (action != WORKSPACE_KEEP) {
+        b.workspace_move_target = item->index;
+        b.workspace_move_expected = b.workspace_current;
+        b.workspace_move_count = b.workspace_count;
+        b.workspace_move_deadline = GetTickCount64() + 1300;
+        if (SetTimer(b.hwnd, TIMER_WORKSPACE_MOVE, 100, NULL)) workspace_request(b.hwnd, true);
+        else workspace_move_stop();
+    }
+}
+
+static void workspace_context(int index)
+{
+    workspace_move_stop();
+    if (index < 0 || index != b.workspace_current || b.workspace_count < 2) return;
+    HMENU m = CreatePopupMenu();
+    if (!m) return;
+    AppendMenuW(m, MF_STRING, 1, L"Close this desktop");
+    POINT p;
+    GetCursorPos(&p);
+    RECT anchor = {p.x, p.y, p.x + 1, p.y + 1};
+    int cmd = menu_track_at(m, anchor, POP_BELOW);
+    DestroyMenu(m);
+    int current = -1;
+    if (cmd == 1 && apps_workspace_state(&current) == b.workspace_count && current == index)
+        send_chord(VK_LWIN, VK_CONTROL, VK_F4);
 }
 
 static LRESULT CALLBACK bar_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
@@ -1597,6 +1647,7 @@ static LRESULT CALLBACK bar_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         if (index >= 0 && b.el[index].kind == EL_STATS) stats_context_menu(index);
         else if (index >= 0 && b.el[index].kind == EL_TRAY_APP) tray_context_menu(index);
         else if (index >= 0 && b.el[index].kind == EL_TRAY_OVERFLOW) return 0;
+        else if (index >= 0 && b.el[index].kind == EL_WORKSPACE) workspace_context(b.el[index].index);
         else if (index >= 0 && b.el[index].kind == EL_APPNAME) open_element(index);
         else if (index >= 0 && (b.el[index].kind == EL_CLOCK || b.el[index].kind == EL_DATE ||
                                 b.el[index].kind == EL_DATE_SOLAR)) settings_open_group(GROUP_WEATHER);
@@ -1626,7 +1677,9 @@ static LRESULT CALLBACK bar_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         bool valid = workspace_job.target == h && workspace_job.generation == (unsigned)wp;
         snapshot = workspace_job.snapshot;
         ReleaseSRWLockShared(&workspace_lock);
-        if (valid && b.shown && cfg()->mb_workspaces && !app.fullscreen && workspace_apply(&snapshot)) {
+        if (!valid || !b.shown || !cfg()->mb_workspaces || app.fullscreen) return 0;
+        workspace_move_step(&snapshot);
+        if (workspace_apply(&snapshot)) {
             b.hot = -1;
             b.log_layout = true;
             rebuild();
@@ -1635,7 +1688,11 @@ static LRESULT CALLBACK bar_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     }
     case WM_TIMER:
-        if (wp == TIMER_TRAY) {
+        if (wp == TIMER_WORKSPACE_MOVE) {
+            if (!b.shown || !cfg()->mb_workspaces || app.fullscreen ||
+                GetTickCount64() >= b.workspace_move_deadline) workspace_move_stop();
+            else workspace_request(b.hwnd, true);
+        } else if (wp == TIMER_TRAY) {
             if (!hiding() || b.reveal > 0.01f) tray_mirror_request(b.hwnd, (int)cfg()->mb_tray_limit);
         } else if (wp == TIMER_TICK) {
             refresh_facts(false);

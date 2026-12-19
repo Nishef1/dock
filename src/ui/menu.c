@@ -144,6 +144,8 @@ static void measure(MenuCtx *m, Popup *p)
         if (it->sep) { y += m->sep_h; continue; }
         y += m->row_h;
         float w = ui_text_w(it->text, px, FW_NORMAL) / s;
+        if ((m->o->item_icon && m->o->item_icon(it->id, m->o->item_ctx)) ||
+            (m->o->item_glyph && m->o->item_glyph(it->id, m->o->item_ctx))) w += 22.f;
         if (w > wmax) wmax = w;
         float k = it->sub ? 14.f : (it->key[0] ? ui_text_w(it->key, px, FW_NORMAL) / s : 0.f);
         if (k > kmax) kmax = k;
@@ -261,8 +263,10 @@ static void draw_menu(Popup *p, Ui *u)
             m->hover_row = -1;
         }
         const wchar_t *glyph = o->item_glyph ? o->item_glyph(it->id, o->item_ctx) : NULL;
-        bool hit = ui_row(u, 100 + i, x, y, w, h, glyph, it->text, it->sub ? L">" : it->key,
+        const Image *icon = o->item_icon ? o->item_icon(it->id, o->item_ctx) : NULL;
+        bool hit = ui_row(u, 100 + i, x, y, w, h, icon ? L"" : glyph, it->text, it->sub ? L">" : it->key,
                           it->checked, !it->disabled, m->sel == i);
+        if (icon) canvas_image(u->c, icon, x + 21.f * s, y + (h - 16.f * s) * 0.5f, 16.f * s, 1.f, 1.f);
         if (hit) {
             if (it->sub) m->want_sub = i;
             else { p->result = (int)it->id; p->done = true; }

@@ -110,9 +110,10 @@ bar, without moving or hiding the Windows taskbar. Change their position using
 The mirror uses Windows UI Automation; it reads only the visible notification
 area on a background worker. If the icon's pixels are covered, a generic button
 with its accessible name remains clickable. Activation requires a native default
-action exposed by the app. Hidden overflow icons and app-specific right-click
-menus still belong to the Windows taskbar. No Explorer injection, process-memory
-reading, input simulation, or persistent screen captures are used.
+action exposed by the app. The overflow arrow asks Windows to open its own
+hidden-icons panel; it does not copy those icons into LiteDock. Native app-specific
+right-click menus are opened only after a real right-click and only at a verified
+Windows tray location. No Explorer injection or process-memory reading is used.
 
 **Weather and clock** controls Gregorian/Solar Hijri/both dates, date length, the
 weekday, numeral script, and 12/24-hour time or Windows defaults. The popup month

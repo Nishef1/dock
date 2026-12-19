@@ -233,7 +233,7 @@ static bool invoke_overflow(IUIAutomation *u, const wchar_t **status)
     };
     RECT area;
     if (!GetWindowRect(shell, &area)) return false;
-    *status = L"Visible Windows overflow button not found";
+    *status = L"Windows overflow button not available";
     for (int i = 0; i < (int)ARRAYSIZE(selectors); i++) {
         bool opened = false;
         IUIAutomationElementArray *list = items(u, shell, selectors[i].property, selectors[i].name);
@@ -243,9 +243,9 @@ static bool invoke_overflow(IUIAutomation *u, const wchar_t **status)
             for (int j = 0; j < count && !opened; j++) {
                 IUIAutomationElement *e = NULL;
                 if (FAILED(IUIAutomationElementArray_GetElement(list, j, &e)) || !e) continue;
-                BOOL off = TRUE;
+                BOOL enabled = FALSE;
                 RECT box, clip;
-                if (SUCCEEDED(IUIAutomationElement_get_CurrentIsOffscreen(e, &off)) && !off &&
+                if (SUCCEEDED(IUIAutomationElement_get_CurrentIsEnabled(e, &enabled)) && enabled &&
                     SUCCEEDED(IUIAutomationElement_get_CurrentBoundingRectangle(e, &box)) &&
                     IntersectRect(&clip, &box, &area) && EqualRect(&clip, &box)) {
                     opened = open_chevron(e);

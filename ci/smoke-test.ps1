@@ -44,6 +44,13 @@ public static class W {
   [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, int d, IntPtr e);
   public static void Click(int x, int y) { SetCursorPos(x, y); System.Threading.Thread.Sleep(80); mouse_event(2, 0, 0, 0, IntPtr.Zero); mouse_event(4, 0, 0, 0, IntPtr.Zero); }
   public static void RightClick(int x, int y) { SetCursorPos(x, y); System.Threading.Thread.Sleep(80); mouse_event(8, 0, 0, 0, IntPtr.Zero); mouse_event(16, 0, 0, 0, IntPtr.Zero); }
+  public static bool TrayOverflowVisible() {
+    foreach (var name in new[] { "TopLevelWindowForOverflowXamlIsland", "NotifyIconOverflowWindow" }) {
+      var hwnd = FindWindow(name, IntPtr.Zero);
+      if (hwnd != IntPtr.Zero && IsWindowVisible(hwnd)) return true;
+    }
+    return false;
+  }
   public static string Windows(uint pid) {
     var sb = new System.Text.StringBuilder();
     EnumWindows((h, l) => {
@@ -337,6 +344,23 @@ if ($systemItem -and $trayItem) {
     }
     [System.Windows.Forms.SendKeys]::SendWait("{ESC}")
     Start-Sleep -Milliseconds 500
+}
+$trayOverflow = BarItem "tray-overflow"
+if ($trayOverflow -and -not [W]::TrayOverflowVisible()) {
+    [W]::Click($trayOverflow[0], $trayOverflow[1])
+    $opened = $false
+    for ($i = 0; $i -lt 20 -and -not $opened; $i++) {
+        Start-Sleep -Milliseconds 100
+        $opened = [W]::TrayOverflowVisible()
+    }
+    if ($opened) {
+        "Native Windows tray overflow opened from LiteDock."
+        [System.Windows.Forms.SendKeys]::SendWait("{ESC}")
+    } elseif (-not (Select-String -Path $env:LITEDOCK_TRACE -Pattern "tray mirror: Explorer overflow invoked " -Quiet)) {
+        Diagnose "Tray overflow click did not reach Explorer integration"
+    } else {
+        "Windows did not show a detectable tray overflow window on this runner."
+    }
 }
 OpenBar "clock" "13-calendar" 460 520
 OpenBar "control" "14-control-center" 480 720

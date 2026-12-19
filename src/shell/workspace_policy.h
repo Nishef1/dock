@@ -17,9 +17,7 @@ static inline WorkspaceAction workspace_action(int count, int current, int targe
 {
     if (current < 0 || current >= count || target < 0 || target >= count) return WORKSPACE_OVERVIEW;
     if (target == current) return WORKSPACE_KEEP;
-    if (target == current - 1) return WORKSPACE_PREVIOUS;
-    if (target == current + 1) return WORKSPACE_NEXT;
-    return WORKSPACE_OVERVIEW;
+    return target < current ? WORKSPACE_PREVIOUS : WORKSPACE_NEXT;
 }
 
 #endif

@@ -177,11 +177,22 @@ static bool test_projects(const wchar_t *root)
     return ok;
 }
 
+static bool test_recent_paths(void)
+{
+    wchar_t path[MAX_PATH];
+    CHECK(vscode_local_path("file:///d%3A/data/Code%20Repo", path));
+    CHECK(!wcscmp(path, L"d:\\data\\Code Repo"));
+    CHECK(vscode_local_path("file:///C:/data/100%2520.code-workspace", path));
+    CHECK(!wcscmp(path, L"C:\\data\\100%20.code-workspace"));
+    CHECK(!vscode_local_path("vscode-remote://ssh-remote+x/home/code", path));
+    return true;
+}
+
 int main(void)
 {
     wchar_t dir[MAX_PATH], path[MAX_PATH];
     if (!GetTempPathW(MAX_PATH, dir) || !GetTempFileNameW(dir, L"LDK", 0, path)) return 1;
-    bool ok = test_settings(path) && test_display();
+    bool ok = test_settings(path) && test_display() && test_recent_paths();
     DeleteFileW(path);
     ok = test_projects(path) && ok;
     if (ok) puts("Customization checks passed.");
