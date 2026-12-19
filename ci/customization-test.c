@@ -70,7 +70,7 @@ static bool test_settings(const wchar_t *path)
     CHECK(config_set(path, "menubar", "clock_position", L"right"));
     CHECK(config_load(path, &cfg, apps, &n, 4) && cfg.mb_clock_position == 2);
     CHECK((int)cfg.preview_delay == 1500);
-    CHECK((int)cfg.icon_size == 25 && (int)cfg.max_size == 43);
+    CHECK((int)cfg.icon_size == 32 && (int)cfg.max_size == 43);
     CHECK(config_set(path, "dock", "preview_delay", L"1000"));
     CHECK(config_load(path, &cfg, apps, &n, 4) && (int)cfg.preview_delay == 1000);
     CHECK(cfg.launchpad_floating);

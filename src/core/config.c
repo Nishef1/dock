@@ -35,7 +35,7 @@ const Setting kSettings[] = {
       "bottom|left|right", L"Bottom|Left|Right", L"Position on screen", GROUP_LOOK },
     { "dock", "monitor", NULL, SET_TEXT, OFF(monitor), 0, 0, CCHDEVICENAME, 0, "",
       "primary", NULL, L"Display", GROUP_LOOK },
-    { "dock", "icon_size",          NULL,            SET_FLOAT, OFF(icon_size),          25,   24,   128,  1,  "px", NULL, NULL, L"Icon size", GROUP_LOOK },
+    { "dock", "icon_size",          NULL,            SET_FLOAT, OFF(icon_size),          32,   24,   128,  1,  "px", NULL, NULL, L"Icon size", GROUP_LOOK },
     { "dock", "spacing",            NULL,            SET_FLOAT, OFF(spacing),            3,    0,    32,   1,  "px", NULL, NULL, L"Space between Dock icons", GROUP_LOOK },
     { "dock", "margin",             "bottom_margin", SET_FLOAT, OFF(margin),             3,    0,    64,   1,  "px", NULL, NULL, L"Distance from the screen edge", GROUP_LOOK },
     { "dock", "roundness",          NULL,            SET_FLOAT, OFF(roundness),          100,  0,    100,  1,  "%",  NULL, NULL, L"Corner roundness", GROUP_LOOK },
