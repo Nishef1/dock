@@ -148,7 +148,7 @@ static void measure(MenuCtx *m, Popup *p)
         float k = it->sub ? 14.f : (it->key[0] ? ui_text_w(it->key, px, FW_NORMAL) / s : 0.f);
         if (k > kmax) kmax = k;
     }
-    p->w = fminf(460.f, fmaxf(180.f, 10.f + 22.f + wmax + (kmax > 0.f ? kmax + 34.f : 16.f) + 12.f));
+    p->w = fminf(m->o->max_width > 0.f ? m->o->max_width : 460.f, fmaxf(180.f, 10.f + 22.f + wmax + (kmax > 0.f ? kmax + 34.f : 16.f) + 12.f));
     m->content = y - m->pad;
     MONITORINFO mon = {0};
     mon.cbSize = sizeof mon;

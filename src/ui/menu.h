@@ -14,6 +14,7 @@ typedef struct MenuOpts {
     const wchar_t *(*item_glyph)(UINT id, void *ctx);
     void *item_ctx;
     int   bar_current, bar_count;
+    float max_width;
 } MenuOpts;
 
 int menu_track(HMENU m, const MenuOpts *o, int *switch_to);

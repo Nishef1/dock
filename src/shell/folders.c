@@ -185,7 +185,10 @@ int vscode_recent(bool insiders, ProjectPath *out, int cap)
     if (length && length < ARRAYSIZE(root)) {
         swprintf(path, ARRAYSIZE(path), L"%ls\\.%ls-shared\\sharedStorage\\state.vscdb",
                  root, insiders ? L"vscode-insiders" : L"vscode");
-        if (GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES) return recent_db(path, out, cap);
+        if (GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES) {
+            int count = recent_db(path, out, cap);
+            if (count) return count;
+        }
     }
     if (FAILED(SHGetFolderPathW(NULL, CSIDL_APPDATA, NULL, SHGFP_TYPE_CURRENT, root))) return 0;
     swprintf(path, ARRAYSIZE(path), L"%ls\\%ls\\User\\globalStorage\\state.vscdb",

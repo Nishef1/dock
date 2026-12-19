@@ -39,7 +39,7 @@
 
 typedef enum {
     EL_SYSTEM, EL_APPNAME, EL_MENU, EL_INPUT, EL_WEATHER, EL_BATTERY, EL_WIFI, EL_VOLUME,
-    EL_SEARCH, EL_CONTROL, EL_CLOCK, EL_STATS, EL_DATE, EL_DATE_SOLAR, EL_TRAY_APP,
+    EL_SEARCH, EL_CONTROL, EL_CLOCK, EL_STATS, EL_DATE, EL_DATE_SOLAR, EL_TRAY_APP, EL_TRAY_OVERFLOW,
     EL_WORKSPACE, EL_WORKSPACE_ADD
 } ElKind;
 
@@ -489,7 +489,7 @@ static int order_key(ElKind kind)
     case EL_CONTROL: return 7;
     case EL_DATE: case EL_DATE_SOLAR: return 8;
     case EL_CLOCK: return 9;
-    case EL_TRAY_APP: return 10;
+    case EL_TRAY_APP: case EL_TRAY_OVERFLOW: return 10;
     default: return -1;
     }
 }
@@ -501,6 +501,7 @@ static ElKind bar_group(ElKind kind)
     case EL_BATTERY: case EL_WIFI: case EL_VOLUME: return EL_VOLUME;
     case EL_SEARCH: case EL_CONTROL: return EL_CONTROL;
     case EL_SYSTEM: case EL_APPNAME: return EL_APPNAME;
+    case EL_TRAY_OVERFLOW: return EL_TRAY_APP;
     case EL_WORKSPACE: case EL_WORKSPACE_ADD: return EL_WORKSPACE;
     default: return kind;
     }
@@ -662,8 +663,10 @@ static void rebuild(void)
         if (cfg()->st_cpu) add(EL_STATS, L"", true, STAT_CPU, false);
     }
     if (cfg()->mb_input) add(EL_INPUT, b.lang, true, 0, false);
-    if (cfg()->mb_tray_apps)
+    if (cfg()->mb_tray_apps) {
         for (int i = b.tray_n - 1; i >= 0; i--) add(EL_TRAY_APP, L"", true, i, false);
+        add(EL_TRAY_OVERFLOW, L"\x2303", true, 0, false);
+    }
 
     float s = b.s, gap = bar_gap();
     for (int i = 0; i < b.nel; i++) {
@@ -708,7 +711,7 @@ static void rebuild(void)
     }
     if (b.log_layout) {
         static const char *names[] = { "system", "appname", "menu", "input", "weather", "battery", "wifi", "volume",
-                                       "search", "control", "clock", "stats", "date", "persian-date", "tray-app",
+                                       "search", "control", "clock", "stats", "date", "persian-date", "tray-app", "tray-overflow",
                                        "workspace", "workspace-add" };
         b.log_layout = false;
         trace("menubar layout begin");
@@ -1319,7 +1322,7 @@ static int bar_hit(POINT pt, void *ctx)
     (void)ctx;
     if (pt.y < b.y_now || pt.y >= b.y_now + b.win_h || pt.x < b.win_x || pt.x >= b.win_x + b.win_w) return -1;
     int i = hit(pt.x - b.win_x);
-    if (i >= 0 && (b.el[i].kind == EL_SEARCH || b.el[i].kind == EL_TRAY_APP ||
+    if (i >= 0 && (b.el[i].kind == EL_SEARCH || b.el[i].kind == EL_TRAY_APP || b.el[i].kind == EL_TRAY_OVERFLOW ||
                    b.el[i].kind == EL_WORKSPACE || b.el[i].kind == EL_WORKSPACE_ADD)) return -1;
     return i;
 }
@@ -1408,7 +1411,7 @@ static int open_one(int i, HWND target)
     case EL_DATE:
     case EL_DATE_SOLAR: next = panel_show(PANEL_CALENDAR, &ph); break;
     case EL_STATS:   next = panel_show(stats_panel_for(e->index), &ph); break;
-    case EL_TRAY_APP: case EL_WORKSPACE: case EL_WORKSPACE_ADD:
+    case EL_TRAY_APP: case EL_TRAY_OVERFLOW: case EL_WORKSPACE: case EL_WORKSPACE_ADD:
         break;
     case EL_SEARCH:
         b.open = -1;
@@ -1584,6 +1587,7 @@ static LRESULT CALLBACK bar_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     case WM_LBUTTONDOWN: {
         int i = hit(GET_X_LPARAM(lp));
         if (i >= 0 && b.el[i].kind == EL_TRAY_APP) tray_mirror_invoke(&b.tray[b.el[i].index]);
+        else if (i >= 0 && b.el[i].kind == EL_TRAY_OVERFLOW) tray_mirror_open_overflow();
         else if (i >= 0 && (b.el[i].kind == EL_WORKSPACE || b.el[i].kind == EL_WORKSPACE_ADD)) workspace_click(&b.el[i]);
         else open_element(i);
         return 0;
@@ -1592,6 +1596,7 @@ static LRESULT CALLBACK bar_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         int index = hit(GET_X_LPARAM(lp));
         if (index >= 0 && b.el[index].kind == EL_STATS) stats_context_menu(index);
         else if (index >= 0 && b.el[index].kind == EL_TRAY_APP) tray_context_menu(index);
+        else if (index >= 0 && b.el[index].kind == EL_TRAY_OVERFLOW) return 0;
         else if (index >= 0 && b.el[index].kind == EL_APPNAME) open_element(index);
         else if (index >= 0 && (b.el[index].kind == EL_CLOCK || b.el[index].kind == EL_DATE ||
                                 b.el[index].kind == EL_DATE_SOLAR)) settings_open_group(GROUP_WEATHER);

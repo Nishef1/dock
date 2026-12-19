@@ -35,7 +35,7 @@ static struct {
     HWND notify;
     int limit, count;
     unsigned epoch;
-    bool busy, refresh;
+    bool busy, refresh, open_overflow;
     uint64_t request_id;
     bool right_click;
     POINT click_from;
@@ -203,6 +203,43 @@ static bool invoke(IUIAutomationElement *e)
     return false;
 }
 
+static bool invoke_overflow(IUIAutomation *u)
+{
+    HWND shell = FindWindowW(L"Shell_TrayWnd", NULL);
+    if (!u || !shell || !IsWindowVisible(shell)) return false;
+    static const struct {
+        PROPERTYID property;
+        const wchar_t *name;
+    } selectors[] = {
+        {UIA_ClassNamePropertyId, L"SystemTray.ChevronIconView"},
+        {UIA_ClassNamePropertyId, L"ChevronIconView"},
+        {UIA_AutomationIdPropertyId, L"NotificationChevron"},
+    };
+    RECT area;
+    if (!GetWindowRect(shell, &area)) return false;
+    for (int i = 0; i < (int)ARRAYSIZE(selectors); i++) {
+        bool opened = false;
+        IUIAutomationElementArray *list = items(u, shell, selectors[i].property, selectors[i].name);
+        if (!list) continue;
+        int count = 0;
+        if (SUCCEEDED(IUIAutomationElementArray_get_Length(list, &count)))
+            for (int j = 0; j < count && !opened; j++) {
+                IUIAutomationElement *e = NULL;
+                if (FAILED(IUIAutomationElementArray_GetElement(list, j, &e)) || !e) continue;
+                BOOL off = TRUE;
+                RECT box, clip;
+                if (SUCCEEDED(IUIAutomationElement_get_CurrentIsOffscreen(e, &off)) && !off &&
+                    SUCCEEDED(IUIAutomationElement_get_CurrentBoundingRectangle(e, &box)) &&
+                    IntersectRect(&clip, &box, &area) && EqualRect(&clip, &box))
+                    opened = invoke(e);
+                IUIAutomationElement_Release(e);
+            }
+        IUIAutomationElementArray_Release(list);
+        if (opened) return true;
+    }
+    return false;
+}
+
 static ContextResult native_context(HWND tray, const Candidate *a, POINT from, ULONGLONG at)
 {
     POINT now;
@@ -343,7 +380,7 @@ static DWORD WINAPI work(void *unused)
     }
     for (;;) {
         AcquireSRWLockExclusive(&lock);
-        if (!T.notify || (!T.refresh && !T.request_id)) {
+        if (!T.notify || (!T.refresh && !T.request_id && !T.open_overflow)) {
             T.busy = false;
             ReleaseSRWLockExclusive(&lock);
             break;
@@ -357,15 +394,18 @@ static DWORD WINAPI work(void *unused)
         ULONGLONG at = T.click_at;
         wchar_t name[96];
         wcscpy(name, T.request_name);
-        bool refresh = T.refresh;
-        T.refresh = false;
+        bool refresh = T.refresh, overflow = T.open_overflow;
+        T.refresh = T.open_overflow = false;
         T.request_id = 0;
         ReleaseSRWLockExclusive(&lock);
         TrayMirrorEntry view[TRAY_MIRROR_MAX] = {0};
         bool clicked = false;
         TrayDiagnostics report = {0};
         if (click && right_click) report.context = CONTEXT_NO_ITEM;
-        int n = scan(u, view, limit, refresh, click, name, right_click, from, at, &clicked, &report);
+        int n = refresh || click
+            ? scan(u, view, limit, refresh, click, name, right_click, from, at, &clicked, &report) : 0;
+        bool opened = !overflow || invoke_overflow(u);
+        if (overflow) trace("tray mirror: Explorer overflow invoked %d", (int)opened);
         AcquireSRWLockExclusive(&lock);
         bool same_target = T.notify == notify && T.epoch == epoch;
         bool changed = false;
@@ -393,7 +433,8 @@ static DWORD WINAPI work(void *unused)
             changed = true;
         }
         ReleaseSRWLockExclusive(&lock);
-        if (same_target && (changed || click)) PostMessageW(notify, WM_TRAY_MIRROR, changed, click && !clicked);
+        if (same_target && (changed || click || overflow))
+            PostMessageW(notify, WM_TRAY_MIRROR, changed, (click && !clicked) || !opened);
     }
     if (u) IUIAutomation_Release(u);
     if (SUCCEEDED(co)) CoUninitialize();
@@ -442,6 +483,16 @@ static void request_click(const TrayMirrorEntry *item, bool right)
 
 void tray_mirror_invoke(const TrayMirrorEntry *item) { request_click(item, false); }
 void tray_mirror_open_context(const TrayMirrorEntry *item) { request_click(item, true); }
+
+void tray_mirror_open_overflow(void)
+{
+    AcquireSRWLockExclusive(&lock);
+    if (T.notify) {
+        T.open_overflow = true;
+        wake_locked();
+    }
+    ReleaseSRWLockExclusive(&lock);
+}
 
 int tray_mirror_snapshot(TrayMirrorEntry *out)
 {
@@ -493,7 +544,7 @@ void tray_mirror_stop(void)
     AcquireSRWLockExclusive(&lock);
     T.notify = NULL;
     T.epoch++;
-    T.refresh = false;
+    T.refresh = T.open_overflow = false;
     T.request_id = 0;
     T.count = 0;
     ReleaseSRWLockExclusive(&lock);
