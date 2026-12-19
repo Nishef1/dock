@@ -32,7 +32,6 @@ struct Popup {
     int       place;
     float     w, h;        /* body size in DIPs; the draw function may change it */
     float     radius;      /* corner radius in DIPs (default 12) */
-    const char *profile_name;
     int       tick_ms;     /* redraw at least this often (0: only on input) */
     bool      no_activate; /* show without taking the keyboard (submenus) */
     bool      menu_surface;   /* compact glass and an anchor marker on root menus */
@@ -77,9 +76,6 @@ struct Popup {
     Ui        ui;
     LARGE_INTEGER opened_at;
     float open_from;
-    LONGLONG profile_start, profile_first, profile_prev_open;
-    LONGLONG profile_render_max, profile_gap_max, profile_glass_max;
-    unsigned profile_renders, profile_open_steps, profile_glass_captures;
 };
 
 /* open, run until closed, close; returns p->result */
