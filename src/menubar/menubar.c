@@ -64,7 +64,7 @@ typedef struct El {
     int     index;
     bool    right;
     bool    glyph, compact;
-    float   x, w, icon_w;
+    float   x, w, icon_w, leading;
     Mask    mask;
 } El;
 
@@ -310,8 +310,28 @@ static int usage_style(int kind)
 }
 
 static float app_icon_size(void) { return roundf(font_px() * 1.22f); }
+static float status_icon_size(void) { return roundf(font_px() * 1.30f); }
 
 static float bar_gap(void) { return roundf(cfg()->mb_gap * b.s); }
+
+static bool status_control(ElKind kind)
+{
+    return kind == EL_TRAY_OVERFLOW || kind == EL_WIFI || kind == EL_VOLUME ||
+           kind == EL_SEARCH || kind == EL_CONTROL;
+}
+
+static int bar_text_size(ElKind kind)
+{
+    int px = (int)font_px();
+    if (kind == EL_CLOCK) return px + (int)fmaxf(1.f, roundf(b.s));
+    return px;
+}
+
+static int bar_text_weight(ElKind kind)
+{
+    if (kind == EL_DATE || kind == EL_DATE_SOLAR || kind == EL_MENU) return FW_NORMAL;
+    return kind == EL_CLOCK || kind == EL_WORKSPACE ? FW_SEMIBOLD : FW_MEDIUM;
+}
 
 static int stats_font(void) { return (int)roundf(font_px()); }
 static float stats_pct_w(void) { return ui_text_w(L"100%", stats_font(), FW_SEMIBOLD); }
@@ -320,9 +340,10 @@ static float stats_amount_w(int k)
     const wchar_t *v = k == STAT_CPU ? L"999.9 cores" : L"999.9 GB";
     return ui_text_w(v, stats_font(), FW_SEMIBOLD);
 }
-static float stats_net_w(void)
+static float stats_net_w(bool upload)
 {
-    return ui_text_w(L"\x2193 888.8 MB/s", (int)roundf(font_px() * 0.66f), FW_SEMIBOLD);
+    const wchar_t *sample = upload ? L"\x2191 888.8 MB/s" : L"\x2193 888.8 MB/s";
+    return ui_text_w(sample, stats_font(), FW_SEMIBOLD);
 }
 
 static Rgba metric_color(int k, float value, Rgba fallback)
@@ -344,30 +365,27 @@ static void metric_amount(int k, wchar_t *out, int cap)
     else if (k == STAT_DISK && b.st.disk_total) stats_size_text(b.st.disk_total - b.st.disk_free, out, cap);
 }
 
-static int gpu_stack_font(void) { return (int)fmaxf(10.f*b.s, roundf(font_px() * 0.82f)); }
-
-static float gpu_percent_width(int font, int style)
+static float gpu_percent_width(int style)
 {
-    return ui_text_w(L"100%", font, FW_SEMIBOLD) + ((style & USAGE_METER) ? 7.f*b.s : 0.f);
-}
-
-static float gpu_temp_width(int font)
-{
-    return ui_text_w(L"100 °C", font, FW_SEMIBOLD);
+    return stats_pct_w() + ((style & USAGE_METER) ? 7.f*b.s : 0.f);
 }
 
 static float gpu_metrics_width(int style, bool compact)
 {
-    int font = compact ? gpu_stack_font() : stats_font();
-    float temp = gpu_temp_width(font);
-    if (!cfg()->st_gpu) return temp;
-    float percent = gpu_percent_width(font, style);
-    return compact ? fmaxf(percent, temp) : percent + 5.f*b.s + temp;
+    float percent = cfg()->st_gpu ? gpu_percent_width(style) : 0.f;
+    float temp = compact ? 0.f : ui_text_w(L"100 °C", stats_font(), FW_SEMIBOLD);
+    return menu_bar_pair_width(percent, temp, 6.f*b.s);
 }
 
 static const wchar_t *stats_label(int kind)
 {
-    return kind == STAT_CPU ? L"CPU" : kind == STAT_RAM ? L"MEM" : NULL;
+    static const wchar_t *names[STAT_COUNT] = {L"CPU", L"MEM", L"GPU", L"DISK"};
+    return names[kind];
+}
+
+static int stats_marker(int kind)
+{
+    return (kind == STAT_CPU || kind == STAT_RAM) ? cfg()->st_marker[kind] : 0;
 }
 
 static int stats_label_font(void) { return (int)roundf(font_px() * 0.93f); }
@@ -376,8 +394,7 @@ static float stats_marker_width(int kind)
 {
     float icon = roundf(font_px() * 1.05f);
     const wchar_t *label = stats_label(kind);
-    if (!label) return icon + 3.f*b.s;
-    int style = cfg()->st_marker[kind];
+    int style = stats_marker(kind);
     float text = ui_text_w(label, stats_label_font(), FW_SEMIBOLD);
     return (style == 1 ? icon : style == 2 ? icon + 3.f*b.s + text : text) + 5.f*b.s;
 }
@@ -385,7 +402,7 @@ static float stats_marker_width(int kind)
 static float stats_width(int kind, bool compact)
 {
     float s = b.s;
-    if (kind == ST_NETWORK) return stats_net_w();
+    if (kind == ST_NETWORK) return menu_bar_pair_width(stats_net_w(false), compact ? 0.f : stats_net_w(true), 6.f*s);
     float w = stats_marker_width(kind);
     int style = usage_style(kind);
     if (style & USAGE_BAR) w += 8.f * s;
@@ -411,7 +428,7 @@ static void draw_stats_item(Canvas *c, const El *e, float H, Rgba text)
         Rgba lc = metric_color(kind, known ? v : -1.f, text);
         Rgba number = metric_color(kind, -1.f, text);
         const wchar_t *label = stats_label(kind);
-        int marker = label ? cfg()->st_marker[kind] : 1;
+        int marker = stats_marker(kind);
         if (marker != 0) ui_draw_glyph(c, glyphs[kind], x + iz * 0.5f, cy, (int)iz, number);
         if (label && marker != 1)
             ui_draw_text(c, label, x + (marker == 2 ? iz + 3.f*s : 0.f), cy, stats_label_font(),
@@ -440,7 +457,7 @@ static void draw_stats_item(Canvas *c, const El *e, float H, Rgba text)
                 ui_draw_text(c, t, x + mw * 0.5f, cy, text_px, FW_SEMIBOLD, number, UI_CENTER, 0.f);
                 x += mw + s;
             } else {
-                ui_draw_text(c, t, x, cy, text_px, FW_SEMIBOLD, number, UI_LEFT, 0.f);
+                ui_draw_text(c, t, x + tw, cy, text_px, FW_SEMIBOLD, number, UI_RIGHT, 0.f);
                 x += tw + s;
             }
         }
@@ -459,25 +476,22 @@ static void draw_stats_item(Canvas *c, const El *e, float H, Rgba text)
             wchar_t t[16] = L"\x2014", percent[12] = L"\x2014";
             if (known) swprintf(percent, ARRAYSIZE(percent), L"%.0f%%", v);
             if (b.st.valid && b.st.gpu_celsius >= 0) swprintf(t, ARRAYSIZE(t), L"%d °C", b.st.gpu_celsius);
-            int font = e->compact ? gpu_stack_font() : stats_font();
-            int rendered_size = font, rendered_weight = FW_SEMIBOLD;
+            int rendered_size = text_px, rendered_weight = FW_SEMIBOLD;
             font_render_style(&rendered_size, &rendered_weight);
-            float offset = e->compact ? (float)rendered_size * 0.52f : 0.f;
             if (cfg()->st_gpu) {
-                float pw = gpu_percent_width(font, style);
-                float row = cy - offset;
+                float pw = gpu_percent_width(style);
                 if (style & USAGE_METER) {
                     Rgba bg = text, fill = lc;
                     bg.a *= 0.16f; fill.a *= 0.40f;
-                    float h = (float)rendered_size + s, y = row - h*0.5f;
+                    float h = (float)rendered_size + s, y = cy - h*0.5f;
                     canvas_rrect(c, x, y, pw, h, 2.f*s, bg, bg, 0.f);
                     if (v > 0.f) canvas_rrect(c, x, y, pw*v/100.f, h, 2.f*s, fill, fill, 0.f);
-                    ui_draw_text(c, percent, x + pw*0.5f, row, font, FW_SEMIBOLD, number, UI_CENTER, 0.f);
-                } else ui_draw_text(c, percent, x, row, font, FW_SEMIBOLD, number, UI_LEFT, 0.f);
-                if (!e->compact) x += pw + 5.f*s;
+                    ui_draw_text(c, percent, x + pw*0.5f, cy, text_px, FW_SEMIBOLD, number, UI_CENTER, 0.f);
+                } else ui_draw_text(c, percent, x + pw, cy, text_px, FW_SEMIBOLD, number, UI_RIGHT, 0.f);
+                x += pw + 6.f*s;
             }
-            ui_draw_text(c, t, x, cy + offset, font, FW_SEMIBOLD,
-                         metric_color(5, -1.f, text), UI_LEFT, 0.f);
+            if (!e->compact)
+                ui_draw_text(c, t, x, cy, text_px, FW_SEMIBOLD, metric_color(5, -1.f, text), UI_LEFT, 0.f);
         }
     } else if (kind == ST_NETWORK) {
         wchar_t d[24] = L"\x2014", u[24] = L"\x2014", l1[32], l2[32];
@@ -492,10 +506,11 @@ static void draw_stats_item(Canvas *c, const El *e, float H, Rgba text)
         }
         swprintf(l1, 32, L"\x2191 %ls", u);
         swprintf(l2, 32, L"\x2193 %ls", d);
-        int sp = (int)roundf(px * 0.66f);
+        float down_w = stats_net_w(false);
         Rgba cc = metric_color(4, -1.f, text);
-        ui_draw_text(c, l1, x, cy - (float)sp * 0.52f, sp, FW_SEMIBOLD, cc, UI_LEFT, stats_net_w());
-        ui_draw_text(c, l2, x, cy + (float)sp * 0.52f, sp, FW_SEMIBOLD, cc, UI_LEFT, stats_net_w());
+        ui_draw_text(c, l2, x, cy, text_px, FW_SEMIBOLD, cc, UI_LEFT, down_w);
+        if (!e->compact)
+            ui_draw_text(c, l1, x + down_w + 6.f*s, cy, text_px, FW_SEMIBOLD, cc, UI_LEFT, stats_net_w(true));
 
     }
 }
@@ -561,17 +576,17 @@ static void layout_status_items(float *right, float floor, float gap)
     }
     for (int j = 0; j < (int)ARRAYSIZE(names); j++)
         if (!seen[j]) order[count++] = j;
-    float tray_extra = roundf(gap * 0.375f + cfg()->mb_tray_gap * b.s);
+    float tray_extra = roundf(cfg()->mb_tray_gap * b.s);
     const El *previous = NULL;
     for (int j = count - 1; j >= 0; j--) {
         for (int i = 0; i < b.nel; i++) {
             El *e = &b.el[i];
             if (!e->right || bar_group(e->kind) == EL_CLOCK || order_key(e->kind) != order[j] ||
                 (e->kind == EL_WEATHER && cfg()->mb_weather_position != BAR_POSITION_RIGHT)) continue;
-            if (*right - e->w < floor && e->kind == EL_STATS && e->index == STAT_GPU &&
-                gpu_temp_on(STAT_GPU) && cfg()->st_gpu) {
+            if (*right - e->w < floor && e->kind == EL_STATS &&
+                (e->index == ST_NETWORK || (gpu_temp_on(e->index) && cfg()->st_gpu))) {
                 e->compact = true;
-                e->w = stats_width(STAT_GPU, true) + gap;
+                e->w = stats_width(e->index, true) + gap;
             }
             if (*right - e->w < floor) {
                 mask_free(&e->mask);
@@ -596,9 +611,9 @@ static MenuBarBands layout_pinned_status(float gap)
     int clock = cfg()->mb_clock_position, weather = cfg()->mb_weather_position;
     for (int i = 0; i < b.nel; i++) {
         El *e = &b.el[i];
-        if (e->kind == EL_DATE) group[0] = e;
+        if (e->kind == EL_CLOCK) group[0] = e;
         else if (e->kind == EL_DATE_SOLAR) group[1] = e;
-        else if (e->kind == EL_CLOCK) group[2] = e;
+        else if (e->kind == EL_DATE) group[2] = e;
         else if (e->kind == EL_WEATHER && weather != BAR_POSITION_RIGHT) group[3] = e;
     }
     int zones[] = {clock, clock, clock, weather};
@@ -607,7 +622,7 @@ static MenuBarBands layout_pinned_status(float gap)
         total += group[i]->w;
         widths[zones[i]] += group[i]->w;
     }
-    const int overflow[] = {0, 3, 1, 2};
+    const int overflow[] = {2, 3, 1, 0};
     float available = fmaxf(0.f, (float)b.win_w - 2.f * gap);
     for (int j = 0; j < (int)ARRAYSIZE(overflow) && total > available; j++) {
         int i = overflow[j];
@@ -690,7 +705,7 @@ static void rebuild(void)
     if (b.date[0]) add(EL_DATE, b.date, true, 0, false);
     if (icons) {
         if (cfg()->mb_control) add(EL_CONTROL, L"", true, 0, false);
-        if (cfg()->mb_search) add(EL_SEARCH, L"\xF143", true, 0, true);
+        if (cfg()->mb_search) add(EL_SEARCH, GL_SEARCH, true, 0, true);
         if (cfg()->mb_volume) add(EL_VOLUME, L"", true, 0, false);
         const wchar_t *ng = b.net.kind == NET_ETHERNET ? GL_ETHERNET : b.net.kind == NET_WIFI ? GL_WIFI
                           : b.net.has_ethernet ? GL_NET_OFF : GL_WIFI_OFF;
@@ -719,9 +734,11 @@ static void rebuild(void)
     for (int i = 0; i < b.nel; i++) {
         El *e = &b.el[i];
         if (e->kind == EL_SYSTEM) { e->w = roundf(px * 1.25f) + gap; continue; }
-        if (e->kind == EL_VOLUME) { e->w = app_icon_size() + gap; continue; }
-        if (e->kind == EL_CONTROL) { e->w = roundf(px * 1.3f) + gap; continue; }
-        if (e->kind == EL_TRAY_APP || e->kind == EL_TRAY_OVERFLOW) {
+        if (status_control(e->kind)) {
+            e->w = menu_bar_control_width(status_icon_size(), gap, s);
+            continue;
+        }
+        if (e->kind == EL_TRAY_APP) {
             e->w = app_icon_size() + gap;
             continue;
         }
@@ -733,13 +750,17 @@ static void rebuild(void)
         if (e->text[0] && e->glyph)
             icon_mask((unsigned)e->text[0], (int)roundf(px * 1.2f), &e->mask);
         else if (e->text[0])
-            text_mask(e->text, ui_font(), (int)px, e->kind == EL_APPNAME ? FW_BOLD : FW_MEDIUM, &e->mask);
+            text_mask(e->text, ui_font(), bar_text_size(e->kind), bar_text_weight(e->kind), &e->mask);
         e->w = (float)e->mask.w + gap;
         if (e->kind == EL_APPNAME && b.app_icon.levels) e->icon_w = app_icon_size() + 5.f * s;
         if (e->kind == EL_BATTERY) e->icon_w = roundf(px * 2.3f);
         if (e->kind == EL_WEATHER) e->icon_w = roundf(px * 1.35f) + (e->text[0] ? 2.f * s : 0.f);
         e->w += e->icon_w;
-        if (e->kind == EL_DATE || e->kind == EL_DATE_SOLAR) e->w += roundf(gap * 0.5f);
+        if ((e->kind == EL_DATE_SOLAR && b.clock[0]) ||
+            (e->kind == EL_DATE && (b.clock[0] || b.solar[0]))) {
+            e->leading = roundf(gap * 0.5f);
+            e->w += e->leading;
+        }
     }
     MenuBarBands bands = layout_pinned_status(gap);
     float x = bands.left_start, rx = bands.right_end;
@@ -974,7 +995,7 @@ static void draw_battery(Canvas *c, float x, float y, float h, Rgba col)
 
 static void draw_control_icon(Canvas *c, float cx, float cy, Rgba col)
 {
-    float s = b.s, w = roundf(font_px() * 1.15f), h = roundf(font_px() * 0.42f), sw = fmaxf(1.f, 1.3f * s);
+    float s = b.s, w = roundf(status_icon_size() * 0.90f), h = roundf(w * 0.34f), sw = fmaxf(1.f, 1.2f * s);
     Rgba none = { 0, 0, 0, 0 };
     float x = cx - w * 0.5f;
     float y1 = cy - h - 1.f * s, y2 = cy + 1.f * s;
@@ -1031,7 +1052,7 @@ static void render(void)
         if (e->kind == EL_CONTROL) { draw_control_icon(c, e->x + e->w * 0.5f, cy, text); continue; }
         if (e->kind == EL_STATS) { draw_stats_item(c, e, H, text); continue; }
         if (e->kind == EL_VOLUME) {
-            panel_volume_icon(c, e->x + e->w * 0.5f, cy, app_icon_size() / 20.f, b.volume_drawn, text);
+            panel_volume_icon(c, e->x + e->w * 0.5f, cy, status_icon_size() / 20.f, b.volume_drawn, text);
             continue;
         }
         if (e->kind == EL_APPNAME && !e->text[0]) {
@@ -1041,8 +1062,10 @@ static void render(void)
             else ui_draw_glyph(c, GL_APPWINDOW, cx, cy, (int)px, text);
             continue;
         }
-        if (e->kind == EL_TRAY_OVERFLOW) {
-            ui_draw_glyph(c, GL_UP, e->x + e->w * 0.5f, cy, (int)app_icon_size(), text);
+        if (status_control(e->kind)) {
+            Rgba ink = text;
+            if (e->kind == EL_WIFI && b.net.kind == NET_NONE) ink.a *= 0.65f;
+            ui_draw_glyph(c, e->text, e->x + e->w * 0.5f, cy, (int)status_icon_size(), ink);
             continue;
         }
         if (e->kind == EL_TRAY_APP) {
@@ -1054,7 +1077,7 @@ static void render(void)
             } else ui_draw_glyph(c, GL_APPWINDOW, cx, cy, (int)px, text);
             continue;
         }
-        float tx = e->x + padding;
+        float tx = e->x + padding + e->leading;
         if (e->kind == EL_APPNAME && e->icon_w > 0.f) {
             float z = app_icon_size();
             const Image *icon = icon_pick(&b.app_icon, z);
@@ -1072,7 +1095,7 @@ static void render(void)
         COLORREF date_color;
         if ((e->kind == EL_DATE || e->kind == EL_DATE_SOLAR) && config_color(cfg()->mb_date_color, &date_color))
             tc = (Rgba){GetRValue(date_color)/255.f, GetGValue(date_color)/255.f, GetBValue(date_color)/255.f, 1.f};
-        if (e->kind == EL_WIFI && b.net.kind == NET_NONE) tc.a *= 0.4f;
+        else if (e->kind == EL_DATE || e->kind == EL_DATE_SOLAR) tc.a *= 0.83f;
         if (e->mask.a)
             canvas_mask(c, &e->mask, (int)lroundf(tx), (int)lroundf((H - (float)e->mask.h) * 0.5f), tc);
     }
@@ -1127,7 +1150,9 @@ static void place(void)
     b.win_x = b.mon.left;
     b.win_y = b.mon.top;
     b.win_w = b.mon.right - b.mon.left;
-    float h = fmaxf(cfg()->mb_height, cfg()->mb_text * 1.75f);
+    int time_text = bar_text_size(EL_CLOCK), weight = FW_SEMIBOLD;
+    font_render_style(&time_text, &weight);
+    float h = fmaxf(cfg()->mb_height, fmaxf(cfg()->mb_text * 1.75f, (float)time_text / b.s + 10.f));
     b.win_h = (int)roundf(h * b.s);
     canvas_resize(&b.cv, b.win_w, b.win_h);
     appbar_set(b.shown && !hiding() && cfg()->mb_reserve_space);

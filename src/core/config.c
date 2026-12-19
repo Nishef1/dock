@@ -83,7 +83,7 @@ const Setting kSettings[] = {
 
     { "menubar", "enabled",         NULL,            SET_BOOL,  OFF(mb_enabled),         1,    0,    1,    1,  "",   NULL, NULL, L"Show the menu bar", GROUP_MENUBAR },
     { "menubar", "app_icon", NULL, SET_BOOL, OFF(mb_app_icon), 1, 0, 1, 1, "", NULL, NULL, L"App icon beside its name", GROUP_MENUBAR },
-    { "menubar", "height",          NULL,            SET_FLOAT, OFF(mb_height),          28,   20,   48,   1,  "px", NULL, NULL, L"Height", GROUP_MENUBAR },
+    { "menubar", "height",          NULL,            SET_FLOAT, OFF(mb_height),          30,   20,   48,   1,  "px", NULL, NULL, L"Height", GROUP_MENUBAR },
     { "menubar", "style", NULL, SET_ENUM, OFF(mb_style), 0, 0, 5, 1, "",
       "glass|frosted|blur|acrylic|solid|clear", L"Liquid Glass|Frosted glass|Windows blur|Windows acrylic|Solid|Clear", L"Style", GROUP_MENUBAR },
     { "menubar", "contrast", NULL, SET_ENUM, OFF(mb_contrast), 0, 0, 2, 1, "",

@@ -32,9 +32,21 @@ static inline float menu_tail_width(float depth, float length, float half_width)
 }
 static inline float menu_bar_separation(float spacing, bool new_group, float extra, float remaining)
 {
-    float separation = new_group ? spacing * 0.75f : extra;
+    float separation = new_group ? spacing : extra;
     return menu_bound(separation, 0.f, remaining > 0.f ? remaining : 0.f);
 }
+static inline float menu_bar_control_width(float icon, float gap, float scale)
+{
+    float min_width = 28.f * scale;
+    float width = icon + gap;
+    return width < min_width ? min_width : width;
+}
+
+static inline float menu_bar_pair_width(float first, float second, float gap)
+{
+    return first + second + (first > 0.f && second > 0.f ? gap : 0.f);
+}
+
 enum { BAR_POSITION_LEFT, BAR_POSITION_CENTER, BAR_POSITION_RIGHT };
 
 typedef struct MenuBarBands {

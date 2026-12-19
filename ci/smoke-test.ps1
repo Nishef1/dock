@@ -204,6 +204,21 @@ if ($bar) {
     SetIni "clock_position" "center"
     Start-Sleep -Milliseconds 600
     "Clock and date group checked in left, center and right positions"
+    $layout = Select-String -Path $env:LITEDOCK_TRACE -SimpleMatch "menubar layout begin" | Select-Object -Last 1
+    $positions = @{}
+    if ($layout) {
+        Get-Content $env:LITEDOCK_TRACE | Select-Object -Skip $layout.LineNumber | ForEach-Object {
+            if ($_ -match 'menubar item (clock|persian-date|date) (\d+) (\d+)') {
+                $positions[$Matches[1]] = [int]$Matches[2]
+            }
+        }
+    }
+    if ($positions.ContainsKey("clock") -and $positions.ContainsKey("persian-date") -and $positions.ContainsKey("date")) {
+        if ($positions["clock"] -ge $positions["persian-date"] -or $positions["persian-date"] -ge $positions["date"]) {
+            Diagnose "The time must lead the Persian and Gregorian dates"
+        }
+        "Menu bar led with time, then the Persian and Gregorian dates."
+    }
     Shot "2-menubar" (New-Object System.Drawing.Rectangle 0, 0, $screen.Width, 60)
     $mirror = Select-String -Path $env:LITEDOCK_TRACE -Pattern 'menubar item tray-app ' -Quiet
     if ($mirror) { "Windows tray detected in the menu bar" }
