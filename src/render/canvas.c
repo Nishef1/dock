@@ -443,8 +443,8 @@ bool text_mask(const wchar_t *text, const wchar_t *face, int px_height, int weig
 {
     memset(out, 0, sizeof *out);
     if (!text || !*text || px_height <= 0) return false;
-    const int sample = px_height <= 24 ? 2 : 1;
-    face = font_face(face);
+    const int sample = font_render_style(&px_height, &weight);
+    face = font_face_for_text(face, text);
     HFONT font = CreateFontW(-px_height * sample, 0, 0, 0, weight ? weight : FW_MEDIUM, FALSE, FALSE, FALSE,
                              DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS,
                              ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_SWISS,

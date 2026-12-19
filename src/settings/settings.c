@@ -440,7 +440,7 @@ static void draw_row(int i, float bx, float y, float bw)
             if (mac_button(ID_ADDFOLDER, xr - bwid, fy + S(12), L"Add Folder\x2026", GL_FOLDER, false, 0.f))
                 w.act = ACT_ADD_FOLDER;
         }
-        const wchar_t *ph = is_font(s) ? L"auto (Vazirmatn)" : s->type == SET_TEXT ? L"" : L"0.0000";
+        const wchar_t *ph = is_font(s) ? L"auto (Microsoft YaHei UI)" : s->type == SET_TEXT ? L"" : L"0.0000";
         stop(ID_FIELD0 + i, fx, fy, fw, S(24));
         bool enter = ui_text_field(u, ID_FIELD0 + i, fx, fy, fw, S(24), w.text[slot], TEXT_CAP, ph, NULL, false);
         if (s->type == SET_TEXT && s->offset != offsetof(Config, mb_order) && u->focus == ID_FIELD0 + i) commit_field(i, false);

@@ -87,7 +87,6 @@ static struct {
     bool   weather_day;
     float  wx_lat, wx_lon;
     int    wx_units;
-    wchar_t font[64];
     bool   log_layout;
     float  reveal, reveal_v;
     bool   reveal_want;
@@ -1527,10 +1526,6 @@ void menubar_foreground_changed(HWND fg)
 void menubar_apply(void)
 {
     if (!b.hwnd) return;
-    if (wcscmp(b.font, cfg()->font)) {
-        wcscpy(b.font, cfg()->font);
-        ui_fonts_changed();
-    }
     bool want = cfg()->mb_enabled;
     if (want != b.shown) {
         b.shown = want;
@@ -1581,7 +1576,6 @@ bool menubar_create(void)
     b.weather_code = -1;
     b.reveal = 1.f;
     b.reveal_want = true;
-    wcscpy(b.font, cfg()->font);
     RECT mon;
     display_area(&mon, NULL);
     b.backdrop = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,

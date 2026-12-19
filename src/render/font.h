@@ -4,7 +4,12 @@
 #include "core/common.h"
 
 #define FONT_BUILTIN L"Vazirmatn"
+#define FONT_DEFAULT L"Microsoft YaHei UI"
 
+bool font_available(const wchar_t *face);
+bool font_configure(bool quality, bool bold, float scale);
+int font_render_style(int *pixels, int *weight);
 const wchar_t *font_face(const wchar_t *face);
+const wchar_t *font_face_for_text(const wchar_t *face, const wchar_t *text);
 
 #endif

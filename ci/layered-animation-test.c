@@ -7,11 +7,22 @@
 static bool text_edges(void)
 {
     const wchar_t *samples[] = {L"Dock Settings", L"28 \x0622\x0630\x0631", L"English / \x0641\x0627\x0631\x0633\x06CC"};
-    if (wcscmp(font_face(L"auto"), FONT_BUILTIN) || wcscmp(font_face(L"Segoe UI"), L"Segoe UI"))
-        return false;
+    int px_setting = 16, weight_setting = FW_MEDIUM;
+    if (!font_configure(false, true, 125.f) ||
+        font_render_style(&px_setting, &weight_setting) != 1 ||
+        px_setting != 20 || weight_setting != FW_BOLD) return false;
+    if (!font_configure(true, false, 100.f) || font_configure(true, false, 100.f)) return false;
+    px_setting = 16;
+    weight_setting = FW_MEDIUM;
+    if (font_render_style(&px_setting, &weight_setting) != 2 ||
+        px_setting != 16 || weight_setting != FW_MEDIUM) return false;
+    const wchar_t *expected = font_available(FONT_DEFAULT) ? FONT_DEFAULT : FONT_BUILTIN;
+    if (wcscmp(font_face(L"auto"), expected) || wcscmp(font_face(L"Segoe UI"), L"Segoe UI") ||
+        wcscmp(font_face_for_text(FONT_DEFAULT, samples[0]), FONT_DEFAULT) ||
+        wcscmp(font_face_for_text(FONT_DEFAULT, samples[2]), FONT_BUILTIN)) return false;
     for (int px = 13; px <= 26; px += 13) for (int i = 0; i < (int)ARRAYSIZE(samples); i++) {
         Mask m = {0};
-        bool ok = text_mask(samples[i], FONT_BUILTIN, px, FW_MEDIUM, &m);
+        bool ok = text_mask(samples[i], L"auto", px, FW_MEDIUM, &m);
         int ink = 0, edges = 0;
         for (int j = 0; ok && j < m.w * m.h; j++) {
             ink += m.a[j] != 0;

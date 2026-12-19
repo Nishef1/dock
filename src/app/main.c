@@ -1,4 +1,6 @@
 #include "ui/notice.h"
+#include "ui/ui.h"
+#include "render/font.h"
 #include "app.h"
 #include "core/platform.h"
 #include "dock/dock.h"
@@ -104,11 +106,18 @@ static void choose_config_path(void)
     if (s) *s = 0;
 }
 
+static void apply_font_options(const Config *next)
+{
+    bool updated = font_configure(next->font_quality, next->font_bold, next->font_scale);
+    if (updated || _wcsicmp(next->font, app.cfg.font)) ui_fonts_changed();
+}
+
 static bool load_config(void)
 {
     Config c;
     int n = 0;
     if (!config_load(app.cfg_path, &c, app.apps, &n, APP_MAX_ITEMS)) return false;
+    apply_font_options(&c);
     app.cfg = c;
     app.napps = n;
     if (c.legacy_file) {
@@ -181,6 +190,7 @@ void app_set_config(const Config *c)
 {
     bool theme = c->theme != app.cfg.theme;
     bool changed_display = _wcsicmp(c->monitor, app.cfg.monitor) != 0;
+    apply_font_options(c);
     app.cfg = *c;
     if (changed_display) display_select(app.cfg.monitor);
     if (theme) resolve_theme();

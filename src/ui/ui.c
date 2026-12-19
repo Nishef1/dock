@@ -44,26 +44,9 @@ void ui_theme(UiTheme *t, bool dark)
 static wchar_t g_font[64], g_icon[64];
 static bool g_resolved;
 
-static int CALLBACK font_found(const LOGFONTW *lf, const TEXTMETRICW *tm, DWORD type, LPARAM lp)
-{
-    (void)lf; (void)tm; (void)type;
-    *(bool *)lp = true;
-    return 0;
-}
-
 bool ui_font_exists(const wchar_t *face)
 {
-    if (!face || !face[0]) return false;
-    if (!_wcsicmp(face, FONT_BUILTIN)) return true;
-    LOGFONTW lf;
-    memset(&lf, 0, sizeof lf);
-    lf.lfCharSet = DEFAULT_CHARSET;
-    wcsncpy(lf.lfFaceName, face, LF_FACESIZE - 1);
-    bool found = false;
-    HDC dc = GetDC(NULL);
-    EnumFontFamiliesExW(dc, &lf, font_found, (LPARAM)&found, 0);
-    ReleaseDC(NULL, dc);
-    return found;
+    return font_available(face);
 }
 
 static void resolve_fonts(void)
@@ -74,7 +57,7 @@ static void resolve_fonts(void)
     if (want[0] && _wcsicmp(want, L"auto") && ui_font_exists(want))
         wcsncpy(g_font, want, 63);
     else
-        wcscpy(g_font, FONT_BUILTIN);
+        wcscpy(g_font, font_face(L"auto"));
     wcscpy(g_icon, L"Phosphor");
 }
 

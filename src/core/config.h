@@ -37,6 +37,8 @@ typedef struct Config {
     float mb_text;
     bool  mb_autohide;
     wchar_t font[64];
+    bool  font_quality, font_bold;
+    float font_scale;
     bool  weather;
     wchar_t weather_place[96];
     float weather_lat, weather_lon;

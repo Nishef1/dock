@@ -15,9 +15,11 @@ One small executable, no runtime, no background CPU when you are not touching it
   The shelf is a full capsule with no hard border. Also *Frosted glass*, *Windows
   blur*, *Windows acrylic* and *Solid*.
 - Light and dark themes, following Windows or set by hand.
-- A bundled **Vazirmatn** font for Persian and Latin text, with one Windows shaping and
-  grayscale rendering path. **Phosphor** icons remain independent. You can still choose
-  an installed font.
+- **Microsoft YaHei UI** is the default global font when installed. Dock uses bundled
+  **Vazirmatn** for Persian text with YaHei, or for all text when YaHei is unavailable.
+  Both use the same Windows shaping and grayscale rendering path. Custom font
+  choices and **Phosphor** icons remain independent. **Appearance** also has global
+  scale, high-quality rendering and an always-bold switch.
 - Squircle frames around original Windows app icons, with no substituted graphics. Custom ICOs are unframed. Turn frames off in Appearance for plain Windows icons.
 
 **Dock**

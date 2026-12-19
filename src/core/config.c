@@ -124,7 +124,10 @@ const Setting kSettings[] = {
       "auto|gregorian|persian", L"Follow the menu bar|Gregorian|Persian (Solar Hijri)", L"Calendar popup grid", GROUP_WEATHER },
     { "menubar", "text_size",       NULL,            SET_FLOAT, OFF(mb_text),            13,   10,   22,   0.5f, "px", NULL, NULL, L"Text size", GROUP_MENUBAR },
     { "menubar", "autohide",        NULL,            SET_BOOL,  OFF(mb_autohide),        0,    0,    1,    1,  "",   NULL, NULL, L"Hide the menu bar until the pointer reaches the top", GROUP_MENUBAR },
-    { "dock", "font",               NULL,            SET_TEXT,  OFF(font),               0,    0,    64,   0,  "",   "auto", NULL, L"Font (auto = Vazirmatn, built in)", GROUP_LOOK },
+    { "dock", "font",               NULL,            SET_TEXT,  OFF(font),               0,    0,    64,   0,  "",   "auto", NULL, L"Global font (auto = Microsoft YaHei UI)", GROUP_LOOK },
+    { "dock", "font_quality",       NULL,            SET_BOOL,  OFF(font_quality),       1,    0,    1,    1,  "",   NULL, NULL, L"High-quality font rendering", GROUP_LOOK },
+    { "dock", "font_bold",          NULL,            SET_BOOL,  OFF(font_bold),          0,    0,    1,    1,  "",   NULL, NULL, L"Always use bold font", GROUP_LOOK },
+    { "dock", "font_scale",         NULL,            SET_FLOAT, OFF(font_scale),       100,   75,  125,    1,  "%",  NULL, NULL, L"Global font scale", GROUP_LOOK },
 
     { "menubar", "weather",         NULL,            SET_BOOL,  OFF(weather),            1,    0,    1,    1,  "",   NULL, NULL, L"Show the weather in the menu bar", GROUP_WEATHER },
     { "menubar", "weather_place",   NULL,            SET_TEXT,  OFF(weather_place),      0,    0,    96,   0,  "",   "", NULL, L"City (search it in the weather panel)", GROUP_WEATHER },
