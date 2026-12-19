@@ -358,11 +358,28 @@ static float gpu_stack_width(void)
     return fmaxf(ui_text_w(L"100%", font, FW_SEMIBOLD), ui_text_w(L"100 °C", font, FW_SEMIBOLD)) + 6.f*b.s;
 }
 
+static const wchar_t *stats_label(int kind)
+{
+    return kind == STAT_CPU ? L"CPU" : kind == STAT_RAM ? L"MEM" : NULL;
+}
+
+static int stats_label_font(void) { return (int)fmaxf(7.f, roundf(font_px() * 0.70f)); }
+
+static float stats_marker_width(int kind)
+{
+    float icon = roundf(font_px() * 1.05f);
+    const wchar_t *label = stats_label(kind);
+    if (!label) return icon + 3.f*b.s;
+    int style = cfg()->st_marker[kind];
+    float text = ui_text_w(label, stats_label_font(), FW_SEMIBOLD);
+    return (style == 1 ? icon : style == 2 ? icon + 3.f*b.s + text : text) + 5.f*b.s;
+}
+
 static float stats_width(int kind)
 {
-    float s = b.s, icon = roundf(font_px() * 1.05f) + 3.f * s;
+    float s = b.s;
     if (kind == ST_NETWORK) return stats_net_w();
-    float w = icon;
+    float w = stats_marker_width(kind);
     int style = usage_style(kind);
     if (style & USAGE_BAR) w += 8.f * s;
     if (!gpu_temp_on(kind) && (style & (USAGE_PCT | USAGE_METER)))
@@ -388,17 +405,13 @@ static void draw_stats_item(Canvas *c, const El *e, float H, Rgba text)
         Rgba number = metric_color(kind, -1.f, text);
         /* Automatic colors belong to the fill. Text follows the bar contrast
            unless the user explicitly picked a color for this metric. */
-        if (kind == STAT_CPU || kind == STAT_RAM) {
-            const wchar_t *tag = kind == STAT_CPU ? L"CPU" : L"MEM";
-            float span = fminf(4.8f*s, iz*0.29f);
-            int label_px = (int)fmaxf(6.f, roundf(span * 1.23f));
-            for (int j = 0; j < 3; j++) {
-                wchar_t letter[2] = {tag[j], 0};
-                ui_draw_text(c, letter, x + iz * 0.5f, cy + (float)(j-1)*span,
-                             label_px, FW_BOLD, number, UI_CENTER, 0);
-            }
-        } else ui_draw_glyph(c, glyphs[kind], x + iz * 0.5f, cy, (int)iz, number);
-        x += iz + 3.f * s;
+        const wchar_t *label = stats_label(kind);
+        int marker = label ? cfg()->st_marker[kind] : 1;
+        if (marker != 0) ui_draw_glyph(c, glyphs[kind], x + iz * 0.5f, cy, (int)iz, number);
+        if (label && marker != 1)
+            ui_draw_text(c, label, x + (marker == 2 ? iz + 3.f*s : 0.f), cy, stats_label_font(),
+                         FW_SEMIBOLD, number, UI_LEFT, 0.f);
+        x += stats_marker_width(kind);
         if (style & USAGE_BAR) {
             Rgba track = text;
             track.a *= 0.22f;
@@ -595,7 +608,10 @@ static void rebuild(void)
         if (e->kind == EL_SYSTEM) { e->w = roundf(px * 1.25f) + 2.f * gap; continue; }
         if (e->kind == EL_CONTROL) { e->w = roundf(px * 1.3f) + 2.f * gap; continue; }
         if (e->kind == EL_TRAY_APP) { e->w = roundf(px * 1.23f) + gap + tg; continue; }
-        if (e->kind == EL_STATS) { e->w = stats_width(e->index) + 2.f * gap; continue; }
+        if (e->kind == EL_STATS) {
+            e->w = stats_width(e->index) + 2.f*gap + (stats_label(e->index) ? 4.f*s : 0.f);
+            continue;
+        }
         if (e->text[0] && e->glyph)
             icon_mask((unsigned)e->text[0], (int)roundf(px * 1.2f), &e->mask);
         else if (e->text[0])

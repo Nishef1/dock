@@ -385,7 +385,7 @@ static bool mac_slider(int id, float x, float cy, float ww, float *t)
 /* ---------- page parts ---------- */
 
 static Rgba box_fill(void) { return w.u.th.dark ? rgba(1.f, 1.f, 1.f, 0.045f) : rgb(1.f, 1.f, 1.f); }
-static Rgba box_edge(void) { return w.u.th.dark ? rgba(1.f, 1.f, 1.f, 0.07f) : rgba(0.f, 0.f, 0.f, 0.07f); }
+static Rgba box_edge(void) { return w.u.th.dark ? rgba(1.f, 1.f, 1.f, 0.07f) : rgba(0.12f, 0.19f, 0.34f, 0.14f); }
 
 static float row_height(const Setting *s)
 {
@@ -497,6 +497,7 @@ static void draw_row(int i, float bx, float y, float bw)
 
 static void draw_box(float bx, float y, float bw, float h)
 {
+    if (!w.u.th.dark) canvas_rrect_shadow(w.u.c, bx, y, bw, h, S(12), S(4), S(1.5f), 0.10f);
     canvas_rrect(w.u.c, bx, y, bw, h, S(12), box_fill(), box_edge(), S(0.75f));
 }
 

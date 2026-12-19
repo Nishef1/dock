@@ -161,7 +161,6 @@ set(LITEDOCK_SOURCES
   src/system/stats.c
   src/search/index.c
   src/search/spotlight.c
-  src/app/tray.c
   ${GEN}/icons_data.c
   ${GEN}/assets.rc
   res/dock.rc)

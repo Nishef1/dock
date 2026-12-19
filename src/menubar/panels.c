@@ -168,8 +168,9 @@ static void draw_level_percent(Ui *u, float right, float cy, float level)
 static void card(Ui *u, float x, float y, float w, float h)
 {
     bool dark = u->th.dark;
-    Rgba fill = dark ? col4(0.13f, 0.17f, 0.24f, 0.75f) : col4(1.f, 1.f, 1.f, 0.54f);
-    Rgba edge = dark ? col4(0.81f, 0.89f, 1.f, 0.12f) : col4(1.f, 1.f, 1.f, 0.67f);
+    Rgba fill = dark ? col4(0.13f, 0.17f, 0.24f, 0.75f) : col4(1.f, 1.f, 1.f, 0.63f);
+    Rgba edge = dark ? col4(0.81f, 0.89f, 1.f, 0.12f) : col4(0.27f, 0.33f, 0.44f, 0.20f);
+    if (!dark) canvas_rrect_shadow(u->c, x, y, w, h, 13.f*u->s, 4.f*u->s, 1.5f*u->s, 0.14f);
     canvas_rrect(u->c, x, y, w, h, 13.f * u->s, fill, edge, fmaxf(1.f, 0.75f * u->s));
 }
 
@@ -1373,6 +1374,19 @@ static void draw_metric(Popup *p, Ui *u, int kind)
         }
     }
     p->h = 354.f;
+    if (kind == STAT_CPU || kind == STAT_RAM) {
+        static const wchar_t *const markers[] = { L"Label", L"Icon", L"Both" };
+        ui_separator(u, x + 14.f*s, y + 352.f*s, 282.f*s);
+        ui_section(u, x + 16.f*s, y + 368.f*s, L"Menu bar label");
+        for (int i = 0; i < (int)ARRAYSIZE(markers); i++) {
+            if (ui_row(u, 1764 + i, x + (9.f + 99.f*i)*s, y + 382.f*s, 94.f*s, 28.f*s,
+                       NULL, markers[i], NULL, c.st_marker[kind] == i, true, false)) {
+                c.st_marker[kind] = i;
+                changed = true;
+            }
+        }
+        p->h = 420.f;
+    }
     if (kind == STAT_GPU) {
         wchar_t temp[24] = L"Unavailable";
         if (st->valid && st->gpu_celsius >= 0)
@@ -1387,9 +1401,9 @@ static void draw_metric(Popup *p, Ui *u, int kind)
         }
         p->h = 406.f;
     } else if (kind == STAT_CPU || kind == STAT_DISK) {
-        ui_draw_text(u->c, L"Temperature sensor not available", x + 16.f*s, y + 369.f*s,
+        ui_draw_text(u->c, L"Temperature sensor not available", x + 16.f*s, y + 431.f*s,
                      (int)lroundf(11.f*s), FW_NORMAL, u->th.text2, UI_LEFT, 0);
-        p->h = 390.f;
+        p->h = 449.f;
     }
     if (changed) { app_set_config(&c); settings_sync(); u->again = true; }
 }

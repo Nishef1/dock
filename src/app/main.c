@@ -15,7 +15,6 @@
 #include "ui/popup.h"
 #include "dock/preview.h"
 #include "edges.h"
-#include "tray.h"
 #include "search/index.h"
 #include "launchpad/launchpad.h"
 #include "search/spotlight.h"
@@ -142,16 +141,15 @@ static void restart_glass_timer(void)
         KillTimer(m.wnd, T_GLASS);
 }
 
-/* the usage monitor runs only while the menu bar or the tray shows it */
+/* Usage reads follow visibility in the menu bar and open panels. */
 static void usage_apply(void)
 {
     bool bar = app.cfg.mb_enabled && app.cfg.st_menubar;
     int mode = app.cfg.st_display[2];
     bool vram = app.cfg.st_gpu && (mode == 2 || mode == 3);
-    stats_want(bar || app.cfg.st_tray, app.cfg.st_gpu || (bar && app.cfg.st_gpu_temp),
+    stats_want(bar, app.cfg.st_gpu || (bar && app.cfg.st_gpu_temp),
                bar && (app.cfg.st_gpu_temp || vram),
                (int)app.cfg.st_interval);
-    tray_apply(m.wnd);
 }
 
 /* the search hotkey and the file index follow the Search settings */
@@ -343,13 +341,11 @@ static LRESULT CALLBACK app_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         else if (wp == 2) spotlight_toggle();
         return 0;
     }
-    if (tray_message(msg, wp, lp)) return 0;
     switch (msg) {
     case WM_DEVICECHANGE:
         notice_device_event(wp, lp);
         return TRUE;
     case WM_USAGE_CHANGED:
-        tray_update();
         menubar_usage_changed();
         if (stats_held()) popup_invalidate();
         return 0;
@@ -568,7 +564,6 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
     save_now();
     edges_stop();
     preview_hide();
-    tray_remove();
     notice_shutdown();
     index_shutdown();
     stats_shutdown();

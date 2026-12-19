@@ -5,7 +5,7 @@
  * GlobalMemoryStatusEx (RAM), the performance counters through PDH (GPU
  * engines, as Task Manager shows them, and disk activity) and GetIfTable2
  * (network bytes). They are read on one low-priority thread, only while the
- * menu bar, the tray icon or the usage panel shows them; otherwise no thread
+ * menu bar or a usage panel shows them; otherwise no thread
  * runs at all.
  */
 #include "system.h"

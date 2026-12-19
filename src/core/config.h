@@ -64,9 +64,10 @@ typedef struct Config {
     float popup_speed;       /* menus and panels open in, ms */
     float lp_speed;          /* Launchpad pages slide in, ms */
     /* usage monitor */
-    bool  st_menubar, st_tray, st_colors, st_cpu, st_ram, st_gpu, st_disk, st_net;
+    bool  st_menubar, st_colors, st_cpu, st_ram, st_gpu, st_disk, st_net;
     int   st_style;          /* default metric format */
     int   st_display[4], st_net_mode;
+    int   st_marker[2];
     wchar_t st_color[6][8];  /* CPU, RAM, GPU, disk, network, temperature */
     bool  st_gpu_temp;
     float st_interval;       /* ms between readings */

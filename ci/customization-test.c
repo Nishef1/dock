@@ -64,10 +64,13 @@ static bool test_settings(const wchar_t *path)
     cfg.spacing = 7.f;
     cfg.mb_gap = 11.f;
     cfg.st_gpu_temp = false;
+    cfg.st_marker[0] = 2;
+    cfg.st_marker[1] = 1;
     CHECK(config_save(path, &cfg));
     CHECK(config_load(path, &cfg, apps, &n, 4));
     CHECK((int)cfg.spacing == 7 && (int)cfg.mb_gap == 11);
     CHECK(!cfg.st_gpu_temp);
+    CHECK(cfg.st_marker[0] == 2 && cfg.st_marker[1] == 1);
     CHECK(n == 3 && apps[1].separator);
     CHECK(!wcscmp(apps[0].label, first.label) && !wcscmp(apps[0].args, first.args));
     CHECK(!wcscmp(apps[2].label, last.label) && !wcscmp(apps[2].args, last.args));

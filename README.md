@@ -88,9 +88,9 @@ One small executable, no runtime, no background CPU when you are not touching it
 **Usage monitor**
 - **Activity panel:** processor, memory, graphics, disk and network, each with a
   percentage, a one-minute graph and green / orange / red colours by load.
-- In the **menu bar** as percentages, slim coloured bars, both, or a percent inside a fill meter, and as a
-  **notification-area (tray) icon** with one bar per metric; hover it for the
-  numbers, click it for the Activity panel, right-click for a menu.
+- In the **menu bar** as percentages, slim coloured bars, both, or a percent inside a fill meter, or open the
+  **Activity** panel in Control Center. Click CPU or Memory and open **Display** to
+  choose a text label, icon, or both independently.
 - Each metric, the colours, the style and the refresh interval can be set in
   Settings → Usage monitor. The readings run on one low-priority thread, only while
   something shows them.
@@ -213,7 +213,6 @@ weather_lon = 51.3890
 
 [stats]
 menubar     = 1          ; usage in the menu bar
-tray        = 1          ; usage icon in the notification area
 style       = bars       ; bars | percent | both
 
 [search]
