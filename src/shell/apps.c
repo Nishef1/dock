@@ -83,6 +83,85 @@ static void window_aumid(HWND h, wchar_t *out, int cap)
     IPropertyStore_Release(ps);
 }
 
+static IShellItem *recent_document_item(IObjectArray *array, UINT index)
+{
+    static const IID item_iid = {0x43826d1e,0xe718,0x42ee,{0xbc,0x55,0xa1,0xe2,0x61,0xc3,0x7b,0xfe}};
+    static const IID link_iid = {0x000214f9,0x0000,0x0000,{0xc0,0x00,0x00,0x00,0x00,0x00,0x00,0x46}};
+    IShellItem *item = NULL;
+    if (SUCCEEDED(IObjectArray_GetAt(array, index, &item_iid, (void **)&item)) && item) return item;
+
+    IShellLinkW *link = NULL;
+    if (FAILED(IObjectArray_GetAt(array, index, &link_iid, (void **)&link)) || !link) return NULL;
+    wchar_t arguments[2] = L"";
+    PIDLIST_ABSOLUTE pidl = NULL;
+    if (SUCCEEDED(IShellLinkW_GetArguments(link, arguments, ARRAYSIZE(arguments))) && !arguments[0] &&
+        SUCCEEDED(IShellLinkW_GetIDList(link, &pidl)) && pidl)
+        SHCreateItemFromIDList(pidl, &item_iid, (void **)&item);
+    CoTaskMemFree(pidl);
+    IShellLinkW_Release(link);
+    return item;
+}
+
+static int recent_documents(IApplicationDocumentLists *lists, APPDOCLISTTYPE type,
+                            ProjectPath *out, int count, int cap)
+{
+    static const IID array_iid = {0x92ca9dcd,0x5622,0x4bba,{0xa8,0x05,0x5e,0x9f,0x54,0x1b,0xd8,0xc9}};
+    if (count >= cap) return count;
+    IObjectArray *array = NULL;
+    if (FAILED(IApplicationDocumentLists_GetList(lists, type, (UINT)(cap - count), &array_iid, (void **)&array)) ||
+        !array) return count;
+    UINT total = 0;
+    if (SUCCEEDED(IObjectArray_GetCount(array, &total)))
+        for (UINT i = 0; i < total && count < cap; i++) {
+            IShellItem *item = recent_document_item(array, i);
+            if (!item) continue;
+            PWSTR name = NULL;
+            SFGAOF attrs = 0;
+            if (SUCCEEDED(IShellItem_GetDisplayName(item, SIGDN_FILESYSPATH, &name)) && name && name[0] &&
+                wcslen(name) < MAX_PATH && SUCCEEDED(IShellItem_GetAttributes(item, SFGAO_FOLDER, &attrs))) {
+                bool duplicate = false;
+                for (int j = 0; j < count && !duplicate; j++) duplicate = !_wcsicmp(out[j].path, name);
+                if (!duplicate) {
+                    ProjectPath *entry = &out[count++];
+                    memset(entry, 0, sizeof *entry);
+                    wcscpy(entry->path, name);
+                    entry->folder = (attrs & SFGAO_FOLDER) != 0;
+                    entry->frequent = type == ADLT_FREQUENT;
+                }
+            }
+            CoTaskMemFree(name);
+            IShellItem_Release(item);
+        }
+    IObjectArray_Release(array);
+    return count;
+}
+
+int apps_recent(const Item *app_item, ProjectPath *out, int cap)
+{
+    static const CLSID class_id = {0x86bec222,0x30f2,0x47e0,{0x9f,0x25,0x60,0xd1,0x1c,0xd7,0x5c,0x28}};
+    static const IID interface_id = {0x3c594f9f,0x9f30,0x47a1,{0x97,0x9a,0xc9,0xe8,0x3d,0x3d,0x0a,0x06}};
+    if (!app_item || !out || cap <= 0) return 0;
+    wchar_t aumid[256] = L"";
+    if (app_item->nwin && IsWindow(app_item->wins[0]))
+        window_aumid(app_item->wins[0], aumid, ARRAYSIZE(aumid));
+    if (!aumid[0]) {
+        wcsncpy(aumid, app_item->match_aumid, ARRAYSIZE(aumid) - 1);
+        aumid[ARRAYSIZE(aumid) - 1] = 0;
+    }
+    if (!aumid[0]) return 0;
+
+    IApplicationDocumentLists *lists = NULL;
+    if (FAILED(CoCreateInstance(&class_id, NULL, CLSCTX_INPROC_SERVER, &interface_id, (void **)&lists)) || !lists)
+        return 0;
+    int count = 0;
+    if (SUCCEEDED(IApplicationDocumentLists_SetAppID(lists, aumid))) {
+        count = recent_documents(lists, ADLT_FREQUENT, out, 0, cap < 5 ? cap : 5);
+        count = recent_documents(lists, ADLT_RECENT, out, count, cap);
+    }
+    IApplicationDocumentLists_Release(lists);
+    return count;
+}
+
 static bool is_app_window(HWND h)
 {
     if (!IsWindowVisible(h)) return false;

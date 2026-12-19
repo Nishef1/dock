@@ -96,6 +96,7 @@ int project_folders(const wchar_t *root, ProjectPath **out)
         swprintf(entry->path, ARRAYSIZE(entry->path), L"%ls%ls%ls", root, separator, name);
         entry->modified = data.ftLastWriteTime;
         entry->folder = folder;
+        entry->frequent = false;
     } while (FindNextFileW(find, &data));
     FindClose(find);
     if (count > 1) qsort(*out, (size_t)count, sizeof **out, newest_project);
@@ -151,7 +152,8 @@ static int recent_paths(const unsigned char *json, int size, ProjectPath *out, i
             duplicate = !_wcsicmp(out[i].path, path);
         if (duplicate) continue;
         wcscpy(out[count].path, path);
-        out[count++].folder = folder;
+        out[count].folder = folder;
+        out[count++].frequent = false;
     }
     cJSON_Delete(state);
     return count;

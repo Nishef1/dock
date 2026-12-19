@@ -37,8 +37,10 @@ bool apps_run_as_admin(const Item *it, HWND owner);
 typedef struct ProjectPath {
     wchar_t path[MAX_PATH];
     FILETIME modified;
-    bool folder;
+    bool folder, frequent;
 } ProjectPath;
+
+int apps_recent(const Item *app_item, ProjectPath *out, int cap);
 
 bool folder_pick(HWND owner, const wchar_t *title, wchar_t out[MAX_PATH]);
 int project_folders(const wchar_t *root, ProjectPath **out);

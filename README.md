@@ -41,7 +41,7 @@ One small executable, no runtime, no background CPU when you are not touching it
 - Scroll over an icon to step through that app's windows.
 - Drop a file on an app to open it there; drop an app or folder on the dock to pin it.
 - Pinned folders such as Downloads can open as stacks; Recycle Bin opens in Explorer.
-- Right-click an app for open windows, launch/close actions and Dock Options for its icon. VS Code also offers recent local workspaces and a saved project-root picker. Project folders and .code-workspace files are listed by directory-entry modification time, with pages for long lists. The empty dock can pin an app, file or system shortcut. Right-click a separator to remove it, or the empty dock for position, hiding, magnification and Dock Settings. Startup is in Behaviour.
+- Right-click an app for open windows, launch/close actions and Dock Options for its icon. Apps with an identifiable Windows AppUserModelID can show local files and folders from their Windows Recent and Frequent categories. Windows does not expose custom categories, tasks or user-pinned Jump List entries through this API. VS Code additionally uses its own published local workspace history and offers a saved project-root picker. Project folders and .code-workspace files are listed by directory-entry modification time, with pages for long lists. The empty dock can pin an app, file or system shortcut. Right-click a separator to remove it, or the empty dock for position, hiding, magnification and Dock Settings. Startup is in Behaviour.
 - Click like macOS: launch or bring forward; click the front app again to cycle its
   windows or minimise it.
 - Icons bounce while an app opens and when it asks for attention.
