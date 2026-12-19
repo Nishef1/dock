@@ -381,7 +381,10 @@ static void draw_stats_item(Canvas *c, const El *e, float H, Rgba text)
         bool known = isfinite(measured) && measured >= 0.f;
         float v = known ? fminf(measured, 100.f) : 0.f;
         Rgba lc = metric_color(kind, known ? v : -1.f, text);
-        ui_draw_glyph(c, glyphs[kind], x + iz * 0.5f, cy, (int)iz, lc);
+        Rgba number = metric_color(kind, -1.f, text);
+        /* Automatic colors belong to the fill. Text follows the bar contrast
+           unless the user explicitly picked a color for this metric. */
+        ui_draw_glyph(c, glyphs[kind], x + iz * 0.5f, cy, (int)iz, number);
         x += iz + 3.f * s;
         if (style & USAGE_BAR) {
             Rgba track = text;
@@ -403,10 +406,10 @@ static void draw_stats_item(Canvas *c, const El *e, float H, Rgba text)
                 fill.a *= 0.35f;
                 canvas_rrect(c, x, by, mw, bh, 3.f * s, track, track, 0.f);
                 if (v > 0.f) canvas_rrect(c, x, by, mw * v / 100.f, bh, 3.f * s, fill, fill, 0.f);
-                ui_draw_text(c, t, x + mw * 0.5f, cy, text_px, FW_SEMIBOLD, text, UI_CENTER, 0.f);
+                ui_draw_text(c, t, x + mw * 0.5f, cy, text_px, FW_SEMIBOLD, number, UI_CENTER, 0.f);
                 x += mw + s;
             } else {
-                ui_draw_text(c, t, x, cy, text_px, FW_SEMIBOLD, lc, UI_LEFT, 0.f);
+                ui_draw_text(c, t, x, cy, text_px, FW_SEMIBOLD, number, UI_LEFT, 0.f);
                 x += tw + s;
             }
         }
@@ -414,7 +417,7 @@ static void draw_stats_item(Canvas *c, const El *e, float H, Rgba text)
             wchar_t amount[24];
             metric_amount(kind, amount, ARRAYSIZE(amount));
             float w = stats_amount_w(kind);
-            ui_draw_text(c, amount, x, cy, text_px, FW_SEMIBOLD, lc, UI_LEFT, w);
+            ui_draw_text(c, amount, x, cy, text_px, FW_SEMIBOLD, number, UI_LEFT, w);
             x += w + 2.f * s;
         }
     }
