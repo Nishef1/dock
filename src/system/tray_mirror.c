@@ -13,6 +13,22 @@ static const IID kAutomation2IID = {0x34723aff,0x0c9d,0x49d0,{0x98,0x96,0x7a,0xb
 static const IID kInvokeIID = {0xfb377fbe,0x8ea6,0x46d5,{0x9c,0x73,0x64,0x99,0x64,0x2d,0x30,0x59}};
 static const IID kLegacyIID = {0x828055ad,0x355b,0x4435,{0x86,0xd5,0x3b,0x51,0xc1,0x4a,0x9b,0x1b}};
 
+typedef enum ShotResult {
+    SHOT_OK, SHOT_BOUNDS, SHOT_OWNER, SHOT_COPY, SHOT_MATTE, SHOT_COUNT
+} ShotResult;
+
+typedef enum ContextResult {
+    CONTEXT_NONE, CONTEXT_NO_ITEM, CONTEXT_POINTER, CONTEXT_OWNER,
+    CONTEXT_SCREEN, CONTEXT_INPUT, CONTEXT_SENT
+} ContextResult;
+
+typedef struct TrayDiagnostics {
+    unsigned scans, dpi;
+    int listed, visible, attempted, outcomes[SHOT_COUNT];
+    const wchar_t *source;
+    ContextResult context;
+} TrayDiagnostics;
+
 static SRWLOCK lock = SRWLOCK_INIT;
 static struct {
     HWND notify;
@@ -25,6 +41,7 @@ static struct {
     ULONGLONG click_at;
     wchar_t request_name[96];
     TrayMirrorEntry snapshot[TRAY_MIRROR_MAX];
+    TrayDiagnostics report;
 } T;
 
 typedef struct Shot {
@@ -71,10 +88,6 @@ static bool owner_at(HWND tray, LONG x, LONG y)
     GetWindowThreadProcessId(hit, &b);
     return a && a == b;
 }
-
-typedef enum ShotResult {
-    SHOT_OK, SHOT_BOUNDS, SHOT_OWNER, SHOT_COPY, SHOT_MATTE, SHOT_COUNT
-} ShotResult;
 
 static ShotResult grab_icon(Shot *s, HWND tray, RECT b, UINT dpi, TrayMirrorEntry *out)
 {
@@ -189,23 +202,23 @@ static bool invoke(IUIAutomationElement *e)
     return false;
 }
 
-static bool native_context(HWND tray, const Candidate *a, POINT from, ULONGLONG at)
+static ContextResult native_context(HWND tray, const Candidate *a, POINT from, ULONGLONG at)
 {
     POINT now;
     if (!GetCursorPos(&now) || !tray_pointer_stayed(now.x, now.y, from.x, from.y, GetTickCount64()-at) ||
-        (GetAsyncKeyState(VK_LBUTTON) & 0x8000) || (GetAsyncKeyState(VK_RBUTTON) & 0x8000)) return false;
+        (GetAsyncKeyState(VK_LBUTTON) & 0x8000) || (GetAsyncKeyState(VK_RBUTTON) & 0x8000)) return CONTEXT_POINTER;
     POINT p = {a->rect.left + (a->rect.right-a->rect.left)/2, a->rect.top + (a->rect.bottom-a->rect.top)/2};
     if (!owner_at(tray, p.x, p.y)) {
         BOOL available = FALSE;
         if (FAILED(IUIAutomationElement_GetClickablePoint(a->element, &p, &available)) || !available ||
             !PtInRect(&a->rect, p) || !owner_at(tray, p.x, p.y)) {
             trace("tray mirror: native context point not on the original tray");
-            return false;
+            return CONTEXT_OWNER;
         }
     }
     int x = GetSystemMetrics(SM_XVIRTUALSCREEN), y = GetSystemMetrics(SM_YVIRTUALSCREEN);
     int w = GetSystemMetrics(SM_CXVIRTUALSCREEN), h = GetSystemMetrics(SM_CYVIRTUALSCREEN);
-    if (w <= 0 || h <= 0 || p.x < x || p.y < y || p.x >= x+w || p.y >= y+h) return false;
+    if (w <= 0 || h <= 0 || p.x < x || p.y < y || p.x >= x+w || p.y >= y+h) return CONTEXT_SCREEN;
     INPUT in[3] = {0};
     for (int i = 0; i < 3; i++) in[i].type = INPUT_MOUSE;
     in[0].mi.dx = tray_absolute_axis(p.x, x, w);
@@ -215,14 +228,17 @@ static bool native_context(HWND tray, const Candidate *a, POINT from, ULONGLONG 
     in[2].mi.dwFlags = MOUSEEVENTF_RIGHTUP;
     UINT sent = SendInput(ARRAYSIZE(in), in, sizeof in[0]);
     trace("tray mirror: native context input %u/%u", sent, (unsigned)ARRAYSIZE(in));
-    return sent == ARRAYSIZE(in);
+    return sent == ARRAYSIZE(in) ? CONTEXT_SENT : CONTEXT_INPUT;
 }
 
-static int scan(IUIAutomation *u, TrayMirrorEntry *out, int limit, bool refresh, uint64_t click, const wchar_t *name, bool right_click, POINT from, ULONGLONG at, bool *clicked)
+static int scan(IUIAutomation *u, TrayMirrorEntry *out, int limit, bool refresh, uint64_t click, const wchar_t *name, bool right_click, POINT from, ULONGLONG at, bool *clicked, TrayDiagnostics *report)
 {
     HWND shell = FindWindowW(L"Shell_TrayWnd", NULL);
     RECT area;
+    report->source = !u ? L"UI Automation unavailable" : L"Windows taskbar not found or not visible";
     if (!u || !shell || !IsWindowVisible(shell) || !GetWindowRect(shell, &area)) return 0;
+    report->source = L"No tray elements";
+    report->dpi = win_dpi(shell);
     IUIAutomationElementArray *list = items(u, shell, UIA_AutomationIdPropertyId, L"NotifyItemIcon");
     int total = 0;
     if (list) IUIAutomationElementArray_get_Length(list, &total);
@@ -241,6 +257,8 @@ static int scan(IUIAutomation *u, TrayMirrorEntry *out, int limit, bool refresh,
         if (list) IUIAutomationElementArray_get_Length(list, &total);
     }
     if (!list) return 0;
+    report->listed = total;
+    report->source = L"Scanned Windows tray";
     Candidate found[32] = {0};
     int n = 0;
     for (int i = 0; i < total && n < (int)ARRAYSIZE(found); i++) {
@@ -268,9 +286,11 @@ static int scan(IUIAutomation *u, TrayMirrorEntry *out, int limit, bool refresh,
     qsort(found, (size_t)n, sizeof found[0], by_position);
     Shot shot = {0};
     bool use_shot = refresh && n > 0 && begin_shot(&shot);
-    UINT dpi = win_dpi(shell);
+    UINT dpi = report->dpi;
     int result = refresh ? (n < limit ? n : limit) : 0;
-    int shot_results[SHOT_COUNT] = {0};
+    report->visible = n;
+    report->attempted = result;
+    int *shot_results = report->outcomes;
     for (int i = 0; i < n; i++) {
         Candidate *a = &found[i];
         if (i < result) {
@@ -282,8 +302,12 @@ static int scan(IUIAutomation *u, TrayMirrorEntry *out, int limit, bool refresh,
             x->has_pixels = shot_result == SHOT_OK;
             if (!x->has_pixels) memset(x->px, 0, sizeof x->px);
         }
-        if (click && click == a->id && wcscmp(name, a->name) == 0 && !*clicked)
-            *clicked = right_click ? native_context(shell, a, from, at) : invoke(a->element);
+        if (click && click == a->id && wcscmp(name, a->name) == 0 && !*clicked) {
+            if (right_click) {
+                report->context = native_context(shell, a, from, at);
+                *clicked = report->context == CONTEXT_SENT;
+            } else *clicked = invoke(a->element);
+        }
         IUIAutomationElement_Release(a->element);
     }
     end_shot(&shot);
@@ -329,10 +353,19 @@ static DWORD WINAPI work(void *unused)
         ReleaseSRWLockExclusive(&lock);
         TrayMirrorEntry view[TRAY_MIRROR_MAX] = {0};
         bool clicked = false;
-        int n = scan(u, view, limit, refresh, click, name, right_click, from, at, &clicked);
+        TrayDiagnostics report = {0};
+        if (click && right_click) report.context = CONTEXT_NO_ITEM;
+        int n = scan(u, view, limit, refresh, click, name, right_click, from, at, &clicked, &report);
         AcquireSRWLockExclusive(&lock);
         bool same_target = T.notify == notify && T.epoch == epoch;
         bool changed = false;
+        if (same_target) {
+            if (refresh) {
+                report.scans = T.report.scans + 1;
+                if (!report.context) report.context = T.report.context;
+                T.report = report;
+            } else if (report.context) T.report.context = report.context;
+        }
         if (refresh && same_target) for (int i = 0; i < n; i++) {
             if (view[i].has_pixels) continue;
             for (int j = 0; j < T.count; j++) {
@@ -406,6 +439,42 @@ int tray_mirror_snapshot(TrayMirrorEntry *out)
     memcpy(out, T.snapshot, (size_t)n * sizeof *out);
     ReleaseSRWLockShared(&lock);
     return n;
+}
+
+bool tray_mirror_copy_diagnostics(HWND owner)
+{
+    TrayDiagnostics d;
+    int available;
+    AcquireSRWLockShared(&lock);
+    d = T.report;
+    available = T.count;
+    ReleaseSRWLockShared(&lock);
+    static const wchar_t *const context[] = {
+        L"Not attempted", L"Original tray item no longer matched", L"Pointer moved or request expired",
+        L"Original tray point was obscured", L"Point is outside the virtual screen",
+        L"Windows rejected some or all input", L"Input sent (menu not verified)"
+    };
+    wchar_t report[736];
+    int n = swprintf(report, ARRAYSIZE(report),
+                     L"Dock tray diagnostics\r\nSource: %ls; scans=%u; DPI=%u\r\n"
+                     L"Items: listed=%d, visible=%d, mirrored=%d\r\n"
+                     L"Artwork: %d/%d (bounds=%d, owner=%d, copy=%d, matte=%d)\r\nRight-click: %ls",
+                     d.source ? d.source : L"No scan yet; check Show Windows tray apps", d.scans, d.dpi,
+                     d.listed, d.visible, available, d.outcomes[SHOT_OK], d.attempted, d.outcomes[SHOT_BOUNDS],
+                     d.outcomes[SHOT_OWNER], d.outcomes[SHOT_COPY], d.outcomes[SHOT_MATTE], context[d.context]);
+    if (n < 0) return false;
+    SIZE_T bytes = ((SIZE_T)n + 1) * sizeof(wchar_t);
+    HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, bytes);
+    if (!memory) return false;
+    void *dst = GlobalLock(memory);
+    if (!dst) { GlobalFree(memory); return false; }
+    memcpy(dst, report, bytes);
+    GlobalUnlock(memory);
+    if (!OpenClipboard(owner)) { GlobalFree(memory); return false; }
+    bool ok = EmptyClipboard() && SetClipboardData(CF_UNICODETEXT, memory) != NULL;
+    CloseClipboard();
+    if (!ok) GlobalFree(memory);
+    return ok;
 }
 
 void tray_mirror_stop(void)

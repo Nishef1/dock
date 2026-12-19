@@ -40,6 +40,8 @@ static struct {
     ULONGLONG  read_at;
     /* sound */
     float      vol;
+    float      sound_visual;
+    LARGE_INTEGER sound_at;
     bool       mute, have_audio;
     AudioDevice outs[12];
     int        nouts;
@@ -139,6 +141,16 @@ static void go(int view)
 }
 
 /* ---------- small pieces ---------- */
+
+static void draw_level_percent(Ui *u, float right, float cy, float level)
+{
+    wchar_t text[8];
+    int n = (int)lroundf(fminf(1.f, fmaxf(0.f, level))*100.f);
+    swprintf(text, ARRAYSIZE(text), L"%d%%", n);
+    ui_draw_text(u->c, text, right, cy, (int)lroundf(11.f*u->s),
+                 FW_SEMIBOLD, u->th.text2, UI_RIGHT, 0.f);
+}
+
 
 static void card(Ui *u, float x, float y, float w, float h)
 {
@@ -369,8 +381,9 @@ static void draw_control(Popup *p, Ui *u)
     ui_draw_text(u->c, L"Display", PX(26), PY(y + 18), (int)lroundf(12.5f * s), FW_SEMIBOLD, u->th.text, UI_LEFT, 0.f);
     float sy = y + 32.f;
     if (S.have_bright) {
-        if (ui_slider(u, 40, PX(24), PY(sy), (W - 48.f) * s, 22.f * s, GL_BRIGHTNESS, &S.bright))
+        if (ui_slider(u, 40, PX(24), PY(sy), (W - 88.f) * s, 22.f * s, GL_BRIGHTNESS, &S.bright))
             display_set_brightness(S.bright);
+        draw_level_percent(u, PX(W - 24.f), PY(sy + 11.f), S.bright);
         sy += 32.f;
     }
     if (warm_row) {
@@ -394,11 +407,12 @@ static void draw_control(Popup *p, Ui *u)
             audio_set_mute(S.mute);
         }
         float v = S.mute ? 0.f : S.vol;
-        if (ui_slider(u, 52, PX(24), PY(y + 36), (W - 48.f) * s, 22.f * s, GL_VOLUME, &v)) {
+        if (ui_slider(u, 52, PX(24), PY(y + 36), (W - 88.f) * s, 22.f * s, GL_VOLUME, &v)) {
             S.vol = v;
             S.mute = false;
             audio_set_volume(v);
         }
+        draw_level_percent(u, PX(W - 24.f), PY(y + 47.f), v);
     } else {
         ui_draw_text(u->c, L"No sound output", PX(26), PY(y + 44), (int)lroundf(11.f * s), FW_NORMAL, u->th.text2, UI_LEFT, 0.f);
     }
@@ -554,21 +568,64 @@ static void draw_wifi(Popup *p, Ui *u)
 
 /* ---------- sound ---------- */
 
+static void draw_sound_waves(Popup *p, Ui *u, float x, float cy, float level)
+{
+    float s = u->s;
+    Rgba ink = u->th.text;
+    if (level <= 0.005f) {
+        S.sound_visual = 0.f;
+        S.sound_at.QuadPart = 0;
+        p->vsync = false;
+        ui_draw_glyph(u->c, L"\xF147", x, cy, (int)lroundf(20.f*s), ink);
+        return;
+    }
+    static LARGE_INTEGER freq;
+    LARGE_INTEGER now;
+    if (!freq.QuadPart) QueryPerformanceFrequency(&freq);
+    QueryPerformanceCounter(&now);
+    if (!S.sound_at.QuadPart) S.sound_visual = level;
+    else {
+        double dt = (double)(now.QuadPart - S.sound_at.QuadPart) / freq.QuadPart;
+        S.sound_visual += (level - S.sound_visual) * (1.f - expf(-22.f * (float)dt));
+    }
+    S.sound_at = now;
+    p->vsync = fabsf(level - S.sound_visual) > 0.006f;
+    if (!p->vsync) S.sound_visual = level;
+    else u->again = true;
+    ui_draw_glyph(u->c, L"\xF146", x - 4.f*s, cy, (int)lroundf(20.f*s), ink);
+    for (int wave = 0; wave < 3; wave++) {
+        float a = fmaxf(0.f, fminf(1.f, S.sound_visual*4.f - (float)wave));
+        if (a < 0.02f) continue;
+        Rgba color = ink;
+        color.a *= a;
+        float radius = (4.f + 3.2f*(float)wave)*s, thickness = fmaxf(1.05f, 1.2f*s);
+        for (int i = -5; i <= 5; i++) {
+            float angle = 0.114f*(float)i;
+            float px = x - 2.f*s + cosf(angle)*radius;
+            float py = cy + sinf(angle)*radius;
+            canvas_rrect(u->c, px-thickness/2.f, py-thickness/2.f, thickness, thickness,
+                         thickness/2.f, color, color, 0.f);
+        }
+    }
+}
+
 static void draw_sound(Popup *p, Ui *u)
 {
     float s = u->s, W = 300.f, ox = p->ox, oy = p->oy;
     p->w = W;
-    if (header(u, p, L"Sound", 0, false, NULL)) { go(PANEL_CONTROL); return; }
+    if (header(u, p, L"Sound", 0, false, NULL)) { p->vsync = false; go(PANEL_CONTROL); return; }
     float y = 62.f;
     if (S.have_audio) {
         float v = S.mute ? 0.f : S.vol;
-        if (ui_slider(u, 500, ox + 16.f * s, oy + y * s, (W - 32.f) * s, 22.f * s, S.mute ? GL_MUTE : GL_VOLUME, &v)) {
+        if (ui_slider(u, 500, ox + 47.f * s, oy + y * s, (W - 108.f) * s, 22.f * s, NULL, &v)) {
             S.vol = v;
             S.mute = false;
             audio_set_volume(v);
         }
+        draw_sound_waves(p, u, ox + 26.f*s, oy + (y + 11.f)*s, v);
+        draw_level_percent(u, ox + (W - 19.f)*s, oy + (y + 11.f)*s, v);
         y += 34.f;
-    }
+    } else p->vsync = false;
     ui_section(u, ox + 18.f * s, oy + (y + 8.f) * s, L"Output");
     y += 18.f;
     for (int i = 0; i < S.nouts; i++) {
@@ -1252,6 +1309,8 @@ int panel_show(int which, const PanelHost *h)
     S.query[0] = 0;
     SecureZeroMemory(S.pass, sizeof S.pass);
     go(which);
+    S.sound_at.QuadPart = 0;
+    if (which == PANEL_KEYBOARD || which == PANEL_SOUND) read_system();
     if (which == PANEL_WEATHER && have_place()) {
         Weather w;
         weather_get(&w);
@@ -1265,8 +1324,9 @@ int panel_show(int which, const PanelHost *h)
     p.anchor = h->anchor;
     p.place = POP_BELOW_RIGHT;
     if (which == PANEL_KEYBOARD) p.place = POP_BELOW;
-    p.w = 300.f;
-    p.h = 200.f;
+    p.w = which == PANEL_KEYBOARD ? 260.f : 300.f;
+    p.h = which == PANEL_KEYBOARD ? 48.f + 27.f * (float)S.nkb : which == PANEL_SOUND
+        ? 124.f + (S.have_audio ? 34.f : 0.f) + (S.nouts ? 29.f * (float)S.nouts : 28.f) : 200.f;
     p.radius = 16.f;
     p.tick_ms = 1000;
     p.bar = h->bar;

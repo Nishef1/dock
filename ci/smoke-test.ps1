@@ -361,6 +361,14 @@ if (-not $notice) { Diagnose "Notification preview did not open from Settings" }
 if ([W]::GetForegroundWindow() -ne $settingsWindow) { Diagnose "Notification banner took keyboard focus" }
 Shot "34-notification-preview" (Pad $notice 10)
 [System.Windows.Forms.SendKeys]::SendWait("{ESC}")
+[System.Windows.Forms.SendKeys]::SendWait("^fcopy tray diagnostics")
+Start-Sleep -Milliseconds 300
+[System.Windows.Forms.SendKeys]::SendWait("{TAB}{ENTER}")
+Start-Sleep -Milliseconds 250
+$trayReport = Get-Clipboard -Raw
+if ($trayReport -notmatch '^Dock tray diagnostics' -or $trayReport -notmatch 'Artwork:' -or
+    $trayReport -notmatch 'Right-click:') { Diagnose "Copy Tray Diagnostics did not copy a report" }
+[System.Windows.Forms.SendKeys]::SendWait("{ESC}")
 
 
 # dark theme and the left position, through dock.ini (the dock reloads it live)

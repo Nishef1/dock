@@ -7,6 +7,7 @@
  */
 #include "system.h"
 #include "app/app.h"
+#include "menubar/menubar.h"
 #include <mmsystem.h>
 #include <math.h>
 #include <mmdeviceapi.h>
@@ -105,7 +106,10 @@ static void volume_apply(float value, bool relative)
     if (!relative && value > 0.001f && SUCCEEDED(changed) &&
         SUCCEEDED(IAudioEndpointVolume_SetMute(v, FALSE, NULL))) { state = S_OK; muted = FALSE; }
     IAudioEndpointVolume_Release(v);
-    if (SUCCEEDED(changed) && SUCCEEDED(state) && !muted && value > 0.001f) volume_chime();
+    if (SUCCEEDED(changed) && SUCCEEDED(state)) {
+        menubar_volume_changed(value, muted != FALSE);
+        if (!muted && value > 0.001f) volume_chime();
+    }
 }
 
 void audio_set_volume(float level) { volume_apply(level, false); }
@@ -115,8 +119,11 @@ void audio_set_mute(bool mute)
 {
     IAudioEndpointVolume *v = endpoint();
     if (!v) return;
-    IAudioEndpointVolume_SetMute(v, mute ? TRUE : FALSE, NULL);
+    float level = 0.f;
+    bool changed = SUCCEEDED(IAudioEndpointVolume_SetMute(v, mute ? TRUE : FALSE, NULL)) &&
+                   SUCCEEDED(IAudioEndpointVolume_GetMasterVolumeLevelScalar(v, &level));
     IAudioEndpointVolume_Release(v);
+    if (changed) menubar_volume_changed(level, mute);
 }
 
 int audio_outputs(AudioDevice *out, int cap)

@@ -213,15 +213,22 @@ static void read_lang(wchar_t *out, int cap)
     out[cap - 1] = 0;
 }
 
+static const wchar_t kVolMute[] = L"\xF147", kVolZero[] = L"\xF146",
+                     kVolLow[] = L"\xF145", kVolHigh[] = L"\xF144";
+
+static const wchar_t *volume_symbol(float v, bool mute)
+{
+    if (mute || v < 0.005f) return kVolMute;
+    if (v < 0.34f) return kVolZero;
+    if (v < 0.67f) return kVolLow;
+    return kVolHigh;
+}
+
 static const wchar_t *volume_glyph(void)
 {
     float v = 0.f;
     bool mute = false;
-    if (!audio_get(&v, &mute)) return L"\xF144";
-    if (mute || v < 0.005f) return L"\xF147";
-    if (v < 0.34f) return L"\xF146";
-    if (v < 0.67f) return L"\xF145";
-    return L"\xF144";
+    return audio_get(&v, &mute) ? volume_symbol(v, mute) : kVolHigh;
 }
 
 static bool have_place(void)
@@ -626,6 +633,17 @@ void menubar_usage_changed(void)
     if (sig != b.st_sig) {
         b.st_sig = sig;
         b.dirty = true;
+        app_wake();
+    }
+}
+
+void menubar_volume_changed(float volume, bool mute)
+{
+    const wchar_t *glyph = volume_symbol(volume, mute);
+    if (glyph == b.vol_glyph) return;
+    b.vol_glyph = glyph;
+    if (b.shown && cfg()->mb_volume) {
+        rebuild();
         app_wake();
     }
 }
@@ -1314,12 +1332,6 @@ static LRESULT CALLBACK bar_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             int i = hit(pt.x);
             if (i >= 0 && b.el[i].kind == EL_VOLUME) {
                 audio_step_volume(0.02f * (float)GET_WHEEL_DELTA_WPARAM(wp) / WHEEL_DELTA);
-                const wchar_t *glyph = volume_glyph();
-                if (glyph != b.vol_glyph) {
-                    b.vol_glyph = glyph;
-                    rebuild();
-                    app_wake();
-                }
                 return 0;
             }
         }
