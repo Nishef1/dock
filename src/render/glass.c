@@ -1,6 +1,3 @@
-/*
- * glass.c - see glass.h.
- */
 #include "glass.h"
 #include <dwmapi.h>
 #include <math.h>
@@ -59,9 +56,6 @@ bool glass_capture_reduced(Glass *g, RECT rc, int blur_px, const HWND *exclude, 
         return false;
     }
 
-    /* Leave our own windows out of the picture. WDA_EXCLUDEFROMCAPTURE
-       (Windows 10 2004+) is set only for the length of the copy, so screenshots
-       the user takes still show the dock. */
     static SetAffinityFn set_affinity;
     static bool tried;
     if (!tried) {
@@ -126,7 +120,6 @@ bool glass_capture(Glass *g, RECT rc, int blur_px, const HWND *exclude, int nexc
     return glass_capture_reduced(g, rc, blur_px, exclude, nexclude, 1);
 }
 
-/* bilinear sample of one channel set from the blurred capture */
 static inline void sample(const Image *im, float x, float y, float *r, float *gr, float *b)
 {
     x -= 0.5f;
@@ -170,13 +163,12 @@ void glass_rrect(Canvas *c, const Glass *g, int ox, int oy,
     if (x1 > c->w) x1 = c->w;
     if (y1 > c->h) y1 = c->h;
 
-    /* canvas -> capture coordinates */
     float sx0 = (float)(ox - g->rc.left), sy0 = (float)(oy - g->rc.top);
 
     float bevel = fmaxf(4.f * p->scale, fminf(r * 1.15f, hh));
     float rim = fmaxf(1.f, 1.75f * p->scale);
-    const float lx = -0.42f, ly = -0.91f;            /* light from the top, a little left */
-    float tr, tg, tb;                                 /* tint colour */
+    const float lx = -0.42f, ly = -0.91f;
+    float tr, tg, tb;
     if (p->dark) { tr = 0.09f; tg = 0.09f; tb = 0.11f; }
     else         { tr = 1.f;   tg = 1.f;   tb = 1.f; }
     float tint = clampf(p->tint, 0.f, 1.f);
@@ -193,7 +185,7 @@ void glass_rrect(Canvas *c, const Glass *g, int ox, int oy,
             float d = (corner ? norm : (qx > qy ? qx : qy)) - r;
             float cov = clampf(0.5f - d, 0.f, 1.f);
             if (cov <= 0.f) continue;
-            float t = -d;                                 /* depth inside the edge */
+            float t = -d;
 
             float cr, cg, cb;
             float k = t < bevel ? 1.f - clampf(t, 0.f, bevel) / bevel : 0.f;
@@ -219,19 +211,16 @@ void glass_rrect(Canvas *c, const Glass *g, int ox, int oy,
                 cb = (float)(p & 255u) / 255.f;
             }
 
-            /* vibrancy */
             float l = 0.2126f * cr + 0.7152f * cg + 0.0722f * cb;
             cr = clampf(l + (cr - l) * p->saturation, 0.f, 1.f);
             cg = clampf(l + (cg - l) * p->saturation, 0.f, 1.f);
             cb = clampf(l + (cb - l) * p->saturation, 0.f, 1.f);
 
-            /* tint, a touch stronger along the bevel so the edge reads as thick glass */
             float tt = clampf(tint + k * k * 0.10f * (p->dark ? 0.5f : 1.f), 0.f, 1.f);
             cr += (tr - cr) * tt;
             cg += (tg - cg) * tt;
             cb += (tb - cb) * tt;
 
-            /* specular: a crisp rim lit from above plus a softer one on the far side */
             float rimk = clampf(1.f - t / rim, 0.f, 1.f);
             float spec = 0.f;
             if (rimk > 0.f) {
@@ -239,7 +228,7 @@ void glass_rrect(Canvas *c, const Glass *g, int ox, int oy,
                 float f2 = facing < 0.f ? -facing : 0.f;
                 spec += rimk * rimk * (0.10f + 0.51f * f1 * f1 + 0.26f * f2 * f2);
             }
-            if (k > 0.f && facing > 0.f) spec += 0.10f * k * k * facing;   /* glow inside the lit bevel */
+            if (k > 0.f && facing > 0.f) spec += 0.10f * k * k * facing;
             spec *= p->highlight;
             if (spec > 0.f) {
                 spec = clampf(spec, 0.f, 1.f);

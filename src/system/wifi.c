@@ -1,13 +1,3 @@
-/*
- * wifi.c - nearby Wi-Fi networks, joining and leaving them, through the
- * Native Wi-Fi API (wlanapi.dll, loaded at run time because Windows Server
- * and some PCs ship without it).
- *
- * Joining a known network uses its saved profile. Joining a new one writes
- * a profile first, the same way the Windows network flyout does; Windows
- * encrypts the password when it stores the profile, and our copy is wiped
- * right after.
- */
 #include "system.h"
 #include <wlanapi.h>
 #include <stdio.h>
@@ -63,7 +53,6 @@ static BOOL CALLBACK init_once(PINIT_ONCE o, PVOID p, PVOID *c)
 
 static void init(void) { InitOnceExecuteOnce(&once, init_once, NULL, NULL); }
 
-/* open a handle and find the first Wi-Fi adapter */
 static HANDLE open_first(GUID *iface)
 {
     if (!w.ok) return NULL;
@@ -153,7 +142,7 @@ static void read_list(HANDLE h, const GUID *g)
     if (w.list(h, g, 0, NULL, &l) == ERROR_SUCCESS && l) {
         for (DWORD i = 0; i < l->dwNumberOfItems; i++) {
             const WLAN_AVAILABLE_NETWORK *a = &l->Network[i];
-            if (a->dot11Ssid.uSSIDLength == 0) continue;         /* hidden */
+            if (a->dot11Ssid.uSSIDLength == 0) continue;
             if (a->dot11BssType != dot11_BSS_type_infrastructure) continue;
             int at = -1;
             for (int k = 0; k < n; k++)
@@ -193,10 +182,10 @@ static DWORD WINAPI scan_thread(void *arg)
     GUID g;
     HANDLE h = open_first(&g);
     if (h) {
-        read_list(h, &g);                     /* show what Windows already knows */
+        read_list(h, &g);
         system_changed();
         if (w.scan(h, &g, NULL, NULL, NULL) == ERROR_SUCCESS) {
-            Sleep(3500);                      /* a scan takes about 2-4 s */
+            Sleep(3500);
             read_list(h, &g);
         }
         w.close(h, NULL);
@@ -227,7 +216,6 @@ int wifi_list(WifiNet *out, int cap)
     return n;
 }
 
-/* ---------- joining ---------- */
 
 typedef struct Join {
     WifiNet net;
@@ -311,7 +299,7 @@ static DWORD WINAPI join_thread(void *arg)
         set_status(L"Couldn't connect");
     } else {
         bool ok = false;
-        for (int i = 0; i < 40 && !ok; i++) {          /* up to 12 s */
+        for (int i = 0; i < 40 && !ok; i++) {
             Sleep(300);
             wchar_t cur[64];
             if (wifi_current(cur, 64, NULL) && !wcscmp(cur, j->net.ssid)) ok = true;

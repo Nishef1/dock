@@ -1,16 +1,3 @@
-/*
- * canvas.c - a tiny software rasteriser for the dock and the menu bar.
- *
- * Everything is drawn into a 32-bit premultiplied BGRA buffer that is handed
- * to UpdateLayeredWindow, so the dock gets true per-pixel alpha with no GPU
- * context, no GDI+ and no Direct2D to initialise. The canvas is only a few
- * hundred thousand pixels, so a full redraw costs well under a millisecond.
- *
- *   - rounded rectangles and circles use a signed distance field, which gives
- *     clean anti-aliased edges at any size and fractional position;
- *   - icons are resampled with an exact area (box) filter from the nearest
- *     mip level, at sub-pixel positions, so magnification never shimmers.
- */
 #include "canvas.h"
 #include "font.h"
 #include <math.h>
@@ -18,7 +5,6 @@
 #include <string.h>
 #include <limits.h>
 
-/* ---------- pixels ---------- */
 
 static inline uint8_t to_u8(float v)
 {
@@ -27,7 +13,6 @@ static inline uint8_t to_u8(float v)
     return (uint8_t)(v + 0.5f);
 }
 
-/* src-over with a premultiplied source given as floats in 0..255 */
 static inline void blend(uint32_t *d, float sr, float sg, float sb, float sa)
 {
     if (sa <= 0.001f) return;
@@ -49,7 +34,6 @@ static inline void blend_col(uint32_t *d, Rgba c, float cov)
     blend(d, c.r * a, c.g * a, c.b * a, a);
 }
 
-/* ---------- images ---------- */
 
 bool image_alloc(Image *img, int w, int h)
 {
@@ -74,7 +58,6 @@ void mask_free(Mask *m)
     m->w = m->h = 0;
 }
 
-/* ---------- canvas ---------- */
 
 bool canvas_resize(Canvas *c, int w, int h)
 {
@@ -87,7 +70,7 @@ bool canvas_resize(Canvas *c, int w, int h)
     memset(&bi, 0, sizeof bi);
     bi.bmiHeader.biSize = sizeof bi.bmiHeader;
     bi.bmiHeader.biWidth = w;
-    bi.bmiHeader.biHeight = -h;            /* top-down */
+    bi.bmiHeader.biHeight = -h;
     bi.bmiHeader.biPlanes = 1;
     bi.bmiHeader.biBitCount = 32;
     bi.bmiHeader.biCompression = BI_RGB;
@@ -144,7 +127,6 @@ void canvas_fill_rect(Canvas *c, float x, float y, float w, float h, Rgba col)
     }
 }
 
-/* signed distance from point to a rounded box centred at (cx, cy) */
 float sd_rrect(float px, float py, float cx, float cy,
                              float hw, float hh, float r)
 {
@@ -189,7 +171,6 @@ void canvas_rrect(Canvas *c, float x, float y, float w, float h, float r,
     }
 }
 
-/* soft shadow drawn only outside the shape, so it never darkens the glass */
 void canvas_rrect_shadow(Canvas *c, float x, float y, float w, float h, float r,
                          float blur, float offset_y, float alpha)
 {
@@ -220,9 +201,7 @@ void canvas_rrect_shadow(Canvas *c, float x, float y, float w, float h, float r,
     }
 }
 
-/* ---------- area resampling ---------- */
 
-/* Scratch memory reused across frames: no allocation once warmed up. */
 static float *g_tmp;
 static size_t g_tmp_cap;
 static int   *g_span_start, *g_span_count;
@@ -255,12 +234,6 @@ static bool reserve_spans(size_t n, size_t wn)
     return reserve_f(&g_span_w, &g_spanw_cap, wn);
 }
 
-/*
- * For output cells o0..o0+n-1 compute which source cells they cover and with
- * what weight. Weights are normalised so a fully covered cell sums to 1; the
- * partly covered border cells naturally come out lighter, which is exactly
- * the anti-aliasing we want at fractional positions.
- */
 static int make_spans(int o0, int n, float start, float k, int srcn,
                       int *sstart, int *scount, float *w, int stride)
 {
@@ -291,7 +264,7 @@ void blit_scaled(uint32_t *dst, int dw, int dh, const Image *src,
                  float x0, float y0, float size, float alpha, float bright)
 {
     if (!src || !src->px || size < 0.25f || alpha <= 0.002f) return;
-    float k = (float)src->w / size;            /* source px per output px */
+    float k = (float)src->w / size;
 
     int ox0 = (int)floorf(x0), ox1 = (int)ceilf(x0 + size);
     int oy0 = (int)floorf(y0), oy1 = (int)ceilf(y0 + size);
@@ -312,7 +285,6 @@ void blit_scaled(uint32_t *dst, int dw, int dh, const Image *src,
     make_spans(ox0, ow, x0, k, src->w, cs, cc, cw, stride);
     make_spans(oy0, oh, y0, k, src->h, rs, rc, rw, stride);
 
-    /* rows of the source that the output touches */
     int smin = src->h, smax = 0;
     for (int i = 0; i < oh; i++) {
         if (!rc[i]) continue;
@@ -325,7 +297,6 @@ void blit_scaled(uint32_t *dst, int dw, int dh, const Image *src,
     if (!reserve_f(&g_tmp, &g_tmp_cap, (size_t)srows * (size_t)ow * 4u)) return;
     float *tmp = g_tmp;
 
-    /* horizontal pass: source rows -> output columns */
     for (int sy = 0; sy < srows; sy++) {
         const uint32_t *srow = src->px + (size_t)(smin + sy) * (size_t)src->w;
         float *trow = tmp + (size_t)sy * (size_t)ow * 4u;
@@ -348,7 +319,6 @@ void blit_scaled(uint32_t *dst, int dw, int dh, const Image *src,
         }
     }
 
-    /* vertical pass + composite */
     float cm = alpha * bright;
     for (int i = 0; i < oh; i++) {
         if (!rc[i]) continue;
@@ -420,9 +390,7 @@ bool layered_pose(const Canvas *c, HWND hwnd, int x, int y, int alpha)
                                c->dc, &src, 0, &bf, ULW_ALPHA) != FALSE;
 }
 
-/* ---------- blur ---------- */
 
-/* one horizontal box-blur pass over premultiplied rows, src -> dst (may not alias) */
 static void box_h(const uint32_t *src, uint32_t *dst, int w, int h, int r)
 {
     float inv = 1.f / (float)(2 * r + 1);
@@ -459,7 +427,6 @@ void image_blur(Image *img, int r)
     size_t n = (size_t)img->w * (size_t)img->h;
     uint32_t *a = (uint32_t *)malloc(n * 4u), *b = (uint32_t *)malloc(n * 4u);
     if (!a || !b) { free(a); free(b); return; }
-    /* three box passes approximate a gaussian; each pass radius ~ r/sqrt(3) */
     int rr = (int)((float)r * 0.58f + 0.5f);
     if (rr < 1) rr = 1;
     memcpy(a, img->px, n * 4u);
@@ -471,7 +438,6 @@ void image_blur(Image *img, int r)
     free(b);
 }
 
-/* ---------- text ---------- */
 
 bool text_mask(const wchar_t *text, const wchar_t *face, int px_height, int weight, Mask *out)
 {

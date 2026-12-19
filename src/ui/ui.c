@@ -1,7 +1,3 @@
-/*
- * ui.c - fonts, cached text and the immediate-mode widgets used by LiteDock's
- * own menus and panels (see ui.h).
- */
 #include "ui.h"
 #include "app/app.h"
 #include "ui/icons.h"
@@ -11,7 +7,6 @@
 #include <string.h>
 #include <wchar.h>
 
-/* ---------- theme ---------- */
 
 static Rgba rgba(float r, float g, float b, float a) { Rgba c = { r, g, b, a }; return c; }
 
@@ -45,7 +40,6 @@ void ui_theme(UiTheme *t, bool dark)
     }
 }
 
-/* ---------- fonts ---------- */
 
 static wchar_t g_font[64], g_icon[64];
 static bool g_resolved;
@@ -77,18 +71,16 @@ static void resolve_fonts(void)
     if (g_resolved) return;
     g_resolved = true;
     const wchar_t *want = app.cfg.font;
-    /* All default text goes through the bundled family. */
     if (want[0] && _wcsicmp(want, L"auto") && ui_font_exists(want))
         wcsncpy(g_font, want, 63);
     else
         wcscpy(g_font, FONT_BUILTIN);
-    wcscpy(g_icon, L"Phosphor");      /* built in, drawn by ui/icons.c */
+    wcscpy(g_icon, L"Phosphor");
 }
 
 const wchar_t *ui_font(void) { resolve_fonts(); return g_font; }
 const wchar_t *ui_icon_font(void) { resolve_fonts(); return g_icon[0] ? g_icon : NULL; }
 
-/* ---------- text cache ---------- */
 
 #define CACHE_N   384
 #define KEY_CAP   160
@@ -156,7 +148,6 @@ float ui_draw_text(Canvas *c, const wchar_t *s, float x, float cy, int px, int w
     if (!m) return 0.f;
     float w = (float)m->w - 2.f;
     if (maxw > 0.f && w > maxw) {
-        /* shorten with an ellipsis until it fits */
         wchar_t buf[KEY_CAP];
         int n = (int)wcslen(s);
         if (n > KEY_CAP - 2) n = KEY_CAP - 2;
@@ -183,7 +174,6 @@ void ui_draw_glyph(Canvas *c, const wchar_t *g, float cx, float cy, int px, Rgba
     canvas_mask(c, m, (int)lroundf(cx - (float)m->w * 0.5f), (int)lroundf(cy - (float)m->h * 0.5f), col);
 }
 
-/* ---------- panel body ---------- */
 
 void ui_panel(Canvas *c, const Glass *g, int ox, int oy, float x, float y, float w, float h,
               float r, float s, bool dark, int style)
@@ -209,7 +199,6 @@ void ui_panel(Canvas *c, const Glass *g, int ox, int oy, float x, float y, float
         Rgba fill = dark ? rgba(0.15f, 0.15f, 0.16f, 0.985f) : rgba(0.96f, 0.96f, 0.97f, 0.985f);
         canvas_rrect(c, x, y, w, h, r, fill, fill, 0.f);
     }
-    /* a faint outline keeps the edge crisp over busy wallpapers */
     Rgba none = { 0, 0, 0, 0 };
     Rgba edge = dark ? rgba(1.f, 1.f, 1.f, 0.10f) : rgba(0.f, 0.f, 0.f, 0.08f);
     canvas_rrect(c, x, y, w, h, r, none, edge, fmaxf(1.f, 0.75f * s));
@@ -220,7 +209,6 @@ void ui_panel(Canvas *c, const Glass *g, int ox, int oy, float x, float y, float
     }
 }
 
-/* ---------- widgets ---------- */
 
 static bool clicked(Ui *u, int id, bool inside)
 {
@@ -329,9 +317,6 @@ void ui_slider_draw(Ui *u, float x, float y, float w, float h, const wchar_t *gl
 {
     float s = u->s;
     v = clampf(v, 0.f, 1.f);
-    /* macOS Control Center: a pill track with an inner shadow, a white fill
-       up to the knob, and a white knob with a soft shadow. On the light
-       theme the fill gets a thin outline so it never vanishes on white. */
     Rgba tr = u->th.track;
     canvas_rrect(u->c, x, y, w, h, h * 0.5f, tr, u->th.dark ? rgba(1.f, 1.f, 1.f, 0.06f) : rgba(0.f, 0.f, 0.f, 0.08f),
                  fmaxf(1.f, 0.6f * s));
@@ -343,7 +328,6 @@ void ui_slider_draw(Ui *u, float x, float y, float w, float h, const wchar_t *gl
     canvas_rrect_shadow(u->c, kx - h * 0.5f, y, h, h, h * 0.5f, 5.f * s, 1.5f * s, 0.30f);
     canvas_rrect(u->c, kx - h * 0.5f, y, h, h, h * 0.5f, knob, rgba(0.f, 0.f, 0.f, 0.14f), fmaxf(1.f, 0.6f * s));
     if (glyph) {
-        /* the glyph sits on the fill; at the very start it sits on the track */
         Rgba gc = v < 0.02f && u->th.dark ? rgba(1.f, 1.f, 1.f, 0.75f) : rgba(0.f, 0.f, 0.f, 0.62f);
         ui_draw_glyph(u->c, glyph, x + h * 0.5f + 2.f * s, y + h * 0.5f, (int)lroundf(h * 0.55f), gc);
     }
@@ -371,11 +355,11 @@ bool ui_text_field(Ui *u, int id, float x, float y, float w, float h, wchar_t *b
             if (ch == 8) { if (n > 0) buf[--n] = 0; }
             else if (ch == 13) enter = true;
             else if (ch == 27) {}
-            else if (ch == 22) {}                           /* Ctrl+V handled by the caller */
+            else if (ch == 22) {}
             else if (ch >= 32 && n < cap - 1) { buf[n++] = ch; buf[n] = 0; }
         }
         u->nchars = 0;
-        u->again = true;                                    /* caret blink */
+        u->again = true;
     }
     Rgba bg = u->th.field;
     canvas_rrect(u->c, x, y, w, h, 7.f * s, bg, focused ? u->th.accent : u->th.sep, focused ? fmaxf(1.f, 1.5f * s) : fmaxf(1.f, 0.75f * s));
@@ -398,7 +382,6 @@ bool ui_text_field(Ui *u, int id, float x, float y, float w, float h, wchar_t *b
         }
         float avail = x + w - tx - 8.f * s;
         if (focused && ui_text_w(t, px, FW_NORMAL) > avail) {
-            /* typing past the end: show the tail, where the caret is */
             int lo = 0, hi = (int)wcslen(t);
             while (lo < hi) {
                 int mid = (lo + hi) / 2;

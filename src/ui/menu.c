@@ -1,10 +1,3 @@
-/*
- * menu.c - glass menus drawn by LiteDock (see menu.h).
- *
- * The menu is read from an HMENU with GetMenuItemInfo, which also works for
- * another app's menu bar: that is how the menu bar shows the front app's
- * own File / Edit / View menus in LiteDock's style.
- */
 #include "menu.h"
 #include "menu_geometry.h"
 #include "app/app.h"
@@ -32,10 +25,10 @@ typedef struct MenuCtx {
     MItem      it[MAX_ITEMS];
     int        n;
     int        sel;
-    int        want_sub;          /* row whose submenu should open, or -1 */
+    int        want_sub;
     int        hover_row;
     ULONGLONG  hover_since;
-    float      lmx, lmy;          /* last pointer position, to tell hover from stillness */
+    float      lmx, lmy;
     float      row_h, sep_h, pad;
     float      row_y[MAX_ITEMS];
     float      scroll, content;
@@ -60,7 +53,6 @@ static void clean_text(const wchar_t *raw, wchar_t *text, int tcap, wchar_t *key
     text[k] = 0;
 }
 
-/* "Ctrl+Shift+S" -> "⇧⌃S", in macOS order (⌃ ⌥ ⇧ ⌘) with key symbols */
 static void mac_shortcut(wchar_t *key, int cap)
 {
     if (!key[0]) return;
@@ -78,7 +70,7 @@ static void mac_shortcut(wchar_t *key, int cap)
     while (*p) {
         int n = 0;
         while (*p && *p != L'+' && n < 39) part[n++] = *p++;
-        if (*p == L'+' && n == 0) { part[n++] = L'+'; }       /* "Ctrl++" */
+        if (*p == L'+' && n == 0) { part[n++] = L'+'; }
         part[n] = 0;
         if (*p == L'+') p++;
         while (n && part[n - 1] == L' ') part[--n] = 0;
@@ -97,7 +89,7 @@ static void mac_shortcut(wchar_t *key, int cap)
             if (rest[0] && !rest[1]) rest[0] = (wchar_t)towupper(rest[0]);
         }
     }
-    if (!rest[0]) return;                     /* not a shortcut we understand: keep it */
+    if (!rest[0]) return;
     swprintf(key, (size_t)cap, L"%ls%ls%ls%ls%ls", ctrl ? L"\x2303" : L"", alt ? L"\x2325" : L"",
              shift ? L"\x21E7" : L"", win ? L"\x2318" : L"", rest);
 }
@@ -125,7 +117,7 @@ static void read_menu(MenuCtx *m)
             continue;
         }
         if (!raw[0]) GetMenuStringW(m->menu, (UINT)i, raw, 191, MF_BYPOSITION);
-        if (!raw[0]) continue;                       /* owner-drawn with no text */
+        if (!raw[0]) continue;
         clean_text(raw, it->text, 128, it->key, 40);
         mac_shortcut(it->key, 40);
         it->id = mii.wID;
@@ -198,7 +190,6 @@ static void draw_menu(Popup *p, Ui *u)
     int prior = m->sel;
     u->th.accent = (Rgba){ 0.14f, 0.35f, 0.79f, 1.f };
 
-    /* keyboard */
     if (u->key == VK_DOWN) m->sel = next_row(m, m->sel < 0 ? -1 : m->sel, 1);
     else if (u->key == VK_UP) m->sel = next_row(m, m->sel < 0 ? 0 : m->sel, -1);
     else if (u->key == VK_RETURN || u->key == VK_SPACE) {
@@ -222,7 +213,6 @@ static void draw_menu(Popup *p, Ui *u)
         }
     }
 
-    /* type a letter to jump to the next item that starts with it */
     for (int c = 0; c < u->nchars; c++) {
         wchar_t ch = (wchar_t)towlower(u->chars[c]);
         if (ch < 33) continue;

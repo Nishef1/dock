@@ -2,14 +2,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-/*
- * Cut a tray icon out of a taskbar screenshot. Explorer only exposes the
- * composited pixels, not the application's HICON, so the taskbar colour has
- * to be estimated first (bilinearly from the four corners of the capture) and
- * then un-premultiplied out of every pixel. Restoring the icon's own colour
- * instead of keeping the version blended on the taskbar is what stops light
- * or dark fringes around the glyph once the menu bar resamples it.
- */
 bool tray_pixels(const uint32_t *src, int n, uint32_t *out)
 {
     if (!src || !out || n < 2 || n > TRAY_PX) return false;
@@ -40,7 +32,6 @@ bool tray_pixels(const uint32_t *src, int n, uint32_t *out)
             if (a) {
                 int inv = 255 - (int)a;
                 for (int k = 0; k < 3; k++) {
-                    /* solve pixel = fg*a/255 + bg*(255-a)/255 for fg */
                     int v = (pc[k] * 255 - bg[k] * inv + (int)a / 2) / (int)a;
                     fg[k] = v < 0 ? 0 : v > 255 ? 255 : v;
                 }

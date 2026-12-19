@@ -1,15 +1,3 @@
-/*
- * settings.c - LiteDock Settings, drawn like macOS System Settings.
- *
- * The window has no Windows title bar: it draws its own traffic lights, a
- * sidebar with monochrome page icons and, for the page in view, grouped boxes
- * of rows built from the same schema table (kSettings) that reads and
- * writes dock.ini. Every control is immediate-mode (ui/ui.c): a frame is
- * drawn into a software canvas and copied to the window when the user
- * moves, clicks or types, and nothing runs while the window is idle.
- * Every change is applied to the dock and the menu bar at once and saved
- * a moment later.
- */
 #include "settings.h"
 #include "ui/notice.h"
 #include "settings_model.h"
@@ -59,12 +47,10 @@ static struct {
     int     key_id, nstop;
     struct { int id; float y, h; bool body; } stops[FOCUS_CAP];
     wchar_t query[128];
-    /* text fields: one buffer per text or fine number setting on the page */
     int     text_setting[MAX_TEXT];
     wchar_t text[MAX_TEXT][TEXT_CAP];
     int     ntext;
     int     last_focus;
-    /* deferred work, run after the frame is on screen */
     int     act, act_setting;
     RECT    act_anchor;
     bool    geocoding;
@@ -73,9 +59,8 @@ static struct {
     int     tray_copy;
 } w;
 
-HWND settings_hwnd(void) { return NULL; }   /* no dialog keys: our own window handles them */
+HWND settings_hwnd(void) { return NULL; }
 
-/* ---------- small helpers ---------- */
 
 static Rgba rgba(float r, float g, float b, float a) { Rgba c = { r, g, b, a }; return c; }
 static Rgba rgb(float r, float g, float b) { return rgba(r, g, b, 1.f); }
@@ -95,7 +80,6 @@ static void format_value(const Setting *s, float v, wchar_t *out, int cap)
     if (s->offset == offsetof(Config, glass_refresh) && v < 50.f) wcscpy(out, L"on changes");
 }
 
-/* text settings, and numbers too fine for a slider (latitude), use a field */
 static bool is_display(const Setting *s) { return s->offset == offsetof(Config, monitor); }
 static bool is_color(const Setting *s)
 {
@@ -133,7 +117,7 @@ static int enum_label(const Setting *s, int k, wchar_t *out, int cap)
         p += n;
         if (*p == L'|') p++;
     }
-    return i;                                  /* number of choices */
+    return i;
 }
 
 static int slot_of(int setting)
@@ -149,11 +133,10 @@ static int slot_of(int setting)
 
 static void apply(Config *c)
 {
-    if (c->max_size < c->icon_size) c->max_size = c->icon_size;   /* magnified never below resting */
+    if (c->max_size < c->icon_size) c->max_size = c->icon_size;
     app_set_config(c);
 }
 
-/* copy a value from the config into its field unless the user is typing there */
 static void sync_field(int setting, int slot)
 {
     if (w.u.focus == ID_FIELD0 + setting) return;
@@ -183,7 +166,7 @@ static void commit_field(int setting, bool final)
         apply(&cfg);
         return;
     }
-    if (is_font(s) && _wcsicmp(buf, L"auto") && buf[0] && !ui_font_exists(buf)) return;   /* still typing */
+    if (is_font(s) && _wcsicmp(buf, L"auto") && buf[0] && !ui_font_exists(buf)) return;
     if (!wcscmp(buf, setting_text(&cfg, s))) {
         if (final && s->offset == offsetof(Config, lp_folders)) launchpad_refresh();
         return;
@@ -248,7 +231,6 @@ static void select_group(int group)
     w.place_msg[0] = 0;
 }
 
-/* ---------- macOS controls ---------- */
 
 static bool clicked(int id, bool inside)
 {
@@ -266,7 +248,6 @@ static bool clicked(int id, bool inside)
     return false;
 }
 
-/* a switch: 36 x 20, accent when on, white knob */
 static bool mac_switch(int id, float x, float cy, bool on)
 {
     Ui *u = &w.u;
@@ -291,7 +272,6 @@ static float button_w(const wchar_t *text, const wchar_t *glyph, float minw)
     return fmaxf(minw, tw + (glyph ? S(text ? 34.f : 26.f) : S(24)));
 }
 
-/* a push button; primary = accent */
 static bool mac_button(int id, float x, float cy, const wchar_t *text, const wchar_t *glyph, bool primary, float minw)
 {
     Ui *u = &w.u;
@@ -313,8 +293,6 @@ static bool mac_button(int id, float x, float cy, const wchar_t *text, const wch
     return hit;
 }
 
-/* a pop-up button as in System Settings: the value and an up-down chevron,
-   with a soft background on hover; right-aligned at xr */
 static bool mac_popup(int id, float xr, float cy, const wchar_t *text, RECT *screen)
 {
     Ui *u = &w.u;
@@ -339,7 +317,6 @@ static bool mac_popup(int id, float xr, float cy, const wchar_t *text, RECT *scr
     return hit;
 }
 
-/* a slider: thin track, accent fill, white knob; t in 0..1 */
 static bool mac_slider(int id, float x, float cy, float ww, float *t)
 {
     Ui *u = &w.u;
@@ -382,7 +359,6 @@ static bool mac_slider(int id, float x, float cy, float ww, float *t)
     return changed;
 }
 
-/* ---------- page parts ---------- */
 
 static Rgba box_fill(void) { return w.u.th.dark ? rgba(1.f, 1.f, 1.f, 0.045f) : rgb(1.f, 1.f, 1.f); }
 static Rgba box_edge(void) { return w.u.th.dark ? rgba(1.f, 1.f, 1.f, 0.07f) : rgba(0.12f, 0.19f, 0.34f, 0.14f); }
@@ -396,7 +372,6 @@ static float row_height(const Setting *s)
     return 40.f;
 }
 
-/* one row inside a box: the label at the left, the control at the right */
 static void draw_row(int i, float bx, float y, float bw)
 {
     Ui *u = &w.u;
@@ -479,7 +454,6 @@ static void draw_row(int i, float bx, float y, float bw)
             ui_draw_text(u->c, msg, xl, y + S(w.compact ? 76.f : 47.f), (int)lroundf(S(11.5f)), FW_NORMAL, u->th.text2, UI_LEFT, xr - xl);
         }
     } else {
-        /* slider and its value */
         wchar_t val[64];
         format_value(s, v, val, 64);
         float vw = S(74), sw = w.compact ? fmaxf(S(90), (xr-xl) - S(90)) : S(180), sx = xr - vw - sw - S(10);
@@ -654,7 +628,6 @@ static float draw_apps(float bx, float y, float bw)
     return y + S(42);
 }
 
-/* ---------- sidebar ---------- */
 
 static const wchar_t *group_glyph(int g)
 {
@@ -722,7 +695,6 @@ static void draw_sidebar(float H)
     if (mac_button(ID_DEFAULTS, S(14), by - S(32), L"Restore Defaults", GL_UNDO, false, bw)) w.act = ACT_DEFAULTS;
 }
 
-/* ---------- frame ---------- */
 
 static void frame(void)
 {
@@ -774,7 +746,6 @@ static void frame(void)
     w.content_h = y - top;
     w.body = false;
     u->my = real_my;
-    /* Cover scrolled content above the fixed header. The field was already fed input. */
     canvas_fill_rect(&w.cv, SW, 0.f, (float)W - SW, S(BAR_H), bg);
     ui_draw_text(&w.cv, searching ? L"Search results" : kGroupTitles[w.group],
                  w.compact ? S(64) : x0, S(23), (int)lroundf(S(19)), FW_SEMIBOLD, u->th.text, UI_LEFT,
@@ -815,7 +786,6 @@ static void frame(void)
     BitBlt(dc, 0, 0, W, H, w.cv.dc, 0, 0, SRCCOPY);
     ReleaseDC(w.wnd, dc);
 
-    /* a click outside every field takes the keyboard away from it */
     if (u->pressed && !u->consumed && u->focus && u->hot < ID_FIELD0 && u->hot != ID_QUERY) u->focus = 0;
     if (w.last_focus && w.last_focus != u->focus) commit_field(w.last_focus - ID_FIELD0, true);
     w.last_focus = u->focus;
@@ -1027,7 +997,6 @@ void settings_system_changed(void)
     frame();
 }
 
-/* ---------- window ---------- */
 
 static void paste(void)
 {
@@ -1045,7 +1014,7 @@ static LRESULT CALLBACK settings_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     Ui *u = &w.u;
     switch (msg) {
     case WM_NCCALCSIZE:
-        if (wp) return 0;                   /* the whole window is ours to draw */
+        if (wp) return 0;
         break;
     case WM_NCHITTEST: {
         POINT pt = { GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
@@ -1271,17 +1240,15 @@ void settings_open(void)
                             (work.left + work.right - ww) / 2, (work.top + work.bottom - wh) / 2, ww, wh,
                             NULL, NULL, app.inst, NULL);
     if (!w.wnd) return;
-    /* the window may have landed on a monitor with another scale */
     float s2 = fit_scale((float)win_dpi(w.wnd) / 96.f, work);
     if (fabsf(s2 - w.s) > 0.01f) {
         w.s = s2;
         ww = (int)fminf(S(WIN_W), (float)(work.right - work.left));
         wh = (int)fminf(S(WIN_H), (float)(work.bottom - work.top));
     }
-    /* keep the system shadow and, on Windows 11, the rounded corners */
     MARGINS m = { 0, 0, 1, 0 };
     DwmExtendFrameIntoClientArea(w.wnd, &m);
-    DWORD corner = 2;                                       /* DWMWCP_ROUND */
+    DWORD corner = 2;
     DwmSetWindowAttribute(w.wnd, 33, &corner, sizeof corner);
     set_window_dark_title(w.wnd, app.dark);
     SetWindowPos(w.wnd, NULL, (work.left + work.right - ww) / 2, (work.top + work.bottom - wh) / 2, ww, wh,

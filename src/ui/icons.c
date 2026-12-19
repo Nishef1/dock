@@ -1,9 +1,3 @@
-/*
- * icons.c - Phosphor icons rasterised with NanoSVG (see icons.h).
- *
- * Each SVG is parsed the first time it is needed and kept; the masks drawn from
- * it are cached by the text cache in ui.c, so an icon is rasterised once per size.
- */
 #include "icons.h"
 #include "icons_data.h"
 #include <math.h>
@@ -52,7 +46,7 @@ bool icon_mask(unsigned code, int px, Mask *out)
     if (i < 0 || px <= 0 || px > 1024) return false;
     if (!g_img[i]) {
         size_t n = strlen(kIconSvgs[i].svg);
-        char *copy = (char *)malloc(n + 1);          /* nsvgParse edits its input */
+        char *copy = (char *)malloc(n + 1);
         if (!copy) return false;
         memcpy(copy, kIconSvgs[i].svg, n + 1);
         g_img[i] = nsvgParse(copy, "px", 96.f);

@@ -1,10 +1,3 @@
-/*
- * main.c - entry point and frame loop.
- *
- * Everything runs on one thread. While something moves we render once per
- * display refresh (DwmFlush paces us to vsync); when everything has settled
- * we block in MsgWaitForMultipleObjects and use no CPU at all.
- */
 #include "ui/notice.h"
 #include "app.h"
 #include "core/platform.h"
@@ -34,7 +27,7 @@ enum { T_SAVE = 1, T_RELOAD, T_BACKGROUND, T_GLASS, T_FULLSCREEN };
 #define WM_OPEN_SEARCH  (WM_APP + 52)
 
 static struct {
-    HWND          wnd;             /* hidden message window */
+    HWND          wnd;
     bool          wake;
     UINT          msg_open_settings;
     bool          background_pending, overlap_pending;
@@ -51,7 +44,6 @@ void app_wake(void) { m.wake = true; }
 #define WM_SYSTEM_CHANGED (WM_APP + 50)
 #define WM_USAGE_CHANGED  (WM_APP + 51)
 
-/* worker threads in system/ call this when they have new data */
 void system_changed(void)
 {
     if (m.wnd) PostMessageW(m.wnd, WM_SYSTEM_CHANGED, 0, 0);
@@ -84,14 +76,12 @@ int app_windows(HWND *out, int cap)
     return n;
 }
 
-/* ---------- theme ---------- */
 
 static void resolve_theme(void)
 {
     app.dark = app.cfg.theme == THEME_DARK || (app.cfg.theme == THEME_AUTO && system_is_dark());
 }
 
-/* ---------- dock.ini ---------- */
 
 static void choose_config_path(void)
 {
@@ -101,7 +91,6 @@ static void choose_config_path(void)
     if (s) *s = 0;
     swprintf(app.cfg_path, MAX_PATH, L"%ls\\dock.ini", exe);
     if (GetFileAttributesW(app.cfg_path) == INVALID_FILE_ATTRIBUTES && !config_write_default(app.cfg_path)) {
-        /* exe folder not writable: fall back to %APPDATA%\LiteDock */
         wchar_t dir[MAX_PATH];
         if (SUCCEEDED(SHGetFolderPathW(NULL, CSIDL_APPDATA, NULL, 0, dir))) {
             swprintf(app.cfg_path, MAX_PATH, L"%ls\\LiteDock", dir);
@@ -122,7 +111,7 @@ static bool load_config(void)
     if (!config_load(app.cfg_path, &c, app.apps, &n, APP_MAX_ITEMS)) return false;
     app.cfg = c;
     app.napps = n;
-    if (c.legacy_file) {                 /* version 1 file: rewrite its keys once */
+    if (c.legacy_file) {
         app.cfg.legacy_file = false;
         config_save(app.cfg_path, &app.cfg);
         trace("dock.ini: upgraded old key names");
@@ -141,7 +130,6 @@ static void restart_glass_timer(void)
         KillTimer(m.wnd, T_GLASS);
 }
 
-/* Usage reads follow visibility in the menu bar and open panels. */
 static void usage_apply(void)
 {
     bool bar = app.cfg.mb_enabled && app.cfg.st_menubar;
@@ -152,10 +140,9 @@ static void usage_apply(void)
                (int)app.cfg.st_interval);
 }
 
-/* the search hotkey and the file index follow the Search settings */
 static void search_apply(void)
 {
-    static int registered = 3;             /* 0..2: that hotkey is held; 3: none; -1: failed, retry */
+    static int registered = 3;
     int want = app.cfg.sr_hotkey;
     if (want != registered) {
         if (registered >= 0 && registered < 3) UnregisterHotKey(m.wnd, HOTKEY_SEARCH);
@@ -176,7 +163,7 @@ static void check_fullscreen(void);
 
 void app_reload(void)
 {
-    if (!load_config()) return;          /* keep what we have if the file is unreadable */
+    if (!load_config()) return;
     display_select(app.cfg.monitor);
     resolve_theme();
     dock_apply(true);
@@ -241,7 +228,6 @@ void app_quit(void)
     PostQuitMessage(0);
 }
 
-/* ---------- start with Windows ---------- */
 
 static const wchar_t kRunKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 
@@ -266,7 +252,6 @@ void app_set_startup(bool on)
     RegCloseKey(k);
 }
 
-/* ---------- full screen, foreground, background ---------- */
 
 static void check_fullscreen(void)
 {
@@ -329,12 +314,10 @@ static void CALLBACK on_win_event(HWINEVENTHOOK hook, DWORD ev, HWND h, LONG obj
     }
 }
 
-/* ---------- message window ---------- */
 
 static LRESULT CALLBACK app_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 {
     if (msg == m.msg_open_settings && msg) {
-        /* a second start: --settings (0), --launchpad (1) or --search (2) */
         if (wp == 0) settings_open();
         else if (popup_any_open()) { popup_cancel_all(); PostMessageW(h, msg, wp, lp); }
         else if (wp == 1) launchpad_show(false);
@@ -373,7 +356,6 @@ static LRESULT CALLBACK app_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     case WM_HOTKEY:
         if (wp == HOTKEY_SEARCH) {
-            /* close whatever menu is open first; Spotlight opens once its loop has ended */
             if (spotlight_open()) spotlight_toggle();
             else if (popup_any_open()) { popup_cancel_all(); PostMessageW(h, WM_OPEN_SEARCH, 0, 0); }
             else spotlight_toggle();
@@ -418,10 +400,9 @@ static void on_dir_change(void)
     FindNextChangeNotification(m.dir_change);
     FILETIME ft;
     if (file_time(app.cfg_path, &ft) && CompareFileTime(&ft, &m.cfg_time) != 0)
-        SetTimer(m.wnd, T_RELOAD, 200, NULL);   /* let the editor finish writing */
+        SetTimer(m.wnd, T_RELOAD, 200, NULL);
 }
 
-/* ---------- frame loop ---------- */
 
 static bool busy(void)
 {
@@ -467,8 +448,6 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
 
     HANDLE single = CreateMutexW(NULL, TRUE, L"LiteDock.SingleInstance");
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
-        /* already running: starting it again opens the settings (or Launchpad
-           with --launchpad, Spotlight with --search) */
         HWND other = FindWindowW(L"LiteDockApp", NULL);
         if (other) {
             DWORD pid = 0;
@@ -481,9 +460,6 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
     }
 
     enable_per_monitor_dpi();
-    /* a 1 ms timer period: without it the Sleep() fallbacks in the frame loops
-       land on the 15.6 ms default tick, which is slower than one frame of a
-       fast display and shows up as choppy animation */
     timeBeginPeriod(1);
     CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
     QueryPerformanceFrequency(&m.freq);
@@ -507,7 +483,6 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
     resolve_theme();
     app.last_app = GetForegroundWindow();
 
-    /* the menu bar first, so its reservation at the top is in place when the dock measures */
     trace("config loaded, style %d, position %d", app.cfg.style, app.cfg.position);
     bool mb = menubar_create();
     trace("menu bar created: %d", (int)mb);
@@ -547,7 +522,6 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
             LARGE_INTEGER t0, t1;
             QueryPerformanceCounter(&t0);
             frame();
-            /* pace to the compositor (vsync); fall back to a short sleep */
             if (FAILED(DwmFlush())) Sleep(7);
             QueryPerformanceCounter(&t1);
             if ((double)(t1.QuadPart - t0.QuadPart) / (double)m.freq.QuadPart < 0.001) Sleep(1);

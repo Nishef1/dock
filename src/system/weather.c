@@ -1,15 +1,3 @@
-/*
- * weather.c - current weather, the next hours and the week, from Open-Meteo
- * (free, no key; data CC BY 4.0), and city search through Open-Meteo's
- * geocoding.
- *
- * HTTPS goes through WinHTTP, which ships with Windows and follows the
- * system proxy. JSON is read with cJSON. Each request runs on its own short
- * worker thread; a generation counter drops answers that arrive after a
- * newer request.
- *
- * Only the coordinates you chose (or the search text you typed) are sent.
- */
 #include "system.h"
 #include "core/platform.h"
 #include <winhttp.h>
@@ -35,14 +23,13 @@ static BOOL CALLBACK init_once(PINIT_ONCE o, PVOID p, PVOID *c)
 }
 static void init(void) { InitOnceExecuteOnce(&once, init_once, NULL, NULL); }
 
-/* GET https://host/path; returns a malloc'd NUL-terminated body or NULL */
 static char *https_get(const wchar_t *host, const wchar_t *path, wchar_t *err, int errcap)
 {
     char *body = NULL;
     size_t len = 0;
     HINTERNET s = WinHttpOpen(L"LiteDock/" APP_VERSION, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
                               WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
-    if (!s)   /* Windows 8.0 and older: no automatic proxy */
+    if (!s)
         s = WinHttpOpen(L"LiteDock/" APP_VERSION, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
                         WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     HINTERNET c = s ? WinHttpConnect(s, host, INTERNET_DEFAULT_HTTPS_PORT, 0) : NULL;
@@ -64,7 +51,7 @@ static char *https_get(const wchar_t *host, const wchar_t *path, wchar_t *err, i
     for (;;) {
         DWORD avail = 0;
         if (!WinHttpQueryDataAvailable(r, &avail) || avail == 0) break;
-        if (len + avail > (1u << 20)) break;                     /* 1 MB is plenty */
+        if (len + avail > (1u << 20)) break;
         char *nb = realloc(body, len + avail + 1);
         if (!nb) break;
         body = nb;
@@ -93,7 +80,6 @@ static double num_at(const cJSON *arr, int i, double dflt)
     return cJSON_IsNumber(v) ? v->valuedouble : dflt;
 }
 
-/* day of week for an ISO date (0 Sunday) */
 static int weekday(const char *iso)
 {
     int y = 0, m = 0, d = 0;
@@ -139,7 +125,7 @@ static DWORD WINAPI weather_thread(void *arg)
             const cJSON *cc = cJSON_GetObjectItemCaseSensitive(h, "weather_code");
             const cJSON *dd = cJSON_GetObjectItemCaseSensitive(h, "is_day");
             int n = cJSON_GetArraySize(tm);
-            for (int i = 1; i < n && w.nhours < 6; i++) {           /* skip the current hour */
+            for (int i = 1; i < n && w.nhours < 6; i++) {
                 const cJSON *s = cJSON_GetArrayItem(tm, i);
                 WeatherHour *o = &w.hours[w.nhours++];
                 o->hour = cJSON_IsString(s) && strlen(s->valuestring) >= 13 ? atoi(s->valuestring + 11) : 0;
@@ -203,7 +189,6 @@ void weather_refresh(float lat, float lon, bool fahrenheit)
     else free(j);
 }
 
-/* ---------- city search ---------- */
 
 typedef struct PlJob { wchar_t q[96]; LONG gen; } PlJob;
 

@@ -1,7 +1,3 @@
-/*
- * common.h - project-wide Windows setup and tiny helpers.
- * Every module includes this first.
- */
 #ifndef LITEDOCK_COMMON_H
 #define LITEDOCK_COMMON_H
 
@@ -27,7 +23,7 @@
 #define NOMINMAX
 #endif
 
-#include <winsock2.h>   /* before windows.h, for the network APIs */
+#include <winsock2.h>
 #include <windows.h>
 #include <stdint.h>
 #include <stdbool.h>
@@ -47,11 +43,8 @@ static inline float lerpf(float a, float b, float t)
     return a + (b - a) * t;
 }
 
-/* DPI of a window (falls back to the system DPI on old Windows). */
 UINT  win_dpi(HWND h);
-/* true when Windows apps use the dark theme */
 bool  system_is_dark(void);
-/* The configured display, or the primary display if it is unavailable. */
 void  display_area(RECT *mon, RECT *work);
 
 #endif

@@ -1,6 +1,3 @@
-/*
- * item.h - one tile in the dock: a pinned app, a running app or a separator.
- */
 #ifndef LITEDOCK_ITEM_H
 #define LITEDOCK_ITEM_H
 
@@ -14,15 +11,15 @@ typedef enum { ITEM_APP = 0, ITEM_SEPARATOR = 1 } ItemKind;
 typedef struct Item {
     ItemKind kind;
     bool     pinned;
-    bool     alive;               /* false: fading out, removed when invisible */
+    bool     alive;
     bool     recycle_bin;
-    int      entry;               /* [apps] entry index in dock.ini, -1 if not pinned */
-    wchar_t  path[PATH_CAP];      /* what we launch (file, .lnk, folder, shell:) */
+    int      entry;
+    wchar_t  path[PATH_CAP];
     wchar_t  args[512];
     wchar_t  icon_file[MAX_PATH];
     wchar_t  label[128];
-    wchar_t  match_exe[MAX_PATH]; /* lower-case exe path used to find windows */
-    wchar_t  match_aumid[256];    /* AppUserModelID used to find windows     */
+    wchar_t  match_exe[MAX_PATH];
+    wchar_t  match_aumid[256];
     IconMips icon;
     bool     has_icon;
 
@@ -30,12 +27,12 @@ typedef struct Item {
     DWORD    transient_pid;
     HWND     wins[ITEM_MAX_WINDOWS];
     int      nwin;
-    bool     attention;           /* a window flashed: show a badge until it is activated */
+    bool     attention;
 
-    float    presence;            /* 0..1, animated */
+    float    presence;
     float    presence_target;
-    float    bounce_t;            /* seconds since bounce began, <0 = idle */
-    bool     seen;                /* scratch flag used while scanning windows */
+    float    bounce_t;
+    bool     seen;
 } Item;
 
 #endif

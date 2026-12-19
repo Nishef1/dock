@@ -66,7 +66,6 @@ internal sealed class Program : Application
                 Stop("Access wasn’t granted. You can change it in Windows notification access settings.");
                 return;
             }
-            // Record existing entries without replaying them as new banners.
             seen.Clear();
             foreach (var item in await listener.GetNotificationsAsync(NotificationKinds.Toast)) seen.Add(item.Id);
             if (quitting || listener is null) return;
@@ -126,7 +125,7 @@ internal sealed class Program : Application
                         if (pending.Count == 8) pending.Dequeue();
                         pending.Enqueue((Clip(name, 72), title, body));
                     }
-                    catch (System.Runtime.InteropServices.COMException) { /* alert was withdrawn */ }
+                    catch (System.Runtime.InteropServices.COMException) {   }
                 }
                 seen.IntersectWith(active);
                 ShowNext();

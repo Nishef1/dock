@@ -99,12 +99,9 @@ static ShotResult grab_icon(Shot *s, HWND tray, RECT b, UINT dpi, TrayMirrorEntr
     if (h < want) want = h;
     int x = (int)b.left + (w - want) / 2, y = (int)b.top + (h - want) / 2;
     int edge = want - 1;
-    /* Never sample a covered icon, another window or content outside the taskbar. */
     if (!owner_at(tray, x, y) || !owner_at(tray, x + edge, y) ||
         !owner_at(tray, x, y + edge) || !owner_at(tray, x + edge, y + edge) ||
         !owner_at(tray, x + want / 2, y + want / 2)) return SHOT_OWNER;
-    /* Capture at the icon's native size when it fits the buffer: resampling
-       here would soften what the menu bar is about to downscale anyway. */
     int n = want < TRAY_PX ? want : TRAY_PX;
     memset(out->px, 0, sizeof out->px);
     out->size = n;
@@ -374,7 +371,7 @@ static DWORD WINAPI work(void *unused)
             for (int j = 0; j < T.count; j++) {
                 const TrayMirrorEntry *prev = &T.snapshot[j];
                 if (prev->has_pixels && view[i].id == prev->id && !wcscmp(view[i].name, prev->name)) {
-                    view[i] = *prev;  /* an obscured taskbar must not replace a known image */
+                    view[i] = *prev;
                     break;
                 }
             }

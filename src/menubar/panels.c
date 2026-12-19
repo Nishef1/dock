@@ -1,12 +1,3 @@
-/*
- * panels.c - Control Center and the other menu bar popups.
- *
- * Each panel is one immediate-mode draw function on a LiteDock popup (see
- * ui/popup.h). The panel reads the system through the system/ backends, changes it
- * there, and redraws when a worker thread reports new data. Moving between
- * Control Center and its Wi-Fi, sound or Bluetooth page happens inside the
- * same popup, which grows or shrinks to fit.
- */
 #include "core/calendar.h"
 #include "panels.h"
 #include "app/app.h"
@@ -35,7 +26,6 @@ static Rgba col4(float r, float g, float b, float a) { Rgba c = { r, g, b, a }; 
 #define GL_BALANCE   L"\xE9F5"
 #define GL_DEVICE    L"\xE772"
 
-/* ---------- state ---------- */
 
 static struct {
     int        view, root, cpu_thread_page;
@@ -43,7 +33,6 @@ static struct {
     ULONGLONG  read_at;
     uint64_t   seek_token;
     float      seek_preview;
-    /* sound */
     float      vol;
     float      sound_visual;
     LARGE_INTEGER sound_at;
@@ -51,12 +40,10 @@ static struct {
     float      system_volume;
     AudioDevice outs[12];
     int        nouts;
-    /* display */
     float      bright;
     bool       have_bright, dark;
     float      warm;
     bool first_read_pending, stats_on;
-    /* radios and networks */
     WifiNet    nets[32];
     int        nnets;
     int        pass_for;
@@ -67,19 +54,15 @@ static struct {
     Stats      st;
     BtDevice   bts[16];
     int        nbt;
-    /* power */
     Battery    bat;
     PowerPlan  plans[6];
     int        nplans;
-    /* keyboard */
     KbLayout   kb[16];
     int        nkb;
     HKL        kb_cur;
     int        keyboard_action;
     HWND       target;
-    /* calendar */
     int        cal_y, cal_m;
-    /* weather */
     wchar_t    query[96];
     wchar_t    lat[24], lon[24];
     bool       searched, show_coords;
@@ -153,7 +136,6 @@ static void go(int view)
     if (S.p) { S.p->dirty = true; S.p->ui.again = true; }
 }
 
-/* ---------- small pieces ---------- */
 
 static void draw_level_percent(Ui *u, float right, float cy, float level)
 {
@@ -174,7 +156,6 @@ static void card(Ui *u, float x, float y, float w, float h)
     canvas_rrect(u->c, x, y, w, h, 13.f * u->s, fill, edge, fmaxf(1.f, 0.75f * u->s));
 }
 
-/* an iOS-style switch; returns true when flipped */
 static bool pswitch(Ui *u, int id, float x, float cy, bool on, bool enabled)
 {
     float s = u->s, w = 34.f * s, h = 20.f * s, y = cy - h * 0.5f;
@@ -193,7 +174,6 @@ static bool pswitch(Ui *u, int id, float x, float cy, bool on, bool enabled)
     return false;
 }
 
-/* a page header: back arrow (when opened from Control Center), title, switch */
 static bool header(Ui *u, Popup *p, const wchar_t *title, int sw, bool on, bool *flip)
 {
     float s = u->s, x = p->ox + 14.f * s, cy = p->oy + 26.f * s;
@@ -216,7 +196,6 @@ static bool footer_link(Ui *u, Popup *p, int id, float y, const wchar_t *text)
                   NULL, text, NULL, false, true, false);
 }
 
-/* signal bars, 0..100 */
 static void signal_bars(Canvas *c, float x, float cy, float s, int signal, Rgba col)
 {
     for (int i = 0; i < 4; i++) {
@@ -235,7 +214,6 @@ Rgba panel_load_color(float pct, Rgba accent)
     return col4(0.20f, 0.78f, 0.35f, 1.f);
 }
 
-/* a history graph: one soft bar per reading with a brighter cap */
 void stats_sparkline(Canvas *c, float x, float y, float w, float h, const float *v, int n, float max, Rgba col, float s)
 {
     Rgba bg = col;
@@ -256,7 +234,6 @@ void stats_sparkline(Canvas *c, float x, float y, float w, float h, const float 
     }
 }
 
-/* ---------- weather symbols ---------- */
 
 static void disc(Canvas *c, float cx, float cy, float r, Rgba col)
 {
@@ -266,7 +243,6 @@ static void disc(Canvas *c, float cx, float cy, float r, Rgba col)
 
 void panel_weather_icon(Canvas *c, float cx, float cy, float z, int code, bool day, Rgba col)
 {
-    /* WMO weather codes, as Open-Meteo reports them, to filled Phosphor icons */
     const wchar_t *g;
     bool sunny = false;
     if (code <= 1) { g = day ? GL_W_SUN : GL_W_MOON; sunny = day; }
@@ -280,7 +256,6 @@ void panel_weather_icon(Canvas *c, float cx, float cy, float z, int code, bool d
     ui_draw_glyph(c, g, cx, cy, (int)lroundf(z * 0.9f), tint);
 }
 
-/* ---------- Control Center ---------- */
 
 static void time_label(int64_t ticks, wchar_t text[24])
 {
@@ -375,8 +350,6 @@ static void draw_control(Popup *p, Ui *u)
 #define PY(v) (oy + (v) * s)
     int wifi = radio_state(RADIO_WIFI), bt = radio_state(RADIO_BLUETOOTH);
 
-    /* network card: Ethernet when there is a wired adapter, Wi-Fi when there
-       is a Wi-Fi adapter (or nothing else), and Bluetooth */
     enum { R_ETH, R_WIFI, R_BT };
     int rows[3], nrows = 0;
     if (S.net.has_ethernet) rows[nrows++] = R_ETH;
@@ -422,7 +395,6 @@ static void draw_control(Popup *p, Ui *u)
         float tx = 12 + 14 + 30 + 9;
         ui_draw_text(u->c, title, PX(tx), PY(cy - 7.5f), (int)lroundf(12.5f * s), FW_SEMIBOLD, u->th.text, UI_LEFT, (cw - tx + 4.f) * s);
         ui_draw_text(u->c, status, PX(tx), PY(cy + 8), (int)lroundf(11.f * s), FW_NORMAL, u->th.text2, UI_LEFT, (cw - tx + 4.f) * s);
-        /* the rest of the row opens its page */
         float rx = PX(12 + 14 + 32), ry = PY(cy - 22);
         bool in = ui_inside(u, rx, ry, (cw - 34.f) * s, 44.f * s);
         if (in) u->hot = 20 + row;
@@ -433,7 +405,6 @@ static void draw_control(Popup *p, Ui *u)
         }
     }
 
-    /* dark mode, Night Shift and (with three network rows) Activity */
     float rx = 12.f + cw + 12.f;
     int ntiles = nrows == 3 ? 3 : 2;
     float th = (ch - 10.f * (float)(ntiles - 1)) / (float)ntiles;
@@ -451,7 +422,7 @@ static void draw_control(Popup *p, Ui *u)
     }
 
     float y = 12.f + ch + 12.f;
-    if (ntiles == 2) {                        /* Activity as a slim card of its own */
+    if (ntiles == 2) {
         card(u, PX(12), PY(y), (W - 24.f) * s, 44.f * s);
         bool in = ui_inside(u, PX(12), PY(y), (W - 24.f) * s, 44.f * s);
         if (in) canvas_rrect(u->c, PX(12), PY(y), (W - 24.f) * s, 44.f * s, 14.f * s, u->th.hover, u->th.hover, 0.f);
@@ -473,7 +444,6 @@ static void draw_control(Popup *p, Ui *u)
         y += 54.f;
     }
 
-    /* display */
     bool warm_row = night_shift() > 0;
     float dh = 34.f + (S.have_bright ? 32.f : 0.f) + (warm_row ? 32.f : 0.f) + (!S.have_bright && !warm_row ? 18.f : 0.f);
     card(u, PX(12), PY(y), (W - 24.f) * s, dh * s);
@@ -497,7 +467,6 @@ static void draw_control(Popup *p, Ui *u)
                      FW_NORMAL, u->th.text2, UI_LEFT, (W - 52.f) * s);
     y += dh + 10.f;
 
-    /* sound */
     card(u, PX(12), PY(y), (W - 24.f) * s, 70.f * s);
     if (ui_link(u, 50, PX(18), PY(y + 18), L"Sound", (int)lroundf(12.5f * s), UI_LEFT)) { go(PANEL_SOUND); return; }
     if (S.have_audio) {
@@ -519,7 +488,6 @@ static void draw_control(Popup *p, Ui *u)
 
     y = draw_media(p, u, y, W);
 
-    /* quick actions */
     struct { const wchar_t *g, *label; } q[4] = {
         { GL_CAMERA, L"Screenshot" }, { GL_LOCK, L"Lock" }, { GL_BATTERY, L"Battery" }, { GL_SETTINGS, APP_NAME } };
     float qw = (W - 24.f) / 4.f;
@@ -542,7 +510,6 @@ static void draw_control(Popup *p, Ui *u)
 #undef PY
 }
 
-/* ---------- Wi-Fi ---------- */
 
 static void draw_wifi(Popup *p, Ui *u)
 {
@@ -554,7 +521,6 @@ static void draw_wifi(Popup *p, Ui *u)
     bool wired = S.net.has_ethernet;
     float y = 58.f;
     if (wired) {
-        /* a wired PC: the page is "Network", with Ethernet first */
         if (header(u, p, L"Network", 0, false, NULL)) { go(PANEL_CONTROL); return; }
         ui_section(u, ox + 18.f * s, oy + (y + 8.f) * s, L"Ethernet");
         y += 20.f;
@@ -579,7 +545,6 @@ static void draw_wifi(Popup *p, Ui *u)
         }
         ui_separator(u, ox + 14.f * s, oy + (y + 4.f) * s, (W - 28.f) * s);
         y += 10.f;
-        /* Wi-Fi below, with its own switch */
         ui_draw_text(u->c, L"Wi-Fi", ox + 18.f * s, oy + (y + 16.f) * s, (int)lroundf(13.f * s), FW_SEMIBOLD, u->th.text, UI_LEFT, 0.f);
         if (S.wifi_ok && st >= 0) flip = pswitch(u, 100, ox + (W - 14.f - 34.f) * s, oy + (y + 16.f) * s, on, true);
         y += 32.f;
@@ -616,7 +581,6 @@ static void draw_wifi(Popup *p, Ui *u)
                 bool hit = ui_row(u, 200 + i, rx, ry, rw, rh, NULL, n->ssid, NULL, false, true, false);
                 bool hi = ui_inside(u, rx, ry, rw, rh);
                 Rgba ic = hi ? u->th.on_accent : u->th.text;
-                /* round icon at the left: filled accent when connected */
                 float icx = rx + 22.f * s, icy = ry + rh * 0.5f;
                 if (n->connected) disc(u->c, icx, icy, 11.f * s, u->th.accent);
                 ui_draw_glyph(u->c, GL_WIFI, icx, icy, (int)lroundf(12.f * s), n->connected ? u->th.on_accent : ic);
@@ -658,7 +622,6 @@ static void draw_wifi(Popup *p, Ui *u)
     p->h = y + 38.f;
 }
 
-/* ---------- sound ---------- */
 
 static float animate_volume(Popup *p, Ui *u, float level, bool direct)
 {
@@ -761,7 +724,6 @@ static void draw_sound(Popup *p, Ui *u)
     p->h = y + 38.f;
 }
 
-/* ---------- Bluetooth ---------- */
 
 static void draw_bluetooth(Popup *p, Ui *u)
 {
@@ -799,7 +761,6 @@ static void draw_bluetooth(Popup *p, Ui *u)
     p->h = y + 38.f;
 }
 
-/* ---------- battery ---------- */
 
 static void draw_battery(Popup *p, Ui *u)
 {
@@ -847,7 +808,6 @@ static void draw_battery(Popup *p, Ui *u)
     p->h = y + 38.f;
 }
 
-/* ---------- keyboard ---------- */
 
 static void draw_keyboard(Popup *p, Ui *u)
 {
@@ -877,7 +837,6 @@ static void draw_keyboard(Popup *p, Ui *u)
     p->h = y + 6.f;
 }
 
-/* ---------- calendar ---------- */
 
 static void draw_calendar(Popup *p, Ui *u)
 {
@@ -979,7 +938,6 @@ static void draw_calendar(Popup *p, Ui *u)
     p->h = y + 38.f;
 }
 
-/* ---------- weather ---------- */
 
 static void set_place(const wchar_t *name, float lat, float lon)
 {
@@ -1036,7 +994,6 @@ static void draw_weather(Popup *p, Ui *u)
             ui_draw_text(u->c, l1, ox + 160.f * s, oy + (y + 14.f) * s, (int)lroundf(12.f * s), FW_SEMIBOLD, u->th.text, UI_LEFT, (W - 172.f) * s);
             ui_draw_text(u->c, l2, ox + 18.f * s, oy + (y + 60.f) * s, (int)lroundf(11.f * s), FW_NORMAL, u->th.text2, UI_LEFT, (W - 36.f) * s);
             y += 76.f;
-            /* next hours */
             if (w.nhours) {
                 card(u, ox + 12.f * s, oy + y * s, (W - 24.f) * s, 76.f * s);
                 float hw = (W - 24.f) / (float)w.nhours;
@@ -1051,7 +1008,6 @@ static void draw_weather(Popup *p, Ui *u)
                 }
                 y += 86.f;
             }
-            /* the week, with a range bar like macOS */
             if (w.ndays) {
                 float lo_all = w.days[0].tmin, hi_all = w.days[0].tmax;
                 for (int i = 1; i < w.ndays; i++) {
@@ -1125,7 +1081,6 @@ static void draw_weather(Popup *p, Ui *u)
                 y += 29.f;
             }
         }
-        /* exact coordinates */
         if (!S.show_coords) {
             if (ui_link(u, 1040, ox + 14.f * s, oy + (y + 12.f) * s, L"Enter latitude and longitude", (int)lroundf(12.f * s), UI_LEFT)) {
                 S.show_coords = true;
@@ -1150,7 +1105,6 @@ static void draw_weather(Popup *p, Ui *u)
             y += 38.f;
         }
     }
-    /* units and credit */
     bool f = cfg()->weather_units == 1;
     if (ui_link(u, 1050, ox + 14.f * s, oy + (y + 12.f) * s, f ? L"\x00B0" L"F \x2192 \x00B0" L"C" : L"\x00B0" L"C \x2192 \x00B0" L"F",
                 (int)lroundf(11.5f * s), UI_LEFT)) {
@@ -1166,7 +1120,6 @@ static void draw_weather(Popup *p, Ui *u)
     p->h = y;
 }
 
-/* ---------- Activity (usage monitor) ---------- */
 
 static void meter(Ui *u, float x, float y, float w, float fraction)
 {
@@ -1447,7 +1400,6 @@ static void draw_stats(Popup *p, Ui *u)
         stats_sparkline(u->c, ox + 24.f * s, oy + (y + 50.f) * s, (W - 48.f) * s, 16.f * s, t->hist[k], t->nhist, 100.f, lc, s);
         y += 82.f;
     }
-    /* network */
     {
         float maxv = 1024.f;
         float down[STAT_HISTORY], up[STAT_HISTORY];
@@ -1471,7 +1423,7 @@ static void draw_stats(Popup *p, Ui *u)
         stats_sparkline(u->c, ox + 24.f * s, oy + (y + 50.f) * s, (W - 48.f) * s, 16.f * s, down, t->nhist, maxv, blue, s);
         Rgba none = { 0, 0, 0, 0 };
         (void)none;
-        for (int i = STAT_HISTORY - t->nhist; i < STAT_HISTORY; i++) {   /* upload as a thin line over it */
+        for (int i = STAT_HISTORY - t->nhist; i < STAT_HISTORY; i++) {
             float k = up[i] / maxv, bw = (W - 48.f) * s / (float)STAT_HISTORY;
             if (k <= 0.f) continue;
             float yy = oy + (y + 50.f + 16.f - 1.f) * s - k * 14.f * s;
@@ -1486,7 +1438,6 @@ static void draw_stats(Popup *p, Ui *u)
     p->h = y + 38.f;
 }
 
-/* ---------- the popup ---------- */
 
 static void draw(Popup *p, Ui *u)
 {

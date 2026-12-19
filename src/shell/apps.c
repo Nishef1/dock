@@ -1,11 +1,3 @@
-/*
- * apps.c - which pinned apps are running, which other apps are running,
- * and activating / cycling / minimising their windows.
- *
- * Windows are matched to dock items the same way the taskbar groups them:
- * by the packaged AppUserModelID when there is one (Store / UWP / Terminal),
- * by an explicit per-window AUMID, and otherwise by executable path.
- */
 #include "shell.h"
 #include <shellapi.h>
 #include <shobjidl.h>
@@ -21,8 +13,8 @@ typedef LONG (WINAPI *GetAumidFn)(HANDLE, UINT32 *, PWSTR);
 
 typedef struct ProcInfo {
     DWORD   pid;
-    wchar_t exe[MAX_PATH];        /* lower case */
-    wchar_t aumid[256];           /* packaged apps only */
+    wchar_t exe[MAX_PATH];
+    wchar_t aumid[256];
 } ProcInfo;
 
 typedef struct ScanCtx {
@@ -88,7 +80,6 @@ static void window_aumid(HWND h, wchar_t *out, int cap)
     IPropertyStore_Release(ps);
 }
 
-/* the same rules the taskbar uses to decide whether a window gets a button */
 static bool is_app_window(HWND h)
 {
     if (!IsWindowVisible(h)) return false;
@@ -121,7 +112,7 @@ static BOOL CALLBACK enum_cb(HWND h, LPARAM lp)
     ScanCtx *c = (ScanCtx *)lp;
     for (int i = 0; i < c->nself; i++)
         if (h == c->self[i]) return TRUE;
-    DWORD owner_pid = 0;                       /* LiteDock's own windows, e.g. its settings */
+    DWORD owner_pid = 0;
     GetWindowThreadProcessId(h, &owner_pid);
     if (owner_pid == GetCurrentProcessId()) return TRUE;
     if (!is_app_window(h)) return TRUE;
@@ -134,7 +125,6 @@ static BOOL CALLBACK enum_cb(HWND h, LPARAM lp)
     wchar_t waumid[256];
     window_aumid(h, waumid, 256);
 
-    /* UWP apps live inside ApplicationFrameHost; find the real app */
     if (ends_with(exe, L"\\applicationframehost.exe")) {
         HWND core = FindWindowExW(h, NULL, L"Windows.UI.Core.CoreWindow", NULL);
         DWORD cpid = 0;
@@ -205,7 +195,7 @@ static BOOL CALLBACK enum_cb(HWND h, LPARAM lp)
 ScanResult apps_scan(Item *items, int *count, int cap, bool show_running,
                      const HWND *self, int nself)
 {
-    static ScanCtx ctx;   /* big; keep it off the stack */
+    static ScanCtx ctx;
     static bool before[256];
     ScanResult res = { false, false };
     int n0 = *count;
@@ -241,7 +231,6 @@ ScanResult apps_scan(Item *items, int *count, int cap, bool show_running,
     return res;
 }
 
-/* ---------- activation ---------- */
 
 void apps_activate(HWND h)
 {
@@ -265,11 +254,6 @@ bool apps_owns_window(const Item *it, HWND h)
     return false;
 }
 
-/*
- * One click does what you expect from a dock:
- *  - app in the background  -> bring its most recent window forward
- *  - app already in front    -> show its next window, or minimise if it has one
- */
 void apps_click(Item *it)
 {
     if (it->nwin <= 0) return;

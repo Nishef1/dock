@@ -1,12 +1,3 @@
-/*
- * icons.c - high quality icons from the Windows shell.
- *
- * We ask the system image list for the 256 px "jumbo" icon (falling back to
- * 48 px when an app ships only small icons), convert it to premultiplied
- * BGRA and keep a short mip chain. Only the levels the dock can actually
- * display at the current DPI are kept, so a dock of 20 apps holds about 2 MB
- * of icon pixels.
- */
 #include "shell.h"
 #include "core/platform.h"
 #include "render/canvas.h"
@@ -35,9 +26,7 @@ static bool ends_with_i(const wchar_t *s, const wchar_t *suffix)
     return a >= b && _wcsicmp(s + a - b, suffix) == 0;
 }
 
-/* ---------- HICON -> premultiplied image ---------- */
 
-/* ---------- shell lookups ---------- */
 
 static int sys_icon_index(const wchar_t *path)
 {
@@ -72,7 +61,6 @@ static HICON icon_from_list(int list, int index)
     return h;
 }
 
-/* opaque bounding box, used to spot small icons padded into a 256 frame */
 static void opaque_extent(const Image *img, int *right, int *bottom)
 {
     int r = 0, b = 0;
@@ -126,13 +114,12 @@ static bool downscale_area(const Image *s, int T, Image *d)
     return true;
 }
 
-/* a soft black silhouette of the icon, drawn under it as its shadow */
 static void make_shadow(IconMips *m)
 {
     const Image *src = &m->lv[0];
     for (int i = 0; i < m->levels; i++)
         if (m->lv[i].w >= 48) src = &m->lv[i];
-    int n = src->w, pad = (n * 3 + 12) / 25;           /* 12% */
+    int n = src->w, pad = (n * 3 + 12) / 25;
     int S = n + 2 * pad;
     if (!image_alloc(&m->shadow, S, S)) return;
     memset(m->shadow.px, 0, (size_t)S * (size_t)S * 4);
@@ -248,8 +235,6 @@ bool icon_load_file(const wchar_t *path, int max_px, IconMips *out)
     return ok && finish_icon(src, max_px, true, out);
 }
 
-/* an icon drawn by LiteDock itself (Launchpad): base is a square image whose
-   side is a power of two; it is taken over */
 static bool icon_levels(Image *base, bool shadow, IconMips *out)
 {
     memset(out, 0, sizeof *out);
@@ -278,7 +263,6 @@ void icon_free(IconMips *m)
     m->levels = 0;
 }
 
-/* smallest level that is still at least as large as the requested size */
 const Image *icon_pick(const IconMips *m, float size)
 {
     if (!m->levels) return NULL;
@@ -287,7 +271,6 @@ const Image *icon_pick(const IconMips *m, float size)
     return &m->lv[0];
 }
 
-/* ---------- names and match keys ---------- */
 
 bool exe_description(const wchar_t *exe, wchar_t *out, int cap)
 {

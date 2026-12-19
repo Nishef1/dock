@@ -1,19 +1,3 @@
-/*
- * menubar.c - a macOS-style menu bar across the top of the selected display.
- *
- * Left: the system menu, the name of the app in front and its menus. Classic
- * Win32 menus are read from the app (GetMenu) and shown as LiteDock menus;
- * the chosen command is sent back to the app. Apps without a classic menu
- * get File, Edit, View and Window menus that send the usual shortcuts.
- *
- * Right: keyboard layout, weather, battery, Wi-Fi, sound, search, Control
- * Center and the clock. Each opens LiteDock's own panel (panels.c), never a
- * Windows flyout. Moving the pointer along the bar while a menu or panel is
- * open switches to the item under it, as on a Mac.
- *
- * It is an app bar (ABE_TOP), so maximised windows stop below it, unless it
- * hides itself; then it slides down when the pointer reaches the top edge.
- */
 #include "menubar.h"
 #include "ui/icons.h"
 #include "panels.h"
@@ -54,9 +38,9 @@ typedef enum {
 typedef struct El {
     ElKind  kind;
     wchar_t text[96];
-    int     index;          /* menu position for EL_MENU; < 0 for the generic menus */
-    bool    right;          /* laid out from the right edge */
-    bool    glyph;          /* text is an icon-font glyph */
+    int     index;
+    bool    right;
+    bool    glyph;
     float   x, w, icon_w;
     Mask    mask;
 } El;
@@ -81,14 +65,14 @@ static struct {
     int    nel;
     int    hot, open;
     bool   tracking;
-    bool   bg_dark;         /* what is behind the bar is dark: use light text */
+    bool   bg_dark;
     int    bd_kind;
     HWND   fg;
     wchar_t app_name[128], app_icon_source[MAX_PATH];
     IconMips app_icon;
     wchar_t clock[96], date[96], solar[96];
     wchar_t lang[96];
-    int    battery;         /* -1 none, else percent */
+    int    battery;
     bool   charging;
     float  volume, volume_drawn;
     bool   volume_ready;
@@ -96,16 +80,15 @@ static struct {
     int    tray_n;
     ULONGLONG device_poll;
     NetState net;
-    Stats  st;               /* last readings shown */
-    uint64_t st_sig;           /* rounded readings, to redraw only on a change */
+    Stats  st;
+    uint64_t st_sig;
     wchar_t weather[24];
     int    weather_code;
     bool   weather_day;
     float  wx_lat, wx_lon;
     int    wx_units;
     wchar_t font[64];
-    bool   log_layout;     /* write the item positions to the trace once (the CI test reads them) */
-    /* hiding */
+    bool   log_layout;
     float  reveal, reveal_v;
     bool   reveal_want;
     int    y_now;
@@ -123,7 +106,6 @@ bool menubar_busy(void)
     return b.dirty || b.need_capture || (cfg()->mb_volume && b.volume_drawn != b.volume) || (hiding() && fabsf(b.reveal - target) > 0.001f);
 }
 
-/* ---------- facts shown in the bar ---------- */
 
 static void process_path(HWND h, wchar_t *out, DWORD cap)
 {
@@ -148,7 +130,7 @@ static void app_name_of(HWND h, const wchar_t *exe, wchar_t *out, int cap)
     }
     if (!_wcsicmp(base, L"ApplicationFrameHost.exe") || !exe[0] || !exe_description(exe, out, cap)) {
         GetWindowTextW(h, out, cap);
-        wchar_t *dash = wcsrchr(out, L'-');            /* "Document - App" -> "App" */
+        wchar_t *dash = wcsrchr(out, L'-');
         if (dash && dash[1] == L' ') memmove(out, dash + 2, (wcslen(dash + 2) + 1) * sizeof(wchar_t));
     }
     if (!out[0] && exe[0]) {
@@ -240,7 +222,6 @@ static void read_weather(wchar_t *out, int cap, int *code, bool *day)
     *day = w.is_day;
 }
 
-/* ---------- elements ---------- */
 
 static float font_px(void) { return roundf(cfg()->mb_text * b.s); }
 
@@ -283,7 +264,6 @@ static HMENU app_menu(void)
     return m && IsMenu(m) && GetMenuItemCount(m) > 0 ? m : NULL;
 }
 
-/* ---------- the usage item ---------- */
 
 enum { USAGE_PCT = 1, USAGE_AMOUNT = 2, USAGE_BAR = 4, USAGE_METER = 8, USAGE_GRAPH = 16 };
 enum { ST_NETWORK = STAT_COUNT };
@@ -390,8 +370,6 @@ static void draw_stats_item(Canvas *c, const El *e, float H, Rgba text)
         float v = known ? fminf(measured, 100.f) : 0.f;
         Rgba lc = metric_color(kind, known ? v : -1.f, text);
         Rgba number = metric_color(kind, -1.f, text);
-        /* Automatic colors belong to the fill. Text follows the bar contrast
-           unless the user explicitly picked a color for this metric. */
         const wchar_t *label = stats_label(kind);
         int marker = label ? cfg()->st_marker[kind] : 1;
         if (marker != 0) ui_draw_glyph(c, glyphs[kind], x + iz * 0.5f, cy, (int)iz, number);
@@ -528,12 +506,12 @@ static void layout_status_items(float *right, float gap)
     }
     if (!seen[10]) {
         memmove(order + 1, order, (size_t)count * sizeof *order);
-        order[0] = 10;  /* also works for saved orders created before tray mirroring */
+        order[0] = 10;
         count++;
         seen[10] = true;
     }
     for (int j = 0; j < (int)ARRAYSIZE(names); j++)
-        if (!seen[j]) order[count++] = j;  /* a typo or new icon never silently hides an item */
+        if (!seen[j]) order[count++] = j;
     float tray_extra = roundf(cfg()->mb_tray_gap * b.s);
     const El *previous = NULL;
     for (int j = count - 1; j >= 0; j--) {
@@ -578,7 +556,6 @@ static void rebuild(void)
         for (int i = 0; i < 4; i++) add(EL_MENU, generic[i], false, -1 - i, false);
     }
 
-    /* right side, from the right edge inwards */
     if (b.clock[0]) add(EL_CLOCK, b.clock, true, 0, false);
     if (b.solar[0]) add(EL_DATE_SOLAR, b.solar, true, 0, false);
     if (b.date[0]) add(EL_DATE, b.date, true, 0, false);
@@ -607,7 +584,6 @@ static void rebuild(void)
     if (cfg()->mb_tray_apps)
         for (int i = b.tray_n - 1; i >= 0; i--) add(EL_TRAY_APP, L"", true, i, false);
 
-    /* text masks and widths */
     float s = b.s, gap = bar_gap();
     for (int i = 0; i < b.nel; i++) {
         El *e = &b.el[i];
@@ -770,7 +746,6 @@ static void weather_check(bool force)
     SetTimer(b.hwnd, TIMER_WEATHER, 15u * 60u * 1000u, NULL);
 }
 
-/* ---------- drawing ---------- */
 
 static int style(void)
 {
@@ -801,7 +776,6 @@ static void draw_battery(Canvas *c, float x, float y, float h, Rgba col)
     if (fw > 0.5f) canvas_rrect(c, x + 2.f * s, by + 2.f * s, fw, bh - 4.f * s, 1.6f * s, fill, fill, 0.f);
 }
 
-/* the Control Center symbol: two switches */
 static void draw_control_icon(Canvas *c, float cx, float cy, Rgba col)
 {
     float s = b.s, w = roundf(font_px() * 1.15f), h = roundf(font_px() * 0.42f), sw = fmaxf(1.f, 1.3f * s);
@@ -854,7 +828,7 @@ static void render(void)
             canvas_rrect(c, e->x + 2.f * s, (H - pill_h) * 0.5f, e->w - 4.f * s, pill_h, 6.f * s, col, col, 0.f);
         }
         float cy = H * 0.5f;
-        if (e->kind == EL_SYSTEM) {            /* a small orb: ring with a dot */
+        if (e->kind == EL_SYSTEM) {
             float r = roundf(font_px() * 0.48f), cx = e->x + e->w * 0.5f;
             Rgba none = { 0, 0, 0, 0 };
             canvas_rrect(c, cx - r, cy - r, 2.f * r, 2.f * r, r, none, text, fmaxf(1.4f, 1.7f * s));
@@ -903,7 +877,6 @@ static void render(void)
     b.dirty = false;
 }
 
-/* ---------- placement ---------- */
 
 static void appbar_set(bool on)
 {
@@ -951,7 +924,6 @@ static void place(void)
     b.win_x = b.mon.left;
     b.win_y = b.mon.top;
     b.win_w = b.mon.right - b.mon.left;
-    /* the bar is at least tall enough for its text */
     float h = fmaxf(cfg()->mb_height, cfg()->mb_text * 1.75f);
     b.win_h = (int)roundf(h * b.s);
     canvas_resize(&b.cv, b.win_w, b.win_h);
@@ -989,7 +961,6 @@ static void capture_background(void)
         b.dirty = true;
     }
     if (!changed) return;
-    /* average brightness decides between dark and light text, as on macOS */
     double sum = 0.0;
     size_t cnt = 0, total = (size_t)b.glass.src.w * (size_t)b.glass.src.h;
     for (size_t i = 0; i < total; i += 7, cnt++) {
@@ -1000,7 +971,6 @@ static void capture_background(void)
     b.dirty = true;
 }
 
-/* ---------- actions ---------- */
 
 static bool confirm(const wchar_t *text)
 {
@@ -1043,8 +1013,6 @@ static BOOL CALLBACK minimize_others(HWND h, LPARAM lp)
     return TRUE;
 }
 
-/* the File / Edit / View / Window menus for apps without a classic menu.
-   text NULL is a separator; key 0 with text NULL ends the menu. */
 typedef struct { const wchar_t *text; WORD m1, m2, key; } Generic;
 #define SEP { NULL, 0, 0, 1 }
 #define END { NULL, 0, 0, 0 }
@@ -1087,7 +1055,7 @@ static void run_generic(int cmd, HWND target)
         return;
     }
     apps_activate(target);
-    Sleep(80);                                 /* let the app take the keyboard first */
+    Sleep(80);
     send_chord(g->m1, g->m2, g->key);
 }
 
@@ -1165,7 +1133,6 @@ static void do_command(int cmd, HWND target)
     }
 }
 
-/* ---------- opening items ---------- */
 
 static int hit(int x)
 {
@@ -1174,13 +1141,12 @@ static int hit(int x)
     return -1;
 }
 
-/* the item under a screen point, for switching while a menu is open */
 static int bar_hit(POINT pt, void *ctx)
 {
     (void)ctx;
     if (pt.y < b.y_now || pt.y >= b.y_now + b.win_h || pt.x < b.win_x || pt.x >= b.win_x + b.win_w) return -1;
     int i = hit(pt.x - b.win_x);
-    if (i >= 0 && b.el[i].kind == EL_SEARCH) return -1;   /* Spotlight opens on a click only */
+    if (i >= 0 && b.el[i].kind == EL_SEARCH) return -1;
     return i;
 }
 
@@ -1194,7 +1160,6 @@ static RECT item_rect(const El *e)
     return r;
 }
 
-/* open item i; returns the next item to open, or -1 */
 static int open_one(int i, HWND target)
 {
     El *e = &b.el[i];
@@ -1234,7 +1199,7 @@ static int open_one(int i, HWND target)
                     apps_activate(target);
                     PostMessageW(target, WM_COMMAND, (WPARAM)(UINT)id, 0);
                 }
-            } else if (bar) {                   /* a top-level item that is a command itself */
+            } else if (bar) {
                 UINT id = GetMenuItemID(bar, e->index);
                 if (id != (UINT)-1) { apps_activate(target); PostMessageW(target, WM_COMMAND, id, 0); }
             }
@@ -1275,7 +1240,6 @@ static void open_element(int i)
     for (int guard = 0; i >= 0 && i < b.nel && guard < 64; guard++) i = open_one(i, target);
     b.open = -1;
     b.dirty = true;
-    /* nothing was chosen: give the keyboard back to the app the user was in */
     HWND fg = GetForegroundWindow();
     if ((!fg || app_owns(fg)) && before && IsWindow(before) && !app_owns(before)) SetForegroundWindow(before);
     app_wake();
@@ -1354,7 +1318,6 @@ static void tray_schedule(void)
     }
 }
 
-/* ---------- hiding ---------- */
 
 void menubar_reveal(void)
 {
@@ -1379,7 +1342,6 @@ static void hide_check(void)
     app_wake();
 }
 
-/* ---------- window ---------- */
 
 static LRESULT CALLBACK bar_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 {
@@ -1478,7 +1440,6 @@ static LRESULT CALLBACK backdrop_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     return DefWindowProcW(h, msg, wp, lp);
 }
 
-/* ---------- public ---------- */
 
 bool menubar_frame(float dt)
 {
@@ -1540,7 +1501,7 @@ void menubar_fullscreen_changed(void)
 void menubar_foreground_changed(HWND fg)
 {
     if (!b.hwnd) return;
-    if (!fg || app_owns(fg)) return;          /* keep showing the app the user was in */
+    if (!fg || app_owns(fg)) return;
     wchar_t cls[64] = L"";
     GetClassNameW(fg, cls, 64);
     if (!wcscmp(cls, L"Shell_TrayWnd") || !wcscmp(cls, L"Windows.UI.Core.CoreWindow")) return;

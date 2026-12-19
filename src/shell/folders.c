@@ -1,6 +1,3 @@
-/*
- * folders.c - folders shown as stacks, and the Recycle Bin.
- */
 #include "shell.h"
 #include "core/platform.h"
 #include <shlobj.h>

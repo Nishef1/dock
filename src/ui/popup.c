@@ -1,11 +1,3 @@
-/*
- * popup.c - glass popups with a small modal loop (see popup.h).
- *
- * Input is routed by window: every open popup keeps its own Ui state, so a
- * submenu and its parent menu both see the pointer. Clicks on any other of
- * our windows close the popups; clicks on another app deactivate the top
- * popup, which closes them too.
- */
 #include "popup.h"
 #include "menu_geometry.h"
 #include "app/app.h"
@@ -116,7 +108,6 @@ void popup_work_area(const RECT *anchor, RECT *work)
     *work = mi.rcMonitor;
 }
 
-/* where the window goes, from the anchor and the body size */
 static void layout(Popup *p)
 {
     float s = p->s;
@@ -155,7 +146,7 @@ static void layout(Popup *p)
     }
     if (p->place != POP_FULLSCREEN) {
         int edge = (int)lroundf(6.f * s);
-        if (p->place == POP_RIGHT && bx + bw > mon.right - edge) bx = a->left - gap - bw;   /* flip */
+        if (p->place == POP_RIGHT && bx + bw > mon.right - edge) bx = a->left - gap - bw;
         if (p->place == POP_LEFT && bx < mon.left + edge) bx = a->right + gap;
         if (bx + bw > mon.right - edge) bx = mon.right - edge - bw;
         if (bx < mon.left + edge) bx = mon.left + edge;
@@ -215,7 +206,6 @@ bool popup_open(Popup *p)
     p->dirty = true;
     p->open_from = p->t;
     QueryPerformanceCounter(&p->opened_at);
-    /* first frame fully transparent, then show and fade in */
     if (!p->plain || p->place != POP_FULLSCREEN) {
         canvas_resize(&p->cv, p->cw, p->ch);
         canvas_clear(&p->cv);
@@ -244,12 +234,10 @@ void popup_close(Popup *p)
     if (GetCapture() == p->hwnd) ReleaseCapture();
     if (p->hwnd) {
         KillTimer(p->hwnd, TIMER_POPUP_GLASS);
-        /* a menu or panel fades out; switching to the next menu bar menu and
-           closing a submenu are instant, as on a Mac */
         bool fade = !p->parent && p->switch_to < 0 && p->shown_alpha > 0;
         if (fade && GetForegroundWindow() == p->hwnd && g_depth == 0 && app.last_app && IsWindow(app.last_app))
             SetForegroundWindow(app.last_app);
-        if (fade && p->on_alpha) p->on_alpha(p, -1);   /* the owner fades its layers too */
+        if (fade && p->on_alpha) p->on_alpha(p, -1);
         if (fade) popup_fade_out(p->hwnd, &p->cv, p->shown_alpha, popup_anim_seconds() * 0.75f);
         else DestroyWindow(p->hwnd);
     }
@@ -257,11 +245,9 @@ void popup_close(Popup *p)
     canvas_free(&p->cv);
     glass_free(&p->glass);
     image_free(&p->body);
-    /* keep the keyboard with the parent */
     if (g_depth && !g_stack[g_depth - 1]->no_activate) SetForegroundWindow(g_stack[g_depth - 1]->hwnd);
 }
 
-/* ---------- animation ---------- */
 
 float popup_anim_seconds(void)
 {
@@ -287,8 +273,6 @@ static void advance(Popup *p)
     p->t = secs <= 0.f ? 1.f : fminf(1.f, fmaxf(p->t, p->open_from + (float)(elapsed / secs)));
 }
 
-/* window position and opacity at the current point of the open animation:
-   it fades in and settles a few pixels towards where it opened from */
 static void pose(Popup *p, int *x, int *y, int *alpha)
 {
     float e = ease_out(p->t);
@@ -326,7 +310,6 @@ static void animate_frame(Popup *p)
     p->shown_alpha = a;
 }
 
-/* ---------- fading out ---------- */
 
 #define MAX_FADE 12
 static struct { HWND h; Canvas canvas; int from, last_alpha; float secs; LARGE_INTEGER t0; } g_fade[MAX_FADE];
@@ -377,7 +360,6 @@ void popup_fade_tick(void)
     }
 }
 
-/* ---------- drawing ---------- */
 
 static void restore_rect(Canvas *c, const Image *body, const RECT *r)
 {
@@ -456,7 +438,6 @@ static void render(Popup *p)
         u->consumed = false;
         p->draw(p, u);
         if (fabsf(p->w - w0) < 0.5f && fabsf(p->h - h0) < 0.5f) break;
-        /* the content asked for another size: move, re-capture, draw again */
         layout(p);
         image_free(&p->body);
         if (p->plain || !app.cfg.fast_popups || (p->first_glass && app.cfg.style != 4)) capture(p);
@@ -489,7 +470,6 @@ static void render(Popup *p)
     p->dirty = false;
 }
 
-/* ---------- input ---------- */
 
 static void paste(Ui *u)
 {
@@ -580,7 +560,7 @@ static void bar_switch(const MSG *m, bool click)
         root->switch_to = el;
         popup_cancel_all();
     } else if (click) {
-        popup_cancel_all();          /* the same item again closes it */
+        popup_cancel_all();
     }
 }
 
@@ -598,10 +578,10 @@ static void pump(void)
         if (is_button_down(m.message)) {
             if (!tgt) {
                 bar_switch(&m, true);
-                continue;                    /* the click only closes the popups */
+                continue;
             }
             for (int i = g_depth - 1; i >= 0 && g_stack[i] != tgt; i--) {
-                g_stack[i]->done = true;     /* a click in a parent closes its children */
+                g_stack[i]->done = true;
                 g_stack[i]->back = true;
             }
         }
@@ -639,7 +619,6 @@ bool popup_step(Popup *p)
     else if (p->t < 1.f) { advance(p); animate_frame(p); }
     if (p->done) return false;
 
-    /* a submenu closes when the pointer rests on another row of its parent */
     if (p->parent && p->parent->hwnd) {
         static ULONGLONG away_since;
         POINT pt;
@@ -657,11 +636,6 @@ bool popup_step(Popup *p)
     bool anim = p->t < 1.f || p->vsync || app_busy();
     if (anim) {
         app_frame_now();
-        /* DwmFlush paces us to the display's refresh; pad the frame only when
-           it came back almost at once. GetTickCount64 cannot be used here:
-           its ~15.6 ms granularity is coarser than a single frame on fast
-           displays, so it never moves during DwmFlush and a whole extra tick
-           of sleep gets added to every frame - half the refresh rate. */
         static LARGE_INTEGER freq;
         if (!freq.QuadPart) QueryPerformanceFrequency(&freq);
         LARGE_INTEGER t0, t1;

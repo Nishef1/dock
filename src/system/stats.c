@@ -1,13 +1,3 @@
-/*
- * stats.c - the usage monitor: processor, memory, graphics, disk and network.
- *
- * Readings come from what Windows itself keeps: GetSystemTimes (CPU),
- * GlobalMemoryStatusEx (RAM), the performance counters through PDH (GPU
- * engines, as Task Manager shows them, and disk activity) and GetIfTable2
- * (network bytes). They are read on one low-priority thread, only while the
- * menu bar or a usage panel shows them; otherwise no thread
- * runs at all.
- */
 #include "system.h"
 #include "cpu_model.h"
 #include "app/app.h"
@@ -33,7 +23,7 @@ static HANDLE wake_ev;
 
 static void read_dimms(Stats *s)
 {
-    const DWORD provider = 0x52534d42u;   /* RSMB */
+    const DWORD provider = 0x52534d42u;
     UINT bytes = GetSystemFirmwareTable(provider, 0, NULL, 0);
     if (bytes < 8 || bytes > 1024u * 1024u) return;
     uint8_t *raw = malloc(bytes);
@@ -89,7 +79,6 @@ static BOOL CALLBACK init_lock(PINIT_ONCE o, PVOID p, PVOID *c)
     return TRUE;
 }
 
-/* ---------- readers ---------- */
 
 static unsigned long long ft64(FILETIME f) { return ((unsigned long long)f.dwHighDateTime << 32) | f.dwLowDateTime; }
 
@@ -130,8 +119,6 @@ static void nv_read(NvReader *nv, Stats *s)
 {
     s->gpu_celsius = -1;
     s->vram_total = s->vram_used = 0;
-    /* The GPU label is the primary display adapter. Don't assign a sensor
-       from a secondary adapter or guess among several NVIDIA adapters. */
     if (!wcsstr(s->gpu_name, L"NVIDIA")) return;
     if (!nv->attempted) nv_open(nv);
     if (!nv->device) return;
@@ -271,7 +258,7 @@ static void cpu_thread_sample(CpuDetailReader *d, Stats *s)
 
 typedef struct Reader {
     unsigned long long idle, kernel, user;
-    PDH_HQUERY q, qg;                 /* the GPU has its own query: it is the costly one */
+    PDH_HQUERY q, qg;
     PDH_HCOUNTER gpu, disk;
     bool pdh, pdhg;
     float gpu_last;
@@ -288,7 +275,7 @@ static void read_names(Stats *s)
     if (RegGetValueW(HKEY_LOCAL_MACHINE, L"HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0",
                      L"ProcessorNameString", RRF_RT_REG_SZ, NULL, s->cpu_name, &sz) != ERROR_SUCCESS)
         s->cpu_name[0] = 0;
-    wchar_t *p = s->cpu_name;                    /* trim the padding some CPUs report */
+    wchar_t *p = s->cpu_name;
     while (*p == L' ') p++;
     if (p != s->cpu_name) memmove(s->cpu_name, p, (wcslen(p) + 1) * sizeof(wchar_t));
     DISPLAY_DEVICEW dd;
@@ -344,11 +331,10 @@ static float read_cpu(Reader *r)
     bool first = !r->kernel;
     r->idle = i; r->kernel = k; r->user = u;
     if (first || dk + du == 0) return -1.f;
-    double busy = (double)(dk + du - di) / (double)(dk + du);   /* kernel time includes idle */
+    double busy = (double)(dk + du - di) / (double)(dk + du);
     return (float)(busy * 100.0);
 }
 
-/* Task Manager's figure: the busiest engine, each engine summed over processes */
 static float read_gpu(Reader *r)
 {
     if (!r->gpu) return -1.f;
@@ -448,7 +434,7 @@ static DWORD WINAPI thread(void *arg)
     s.gpu_celsius = -1;
     s.vram_total = s.vram_used = 0;
     read_net(&r, &s);
-    WaitForSingleObject(wake_ev, 300);              /* a first reading soon */
+    WaitForSingleObject(wake_ev, 300);
     ULONGLONG process_at = 0;
     bool dimms_read = false;
     while (active()) {
@@ -469,9 +455,6 @@ static DWORD WINAPI thread(void *arg)
         }
         s.pct[STAT_CPU] = cpu;
         s.pct[STAT_RAM] = s.ram_total ? (float)((double)s.ram_used * 100.0 / (double)s.ram_total) : -1.f;
-        /* the GPU counter lists every engine of every process, so it is read
-           only when something shows it: each time while the Activity panel is
-           open, every other time for the menu bar or tray */
         bool held = InterlockedCompareExchange(&holds, 0, 0) > 0;
         bool gpu_shown = held || InterlockedCompareExchange(&use_gpu, 0, 0);
         ULONGLONG now = GetTickCount64();

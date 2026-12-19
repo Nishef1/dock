@@ -1,12 +1,3 @@
-/*
- * power.c - battery and power mode.
- *
- * Windows 10 and 11 have one power plan and a "power mode" slider on top of
- * it (Best power efficiency, Balanced, Best performance). LiteDock offers
- * those three, like Low Power Mode on a Mac. Where the slider's functions
- * are missing it lists the classic power plans instead. powrprof.dll is
- * loaded at run time.
- */
 #include "system.h"
 #include <string.h>
 #include <wchar.h>
@@ -80,7 +71,7 @@ int power_plans(PowerPlan *out, int cap)
     for (ULONG i = 0; n < cap; i++) {
         GUID g;
         DWORD size = sizeof g;
-        if (pw.enumerate(NULL, NULL, NULL, 16 /* ACCESS_SCHEME */, i, (UCHAR *)&g, &size) != ERROR_SUCCESS) break;
+        if (pw.enumerate(NULL, NULL, NULL, 16  , i, (UCHAR *)&g, &size) != ERROR_SUCCESS) break;
         wchar_t name[64] = L"";
         DWORD nsize = sizeof name;
         pw.name(NULL, &g, NULL, NULL, (UCHAR *)name, &nsize);

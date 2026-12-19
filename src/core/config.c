@@ -1,11 +1,3 @@
-/*
- * config.c - dock.ini: the settings schema, loading (with inih) and
- * in-place editing that keeps the user's comments and ordering.
- *
- *   [dock]     key = value
- *   [menubar]  key = value
- *   [apps]     app = path | label | arguments [ | @icon=path]     separator =
- */
 #include "config.h"
 #include <ini.h>
 #include <ctype.h>
@@ -33,7 +25,6 @@ const wchar_t *const kGroupTitles[GROUP_COUNT] = {
 };
 
 const Setting kSettings[] = {
-    /* section    key                 alias            type       offset                   def   lo    hi    step unit */
     { "dock", "style",              "backdrop",      SET_ENUM,  OFF(style),              0,    0,    4,    1,  "",
       "glass|frosted|blur|acrylic|solid", L"Liquid Glass|Frosted glass|Windows blur|Windows acrylic|Solid",
       L"Style", GROUP_LOOK },
@@ -197,7 +188,6 @@ const Setting kSettings[] = {
 };
 const int kSettingCount = (int)(sizeof kSettings / sizeof kSettings[0]);
 
-/* ---------- schema access ---------- */
 
 const wchar_t *setting_text(const Config *c, const Setting *s)
 {
@@ -239,7 +229,6 @@ void setting_put(Config *c, const Setting *s, float v)
     }
 }
 
-/* n-th '|' separated field of a list */
 static bool list_item(const char *list, int n, char *out, int cap)
 {
     for (int i = 0; list && i < n; i++) {
@@ -269,7 +258,7 @@ void setting_format(const Config *c, const Setting *s, wchar_t *out, int cap)
         swprintf(out, (size_t)cap, L"%d", (int)roundf(v));
     } else {
         swprintf(out, (size_t)cap, L"%.4f", (double)v);
-        size_t n = wcslen(out);                 /* 2.5000 -> 2.5 */
+        size_t n = wcslen(out);
         while (n > 1 && out[n - 1] == L'0') out[--n] = 0;
         if (n && out[n - 1] == L'.') out[--n] = 0;
     }
@@ -329,7 +318,6 @@ void config_defaults(Config *c)
     }
 }
 
-/* ---------- file I/O ---------- */
 
 static char *read_bytes(const wchar_t *file, int *len_out)
 {
@@ -394,12 +382,10 @@ static bool write_text(const wchar_t *file, const wchar_t *text)
 }
 
 
-/* ---------- default file ---------- */
 
 static const char *const kSections[] = { "dock", "menubar", "corners", "stats", "search" };
 static const int kSectionCount = 5;
 
-/* is kSettings[i] the first setting of its section? */
 static bool first_of_section(int i)
 {
     for (int j = 0; j < i; j++)
@@ -415,7 +401,7 @@ static const wchar_t *const kDefaultApps[] = {
     L"shell:AppsFolder\\Microsoft.WindowsNotepad_8wekyb3d8bbwe!App | Notepad",
     L"shell:AppsFolder\\Microsoft.WindowsCalculator_8wekyb3d8bbwe!App | Calculator",
     L"shell:AppsFolder\\windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel | Settings",
-    NULL,   /* separator */
+    NULL,
     L"shell:Downloads | Downloads",
     L"shell:RecycleBinFolder | Recycle Bin",
 };
@@ -455,7 +441,6 @@ bool config_write_default(const wchar_t *file)
     return ok;
 }
 
-/* ---------- helpers ---------- */
 
 static wchar_t *trim(wchar_t *s)
 {
@@ -465,7 +450,6 @@ static wchar_t *trim(wchar_t *s)
     return s;
 }
 
-/* split "a | b | c" in place */
 static int split_bar(wchar_t *s, wchar_t **parts, int max)
 {
     int n = 0;
@@ -490,11 +474,6 @@ static bool path_exists(const wchar_t *p)
     return GetFileAttributesW(p) != INVALID_FILE_ATTRIBUTES;
 }
 
-/*
- * The value of an [apps] line. Current files use "app = ...", "separator =".
- * Files from LiteDock 1.x had bare "path | label" lines; inih splits those at
- * the first ':' (or not at all), so glue them back together.
- */
 static bool app_line_value(const char *name, const char *value, char *out, size_t cap, bool *sep)
 {
     *sep = false;
@@ -549,7 +528,6 @@ static void read_icon_name(wchar_t *out, const wchar_t *in)
     out[*in ? 0 : i] = 0;
 }
 
-/* ---------- loading ---------- */
 
 typedef struct LoadCtx {
     Config   *c;
@@ -587,7 +565,7 @@ static int on_ini(void *user, const char *section, const char *name, const char 
         int np = split_bar(w, parts, 3);
         if (!parts[0][0]) return 1;
         ExpandEnvironmentStringsW(parts[0], a->path, PATH_CAP);
-        if (!path_exists(a->path)) return 1;              /* not installed here */
+        if (!path_exists(a->path)) return 1;
         if (np > 1) wcsncpy(a->label, parts[1], 127);
         if (np > 2) wcsncpy(a->args, parts[2], 511);
         (*L->n)++;
@@ -602,8 +580,6 @@ static int on_ini(void *user, const char *section, const char *name, const char 
             break;
         }
         if (s->alias && !_stricmp(name, s->alias)) {
-            /* version 1 key. Its "backdrop" picked the Windows blur by default, which
-               is not the new glass look, so that one value is dropped. */
             if (strcmp(s->key, "style")) setting_parse(L->c, s, value);
             L->c->legacy_file = true;
             break;
@@ -626,7 +602,6 @@ bool config_load(const wchar_t *file, Config *c, AppEntry *apps, int *napps, int
     return true;
 }
 
-/* ---------- in-place editing ---------- */
 
 typedef struct Lines {
     wchar_t **v;
@@ -654,7 +629,7 @@ static bool lines_read(const wchar_t *file, Lines *L)
         if (nl > p && nl[-1] == L'\r') nl[-1] = 0;
         p = nl + 1;
     }
-    if (L->n && !L->v[L->n - 1][0]) L->n--;   /* trailing newline */
+    if (L->n && !L->v[L->n - 1][0]) L->n--;
     return true;
 }
 
@@ -700,7 +675,6 @@ static void lines_free(Lines *L)
     memset(L, 0, sizeof *L);
 }
 
-/* returns index of the section header line, or -1; *end = first line after the section */
 static int find_section(const Lines *L, const wchar_t *name, int *end)
 {
     int start = -1;
@@ -716,7 +690,6 @@ static int find_section(const Lines *L, const wchar_t *name, int *end)
     return start;
 }
 
-/* is this line an entry of [apps]? fills the expanded path when it is an app */
 static bool app_entry_line(const wchar_t *line, wchar_t *path, int cap, bool *sep)
 {
     wchar_t tmp[PATH_CAP];
@@ -761,7 +734,7 @@ bool config_pin(const wchar_t *file, const wchar_t *path)
         ok = lines_insert(&L, L.n, line);
     } else {
         int at = end;
-        while (at > sec + 1 && !trim(L.v[at - 1])[0]) at--;   /* before trailing blanks */
+        while (at > sec + 1 && !trim(L.v[at - 1])[0]) at--;
         ok = lines_insert(&L, at, line);
     }
     ok = ok && lines_write(file, &L);
@@ -897,7 +870,6 @@ bool config_reorder(const wchar_t *file, const int *entries, int n)
     return ok;
 }
 
-/* set many keys of one section with a single rewrite */
 static bool line_has_key(const wchar_t *line, const char *key)
 {
     const wchar_t *s = line;
@@ -908,7 +880,6 @@ static bool line_has_key(const wchar_t *line, const char *key)
     return s[kl] == L'=' || iswspace(s[kl]);
 }
 
-/* aliases[k] (may be NULL) is an older name of keys[k]; such a line is renamed */
 static bool set_keys(Lines *L, const char *section, const char *const *keys, const char *const *aliases,
                      wchar_t *const *values, int n)
 {
@@ -919,7 +890,6 @@ static bool set_keys(Lines *L, const char *section, const char *const *keys, con
         wchar_t *h = _wcsdup(hdr);
         static wchar_t blank[] = L"";
         if (!h) return false;
-        /* settings sections go before [apps] */
         int at = L->n, aend;
         int apps = find_section(L, L"[apps]", &aend);
         if (apps >= 0) at = apps;
@@ -990,7 +960,6 @@ bool config_save(const wchar_t *file, const Config *c)
             vals[n] = lines_buf[i];
             n++;
         }
-        /* an old alias line (e.g. bottom_margin) would shadow the new key: rename it */
         ok = set_keys(&L, kSections[si], keys, aliases, vals, n);
     }
     ok = ok && lines_write(file, &L);

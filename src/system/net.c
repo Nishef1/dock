@@ -1,12 +1,3 @@
-/*
- * net.c - which network the PC is on: wired (Ethernet), Wi-Fi or none.
- *
- * GetAdaptersAddresses lists the adapters with their type, state, address
- * and gateway. The one Windows routes internet traffic through
- * (GetBestInterfaceEx, a routing-table lookup) is the connection in use;
- * other virtual adapters (Hyper-V, VPN taps, VirtualBox, WSL) are skipped. The
- * answer is cached for two seconds, so the menu bar can ask every frame.
- */
 #include "system.h"
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -54,26 +45,22 @@ static void read_now(NetState *out)
     }
     if (!list) return;
 
-    /* the adapter Windows would send internet traffic through: a routing-table
-       lookup only, nothing is sent */
     DWORD route_if = 0;
     {
         SOCKADDR_IN dst;
         memset(&dst, 0, sizeof dst);
         dst.sin_family = AF_INET;
-        dst.sin_addr.s_addr = 0x01010101u;          /* 1.1.1.1 reads the same in either byte order */
+        dst.sin_addr.s_addr = 0x01010101u;
         if (GetBestInterfaceEx((struct sockaddr *)&dst, &route_if) != NO_ERROR) route_if = 0;
     }
     const IP_ADAPTER_ADDRESSES *pick = NULL, *phys_eth_up = NULL;
-    int best = -1;                        /* rank 4 the routed one, 3 up with gateway, 2 up, 1 present */
+    int best = -1;
     for (int pass = 0; pass < 2 && !pick; pass++) {
         for (IP_ADAPTER_ADDRESSES *a = list; a; a = a->Next) {
             bool eth = a->IfType == IF_TYPE_ETHERNET_CSMACD, wifi = a->IfType == IF_TYPE_IEEE80211;
             if (!eth && !wifi) continue;
             bool virt = is_virtual(a);
             bool routed = route_if && a->IfIndex == route_if;
-            /* virtual adapters count only when they carry the internet (a VM's own
-               adapter, or a Hyper-V switch bound to the real card), or on pass 2 */
             if (virt && !routed && pass == 0) continue;
             bool up = a->OperStatus == IfOperStatusUp;
             if (!virt) {
@@ -82,7 +69,7 @@ static void read_now(NetState *out)
                 if (eth && up && !phys_eth_up) phys_eth_up = a;
             }
             int rank = routed ? 4 : up ? (a->FirstGatewayAddress ? 3 : 2) : 1;
-            int score = rank * 2 + (eth ? 1 : 0);   /* wired wins a tie */
+            int score = rank * 2 + (eth ? 1 : 0);
             if (score <= best) continue;
             best = score;
             pick = a;
@@ -94,7 +81,6 @@ static void read_now(NetState *out)
         out->kind = eth ? NET_ETHERNET : NET_WIFI;
         out->link = a->OperStatus == IfOperStatusUp;
         out->connected = out->link && (a->FirstGatewayAddress != NULL || (route_if && a->IfIndex == route_if));
-        /* a Hyper-V switch carries the traffic of the real card: name the card */
         const IP_ADAPTER_ADDRESSES *named = (eth && is_virtual(a) && phys_eth_up) ? phys_eth_up : a;
         wcsncpy(out->name, named->FriendlyName ? named->FriendlyName : L"", 63);
         out->name[63] = 0;

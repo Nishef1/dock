@@ -1,15 +1,3 @@
-/*
- * dock.c - the dock: layout, magnification, animation, drawing and input.
- *
- * The dock is one per-pixel-alpha layered window drawn by our own software
- * rasteriser. With the Liquid Glass and frosted styles the shelf is made from
- * a blurred capture of what is behind it (see render/glass.c); with the
- * Windows blur and acrylic styles a second, plain popup sits under the shelf
- * and DWM blurs behind it.
- *
- * Layout works in "dock space": u runs along the dock and v grows away from
- * the screen edge, so the same code serves the bottom, left and right edges.
- */
 #include "dock.h"
 #include "hide_policy.h"
 #include <dwmapi.h>
@@ -46,17 +34,17 @@ enum {
     ID_AUTOHIDE, ID_INTELLIHIDE, ID_MAGNIFY, ID_POS_LEFT, ID_POS_BOTTOM, ID_POS_RIGHT,
     ID_SETTINGS, ID_EXIT, ID_ADD_SEPARATOR, ID_REMOVE_SEPARATOR,
     ID_PICK_APP, ID_EDIT_ICON, ID_RESET_ICON, ID_SHORTCUT0 = 200,
-    ID_WINDOW0 = 300,       /* + window index */
-    ID_FILE0 = 400          /* + stack entry  */
+    ID_WINDOW0 = 300,
+    ID_FILE0 = 400
 };
 
 typedef struct Slot {
-    int   item;        /* index into items, -1 for the automatic separator */
+    int   item;
     bool  sep;
     float presence;
     float base_u, base_w;
-    float u, w;        /* magnified slot */
-    float size;        /* icon size inside the slot */
+    float u, w;
+    float size;
 } Slot;
 
 typedef struct Theme {
@@ -74,27 +62,23 @@ static struct {
 
     float scale;
     RECT  mon, work;
-    int   pos;                 /* POS_* in use */
+    int   pos;
     int   win_x, win_y, win_w, win_h;
-    float along, thick;        /* window size in dock space */
+    float along, thick;
     int   icon_px;
 
-    /* metrics in physical pixels */
     float B, M, gap, pad, shelf_h, radius, sep_w, margin, label_h, bounce_h, shadow;
 
-    /* interaction and animation */
     bool  hovering, tracking, menu_open, animating, dirty;
     float mouse_u, mouse_v;
     float hover_amt, hover_vel, hide_amt, hide_vel, hide_target;
     ULONGLONG zoom_until;
     int   hot, pressed;
 
-    /* dragging a pinned icon */
     bool  drag_armed, dragging, drag_remove, drag_moved;
     int   drag_item;
     float drag_u0, drag_v0;
 
-    /* last layout */
     Slot  slots[APP_MAX_ITEMS + 1];
     int   nslots;
     float shelf_u, shelf_w, rest_w;
@@ -102,11 +86,9 @@ static struct {
 
     Theme theme;
 
-    /* backdrop window */
     bool  bd_visible;
     int   bd_x, bd_y, bd_w, bd_h, bd_kind;
 
-    /* app bar (reserve_space) */
     bool  appbar;
     int   appbar_edge;
     RECT  appbar_rc;
@@ -115,17 +97,15 @@ static struct {
     wchar_t label_text[128];
 
     bool  bin_empty;
-    int   preview_wait;        /* item whose preview opens when TIMER_PREVIEW fires */
+    int   preview_wait;
     UINT  msg_shellhook, msg_taskbar;
 } d;
 
 static void update_geometry(void);
 
-/* ---------- dock space ---------- */
 
 static bool vertical(void) { return d.pos != POS_BOTTOM; }
 
-/* a rectangle in dock space (u along, v from the edge) to canvas pixels */
 static void to_canvas(float u, float v, float du, float dv, float *x, float *y, float *w, float *h)
 {
     switch (d.pos) {
@@ -144,7 +124,6 @@ static void from_canvas(int x, int y, float *u, float *v)
     }
 }
 
-/* ---------- small helpers ---------- */
 
 static const Config *cfg(void) { return &app.cfg; }
 
@@ -158,18 +137,16 @@ static float bounce_offset(float t)
     int k = (int)(t / per);
     float f = (t - (float)k * per) / per;
     float amp = powf(0.42f, (float)k);
-    return amp * 4.f * f * (1.f - f);           /* a ballistic arc */
+    return amp * 4.f * f * (1.f - f);
 }
 
 static int style(void)
 {
     int s = cfg()->style;
-    /* without a clean capture glass would see itself: use the Windows blur */
     if ((s == STYLE_GLASS || s == STYLE_FROSTED) && d.glass.when && !d.glass.clean) s = STYLE_BLUR;
     return s;
 }
 
-/* ---------- theme ---------- */
 
 static void update_theme(void)
 {
@@ -202,11 +179,10 @@ static void update_theme(void)
         set_window_backdrop(d.backdrop, kind, dark);
         d.bd_kind = kind;
     }
-    d.label_text[0] = 0;                /* re-render the label in new colours */
+    d.label_text[0] = 0;
     d.dirty = true;
 }
 
-/* ---------- metrics and layout ---------- */
 
 static void compute_metrics(void)
 {
@@ -274,7 +250,6 @@ static void build_slots(void)
     if (tail >= 0) append_slot(tail, false, d.items[tail].presence);
 }
 
-/* how much an icon at distance dist from the pointer is magnified, 0..1 */
 static float falloff(float dist, float range)
 {
     float x = dist / range;
@@ -288,11 +263,6 @@ static float falloff(float dist, float range)
     }
 }
 
-/*
- * Lay the slots out around `center`. With magnification the icon under the
- * pointer stays under the pointer (the point of the dock below the pointer is
- * kept fixed) and the neighbours are pushed outward, as on macOS.
- */
 static void layout(float center, float hover, float mouse_u, bool clamp, float *shelf_u, float *shelf_w)
 {
     float hpad = d.pad - d.gap * 0.5f;
@@ -360,7 +330,6 @@ static void layout(float center, float hover, float mouse_u, bool clamp, float *
     *shelf_w = W;
 }
 
-/* longest the dock can get while magnified, so the window never needs resizing mid-hover */
 static float needed_length(void)
 {
     static Slot keep[APP_MAX_ITEMS + 1];
@@ -408,14 +377,12 @@ static const Slot *slot_of(int item)
     return NULL;
 }
 
-/* ---------- icons ---------- */
 
 static bool is_launchpad(const Item *it)
 {
     return it && it->kind == ITEM_APP && !wcscmp(it->path, LAUNCHPAD_PATH);
 }
 
-/* Launchpad's icon is drawn here: a dark tile with a grid of coloured squares */
 static bool make_launchpad_icon(int px, IconMips *out)
 {
     int T = 32;
@@ -550,7 +517,7 @@ static void check_recycle_bin(void)
     if (empty == d.bin_empty) return;
     d.bin_empty = empty;
     for (int i = 0; i < d.count; i++)
-        if (is_recycle_bin(d.items[i].path)) {      /* the shell icon shows full or empty */
+        if (is_recycle_bin(d.items[i].path)) {
             icon_free(&d.items[i].icon);
             d.items[i].has_icon = false;
         }
@@ -558,7 +525,6 @@ static void check_recycle_bin(void)
     d.dirty = true;
 }
 
-/* ---------- app bar: optionally keep maximised windows clear of the dock ---------- */
 
 static void appbar_remove(void)
 {
@@ -599,7 +565,6 @@ static void appbar_update(void)
     d.appbar_rc = abd.rc;
 }
 
-/* ---------- geometry ---------- */
 
 static void update_geometry(void)
 {
@@ -610,7 +575,7 @@ static void update_geometry(void)
     d.scale = scale;
     compute_metrics();
 
-    int want_px = (int)ceilf(d.M * 1.15f);           /* a little headroom for the drag */
+    int want_px = (int)ceilf(d.M * 1.15f);
     if (want_px != d.icon_px) {
         d.icon_px = want_px;
         reload_all_icons();
@@ -619,13 +584,13 @@ static void update_geometry(void)
     }
 
     appbar_update();
-    if (d.appbar) display_area(NULL, &d.work);   /* our reservation shrinks the work area */
+    if (d.appbar) display_area(NULL, &d.work);
 
     float s = d.scale;
-    float room = vertical() ? 250.f * s : d.label_h + 6.f * s;   /* for the name label */
+    float room = vertical() ? 250.f * s : d.label_h + 6.f * s;
     d.thick = ceilf(d.margin + d.shelf_h + (d.M - d.B) + d.bounce_h + 10.f * s + room);
     RECT area = d.work;
-    if (d.appbar) {          /* sit inside our own strip */
+    if (d.appbar) {
         if (d.pos == POS_LEFT) area.left = d.appbar_rc.left;
         else if (d.pos == POS_RIGHT) area.right = d.appbar_rc.right;
         else area.bottom = d.appbar_rc.bottom;
@@ -656,7 +621,6 @@ static void update_geometry(void)
     d.dirty = true;
 }
 
-/* ---------- backdrop window (Windows blur / acrylic styles) ---------- */
 
 static void place_backdrop(float x, float y, float w, float h, bool show)
 {
@@ -669,7 +633,6 @@ static void place_backdrop(float x, float y, float w, float h, bool show)
         }
         return;
     }
-    /* inset by a pixel so the blur never peeks past the anti-aliased edge */
     int L = d.win_x + (int)lroundf(x) + 1;
     int T = d.win_y + (int)lroundf(y) + 1;
     int W = (int)lroundf(w) - 2;
@@ -690,7 +653,6 @@ static void place_backdrop(float x, float y, float w, float h, bool show)
     d.bd_visible = true;
 }
 
-/* ---------- glass ---------- */
 
 static void capture_background(void)
 {
@@ -728,7 +690,6 @@ static void draw_shelf(Canvas *c, float x, float y, float w, float h)
         return;
     }
     canvas_rrect(c, x, y, w, h, d.radius, t->shelf, t->border, fmaxf(1.f, s));
-    /* a soft top highlight, like light catching the edge of a glass pane */
     float hl = cfg()->highlight / 100.f * (app.dark ? 0.16f : 0.45f);
     if (hl > 0.f) {
         Rgba none = { 0, 0, 0, 0 }, rim = { 1.f, 1.f, 1.f, hl };
@@ -736,7 +697,6 @@ static void draw_shelf(Canvas *c, float x, float y, float w, float h)
     }
 }
 
-/* ---------- rendering ---------- */
 
 static void icon_rect(const Slot *s, const Item *it, float v_base, float *x, float *y)
 {
@@ -819,8 +779,8 @@ static void render(void)
     float s = d.scale;
     float hide = clampf(d.hide_amt, 0.f, 1.f);
     float off = hide * (d.shelf_h + d.margin + d.shadow);
-    float v0 = d.margin - off;                 /* shelf's edge-side v */
-    float v_icon = v0 + d.pad;                 /* icons rest here */
+    float v0 = d.margin - off;
+    float v_icon = v0 + d.pad;
     bool hidden = hide > 0.995f;
 
     d.hot = (d.hovering && !d.dragging) ? hit_test(d.mouse_u) : -1;
@@ -830,8 +790,6 @@ static void render(void)
         to_canvas(su, v0, sw, d.shelf_h, &shx, &shy, &shw, &shh);
         draw_shelf(c, shx, shy, shw, shh);
 
-        /* an invisible (alpha 1/255) band keeps the pointer "on" the dock
-           while it moves over the magnified icons, as on macOS */
         if ((d.hovering || d.dragging) && d.M > d.B) {
             float bx, by, bw, bh;
             to_canvas(su, v0 + d.shelf_h, sw, d.M - d.B + d.pad + 4.f * s, &bx, &by, &bw, &bh);
@@ -861,7 +819,6 @@ static void render(void)
             }
 
             if (cfg()->indicators && it->nwin > 0) {
-                /* one dot for each open window, up to four */
                 int ndots = it->nwin < 4 ? it->nwin : 4;
                 float r = fmaxf(1.5f, 1.9f * s), gap = r * 2.f + fmaxf(2.f, 2.6f * s);
                 float u0 = sl->u + sl->w * 0.5f - gap * (float)(ndots - 1) * 0.5f;
@@ -873,7 +830,7 @@ static void render(void)
                     canvas_rrect(c, dx, dy, 2.f * r, 2.f * r, r, col, col, 0.f);
                 }
             }
-            if (it->attention) {              /* a red badge, top right */
+            if (it->attention) {
                 float r = fmaxf(4.f * s, sl->size * 0.11f);
                 float bx = ix + sl->size * 0.86f - r, by = iy + sl->size * 0.12f - r;
                 canvas_rrect(c, bx, by, 2.f * r, 2.f * r, r, (Rgba){ 1.f, 0.23f, 0.19f, sl->presence },
@@ -881,7 +838,6 @@ static void render(void)
             }
         }
 
-        /* the icon being dragged follows the pointer */
         if (d.dragging && d.drag_item >= 0 && d.drag_item < d.count) {
             const Item *it = &d.items[d.drag_item];
             float size = d.B * 1.05f;
@@ -909,7 +865,6 @@ static void render(void)
         }
     }
 
-    /* auto-hide: an invisible 2 px strip at the screen edge brings the dock back */
     if (cfg()->autohide || (cfg()->intellihide && !cfg()->reserve_space)) {
         float bw = fmaxf(sw, d.B * 3.f), x, y, w, h;
         to_canvas(d.along * 0.5f - bw * 0.5f, 0.f, bw, 2.f, &x, &y, &w, &h);
@@ -963,7 +918,7 @@ static bool foreground_overlaps(HWND fg)
 void dock_foreground_changed(HWND active)
 {
     if (!d.hwnd || app.fullscreen) return;
-    if (app_owns(active)) return;                 /* our menus do not change the underlying overlap */
+    if (app_owns(active)) return;
     bool previous = d.overlaps_active;
     d.overlaps_active = cfg()->intellihide && !cfg()->autohide && !cfg()->reserve_space &&
                         foreground_overlaps(active);
@@ -985,7 +940,6 @@ void dock_preview_closed(void)
         SetTimer(d.hwnd, TIMER_HIDE, (UINT)cfg()->hide_delay, NULL);
 }
 
-/* ---------- animation ---------- */
 
 static void tick(float dt)
 {
@@ -999,7 +953,7 @@ static void tick(float dt)
                       d.hovering ? mag : mag * 2.f, spring);
     float before = d.hide_amt;
     moving |= animate(&d.hide_amt, &d.hide_vel, d.hide_target, dt, c->hide_speed / 1000.f, spring);
-    if (before > 0.99f && d.hide_amt <= 0.99f) d.need_capture = true;   /* showing again */
+    if (before > 0.99f && d.hide_amt <= 0.99f) d.need_capture = true;
 
     bool removed = false;
     int w = 0;
@@ -1028,7 +982,6 @@ static void tick(float dt)
     d.animating = moving;
 }
 
-/* ---------- running apps ---------- */
 
 static void scan_apps(bool animate_in)
 {
@@ -1058,8 +1011,6 @@ static void start_bounce(Item *it)
     app_wake();
 }
 
-/* rebuild the item list from the pinned apps in app.apps, keeping icons,
-   running windows and animation state of what was already there */
 static void rebuild_items(void)
 {
     static Item old[APP_MAX_ITEMS];
@@ -1127,7 +1078,6 @@ static void rebuild_items(void)
         }
         n++;
     }
-    /* running apps that are not pinned stay where they were */
     for (int j = 0; cfg()->show_running && j < oldn && n < APP_MAX_ITEMS; j++) {
         if (used[j] || old[j].kind != ITEM_APP || is_launchpad(&old[j]) || old[j].nwin == 0) continue;
         bool pinned_now = false;
@@ -1150,17 +1100,14 @@ static void rebuild_items(void)
     d.count = n;
 }
 
-/* ---------- dragging pinned icons ---------- */
 
 static void drag_update(void)
 {
     if (!d.dragging || d.drag_item < 0) return;
-    /* far_v from the dock means "remove" */
     float far_v = d.margin + d.shelf_h + d.M * 1.1f;
     d.drag_remove = d.items[d.drag_item].pinned &&
                     (d.mouse_v > far_v || d.mouse_v < -d.B || d.mouse_u < 0.f || d.mouse_u > d.along);
     if (d.drag_remove) return;
-    /* move the item to where the pointer is among the pinned items */
     int from = d.drag_item, to = from;
     for (int i = 0; i < d.nslots; i++) {
         const Slot *s = &d.slots[i];
@@ -1193,8 +1140,6 @@ static void drag_finish(void)
             config_unpin(app.cfg_path, it->path);
         }
     } else if (it->pinned || d.drag_moved) {
-        /* the order on screen of everything that will be kept in the dock;
-           a running app that is moved by hand is kept in the dock where it was dropped */
         static wchar_t paths[APP_MAX_ITEMS][PATH_CAP];
         int entries[APP_MAX_ITEMS], n = 0;
         bool pin_new = it->kind == ITEM_APP && !it->pinned && it->path[0];
@@ -1224,7 +1169,6 @@ static void drag_finish(void)
     app_reload();
 }
 
-/* ---------- menus ---------- */
 
 static void set_and_sync(Config *c)
 {
@@ -1232,7 +1176,6 @@ static void set_and_sync(Config *c)
     settings_sync();
 }
 
-/* screen rectangle of an icon (or the middle of the dock), for popups */
 static RECT item_anchor(int idx, int *place)
 {
     float cu = d.along * 0.5f, cw = 0.f;
@@ -1246,7 +1189,6 @@ static RECT item_anchor(int idx, int *place)
                d.win_x + (int)fmaxf(x0, x1), d.win_y + (int)fmaxf(y0, y1) };
     *place = d.pos == POS_LEFT ? POP_RIGHT : d.pos == POS_RIGHT ? POP_LEFT : POP_ABOVE;
     if (d.pos == POS_LEFT || d.pos == POS_RIGHT) {
-        /* centre the menu on the icon */
         int mid = (r.top + r.bottom) / 2;
         r.top = r.bottom = mid;
     }
@@ -1273,7 +1215,6 @@ static int cmp_newest(const void *a, const void *b)
     return CompareFileTime(&((const StackFile *)b)->t, &((const StackFile *)a)->t);
 }
 
-/* a folder opens as a stack: its newest files in a menu */
 static bool show_stack(Item *it)
 {
     wchar_t dir[MAX_PATH], pattern[MAX_PATH + 4];
@@ -1434,7 +1375,7 @@ static void show_menu(int idx)
         AppendMenuW(m, MF_STRING, ID_EXIT, L"Quit " APP_NAME);
     }
     int cmd = run_menu(m, idx);
-    DestroyMenu(m);       /* also destroys the submenu */
+    DestroyMenu(m);
 
     Config c = app.cfg;
     wchar_t buf[PATH_CAP + 16];
@@ -1504,7 +1445,6 @@ static void show_menu(int idx)
     }
 }
 
-/* ---------- drag and drop from Explorer ---------- */
 
 static void on_drop(HDROP drop)
 {
@@ -1525,13 +1465,11 @@ static void on_drop(HDROP drop)
                           (!_wcsicmp(target->path + tl - 4, L".exe") || !_wcsicmp(target->path + tl - 4, L".lnk"));
         wchar_t dir[MAX_PATH];
         if (app_target) {
-            /* a file dropped on an app opens with that app */
             wchar_t args[PATH_CAP + 4];
             swprintf(args, PATH_CAP + 4, L"\"%ls\"", file);
             ShellExecuteW(NULL, L"open", target->path, args, NULL, SW_SHOWNORMAL);
             start_bounce(target);
         } else if (target && folder_path(target->path, dir, MAX_PATH) && !is_recycle_bin(target->path)) {
-            /* onto a folder: copy it there */
             wchar_t from[PATH_CAP + 2], to[MAX_PATH + 2];
             memset(from, 0, sizeof from);
             memset(to, 0, sizeof to);
@@ -1566,7 +1504,6 @@ static void on_drop(HDROP drop)
     if (pinned_any) app_reload();
 }
 
-/* ---------- input ---------- */
 
 static void on_click(int idx, bool new_instance)
 {
@@ -1585,7 +1522,6 @@ static void on_click(int idx, bool new_instance)
     }
 }
 
-/* ---------- window previews and scrolling ---------- */
 
 static bool has_windows(int idx)
 {
@@ -1601,14 +1537,13 @@ static void open_preview(int idx)
     d.dirty = true;
 }
 
-/* the pointer moved over the dock: open, switch or schedule a preview */
 static void preview_hover(void)
 {
     if (!cfg()->previews || d.dragging || d.pressed >= 0 || d.menu_open) return;
     int hot = hit_test(d.mouse_u);
     bool ok = has_windows(hot);
     if (preview_visible()) {
-        if (ok && !preview_is_for(&d.items[hot])) open_preview(hot);   /* switch at once */
+        if (ok && !preview_is_for(&d.items[hot])) open_preview(hot);
         return;
     }
     if (!ok) {
@@ -1620,7 +1555,6 @@ static void preview_hover(void)
     }
 }
 
-/* the wheel over an icon brings its windows forward one after another */
 static void scroll_windows(int idx, int delta)
 {
     if (!cfg()->scroll_cycle || !has_windows(idx)) return;
@@ -1649,7 +1583,6 @@ static void end_hover(HWND h)
     app_wake();
 }
 
-/* after a capture or a menu, the pointer may already be elsewhere */
 static void recheck_hover(HWND h)
 {
     POINT pt;
@@ -1669,7 +1602,7 @@ static LRESULT CALLBACK dock_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 {
     if (msg == d.msg_shellhook && d.msg_shellhook) {
         UINT code = (UINT)(wp & 0x7FFF);
-        if ((wp & 0x8000) && code == HSHELL_REDRAW) {          /* HSHELL_FLASH: app wants attention */
+        if ((wp & 0x8000) && code == HSHELL_REDRAW) {
             for (int i = 0; i < d.count; i++)
                 if (apps_owns_window(&d.items[i], (HWND)lp) && GetForegroundWindow() != (HWND)lp) {
                     d.items[i].attention = true;
@@ -1689,7 +1622,7 @@ static LRESULT CALLBACK dock_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         }
         return 0;
     }
-    if (msg == d.msg_taskbar && d.msg_taskbar) {             /* Explorer restarted */
+    if (msg == d.msg_taskbar && d.msg_taskbar) {
         RegisterShellHookWindow(h);
         d.appbar = false;
         update_geometry();
@@ -1756,7 +1689,7 @@ static LRESULT CALLBACK dock_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     case WM_LBUTTONUP: {
         set_mouse(lp);
         if (d.dragging) {
-            d.dragging = false;          /* so WM_CAPTURECHANGED does not cancel it */
+            d.dragging = false;
             ReleaseCapture();
             drag_finish();
             d.pressed = -1;
@@ -1779,7 +1712,7 @@ static LRESULT CALLBACK dock_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         if (d.dragging && (HWND)lp != h) {
             d.dragging = false;
             d.drag_armed = false;
-            app_reload();          /* put the order back as it is in dock.ini */
+            app_reload();
         }
         return 0;
 
@@ -1851,7 +1784,6 @@ static LRESULT CALLBACK backdrop_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     return DefWindowProcW(h, msg, wp, lp);
 }
 
-/* ---------- public ---------- */
 
 HWND dock_hwnd(void) { return d.hwnd; }
 
@@ -1896,7 +1828,7 @@ void dock_apply(bool apps_changed)
 {
     static int last_style = -1;
     static int last_lp = -1, last_tiles = -1;
-    if (last_lp != (int)cfg()->launchpad_icon) {      /* the Launchpad icon was turned on or off */
+    if (last_lp != (int)cfg()->launchpad_icon) {
         last_lp = (int)cfg()->launchpad_icon;
         apps_changed = true;
     }

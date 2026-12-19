@@ -1,15 +1,3 @@
-/*
- * preview.c - live window previews above a dock icon.
- *
- * The previews are DWM thumbnails (DwmRegisterThumbnail): the compositor
- * draws each window's live image into our window, so a preview costs no
- * copying on our side and keeps playing video. LiteDock draws the glass
- * body, the titles and the close buttons around them.
- *
- * It is not a modal popup, so the dock keeps magnifying and moving between
- * icons switches the preview at once. It closes itself a moment after the
- * pointer leaves both the icon and the preview.
- */
 #include "preview.h"
 #include "dock.h"
 #include "menubar/menubar.h"
@@ -30,8 +18,8 @@
 typedef struct Box {
     HWND     win;
     HTHUMBNAIL thumb;
-    float    x, y, w, h;          /* box in canvas pixels */
-    RECT     dest;                /* thumbnail rectangle in client pixels */
+    float    x, y, w, h;
+    RECT     dest;
 } Box;
 
 static struct {
@@ -42,7 +30,7 @@ static struct {
     bool    visible, tracking;
     float   s;
     int     x, y, cw, ch;
-    float   ox, oy, bw, bh;       /* body in canvas pixels */
+    float   ox, oy, bw, bh;
     RECT    anchor, keep;
     int     place;
     wchar_t owner[PATH_CAP];
@@ -170,7 +158,6 @@ void preview_hide(void)
     app_wake();
 }
 
-/* ---------- layout ---------- */
 
 static void layout(void)
 {
@@ -201,7 +188,6 @@ static void layout(void)
             extent = fmaxf(extent, b->h);
         }
     }
-    /* boxes of a row share one height, of a column one width */
     for (int i = 0; i < P.n; i++) {
         if (column) P.box[i].w = extent;
         else P.box[i].h = extent;
@@ -238,7 +224,6 @@ static void layout(void)
         b->dest.right = (LONG)(b->x + b->w - 6.f * s);
         b->dest.bottom = (LONG)(b->y + b->h - 8.f * s);
     }
-    /* the area that keeps the preview open: icon, gap and body */
     RECT body = { bx, by, bx + bw, by + bh };
     UnionRect(&P.keep, &body, &P.anchor);
 }
@@ -251,7 +236,6 @@ static void place_thumbs(void)
         SIZE src = { 0, 0 };
         DwmQueryThumbnailSourceSize(b->thumb, &src);
         RECT r = b->dest;
-        /* keep the window's shape inside the box */
         if (src.cx > 0 && src.cy > 0) {
             float bw = (float)(r.right - r.left), bh = (float)(r.bottom - r.top);
             float k = fminf(bw / (float)src.cx, bh / (float)src.cy);
@@ -272,7 +256,6 @@ static void place_thumbs(void)
     }
 }
 
-/* ---------- drawing ---------- */
 
 static void capture(void)
 {
@@ -315,7 +298,7 @@ static void render(void)
             ui_draw_glyph(c, GL_CLOSE, cx, cy, (int)roundf(9.f * s),
                           P.hot_close ? (Rgba){ 1.f, 1.f, 1.f, 1.f } : th.text2);
         }
-        if (!b->thumb) {                       /* no live image: say so */
+        if (!b->thumb) {
             Rgba ph = th.tile;
             canvas_rrect(c, (float)b->dest.left, (float)b->dest.top, (float)(b->dest.right - b->dest.left),
                          (float)(b->dest.bottom - b->dest.top), 6.f * s, ph, ph, 0.f);
@@ -324,7 +307,6 @@ static void render(void)
     canvas_present(c, P.hwnd, P.x, P.y);
 }
 
-/* ---------- input ---------- */
 
 static void update_hot(void)
 {
@@ -434,7 +416,6 @@ static LRESULT CALLBACK preview_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     return DefWindowProcW(h, msg, wp, lp);
 }
 
-/* ---------- public ---------- */
 
 void preview_show(const Item *it, RECT anchor, int place)
 {

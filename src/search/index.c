@@ -1,15 +1,3 @@
-/*
- * index.c - LiteDock's own file index (see index.h).
- *
- * Layout: one Node (12 bytes) per file or folder with the index of its
- * parent, and the names in one UTF-8 pool, NUL-terminated so the fuzzy
- * matcher reads them in place. A hash of (parent, name) finds a child in
- * O(1), which is what lets the change watcher keep up with busy folders.
- *
- * Threads: the scan and the watchers write under the exclusive lock, the
- * query thread reads under the shared lock. Nothing runs when nobody types
- * and no file changes.
- */
 #include "index.h"
 #include "app/app.h"
 #include "system/system.h"
@@ -25,12 +13,12 @@
 #define F_DIR   1
 #define F_DEAD  2
 #define MAX_ROOTS 26
-#define MAGIC   0x5849444Cu          /* "LDIX" */
+#define MAGIC   0x5849444Cu
 #define VERSION 2u
 
 typedef struct Node {
-    int32_t  parent;                 /* -1 for a root */
-    uint32_t name;                   /* offset into the pool */
+    int32_t  parent;
+    uint32_t name;
     uint16_t len;
     uint16_t flags;
 } Node;
@@ -40,36 +28,32 @@ typedef struct Index {
     int      count, cap;
     char    *pool;
     size_t   used, pcap;
-    int32_t *hash;                   /* open addressing, -1 = empty */
-    int      hcap;                   /* power of two */
+    int32_t *hash;
+    int      hcap;
     int      roots[MAX_ROOTS];
     int      nroots;
-    uint64_t scanned;                /* FILETIME of the last full scan */
+    uint64_t scanned;
 } Index;
 
 static struct {
     SRWLOCK  lock;
     Index    ix;
     volatile LONG scanning, stop, booting, dirty;
-    uint32_t sig;                    /* what the index was built for */
+    uint32_t sig;
     bool     started;
-    /* watchers */
     HANDLE   watch[MAX_ROOTS], watch_thread[MAX_ROOTS];
     int      nwatch;
-    /* query */
     CRITICAL_SECTION qlock;
     HANDLE   qevent, qthread;
-    wchar_t  want[128];              /* the query to run */
-    wchar_t  done[128];              /* the query of the results */
+    wchar_t  want[128];
+    wchar_t  done[128];
     SearchHit hits[HIT_MAX];
     int      nhits;
-    /* the settings the current index follows (copied for the threads) */
     wchar_t  exclude[1024];
     bool     hidden;
     int      scope;
 } X;
 
-/* ---------- the structure ---------- */
 
 static void ix_free(Index *ix)
 {
@@ -133,7 +117,6 @@ static int find_child(const Index *ix, int parent, const char *name, int len)
     return -1;
 }
 
-/* append a node; the hash is kept up to date when it exists */
 static int add_node(Index *ix, int parent, const char *name, int len, int flags)
 {
     if (len <= 0 || len > 1000) return -1;
@@ -168,7 +151,6 @@ static int add_node(Index *ix, int parent, const char *name, int len, int flags)
     return i;
 }
 
-/* the full path of a node, as UTF-16; false if it sits in a removed folder */
 static bool node_path(const Index *ix, int i, wchar_t *out, int cap)
 {
     int chain[128], n = 0;
@@ -190,7 +172,6 @@ static bool node_path(const Index *ix, int i, wchar_t *out, int cap)
     return len > 0;
 }
 
-/* ---------- settings ---------- */
 
 static bool excluded(const wchar_t *name, const wchar_t *full)
 {
@@ -225,7 +206,7 @@ static bool skip_attr(DWORD attr)
 static int list_roots(int scope, wchar_t roots[MAX_ROOTS][MAX_PATH])
 {
     int n = 0;
-    if (scope == 1) {                                           /* the user's folders */
+    if (scope == 1) {
         if (SHGetFolderPathW(NULL, CSIDL_PROFILE, NULL, 0, roots[n]) == S_OK) n++;
         return n;
     }
@@ -253,7 +234,6 @@ static uint32_t settings_sig(void)
     return h;
 }
 
-/* ---------- cache file ---------- */
 
 static bool cache_path(wchar_t *out)
 {
@@ -322,7 +302,7 @@ static bool cache_load(Index *ix, uint32_t sig)
             ix->nroots = (int)h.nroots;
             ix->scanned = h.scanned;
             memcpy(ix->roots, h.roots, sizeof ix->roots);
-            for (int i = 0; i < ix->count && ok; i++)       /* never trust a file blindly */
+            for (int i = 0; i < ix->count && ok; i++)
                 if ((size_t)ix->n[i].name + ix->n[i].len >= ix->used || ix->n[i].parent >= i) ok = false;
             for (int r = 0; r < ix->nroots && ok; r++)
                 if (ix->roots[r] < 0 || ix->roots[r] >= ix->count) ok = false;
@@ -334,7 +314,6 @@ static bool cache_load(Index *ix, uint32_t sig)
     return ok;
 }
 
-/* ---------- scanning ---------- */
 
 static int to_utf8(const wchar_t *w, char *out, int cap)
 {
@@ -342,7 +321,6 @@ static int to_utf8(const wchar_t *w, char *out, int cap)
     return n > 0 ? n - 1 : 0;
 }
 
-/* walk one folder tree into ix below node `top` */
 static void scan_tree(Index *ix, int top, volatile LONG *stop)
 {
     int scap = 4096, sp = 0;
@@ -371,7 +349,7 @@ static void scan_tree(Index *ix, int top, volatile LONG *stop)
             bool link = (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
             int len = to_utf8(nm, name8, sizeof name8);
             int i = add_node(ix, d, name8, len, isdir ? F_DIR : 0);
-            if (i >= 0 && isdir && !link) {                  /* junctions could loop */
+            if (i >= 0 && isdir && !link) {
                 if (sp == scap) {
                     int *g = realloc(stack, (size_t)scap * 2 * sizeof *g);
                     if (!g) continue;
@@ -387,7 +365,6 @@ static void scan_tree(Index *ix, int top, volatile LONG *stop)
     free(stack);
 }
 
-/* scan_tree's buffers are shared: one tree walk at a time */
 static CRITICAL_SECTION g_walk;
 static bool g_walk_ok;
 
@@ -442,10 +419,7 @@ static void rescan_soon(void)
     else InterlockedExchange(&X.scanning, 0);
 }
 
-/* ---------- following changes ---------- */
 
-/* the node for a full path, or -1; with parent_only, the node of its folder
-   and the last name in *leaf */
 static int resolve(const Index *ix, const wchar_t *path, bool parent_only, const wchar_t **leaf)
 {
     int cur = -1;
@@ -479,8 +453,6 @@ static int resolve(const Index *ix, const wchar_t *path, bool parent_only, const
 static void on_added(const wchar_t *full)
 {
     const wchar_t *leaf = NULL;
-    /* most changes happen in folders that are not indexed (caches, temp):
-       find that out before touching the disk */
     AcquireSRWLockShared(&X.lock);
     int known = resolve(&X.ix, full, true, &leaf);
     ReleaseSRWLockShared(&X.lock);
@@ -516,7 +488,7 @@ static void on_removed(const wchar_t *full)
     AcquireSRWLockExclusive(&X.lock);
     int i = resolve(&X.ix, full, false, NULL);
     if (i >= 0 && X.ix.n[i].parent >= 0) {
-        X.ix.n[i].flags |= F_DEAD;                            /* children become unreachable */
+        X.ix.n[i].flags |= F_DEAD;
         InterlockedExchange(&X.dirty, 1);
     }
     ReleaseSRWLockExclusive(&X.lock);
@@ -535,10 +507,10 @@ static DWORD WINAPI watch_main(void *arg)
         DWORD got = 0;
         if (!ReadDirectoryChangesW(h, buf, 64 * 1024, TRUE, FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME,
                                    &got, NULL, NULL))
-            break;                                            /* cancelled at shutdown */
+            break;
         if (X.stop) break;
-        if (got == 0) { rescan_soon(); continue; }           /* too many changes at once */
-        if (X.scanning) continue;                             /* the scan will see them */
+        if (got == 0) { rescan_soon(); continue; }
+        if (X.scanning) continue;
         const FILE_NOTIFY_INFORMATION *fi = (const FILE_NOTIFY_INFORMATION *)buf;
         for (;;) {
             int n = (int)(fi->FileNameLength / sizeof(wchar_t));
@@ -593,7 +565,6 @@ static void stop_watchers(void)
     X.nwatch = 0;
 }
 
-/* ---------- queries ---------- */
 
 typedef struct Cand { double score; int node; } Cand;
 
@@ -643,27 +614,25 @@ static void run_query(const wchar_t *wq)
             const Node *nd = &ix->n[i];
             if ((nd->flags & F_DEAD) || nd->parent < 0) continue;
             const char *nm = ix->pool + nd->name;
-            if (ql <= 2 && _strnicmp(nm, q, (size_t)ql)) continue;   /* one or two letters: names that start so */
+            if (ql <= 2 && _strnicmp(nm, q, (size_t)ql)) continue;
             if (!has_match(q, nm)) continue;
             double sc = match(q, nm);
             if (sc == SCORE_MIN) continue;
             if (sc == SCORE_MAX) sc = 1000.0;
-            /* letters scattered through a long name are noise; keep them only when
-               they fall on word starts ("vsc" for Visual Studio Code) */
             bool sub = false;
             for (const char *h = nm; *h && !sub; h++)
                 if (!_strnicmp(h, q, (size_t)ql)) sub = true;
             if (sub) sc += 1.5;
             else if (sc < 0.6 * (double)ql) continue;
-            if (!_strnicmp(nm, q, (size_t)ql)) sc += 2.0;            /* starts with what was typed */
-            if (nd->len == ql) sc += 1.0;                              /* the whole name */
+            if (!_strnicmp(nm, q, (size_t)ql)) sc += 2.0;
+            if (nd->len == ql) sc += 1.0;
             Cand c = { sc, i };
             heap_push(heap, &hn, HIT_MAX * 2, c);
         }
         qsort(heap, (size_t)hn, sizeof heap[0], by_score);
         for (int k = 0; k < hn && nh < HIT_MAX; k++) {
             SearchHit *h = &hits[nh];
-            if (!node_path(ix, heap[k].node, h->path, MAX_PATH)) continue;   /* in a removed folder */
+            if (!node_path(ix, heap[k].node, h->path, MAX_PATH)) continue;
             const Node *nd = &ix->n[heap[k].node];
             MultiByteToWideChar(CP_UTF8, 0, ix->pool + nd->name, -1, h->name, 128);
             h->name[127] = 0;
@@ -733,10 +702,7 @@ int index_count(bool *scanning)
     return n;
 }
 
-/* ---------- life cycle ---------- */
 
-/* loads the cache, then freshens it once the desktop has settled (or soon,
-   without a cache); runs off the UI thread so startup never waits on disk */
 static DWORD WINAPI boot_main(void *arg)
 {
     (void)arg;
@@ -752,9 +718,6 @@ static DWORD WINAPI boot_main(void *arg)
         ix_free(&old);
         system_changed();
     }
-    /* the watchers keep a loaded index current while LiteDock runs; a full scan
-       again is only needed for changes made while it was not running, so a fresh
-       cache (under 12 hours old) is trusted as it is */
     double age_h = 1e9;
     if (cached) {
         FILETIME ft;
@@ -768,7 +731,6 @@ static DWORD WINAPI boot_main(void *arg)
         InterlockedExchange(&X.booting, 0);
         return 0;
     }
-    /* let the desktop settle first: two minutes with an old cache, ten seconds without */
     DWORD ms = cached ? 120000 : 10000;
     for (DWORD t = 0; t < ms && !X.stop; t += 250) Sleep(250);
     if (!X.stop && InterlockedCompareExchange(&X.scanning, 1, 0) == 0) scan_main(NULL);
@@ -791,7 +753,7 @@ void index_apply(void)
     uint32_t sig = settings_sig();
     if (X.started && sig == X.sig) return;
     if (X.started) index_shutdown();
-    if (X.scanning || X.booting) return;                     /* an old scan is still stopping */
+    if (X.scanning || X.booting) return;
     X.stop = 0;
     X.sig = sig;
     wcsncpy(X.exclude, app.cfg.sr_exclude, 1023);
@@ -819,8 +781,8 @@ void index_shutdown(void)
         CloseHandle(X.qthread);
     }
     if (X.qevent) CloseHandle(X.qevent);
-    for (int i = 0; i < 80 && (X.scanning || X.booting); i++) Sleep(25);   /* both notice stop quickly */
-    if (X.dirty && !X.scanning && X.ix.count) {               /* keep what the watchers saw */
+    for (int i = 0; i < 80 && (X.scanning || X.booting); i++) Sleep(25);
+    if (X.dirty && !X.scanning && X.ix.count) {
         AcquireSRWLockShared(&X.lock);
         cache_save(&X.ix, X.sig);
         ReleaseSRWLockShared(&X.lock);

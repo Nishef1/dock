@@ -99,7 +99,6 @@ jobs:
             gh release create "$GITHUB_REF_NAME" dock.exe LiteDock.zip -R "$REPO" \
               --title "Dock $GITHUB_REF_NAME" --generate-notes --latest
           else
-            # rolling build of main, always at releases/latest/download/dock.exe
             gh release delete latest -R "$REPO" --cleanup-tag --yes || true
             gh release create latest dock.exe LiteDock.zip -R "$REPO" \
               --target "$GITHUB_SHA" --title "Dock (latest build)" --latest \

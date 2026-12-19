@@ -1,7 +1,3 @@
-# Starts dock.exe on the CI runner's desktop, checks that it stays up, and saves
-# screenshots of the dock, the menu bar and the settings window. Each screenshot
-# is also printed to the log as base64 (lines "B64|name|..."), so the log alone
-# shows what was drawn.
 param([string]$Exe = "build/dock.exe", [string]$Out = "shots")
 $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
@@ -52,7 +48,6 @@ $exe = (Resolve-Path $Exe).Path
 $ini = Join-Path (Split-Path $exe) "dock.ini"
 $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
 
-# A colourful wallpaper, so the glass has something to bend and blur.
 $wp = Join-Path $env:RUNNER_TEMP "wallpaper.bmp"
 $bmp = New-Object System.Drawing.Bitmap $screen.Width, $screen.Height
 $g = [System.Drawing.Graphics]::FromImage($bmp)
@@ -145,8 +140,6 @@ if ($bar) {
     else { "No visible Windows tray apps exposed by this runner" }
 }
 
-# Use a foreground fixture rather than relying on the shape of a particular app.
-# Check the change in both directions while the pointer stays away from the Dock.
 $fixture = New-Object System.Windows.Forms.Form
 $fixture.Text = "LiteDock overlap fixture"
 $fixture.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::None
@@ -172,11 +165,9 @@ $fixture.SetBounds(60, 100, 210, 126)
 if (-not (WaitOverlap 0)) { $fixture.Dispose(); Diagnose "IntelliHide did not clear after moving the window away" }
 $fixture.Dispose()
 "IntelliHide detected foreground overlap and cleared after window movement."
-# The remaining screenshot fixtures test an always-visible Dock.
 SetIni "intellihide" "0"
 Start-Sleep -Milliseconds 500
 
-# hover over the dock to show the magnification: the shelf is in the bottom part of the window
 $cx = [int](($dock.Left + $dock.Right) / 2)
 $cy = $dock.Bottom - 30
 [W]::SetCursorPos($cx, $cy) | Out-Null
@@ -187,7 +178,6 @@ Start-Sleep -Milliseconds 700
 Shot "4-hover-moved" $bottom
 if ($p.HasExited) { throw "dock.exe crashed while hovering (code $($p.ExitCode))" }
 
-# idle cost
 [W]::SetCursorPos(400, 300) | Out-Null
 Start-Sleep -Seconds 1
 $p.Refresh()
@@ -198,10 +188,8 @@ $idle = $p.TotalProcessorTime.TotalMilliseconds - $cpu
 "Working set: {0:N1} MB, private memory: {1:N1} MB, CPU while idle for 3 s: {2:N0} ms" -f ($p.WorkingSet64 / 1MB), ($p.PrivateMemorySize64 / 1MB), $idle
 
 
-# search: only the user's folders on the runner (every drive would take minutes)
 if (Test-Path $ini) { SetIni "scope" "folders" }
 
-# ---- window previews with default running-window visibility ----
 $np1 = Start-Process notepad.exe -PassThru
 $np2 = Start-Process notepad.exe -PassThru
 Start-Sleep -Seconds 3
@@ -248,7 +236,6 @@ if ($p.HasExited) { throw "dock.exe crashed while showing previews (code $($p.Ex
 [W]::SetCursorPos(400, 300) | Out-Null
 Start-Sleep -Seconds 1
 
-# ---- the menu bar's own menus and panels ----
 function BarItem($kind) {
     $line = Get-Content $env:LITEDOCK_TRACE | Where-Object { $_ -match "menubar item $kind (\d+) (\d+)" } | Select-Object -Last 1
     if ($line -match "menubar item $kind (\d+) (\d+)") { return @([int]$Matches[1], [int]$Matches[2]) }
@@ -267,7 +254,6 @@ function OpenBar($kind, $name, $w, $h) {
     Start-Sleep -Milliseconds 500
     if ($p.HasExited) { throw "dock.exe crashed after opening $kind (code $($p.ExitCode))" }
 }
-# Notepad is in front, so the bar shows its own File, Edit, ... menus
 Add-Type -AssemblyName Microsoft.VisualBasic
 [Microsoft.VisualBasic.Interaction]::AppActivate($np2.Id) | Out-Null
 Start-Sleep -Seconds 1
@@ -280,7 +266,6 @@ OpenBar "volume" "15-sound" 480 420
 OpenBar "wifi" "16-wifi" 480 420
 OpenBar "input" "17-keyboard" 420 360
 
-# weather for Tehran by latitude and longitude, through dock.ini
 if (Test-Path $ini) {
     SetIni "weather_lat" "35.6892"
     SetIni "weather_lon" "51.3890"
@@ -290,12 +275,10 @@ if (Test-Path $ini) {
     OpenBar "weather" "19-weather" 480 760
 }
 
-# the usage monitor: menu bar metrics and their Activity panels
 OpenBar "stats-cpu" "25-activity-cpu" 480 500
 OpenBar "stats-gpu" "27-activity-gpu" 480 500
 Shot "26-tray" (New-Object System.Drawing.Rectangle ($screen.Width - 520), ($screen.Height - 70), 520, 70)
 
-# Launchpad (a second start with --launchpad opens it), then a search in it
 Start-Process -FilePath $exe -ArgumentList "--launchpad" | Out-Null
 Start-Sleep -Seconds 4
 $launchPanel = WinRect "LiteDockPopup"
@@ -315,8 +298,6 @@ Shot "21-launchpad-search" $null
 Start-Sleep -Milliseconds 600
 if ($p.HasExited) { throw "dock.exe crashed in Launchpad (code $($p.ExitCode))" }
 
-# Spotlight from the menu bar's magnifier; the index covers the user's folders here
-# so it finishes on the runner in a few seconds
 $pt = BarItem "search"
 if ($pt) {
     [W]::Click($pt[0], $pt[1])
@@ -338,7 +319,6 @@ if ($pt) {
     Start-Sleep -Milliseconds 600
     if ($p.HasExited) { throw "dock.exe crashed in Spotlight (code $($p.ExitCode))" }
 }
-# and from the keyboard shortcut, Alt+Space
 [System.Windows.Forms.SendKeys]::SendWait("% ")
 Start-Sleep -Seconds 1
 [System.Windows.Forms.SendKeys]::SendWait("readme")
@@ -349,7 +329,6 @@ Start-Sleep -Milliseconds 600
 Get-Content $env:LITEDOCK_TRACE | Where-Object { $_ -match "launchpad|preview|weather|edges|index|search|spotlight|stats|tray" }
 Stop-Process -Id $np1.Id, $np2.Id -Force -ErrorAction SilentlyContinue
 
-# the settings window: a second start of the exe asks the running one to open it
 Start-Process -FilePath $exe -ArgumentList "--settings" | Out-Null
 Start-Sleep -Seconds 2
 $set = WinRect "LiteDockSettings"
@@ -392,7 +371,6 @@ if ($trayReport -notmatch '^Dock tray diagnostics' -or $trayReport -notmatch 'Ar
 [System.Windows.Forms.SendKeys]::SendWait("{ESC}")
 
 
-# dark theme and the left position, through dock.ini (the dock reloads it live)
 if (Test-Path $ini) {
     SetIni "theme" "dark"
     SetIni "position" "left"
@@ -408,7 +386,6 @@ if (Test-Path $ini) {
     if ($p.HasExited) { throw "dock.exe exited after a settings change (code $($p.ExitCode))" }
 }
 
-# idle cost again, now with the usage monitor running and the index built
 [W]::SetCursorPos(400, 300) | Out-Null
 Start-Sleep -Seconds 2
 $p.Refresh()

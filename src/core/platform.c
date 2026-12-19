@@ -1,6 +1,3 @@
-/*
- * platform.c - see platform.h and common.h.
- */
 #include "platform.h"
 #include <dwmapi.h>
 #include <shlobj.h>
@@ -33,7 +30,7 @@ void enable_per_monitor_dpi(void)
 {
     typedef BOOL (WINAPI *Fn)(HANDLE);
     Fn fn = (Fn)(void *)GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetProcessDpiAwarenessContext");
-    if (fn && fn((HANDLE)(INT_PTR)-4)) return;   /* PER_MONITOR_AWARE_V2 */
+    if (fn && fn((HANDLE)(INT_PTR)-4)) return;
     SetProcessDPIAware();
 }
 
@@ -125,7 +122,6 @@ bool file_time(const wchar_t *path, FILETIME *ft)
     return true;
 }
 
-/* undocumented but stable since Windows 10: blur / acrylic behind a window */
 typedef struct AccentPolicy { int state; int flags; DWORD gradient; int anim; } AccentPolicy;
 typedef struct WinCompAttrData { int attrib; PVOID data; SIZE_T size; } WinCompAttrData;
 typedef BOOL (WINAPI *SetWindowCompositionAttributeFn)(HWND, WinCompAttrData *);
@@ -142,23 +138,23 @@ void set_window_backdrop(HWND h, int kind, bool dark)
     if (!fn || !h) return;
     AccentPolicy ap = { 0, 0, 0, 0 };
     ap.state = kind == 2 ? 4 : (kind == 1 ? 3 : 0);
-    ap.gradient = dark ? 0x40201E1Eu : 0x40F4F2F2u;   /* AABBGGRR tint for acrylic */
-    WinCompAttrData d = { 19 /* WCA_ACCENT_POLICY */, &ap, sizeof ap };
+    ap.gradient = dark ? 0x40201E1Eu : 0x40F4F2F2u;
+    WinCompAttrData d = { 19  , &ap, sizeof ap };
     fn(h, &d);
 }
 
 void set_window_plain(HWND h)
 {
-    DWORD pref = 1;                 /* DWMWCP_DONOTROUND */
+    DWORD pref = 1;
     DwmSetWindowAttribute(h, 33, &pref, sizeof pref);
-    COLORREF none = 0xFFFFFFFEu;    /* DWMWA_COLOR_NONE */
+    COLORREF none = 0xFFFFFFFEu;
     DwmSetWindowAttribute(h, 34, &none, sizeof none);
 }
 
 void set_window_dark_title(HWND h, bool dark)
 {
     BOOL v = dark;
-    DwmSetWindowAttribute(h, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &v, sizeof v);
+    DwmSetWindowAttribute(h, 20  , &v, sizeof v);
 }
 
 void send_chord(WORD mod1, WORD mod2, WORD key)
@@ -184,7 +180,6 @@ bool animate(float *v, float *vel, float target, float dt, float duration, bool 
         if (fabsf(target - *v) < 0.002f) { *v = target; return false; }
         return true;
     }
-    /* under-damped spring that settles in about `duration` */
     float w = 2.f * PI_F / duration * 0.9f, z = 0.62f;
     float vv = vel ? *vel : 0.f;
     int steps = (int)ceilf(dt / (1.f / 240.f));
@@ -222,11 +217,9 @@ bool is_fullscreen_window(HWND fg)
     return r.left <= mon.left && r.top <= mon.top && r.right >= mon.right && r.bottom >= mon.bottom;
 }
 
-/* Diagnostics: when the environment variable LITEDOCK_TRACE names a file,
-   short progress lines are appended to it. Off (and free) otherwise. */
 void trace(const char *fmt, ...)
 {
-    static int state;               /* 0 unknown, 1 off, 2 on */
+    static int state;
     static wchar_t path[MAX_PATH];
     if (state == 0) state = GetEnvironmentVariableW(L"LITEDOCK_TRACE", path, MAX_PATH) ? 2 : 1;
     if (state != 2) return;

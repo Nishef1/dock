@@ -1,13 +1,3 @@
-/*
- * launchpad.c - every app on the computer in one full-screen grid, with
- * search and pages, like Launchpad on a Mac.
- *
- * The list comes from shell:AppsFolder (what the Start menu shows, desktop
- * programs and Store apps alike) and from the folders in [launchpad] folders.
- * It is read on a worker thread each time Launchpad opens; the previous list
- * shows until the new one is ready, so opening is instant after the first time.
- * A bounded background worker resolves and caches icons independently of painting.
- */
 #include "launchpad.h"
 #include "icon_queue.h"
 #include "app/app.h"
@@ -29,7 +19,7 @@
 
 typedef struct LpApp {
     wchar_t name[96];
-    wchar_t path[300];      /* what to open: shell:AppsFolder\<id> or a file */
+    wchar_t path[300];
 } LpApp;
 
 typedef struct IconSlot {
@@ -43,21 +33,19 @@ typedef struct IconSlot {
 static struct {
     CRITICAL_SECTION lock;
     bool    lock_ok;
-    LpApp  *list;           /* the list shown, sorted by name */
+    LpApp  *list;
     int     n;
     volatile LONG busy;
-    /* the open popup */
     wchar_t query[96];
     int     page;
     int     float_category, float_selected;
-    float   slide, slide_v; /* page animation */
+    float   slide, slide_v;
     bool    focus_search, started;
-    bool    armed;            /* a button went down inside Launchpad */
+    bool    armed;
     int     filtered[LP_MAX];
     int     nf;
 } L;
 
-/* ---------- reading the list ---------- */
 
 static const GUID kBhidEnumItems = { 0x94f60519, 0x2850, 0x4924, { 0xaa, 0x5a, 0xd1, 0x5e, 0x84, 0x86, 0x80, 0x39 } };
 static const GUID kIidEnumShellItems = { 0x70629033, 0xe363, 0x4a28, { 0xa5, 0x67, 0x0d, 0xb7, 0x80, 0x06, 0xe6, 0xd7 } };
@@ -80,7 +68,6 @@ static bool contains_i(const wchar_t *hay, const wchar_t *needle)
     return false;
 }
 
-/* entries that are not apps: uninstallers, readme files, web links */
 static bool skip_entry(const wchar_t *name, const wchar_t *target)
 {
     static const wchar_t *bad_ext[] = { L".txt", L".chm", L".pdf", L".htm", L".html", L".url", L".ini", L".log", L".rtf" };
@@ -93,7 +80,7 @@ static bool skip_entry(const wchar_t *name, const wchar_t *target)
 static void add_app(LpApp *list, int *n, const wchar_t *name, const wchar_t *path)
 {
     if (*n >= LP_MAX || !name[0] || !path[0]) return;
-    for (int i = 0; i < *n; i++)                       /* the same app twice */
+    for (int i = 0; i < *n; i++)
         if (!_wcsicmp(list[i].name, name)) return;
     LpApp *a = &list[(*n)++];
     wcsncpy(a->name, name, 95);
@@ -219,7 +206,6 @@ void launchpad_refresh(void)
     }
 }
 
-/* ---------- icons ---------- */
 
 enum { ICON_CACHE = 192, ICON_EMPTY = 0, ICON_WAIT, ICON_LOAD, ICON_READY };
 static IconSlot icon_cache[ICON_CACHE];
@@ -371,7 +357,6 @@ static IconSlot *icon_for(const wchar_t *path, int px, int *budget, bool visible
     return NULL;
 }
 
-/* ---------- for Spotlight ---------- */
 
 static int word_start(const wchar_t *name, const wchar_t *q)
 {
@@ -426,7 +411,6 @@ const Image *launchpad_icon(const wchar_t *path, float px, int *budget, bool *pe
     return slot && slot->ok ? icon_pick(&slot->mips, px) : NULL;
 }
 
-/* ---------- the popup ---------- */
 
 static void filter(void)
 {
@@ -460,7 +444,6 @@ static bool launch(const LpApp *a)
     return true;
 }
 
-/* the blurred, darkened screen behind the grid; drawn once per open */
 static void body(Popup *p, Canvas *c)
 {
     const Image *g = &p->glass.src;
@@ -498,20 +481,13 @@ static void body(Popup *p, Canvas *c)
     canvas_fill_rect(c, 0.f, 0.f, (float)c->w, (float)c->h, (Rgba){0.14f, 0.15f, 0.18f, 1.f});
 }
 
-/* ---------- page layers ----------
- *
- * Each page of icons is drawn once into its own layered window that sits
- * above the backdrop. Sliding between pages then only moves those windows:
- * the compositor does it on the GPU, at the display's refresh rate, and no
- * pixels are drawn or copied while a page moves.
- */
 
 typedef struct Layer {
     HWND     h;
     Canvas   cv;
-    int      page;          /* page drawn into it, or -1 */
-    unsigned stamp;         /* content version it was drawn for */
-    unsigned icons;         /* completed icon-cache revision it saw */
+    int      page;
+    unsigned stamp;
+    unsigned icons;
     uint64_t pending;
     bool     visible;
     int      x, y;
@@ -522,13 +498,11 @@ static struct {
     unsigned stamp;
     int      alpha;
     HWND     owner;
-    /* grid */
     float    scale, W, top, cellw, cellh, gx, isz;
     int      cols, rows, per, pages, label_px, lh;
     unsigned demand_stamp;
     int      demand_page;
-    int      mx0, my0;      /* monitor origin */
-    /* input */
+    int      mx0, my0;
     bool     dragging, drag_armed;
     float    drag_x0, drag_slide0;
     LARGE_INTEGER last;
@@ -566,7 +540,6 @@ static void layers_free(bool fade)
 static int layer_x(int pg) { return G.mx0 + (int)lroundf(((float)pg - L.slide) * G.W); }
 static int layer_y(void) { return G.my0 + (int)lroundf(G.top); }
 
-/* draw one page of icons into a layer */
 static void layer_draw(Layer *l, int pg, int *budget, unsigned icons)
 {
     float s = G.scale;
@@ -619,7 +592,7 @@ static Layer *layer_for(int pg, int keep_a, int keep_b)
 {
     for (int i = 0; i < 3; i++)
         if (G.ly[i].page == pg) return &G.ly[i];
-    for (int i = 0; i < 3; i++)                 /* reuse one that shows no wanted page */
+    for (int i = 0; i < 3; i++)
         if (G.ly[i].page != keep_a && G.ly[i].page != keep_b) return &G.ly[i];
     return &G.ly[0];
 }
@@ -656,7 +629,6 @@ static void layer_patch(Layer *l, int pg, int *budget, unsigned icons)
         canvas_present_rect(c, l->h, l->x, l->y, G.alpha, &dirty);
 }
 
-/* put the visible pages in place */
 static void layers_update(void)
 {
     int first = (int)floorf(L.slide), last = (int)ceilf(L.slide);
@@ -704,7 +676,7 @@ static void layers_update(void)
 static void on_alpha(Popup *p, int alpha)
 {
     (void)p;
-    if (alpha < 0) {                          /* Launchpad closes: fade the pages with it */
+    if (alpha < 0) {
         layers_free(true);
         return;
     }
@@ -713,7 +685,6 @@ static void on_alpha(Popup *p, int alpha)
         if (G.ly[i].h && G.ly[i].visible) layered_pose(&G.ly[i].cv, G.ly[i].h, INT_MIN, INT_MIN, alpha);
 }
 
-/* critically damped: eases into place without overshoot, like a Mac */
 static bool smooth_damp(float *x, float *v, float target, float smooth, float dt)
 {
     float omega = 2.f / fmaxf(smooth, 0.02f), xx = omega * dt;
@@ -748,16 +719,13 @@ static void draw(Popup *p, Ui *u)
         G.my0 = p->y;
         G.alpha = p->shown_alpha;
     }
-    /* Launchpad opens under the pointer, so the release of the click that opened it
-       lands here; only a click that also started here counts */
     if (u->pressed) L.armed = true;
     if (!L.armed) u->released = false;
     Rgba white = { 1.f, 1.f, 1.f, 0.96f }, dim = { 1.f, 1.f, 1.f, 0.55f };
 
-    /* search */
     float fw = 260.f * s, fh = 34.f * s, fx = (W - fw) * 0.5f, fy = 46.f * s;
     UiTheme keep = u->th;
-    ui_theme(&u->th, true);                /* always light text on the dark backdrop */
+    ui_theme(&u->th, true);
     wchar_t before[96];
     wcscpy(before, L.query);
     bool enter = ui_text_field(u, 1, fx, fy, fw, fh, L.query, 96, L"Search", GL_SEARCH, false);
@@ -772,7 +740,6 @@ static void draw(Popup *p, Ui *u)
         G.stamp++;
     }
 
-    /* grid */
     G.scale = s;
     G.W = W;
     G.cellw = 136.f * s;
@@ -794,7 +761,6 @@ static void draw(Popup *p, Ui *u)
     if (L.page >= G.pages) L.page = G.pages - 1;
     if (L.page < 0) L.page = 0;
 
-    /* which item is under the pointer (only on a page at rest) */
     int hot_idx = -1;
     bool at_rest = fabsf(L.slide - (float)L.page) < 0.01f && !G.dragging;
     if (at_rest && u->my >= G.top && u->my < G.top + (float)G.lh) {
@@ -806,7 +772,6 @@ static void draw(Popup *p, Ui *u)
         }
     }
 
-    /* swipe the pages by dragging the background, like a trackpad swipe */
     if (u->pressed && !on_field) {
         G.drag_armed = true;
         G.drag_x0 = u->mx;
@@ -816,7 +781,7 @@ static void draw(Popup *p, Ui *u)
     if (G.dragging) {
         float sl = G.drag_slide0 - (u->mx - G.drag_x0) / W;
         float lo = 0.f, hi = (float)(G.pages - 1);
-        if (sl < lo) sl = lo - (lo - sl) * 0.3f;       /* resist past the ends */
+        if (sl < lo) sl = lo - (lo - sl) * 0.3f;
         if (sl > hi) sl = hi + (sl - hi) * 0.3f;
         L.slide = sl;
         L.slide_v = 0.f;
@@ -860,7 +825,6 @@ static void draw(Popup *p, Ui *u)
         for (int i = 0; i < 3; i++)
             if (G.ly[i].visible) { ShowWindow(G.ly[i].h, SW_HIDE); G.ly[i].visible = false; }
 
-    /* empty or loading */
     float my = G.top + (bottom - G.top) * 0.5f;
     if (L.nf == 0) {
         const wchar_t *msg = L.n == 0 ? L"Finding your apps\x2026" : L"No apps match your search";
@@ -868,7 +832,6 @@ static void draw(Popup *p, Ui *u)
     }
     LeaveCriticalSection(&L.lock);
 
-    /* page dots */
     float dy = H - 42.f * s;
     if (G.pages > 1) {
         float d = 7.f * s, gap = 9.f * s, total = (float)G.pages * d + (float)(G.pages - 1) * gap;
@@ -887,14 +850,12 @@ static void draw(Popup *p, Ui *u)
     (void)white;
     u->th = keep;
 
-    /* only these parts of the backdrop window change after the first frame */
     int pad = (int)(10.f * s);
     p->nclip = 3;
     p->clip[0] = (RECT){ (int)fx - pad, (int)fy - pad, (int)(fx + fw) + pad, (int)(fy + fh) + pad };
     p->clip[1] = (RECT){ 0, (int)(dy - 12.f * s), (int)W, (int)(dy + 20.f * s) };
     p->clip[2] = (RECT){ 0, (int)(my - 16.f * s), (int)W, (int)(my + 16.f * s) };
 
-    /* a click on the background closes Launchpad, as on a Mac */
     if (u->released && !u->consumed && !on_field) p->done = true;
 }
 
@@ -1027,7 +988,7 @@ void launchpad_show(bool search)
     L.focus_search = true;
     memset(&G, 0, sizeof G);
     for (int i = 0; i < 3; i++) G.ly[i].page = -1;
-    (void)search;          /* the field always takes the keyboard; typing starts a search */
+    (void)search;
     Popup p;
     memset(&p, 0, sizeof p);
     const bool floating = app.cfg.launchpad_floating;
@@ -1058,7 +1019,7 @@ void launchpad_show(bool search)
                   float_render_count, float_render_total*ms/float_render_count, float_render_max*ms);
         }
     }
-    layers_free(false);    /* already faded out with the popup, if it faded */
+    layers_free(false);
     dock_background_changed();
     menubar_background_changed();
     open = false;

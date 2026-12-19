@@ -32,10 +32,10 @@ int main(void)
     uint8_t firmware[48] = {0};
     firmware[4] = 40;
     firmware[8] = 17; firmware[9] = 34;
-    firmware[21] = 32;    /* 8 GiB */
-    firmware[24] = 1;    /* locator string */
-    firmware[31] = 2;    /* vendor string */
-    firmware[40] = 0x80; firmware[41] = 0x0c;    /* 3200 MT/s */
+    firmware[21] = 32;
+    firmware[24] = 1;
+    firmware[31] = 2;
+    firmware[40] = 0x80; firmware[41] = 0x0c;
     memcpy(firmware + 42, "A\0B\0\0", 6);
     MemoryDevice dimm[2];
     assert(memory_devices(firmware, sizeof firmware, dimm, 2) == 1);

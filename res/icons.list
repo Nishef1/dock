@@ -1,6 +1,3 @@
-# LiteDock's icons: a code point (the key used in the source, see ui.h) and a
-# Phosphor icon (https://phosphoricons.com, MIT), as weight/name. Only the icons
-# listed here are built into dock.exe.
 E701 regular/wifi-high
 E702 regular/bluetooth
 E706 regular/sun

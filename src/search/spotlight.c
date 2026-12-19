@@ -1,11 +1,3 @@
-/*
- * spotlight.c - the search window (see spotlight.h).
- *
- * A popup in the upper third of the screen with one large field. Apps match
- * at once from Launchpad's list; files and folders come back from the index's
- * query thread a moment later, and the window redraws when they arrive. Up
- * and Down choose, Enter opens, Ctrl+Enter shows the item in File Explorer.
- */
 #include "spotlight.h"
 #include "index.h"
 #include "app/app.h"
@@ -40,18 +32,17 @@ static struct {
     bool     open;
     Popup   *p;
     wchar_t  query[128];
-    wchar_t  asked[128];        /* the query the index was last given */
+    wchar_t  asked[128];
     Row      rows[MAX_APPS + MAX_FILES];
     int      nrows, napps;
     int      sel, mode;
-    bool     files_current;     /* the file results belong to the query */
-    float    hover_y;           /* to tell a moved pointer from a still one */
-    int      max_rows;          /* what fits on this screen */
+    bool     files_current;
+    float    hover_y;
+    int      max_rows;
 } S;
 
 static Rgba col4(float r, float g, float b, float a) { Rgba c = { r, g, b, a }; return c; }
 
-/* ---------- results ---------- */
 
 static void remember_search(const wchar_t *query)
 {
@@ -94,7 +85,7 @@ static void refresh_rows(void)
     int cap = S.max_rows > 0 ? S.max_rows : MAX_APPS + MAX_FILES;
     if (S.nrows > cap) S.nrows = S.napps = cap;
     for (int i = 0; i < nh && S.nrows < cap; i++) {
-        bool dup = false;                          /* an app's own shortcut shows once */
+        bool dup = false;
         for (int k = 0; k < S.napps; k++)
             if (!_wcsicmp(S.rows[k].path, hits[i].path)) dup = true;
         if (dup) continue;
@@ -154,7 +145,6 @@ static bool has_shell_icon(const Row *r)
     return e && (!_wcsicmp(e, L".exe") || !_wcsicmp(e, L".lnk"));
 }
 
-/* ---------- acting ---------- */
 
 static bool open_row(const Row *r, bool reveal)
 {
@@ -190,14 +180,12 @@ static void paste(void)
     CloseClipboard();
 }
 
-/* ---------- drawing ---------- */
 
 static void draw(Popup *p, Ui *u)
 {
     Canvas *c = u->c;
     float s = u->s, ox = p->ox, oy = p->oy, W = p->w;
 
-    /* typing */
     bool enter = false, reveal = false;
     int previous_mode = S.mode;
     bool ctrl = u->key_control || (GetKeyState(VK_CONTROL) & 0x8000) != 0;
@@ -212,13 +200,13 @@ static void draw(Popup *p, Ui *u)
         wchar_t ch = u->chars[i];
         size_t n = wcslen(S.query);
         if (ch == 8) { if (n) S.query[n - 1] = 0; }
-        else if (ch == 127) {                                   /* Ctrl+Backspace: the last word */
+        else if (ch == 127) {
             while (n && S.query[n - 1] == L' ') S.query[--n] = 0;
             while (n && S.query[n - 1] != L' ') S.query[--n] = 0;
         }
         else if (ch == 13 || ch == 10) { enter = true; reveal = ctrl; }
         else if (ch == 22) paste();
-        else if (ch == 1) S.query[0] = 0;                       /* Ctrl+A then typing replaces */
+        else if (ch == 1) S.query[0] = 0;
         else if (ch >= 32 && n < 127) { S.query[n] = ch; S.query[n + 1] = 0; }
     }
     u->nchars = 0;
@@ -234,7 +222,6 @@ static void draw(Popup *p, Ui *u)
     if (u->key == VK_DOWN && S.nrows) S.sel = (S.sel + 1) % S.nrows;
     if (u->key == VK_UP && S.nrows) S.sel = (S.sel + S.nrows - 1) % S.nrows;
 
-    /* the field */
     float fy = oy, fh = FIELD_DIP * s;
     ui_draw_glyph(c, GL_SEARCH, ox + 30.f * s, fy + fh * 0.5f, (int)lroundf(21.f * s), u->th.text2);
     float tx = ox + 54.f * s, avail = (W - 54.f - 22.f) * s;
@@ -301,7 +288,6 @@ static void draw(Popup *p, Ui *u)
     ui_separator(u, ox, oy + y * s, W * s);
     y += 6.f;
 
-    /* the rows */
     bool moved = fabsf(u->my - S.hover_y) > 0.5f;
     S.hover_y = u->my;
     int budget = 24;
@@ -328,7 +314,6 @@ static void draw(Popup *p, Ui *u)
         else ui_draw_glyph(c, r->action ? GL_SETTINGS : r->app ? GL_APPWINDOW : file_glyph(r), icx, icy, (int)lroundf(20.f * s), sel ? t1 : u->th.accent);
         float nx = rx + 12.f * s + isz + 12.f * s;
         float nw = ui_draw_text(c, r->name, nx, icy, (int)lroundf(13.5f * s), FW_MEDIUM, t1, UI_LEFT, rw * 0.5f);
-        /* where it is: the folder, shortened from the left */
         wchar_t where[MAX_PATH];
         if (r->action) wcscpy(where, L"Windows Settings");
         else if (r->app) wcscpy(where, L"Application");
@@ -362,7 +347,6 @@ static void draw(Popup *p, Ui *u)
         y += ROW_DIP;
     }
 
-    /* the status line */
     bool scanning = false;
     int count = index_count(&scanning);
     wchar_t status[160];
@@ -397,7 +381,6 @@ static void draw(Popup *p, Ui *u)
     }
 }
 
-/* ---------- opening ---------- */
 
 bool spotlight_open(void) { return S.open; }
 
@@ -427,8 +410,6 @@ void spotlight_toggle(void)
     int bw = (int)lroundf(width * s);
     int cx = (mi.rcMonitor.left + mi.rcMonitor.right) / 2;
     int top = mi.rcMonitor.top + (mi.rcMonitor.bottom - mi.rcMonitor.top) * 22 / 100;
-    /* rows that fit between there and the bottom of the work area, so the
-       window grows down and never has to move up */
     float room = (float)(mi.rcWork.bottom - top) / s - FIELD_DIP - 38.f - 6.f - 44.f - 40.f - 16.f;
     S.max_rows = (int)(room / ROW_DIP);
     if (S.max_rows > MAX_APPS + MAX_FILES) S.max_rows = MAX_APPS + MAX_FILES;
@@ -440,13 +421,13 @@ void spotlight_toggle(void)
     p.place = POP_BELOW;
     p.anchor.left = cx - bw / 2;
     p.anchor.right = p.anchor.left + 1;
-    p.anchor.bottom = top - (int)lroundf(5.f * s);         /* the popup adds a 5 px gap below its anchor */
+    p.anchor.bottom = top - (int)lroundf(5.f * s);
     p.anchor.top = p.anchor.bottom - 1;
     p.w = width;
     int shown = recent_count < S.max_rows ? recent_count : S.max_rows;
     p.h = FIELD_DIP + 38.f + 30.f + (shown ? 24.f + 28.f*(float)shown : 0.f);
     p.radius = 18.f;
-    p.tick_ms = 530;                          /* the caret blinks; nothing else runs while idle */
+    p.tick_ms = 530;
     S.p = &p;
     popup_run(&p);
     S.p = NULL;

@@ -7,33 +7,27 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   set(CMAKE_BUILD_TYPE Release)
 endif()
 
-# ---------- third-party ----------
 include(FetchContent)
-# inih: small INI parser (BSD-3-Clause). Only ini.c is compiled.
 FetchContent_Declare(inih
   GIT_REPOSITORY https://github.com/benhoyt/inih.git
-  GIT_TAG        523093ea012a3591550a676f9d811557a1243ee0 # r63
+  GIT_TAG        523093ea012a3591550a676f9d811557a1243ee0
   GIT_SHALLOW    FALSE)
-# inih ships no CMakeLists.txt, so this only downloads it
 FetchContent_MakeAvailable(inih)
 
 add_library(inih STATIC ${inih_SOURCE_DIR}/ini.c)
 target_include_directories(inih PUBLIC ${inih_SOURCE_DIR})
 target_compile_definitions(inih PUBLIC INI_MAX_LINE=2048 INI_ALLOW_NO_VALUE=1 INI_STOP_ON_FIRST_ERROR=0)
 
-# cJSON: small JSON parser (MIT), for the weather. Only cJSON.c is compiled.
 FetchContent_Declare(cjson
   GIT_REPOSITORY https://github.com/DaveGamble/cJSON.git
   GIT_TAG        v1.7.18
   GIT_SHALLOW    TRUE
-  SOURCE_SUBDIR  do-not-build)   # skip its own CMakeLists; we build one file
+  SOURCE_SUBDIR  do-not-build)
 FetchContent_MakeAvailable(cjson)
 
 add_library(cjson STATIC ${cjson_SOURCE_DIR}/cJSON.c)
 target_include_directories(cjson PUBLIC ${cjson_SOURCE_DIR})
 
-# NanoSVG (zlib): parses and rasterises the icon set. Header-only; compiled once
-# in src/ui/icons.c.
 FetchContent_Declare(nanosvg
   GIT_REPOSITORY https://github.com/memononen/nanosvg.git
   GIT_TAG        239e102ec2c691f2902e20ace2ed36ee4a35cfe6
@@ -41,7 +35,6 @@ FetchContent_Declare(nanosvg
   SOURCE_SUBDIR  do-not-build)
 FetchContent_MakeAvailable(nanosvg)
 
-# fzy (MIT): the fuzzy matcher behind Spotlight-style search. Only match.c.
 FetchContent_Declare(fzy
   GIT_REPOSITORY https://github.com/jhawthorn/fzy.git
   GIT_TAG        1.1
@@ -55,8 +48,6 @@ if(MSVC)
   target_include_directories(fzy PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/cmake/shim)
 endif()
 
-# Phosphor Icons (MIT): the SVG icons. Only the ones listed in res/icons.list
-# are compiled in, as strings in a generated C file.
 FetchContent_Declare(phosphor
   URL      https://registry.npmjs.org/@phosphor-icons/core/-/core-2.1.1.tgz
   URL_HASH SHA256=313332be6190b724da24107addd781799b48bf76b13963f24501112ffe1baadd
@@ -64,7 +55,6 @@ FetchContent_Declare(phosphor
   SOURCE_SUBDIR  do-not-build)
 FetchContent_MakeAvailable(phosphor)
 
-# Vazirmatn (SIL OFL 1.1): the bundled UI font, registered privately from resources.
 FetchContent_Declare(vazirmatn
   URL      https://github.com/rastikerdar/vazirmatn/releases/download/v33.003/vazirmatn-v33.003.zip
   URL_HASH SHA256=0a9afd41967e6f57096a56a181a23f81a2b999b62f1f2a4e4b26736580854fdb
@@ -72,7 +62,6 @@ FetchContent_Declare(vazirmatn
   SOURCE_SUBDIR  do-not-build)
 FetchContent_MakeAvailable(vazirmatn)
 
-# generated: icons_data.c (the SVGs) and assets.rc (the fonts)
 set(GEN ${CMAKE_CURRENT_BINARY_DIR}/gen)
 file(MAKE_DIRECTORY ${GEN})
 file(STRINGS ${CMAKE_CURRENT_SOURCE_DIR}/res/icons.list ICON_LINES REGEX "^[0-9A-Fa-f]+ +[a-z]")
@@ -98,7 +87,6 @@ file(CONFIGURE OUTPUT ${GEN}/assets.rc CONTENT
 206 RCDATA \"${VAZIR_TTF}/Vazirmatn-SemiBold.ttf\"
 " @ONLY)
 
-# ---------- LiteDock ----------
 set(LITEDOCK_SOURCES
   src/app/main.c
   src/core/config.c

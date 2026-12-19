@@ -1,23 +1,7 @@
-/*
- * display.c - brightness, Night Shift and dark mode.
- *
- * Brightness: on laptops the built-in panel follows the power plan's
- * "display brightness" setting (powrprof), which is what the Windows slider
- * changes too. External monitors are driven over DDC/CI (dxva2), where the
- * monitor supports it. Both libraries are loaded at run time, and the slow
- * DDC/CI calls run on a worker thread.
- *
- * Night Shift warms the screen with a gamma ramp (SetDeviceGammaRamp), the
- * technique f.lux and Redshift use. LiteDock puts the ramp back when it quits.
- *
- * Dark mode flips the two "use light theme" values Windows keeps for apps
- * and for the system, then tells open windows that the colors changed.
- */
 #include "system.h"
 #include <math.h>
 #include <string.h>
 
-/* ---------- brightness: power plan (laptop panel) ---------- */
 
 static const GUID kSubVideo  = {0x7516b95f,0xf776,0x4464,{0x8c,0x53,0x06,0x16,0x7f,0x40,0xcc,0x99}};
 static const GUID kBrightness= {0xaded5e82,0xb909,0x4619,{0x99,0x49,0xf5,0xd7,0x1d,0xac,0x0b,0xcb}};
@@ -27,7 +11,6 @@ typedef DWORD (WINAPI *ReadIdxFn)(HKEY, const GUID *, const GUID *, const GUID *
 typedef DWORD (WINAPI *WriteIdxFn)(HKEY, const GUID *, const GUID *, const GUID *, DWORD);
 typedef DWORD (WINAPI *SetSchemeFn)(HKEY, const GUID *);
 
-/* ---------- brightness: DDC/CI (external monitors) ---------- */
 
 typedef struct { HANDLE h; WCHAR desc[128]; } PhysMon;
 typedef BOOL (WINAPI *NumPhysFn)(HMONITOR, LPDWORD);
@@ -40,8 +23,8 @@ enum { BR_UNKNOWN, BR_PROBING, BR_PANEL, BR_DDC, BR_NONE };
 
 static struct {
     LONG  mode;
-    float level;               /* 0..1, last known */
-    float want;                /* pending DDC write, -1 none */
+    float level;
+    float want;
     LONG  writer;
     GetSchemeFn get_scheme; ReadIdxFn read_ac, read_dc; WriteIdxFn write_ac, write_dc; SetSchemeFn set_scheme;
     NumPhysFn nphys; GetPhysFn getphys; DestroyPhysFn destroy; GetBrFn getbr; SetBrFn setbr;
@@ -73,11 +56,10 @@ static void panel_write(float v)
     DWORD val = (DWORD)lrintf(clampf(v, 0.f, 1.f) * 100.f);
     br.write_ac(NULL, scheme, &kSubVideo, &kBrightness, val);
     br.write_dc(NULL, scheme, &kSubVideo, &kBrightness, val);
-    br.set_scheme(NULL, scheme);                 /* applies the change */
+    br.set_scheme(NULL, scheme);
     LocalFree(scheme);
 }
 
-/* run fn on every DDC/CI monitor; returns how many answered */
 static int ddc_each(bool write, float v, float *read)
 {
     if (!br.nphys) return 0;
@@ -122,7 +104,6 @@ static DWORD WINAPI probe_thread(void *arg)
         if (!(br.getphys && br.destroy && br.getbr && br.setbr)) br.nphys = NULL;
     }
 
-    /* a lid means a built-in panel, which follows the power plan */
     SYSTEM_POWER_CAPABILITIES caps;
     bool lid = false;
     typedef BOOLEAN (WINAPI *CapsFn)(SYSTEM_POWER_CAPABILITIES *);
@@ -158,7 +139,7 @@ static DWORD WINAPI ddc_writer(void *arg)
         float w = br.want;
         if (w < 0) break;
         br.want = -1.f;
-        ddc_each(true, w, NULL);               /* slow: ~50 ms per monitor */
+        ddc_each(true, w, NULL);
     }
     InterlockedExchange(&br.writer, 0);
     return 0;
@@ -170,7 +151,7 @@ void display_set_brightness(float v)
     br.level = v;
     if (br.mode == BR_PANEL) panel_write(v);
     else if (br.mode == BR_DDC) {
-        br.want = v;                           /* only the latest value is written */
+        br.want = v;
         if (InterlockedCompareExchange(&br.writer, 1, 0) == 0) {
             HANDLE t = CreateThread(NULL, 0, ddc_writer, NULL, 0, NULL);
             if (t) CloseHandle(t);
@@ -179,14 +160,11 @@ void display_set_brightness(float v)
     }
 }
 
-/* ---------- Night Shift ---------- */
 
 static float shift;
 
 static void apply_gamma(float s)
 {
-    /* blackbody-ish: 6500 K at 0, about 3400 K at 1. Windows refuses ramps
-       that stray too far from identity, so the blue floor stays at 0.58. */
     float gr = 1.f, gg = 1.f - 0.20f * s, gb = 1.f - 0.42f * s;
     WORD ramp[3][256];
     for (int i = 0; i < 256; i++) {
@@ -218,7 +196,6 @@ void night_shift_set(float s)
     apply_gamma(s);
 }
 
-/* ---------- dark mode ---------- */
 
 bool dark_mode(void) { return system_is_dark(); }
 
@@ -241,7 +218,7 @@ void dark_mode_set(bool dark)
     RegSetValueExW(k, L"AppsUseLightTheme", 0, REG_DWORD, (const BYTE *)&light, sizeof light);
     RegSetValueExW(k, L"SystemUsesLightTheme", 0, REG_DWORD, (const BYTE *)&light, sizeof light);
     RegCloseKey(k);
-    HANDLE t = CreateThread(NULL, 0, broadcast_theme, NULL, 0, NULL);  /* slow apps must not stall us */
+    HANDLE t = CreateThread(NULL, 0, broadcast_theme, NULL, 0, NULL);
     if (t) CloseHandle(t);
 }
 

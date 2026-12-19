@@ -1,21 +1,8 @@
-/*
- * radios.c - the Wi-Fi and Bluetooth on/off switches, and paired Bluetooth
- * devices.
- *
- * The switches use Windows.Devices.Radios, the same WinRT API the Windows
- * quick settings use. C has no WinRT projection, so the few interfaces we
- * need are declared here by hand from their published IIDs and method
- * order, and combase.dll is loaded at run time. Every call runs on a short
- * worker thread because radio changes take a moment.
- *
- * Paired devices come from bluetoothapis.dll (also loaded at run time).
- */
 #include "system.h"
 #include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
 
-/* ---------- hand-written WinRT declarations ---------- */
 
 typedef struct HSTR__ *HSTR;
 
@@ -110,13 +97,12 @@ static bool rt_load(void)
     return rt.ok;
 }
 
-/* wait for an async operation; true when it completed */
 static bool await(Insp *op)
 {
     AsyncInfo *info = NULL;
     if (FAILED(op->v->QueryInterface(op, &kIID_AsyncInfo, (void **)&info)) || !info) return false;
     int status = 0;
-    for (int i = 0; i < 500; i++) {                       /* up to 10 s */
+    for (int i = 0; i < 500; i++) {
         if (FAILED(info->v->get_Status(info, &status))) { status = 3; break; }
         if (status != 0) break;
         Sleep(20);
@@ -126,11 +112,10 @@ static bool await(Insp *op)
     return status == 1;
 }
 
-/* ---------- shared state ---------- */
 
 static CRITICAL_SECTION lock;
 static INIT_ONCE once = INIT_ONCE_STATIC_INIT;
-static int  state[4] = {-1, -1, -1, -1};                  /* by RadioKind */
+static int  state[4] = {-1, -1, -1, -1};
 static LONG busy;
 static BtDevice bt[16];
 static int      nbt;
@@ -142,7 +127,6 @@ static BOOL CALLBACK init_lock(PINIT_ONCE o, PVOID p, PVOID *c)
     return TRUE;
 }
 
-/* ---------- paired Bluetooth devices ---------- */
 
 typedef struct {
     DWORD dwSize;
@@ -215,9 +199,6 @@ int bt_devices(BtDevice *out, int cap)
     return n;
 }
 
-/* When WinRT lists no Bluetooth radio (older builds, some drivers), ask the
- * classic Bluetooth API whether a radio is present. It only finds a radio
- * that is switched on, so "present" means on here. */
 typedef struct { DWORD dwSize; } BtRadioParams;
 typedef HANDLE (WINAPI *BtFirstRadioFn)(const BtRadioParams *, HANDLE *);
 typedef BOOL   (WINAPI *BtCloseRadioFn)(HANDLE);
@@ -246,16 +227,15 @@ static void bt_fallback(void)
     LeaveCriticalSection(&lock);
 }
 
-/* ---------- the worker ---------- */
 
-typedef struct Job { int kind; int want; } Job;          /* want -1: only read */
+typedef struct Job { int kind; int want; } Job;
 
 static DWORD WINAPI worker(void *arg)
 {
     Job job = *(Job *)arg;
     free(arg);
     if (!rt_load()) goto done;
-    rt.ro_init(1);                                        /* multithreaded */
+    rt.ro_init(1);
 
     HSTR cls = NULL;
     static const wchar_t kClass[] = L"Windows.Devices.Radios.Radio";
@@ -265,7 +245,7 @@ static DWORD WINAPI worker(void *arg)
     rt.del(cls);
     if (FAILED(hr) || !st) goto done;
 
-    static LONG asked;                                    /* GetRadiosAsync can list nothing until access is asked once */
+    static LONG asked;
     if (job.want >= 0 || InterlockedExchange(&asked, 1) == 0) {
         Insp *acc = NULL;
         if (SUCCEEDED(st->v->RequestAccessAsync(st, &acc)) && acc) {
@@ -348,7 +328,7 @@ void radio_set(int kind, bool on)
 {
     InitOnceExecuteOnce(&once, init_lock, NULL, NULL);
     EnterCriticalSection(&lock);
-    if (kind >= 0 && kind < 4 && state[kind] >= 0) state[kind] = on;   /* show it at once */
+    if (kind >= 0 && kind < 4 && state[kind] >= 0) state[kind] = on;
     LeaveCriticalSection(&lock);
     start(kind, on ? 1 : 0);
 }

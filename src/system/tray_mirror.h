@@ -11,7 +11,7 @@ typedef struct TrayMirrorEntry {
     uint64_t id;
     wchar_t name[96];
     bool has_pixels;
-    int size;                /* cropped native size; px holds size*size pixels */
+    int size;
     uint32_t px[TRAY_PX * TRAY_PX];
 } TrayMirrorEntry;
 

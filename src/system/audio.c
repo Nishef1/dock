@@ -1,10 +1,3 @@
-/*
- * audio.c - volume, mute and the output device, through Core Audio.
- *
- * Choosing the default output uses IPolicyConfig, the interface the Windows
- * sound settings use themselves; it is undocumented but has kept the same
- * shape since Windows 7.
- */
 #include "system.h"
 #include "app/app.h"
 #include "menubar/menubar.h"

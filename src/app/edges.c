@@ -1,11 +1,3 @@
-/*
- * edges.c - hot corners and the top edge.
- *
- * A low-level mouse hook is installed only while a hidden menu bar or a hot
- * corner needs it, and it does almost nothing per move: it compares the
- * pointer with the selected display's edges. A corner fires once the pointer
- * has rested in it for a moment, and again only after it has left.
- */
 #include "edges.h"
 #include "app.h"
 #include "core/platform.h"
@@ -16,7 +8,7 @@
 static struct {
     HHOOK    hook;
     RECT     mon;
-    int      corner;        /* 0 none, 1 TL, 2 TR, 3 BL, 4 BR */
+    int      corner;
     bool     fired, at_top;
     UINT_PTR timer;
 } E;

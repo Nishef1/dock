@@ -1,6 +1,3 @@
-/*
- * input.c - keyboard layouts (the menu bar's input menu) and the emoji shortcut.
- */
 #include "system.h"
 #include <string.h>
 #include <wchar.h>
