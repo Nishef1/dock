@@ -1,6 +1,6 @@
-# How LiteDock is organised
+# How Dock is organised
 
-LiteDock is one process with one UI thread. Its main windows are the dock, the menu
+Dock is one process with one UI thread. Its main windows are the dock, the menu
 bar and (when open) the settings window; menus, panels, window previews and Launchpad
 are short-lived layered windows on top. Each lives in its own module; they share the
 config, the renderer, the UI kit and the shell and system helpers. Slow work (listing
@@ -37,7 +37,7 @@ src/
               popup.[ch]    a glass popup window with its own modal loop; switching
                             between menu bar items while one is open
               menu.[ch]     shows any HMENU (an app's real menu or our own) as a
-                            LiteDock menu, with submenus and keyboard navigation
+                            Dock menu, with submenus and keyboard navigation
   system/     system.h      one header for what the panels read and change
               audio.c       volume, mute, output devices (Core Audio)
               radios.c      Wi-Fi and Bluetooth on/off (Windows.Devices.Radios),
@@ -65,7 +65,7 @@ src/
               panels.[ch]   the panels behind the bar items: Control Center, Network,
                             sound, Bluetooth, battery, keyboard, weather, calendar,
                             Activity
-  search/     index.[ch]    LiteDock's own file index: a background scan, a cache file,
+  search/     index.[ch]    Dock's own file index: a background scan, a cache file,
                             live updates (ReadDirectoryChangesW) and fuzzy queries (fzy)
               spotlight.[ch] the search window: apps from Launchpad, files from the index
   settings/   settings.[ch] the settings window, drawn macOS-style with ui/ and built
@@ -99,8 +99,8 @@ docs/                       this file and DEPENDENCIES.md
 - **System knowledge stays in `system/`.** Panels call plain functions such as
   `audio_volume()` or `wifi_scan()`; optional Windows DLLs (`wlanapi`, `powrprof`,
   `dxva2`, `bluetoothapis`) are loaded on first use, so a PC without them still runs
-  LiteDock and the matching control just says it is not available.
-- **Our own menus.** Every menu bar item opens a LiteDock popup (`ui/popup.c`), never
+  Dock and the matching control just says it is not available.
+- **Our own menus.** Every menu bar item opens a Dock popup (`ui/popup.c`), never
   a Windows flyout. An app's real menu bar is read with `GetMenu()` and shown through
   `ui/menu.c`; the chosen command is posted back to the app as `WM_COMMAND`.
 - **Animation on the GPU.** While a popup or a Launchpad page moves, only its

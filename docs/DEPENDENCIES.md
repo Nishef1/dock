@@ -1,6 +1,6 @@
 # Dependencies
 
-LiteDock keeps its dependency list short on purpose: it should start in a blink and
+Dock keeps its dependency list short on purpose: it should start in a blink and
 use almost no memory. Where a well-known library does a job well, we use it instead
 of writing our own; where Windows already ships the piece, we use Windows.
 
@@ -63,7 +63,7 @@ the search box) are sent. Nothing is sent when the weather item is turned off.
 ## Why Apple's own icons and font are not used
 
 Apple's SF Symbols and SF Pro may only be used in apps for Apple's own platforms, so
-LiteDock cannot ship them on Windows. Phosphor (MIT) and Inter (OFL) are open
+Dock cannot ship them on Windows. Phosphor (MIT) and Inter (OFL) are open
 alternatives drawn in a very similar style, and they look the same on every PC
 because they are built into the exe instead of borrowed from Windows.
 
@@ -76,6 +76,6 @@ because they are built into the exe instead of borrowed from Windows.
 | A GUI toolkit (Qt, GTK, Dear ImGui…) | Each would multiply the exe size and memory use for one settings window; plain Win32 controls look native and cost nothing. |
 | A bigger JSON library (Jansson, json-c…) | cJSON is one C file and reads the two small weather answers just fine. |
 | IP-based location for the weather | It would send the user's IP to another service without asking; picking a city or coordinates is explicit. |
-| Windows Search (the indexer) | It may be turned off or slow, and the request was for a search of our own. LiteDock keeps its own small index (`src/search/`). |
-| Everything SDK / reading the NTFS change journal | Fast, but the journal needs administrator rights; LiteDock runs as a normal user. |
+| Windows Search (the indexer) | It may be turned off or slow, and the request was for a search of our own. Dock keeps its own small index (`src/search/`). |
+| Everything SDK / reading the NTFS change journal | Fast, but the journal needs administrator rights; Dock runs as a normal user. |
 | A JSON/TOML config | INI is what Windows users expect to hand-edit, and inih is tiny and battle-tested. |

@@ -1422,7 +1422,7 @@ static void show_menu(int idx)
         AppendMenuW(m, MF_STRING | (cfg()->magnify ? MF_CHECKED : 0), ID_MAGNIFY, L"Magnification");
         AppendMenuW(m, MF_SEPARATOR, 0, NULL);
         AppendMenuW(m, MF_STRING, ID_SETTINGS, L"Dock Settings\x2026");
-        AppendMenuW(m, MF_STRING, ID_EXIT, L"Quit LiteDock");
+        AppendMenuW(m, MF_STRING, ID_EXIT, L"Quit " APP_NAME);
     }
     int cmd = run_menu(m, idx);
     DestroyMenu(m);       /* also destroys the submenu */

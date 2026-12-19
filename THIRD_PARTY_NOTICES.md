@@ -1,6 +1,6 @@
 # Third-party notices
 
-LiteDock links the following third-party code, icons and font into `dock.exe`, and
+Dock links the following third-party code, icons and font into `dock.exe`, and
 shows data from one online service.
 
 ## inih r63

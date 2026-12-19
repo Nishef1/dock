@@ -97,11 +97,11 @@ jobs:
           zip -q LiteDock.zip dock.exe README.md THIRD_PARTY_NOTICES.md
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             gh release create "$GITHUB_REF_NAME" dock.exe LiteDock.zip -R "$REPO" \
-              --title "LiteDock $GITHUB_REF_NAME" --generate-notes --latest
+              --title "Dock $GITHUB_REF_NAME" --generate-notes --latest
           else
             # rolling build of main, always at releases/latest/download/dock.exe
             gh release delete latest -R "$REPO" --cleanup-tag --yes || true
             gh release create latest dock.exe LiteDock.zip -R "$REPO" \
-              --target "$GITHUB_SHA" --title "LiteDock (latest build)" --latest \
+              --target "$GITHUB_SHA" --title "Dock (latest build)" --latest \
               --notes "Built automatically from ${GITHUB_SHA::7} on main. Download **dock.exe** and run it."
           fi

@@ -31,7 +31,7 @@ internal sealed class Program : Application
         base.OnStartup(e);
         ShutdownMode = ShutdownMode.OnMainWindowClose;
         MainWindow = new Window {
-            Title = "LiteDock Notifications", Width = 430, Height = 320, MinHeight = 300, MinWidth = 385,
+            Title = "Dock Notifications", Width = 430, Height = 320, MinHeight = 300, MinWidth = 385,
             WindowStartupLocation = WindowStartupLocation.CenterScreen
         };
         var box = new StackPanel { Margin = new Thickness(22) };
@@ -157,7 +157,7 @@ internal sealed class Program : Application
         if (banner is not null || !connected || quitting || !pending.TryDequeue(out var item)) return;
         var reach = SystemParameters.WorkArea;
         var win = new Window {
-            Title = "LiteDock banner", Width = 354, SizeToContent = SizeToContent.Height,
+            Title = "Dock banner", Width = 354, SizeToContent = SizeToContent.Height,
             Left = Math.Max(reach.Left + 8, reach.Right - 370), Top = reach.Top + 16,
             WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize, AllowsTransparency = true,
             Background = Brushes.Transparent, ShowActivated = false, ShowInTaskbar = false, Topmost = true, Focusable = false

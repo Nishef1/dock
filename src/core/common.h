@@ -33,7 +33,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 
-#define APP_NAME      L"LiteDock"
+#define APP_NAME      L"Dock"
 #define APP_VERSION   L"3.1.0"
 #define PATH_CAP      1024
 

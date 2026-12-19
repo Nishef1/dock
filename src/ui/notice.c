@@ -146,7 +146,7 @@ static void show(const wchar_t *title, const wchar_t *body, wchar_t drive)
     RECT mon, work;
     display_area(&mon, &work);
     N.h = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
-                          L"LiteDockNotice", L"LiteDock notification", WS_POPUP,
+                          L"LiteDockNotice", APP_NAME L" notification", WS_POPUP,
                           work.right-2, work.top+2, 1, 1, NULL, NULL, app.inst, NULL);
     if (!N.h) return;
     N.drive = drive;
@@ -193,7 +193,7 @@ void notice_frame(float dt)
 
 void notice_preview(void)
 {
-    show(L"LiteDock notification preview", L"This is an example banner. No apps were accessed.", 0);
+    show(APP_NAME L" notification preview", L"This is an example banner. No apps were accessed.", 0);
 }
 
 void notice_device_event(WPARAM event, LPARAM detail)

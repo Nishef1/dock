@@ -505,7 +505,7 @@ static float draw_settings_box(float bx, float y, float bw, bool wide_only, int 
             (!searching || settings_match(w.query, s->title, kGroupTitles[group], s->key))) rows[n++] = i;
     }
     bool startup = !wide_only && group == GROUP_BEHAVIOUR &&
-                   (!searching || settings_match(w.query, L"Start LiteDock with Windows", kGroupTitles[group], "startup"));
+                   (!searching || settings_match(w.query, L"Start " APP_NAME L" with Windows", kGroupTitles[group], "startup"));
     bool sample = !wide_only && group == GROUP_MENUBAR &&
                   (!searching || settings_match(w.query, L"Preview notification banner", kGroupTitles[group], "notice_preview"));
     if (matched) *matched += n + (startup ? 1 : 0) + (sample ? 1 : 0);
@@ -528,7 +528,7 @@ static float draw_settings_box(float bx, float y, float bw, bool wide_only, int 
     }
     if (startup) {
         if (n) ui_separator(&w.u, bx + S(14), ry, bw - S(28));
-        ui_draw_text(w.u.c, L"Start LiteDock with Windows", bx + S(14), ry + S(20), px13(), FW_NORMAL, w.u.th.text, UI_LEFT, 0.f);
+        ui_draw_text(w.u.c, L"Start " APP_NAME L" with Windows", bx + S(14), ry + S(20), px13(), FW_NORMAL, w.u.th.text, UI_LEFT, 0.f);
         bool on = app_startup_enabled();
         if (mac_switch(ID_STARTUP, bx + bw - S(50), ry + S(20), on)) app_set_startup(!on);
     }
@@ -938,7 +938,7 @@ static void run_action(void)
     }
     case ACT_DEFAULTS: {
         if (MessageBoxW(w.wnd, L"Reset all settings to their defaults? Pinned Dock items will be kept.",
-                        L"Restore LiteDock defaults", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) break;
+                        L"Restore " APP_NAME L" defaults", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) break;
         Config c;
         config_defaults(&c);
         w.u.focus = w.last_focus = 0;
@@ -1233,7 +1233,7 @@ void settings_open(void)
     DWORD style = WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_THICKFRAME | WS_CLIPCHILDREN;
     w.u.mx = w.u.my = -1e6f;
     w.app_sel = 0;
-    w.wnd = CreateWindowExW(WS_EX_APPWINDOW, L"LiteDockSettings", L"LiteDock Settings", style,
+    w.wnd = CreateWindowExW(WS_EX_APPWINDOW, L"LiteDockSettings", APP_NAME L" Settings", style,
                             (work.left + work.right - ww) / 2, (work.top + work.bottom - wh) / 2, ww, wh,
                             NULL, NULL, app.inst, NULL);
     if (!w.wnd) return;

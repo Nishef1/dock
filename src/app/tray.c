@@ -216,8 +216,8 @@ static void show_menu(POINT pt)
     HMENU m = CreatePopupMenu();
     AppendMenuW(m, MF_STRING, CMD_ACTIVITY, L"Activity");
     AppendMenuW(m, MF_SEPARATOR, 0, NULL);
-    AppendMenuW(m, MF_STRING, CMD_SETTINGS, L"LiteDock Settings\x2026");
-    AppendMenuW(m, MF_STRING, CMD_QUIT, L"Quit LiteDock");
+    AppendMenuW(m, MF_STRING, CMD_SETTINGS, APP_NAME L" Settings\x2026");
+    AppendMenuW(m, MF_STRING, CMD_QUIT, L"Quit " APP_NAME);
     SetForegroundWindow(t.owner);
     RECT a = { pt.x, pt.y, pt.x + 1, pt.y + 1 };
     int cmd = menu_track_at(m, a, POP_ABOVE);

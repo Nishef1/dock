@@ -1000,7 +1000,7 @@ static HMENU system_menu(void)
     AppendMenuW(m, MF_STRING, ID_ABOUT, L"About This PC");
     AppendMenuW(m, MF_SEPARATOR, 0, NULL);
     AppendMenuW(m, MF_STRING, ID_SYSSETTINGS, L"System Settings\x2026");
-    AppendMenuW(m, MF_STRING, ID_DOCKSETTINGS, L"LiteDock Settings\x2026");
+    AppendMenuW(m, MF_STRING, ID_DOCKSETTINGS, APP_NAME L" Settings\x2026");
     AppendMenuW(m, MF_STRING, ID_LAUNCHPAD, L"Launchpad");
     AppendMenuW(m, MF_SEPARATOR, 0, NULL);
     AppendMenuW(m, MF_STRING, ID_FORCEQUIT, L"Force Quit\x2026\tCtrl+Shift+Esc");
@@ -1012,7 +1012,7 @@ static HMENU system_menu(void)
     AppendMenuW(m, MF_STRING, ID_LOCK, L"Lock Screen\tWin+L");
     AppendMenuW(m, MF_STRING, ID_SIGNOUT, L"Sign Out\x2026");
     AppendMenuW(m, MF_SEPARATOR, 0, NULL);
-    AppendMenuW(m, MF_STRING, ID_QUIT_LITEDOCK, L"Quit LiteDock");
+    AppendMenuW(m, MF_STRING, ID_QUIT_LITEDOCK, L"Quit " APP_NAME);
     return m;
 }
 
@@ -1524,7 +1524,7 @@ bool menubar_create(void)
                                  L"LiteDockMenuBarBackdrop", L"", WS_POPUP, mon.left, mon.top, 1, 1,
                                  NULL, NULL, app.inst, NULL);
     b.hwnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
-                             L"LiteDockMenuBar", L"LiteDock Menu Bar", WS_POPUP, mon.left, mon.top, 1, 1,
+                             L"LiteDockMenuBar", APP_NAME L" Menu Bar", WS_POPUP, mon.left, mon.top, 1, 1,
                              b.backdrop, NULL, app.inst, NULL);
     if (!b.hwnd || !b.backdrop) return false;
     set_window_plain(b.backdrop);

@@ -429,7 +429,7 @@ void preview_show(const Item *it, RECT anchor, int place)
         wc.lpszClassName = L"LiteDockPreview";
         RegisterClassExW(&wc);
         P.hwnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
-                                 L"LiteDockPreview", L"LiteDock", WS_POPUP, 0, 0, 1, 1, NULL, NULL, app.inst, NULL);
+                                 L"LiteDockPreview", APP_NAME, WS_POPUP, 0, 0, 1, 1, NULL, NULL, app.inst, NULL);
         if (!P.hwnd) return;
     }
     stop_peek();

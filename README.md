@@ -1,4 +1,4 @@
-# LiteDock
+# Dock
 
 A macOS-style dock **and menu bar** for Windows 10 and 11, written in C11 and the Win32 API.
 One small executable, no runtime, no background CPU when you are not touching it.
@@ -62,7 +62,7 @@ One small executable, no runtime, no background CPU when you are not touching it
 - **Drive connection banners** show a small notification when a local volume becomes available. Open the drive from its banner, or turn the feature off in Menu bar settings. **Preview Notification** works without a device. No network volumes are announced and no drive is opened automatically.
 - Across the top of the selected screen; maximised windows stop below it. Height and
   text size are adjustable, and it can hide itself until the pointer reaches the top.
-- Every item opens LiteDock's own menu or glass panel, not a Windows flyout:
+- Every item opens Dock's own menu or glass panel, not a Windows flyout:
   - **System menu:** About This PC, System Settings, Task Manager, Sleep, Restart,
     Shut Down, Lock, Sign Out.
   - **The front app's icon, name and menus:** its real menus for classic Windows apps,
@@ -113,7 +113,7 @@ reading, input simulation, or persistent screen captures are used.
 weekday, numeral script, and 12/24-hour time or Windows defaults. The popup month
 grid can follow that selection or use an independent calendar. Right-click the
 date or clock to open these settings. The Persian month grid starts on Saturday
-and reads right to left. The settings affect LiteDock only, not the Windows clock.
+and reads right to left. The settings affect Dock only, not the Windows clock.
 
 Right-click the menu bar's usage strip for each metric's display mode; Usage Settings has a
 colour picker. Amount means equivalent busy logical CPU cores, RAM in use, VRAM in use
@@ -123,7 +123,7 @@ disk activity. Network shows either transfer rate or adapter totals. See
 
 **Spotlight search** (Alt+Space, or the magnifier in the menu bar)
 - Finds apps and every file and folder on your drives as you type, ranked by how well
-  the name matches. LiteDock keeps its **own index**; it does not use Windows Search.
+  the name matches. Dock keeps its **own index**; it does not use Windows Search.
 - The first index is built in the background at low priority, then saved
   (`%LOCALAPPDATA%\LiteDock\index.bin`) so the next start is instant. Changes are
   followed live as files are created, renamed and deleted.
@@ -157,7 +157,7 @@ publishes a versioned release.
 
 ## Build
 
-LiteDock uses CMake 3.20+ and fetches its two libraries (inih and cJSON) at configure time.
+Dock uses CMake 3.20+ and fetches its two libraries (inih and cJSON) at configure time.
 
 ```sh
 # MinGW-w64, cross-compiling from Linux or macOS
@@ -242,11 +242,11 @@ app = shell:RecycleBinFolder
 - Window previews use the same live thumbnails as the Windows taskbar. Minimised
   windows show their last picture.
 - Weather comes from [Open-Meteo](https://open-meteo.com/) (free, no key). Only the
-  coordinates you chose are sent; LiteDock never looks up your location from your IP.
+  coordinates you chose are sent; Dock never looks up your location from your IP.
 - Badges show when an app asks for attention (a flashing taskbar button); Windows
   does not share unread counts with other programs.
 - Liquid Glass copies the screen behind the bar a few times a second at most, and
-  only when something changed. If Windows will not let LiteDock leave its own windows
+  only when something changed. If Windows will not let Dock leave its own windows
   out of that copy, it switches to the Windows blur style by itself.
 - The blur and acrylic styles use a long-stable but undocumented Windows API
   (`SetWindowCompositionAttribute`); so does the dark-mode switch in the Control Center.
@@ -260,10 +260,10 @@ app = shell:RecycleBinFolder
   later); temperatures are not shown, because Windows has no standard way to read them
   without a driver.
 
-**What Windows does not let a separate program do** (so these are not in LiteDock):
+**What Windows does not let a separate program do** (so these are not in Dock):
 - Show what is playing (song title, artwork) in the Control Center; the media keys work.
 - Turn Focus / Do Not Disturb, airplane mode or the built-in Night light on and off.
-  The Control Center's Night Shift is LiteDock's own colour filter instead.
+  The Control Center's Night Shift is Dock's own colour filter instead.
 - Connect a Bluetooth device from the list; the Bluetooth switch works, and the list
   opens Windows' Bluetooth page.
 - Change the brightness of an external monitor that does not support DDC/CI.

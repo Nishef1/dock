@@ -249,7 +249,7 @@ static const wchar_t kRunKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\
 bool app_startup_enabled(void)
 {
     DWORD sz = 0;
-    return RegGetValueW(HKEY_CURRENT_USER, kRunKey, APP_NAME, RRF_RT_REG_SZ, NULL, NULL, &sz) == ERROR_SUCCESS;
+    return RegGetValueW(HKEY_CURRENT_USER, kRunKey, L"LiteDock", RRF_RT_REG_SZ, NULL, NULL, &sz) == ERROR_SUCCESS;
 }
 
 void app_set_startup(bool on)
@@ -257,12 +257,12 @@ void app_set_startup(bool on)
     HKEY k;
     if (RegOpenKeyExW(HKEY_CURRENT_USER, kRunKey, 0, KEY_SET_VALUE, &k) != ERROR_SUCCESS) return;
     if (!on) {
-        RegDeleteValueW(k, APP_NAME);
+        RegDeleteValueW(k, L"LiteDock");
     } else {
         wchar_t exe[MAX_PATH], cmd[MAX_PATH + 4];
         GetModuleFileNameW(NULL, exe, MAX_PATH);
         swprintf(cmd, MAX_PATH + 4, L"\"%ls\"", exe);
-        RegSetValueExW(k, APP_NAME, 0, REG_SZ, (const BYTE *)cmd, (DWORD)((wcslen(cmd) + 1) * sizeof(wchar_t)));
+        RegSetValueExW(k, L"LiteDock", 0, REG_SZ, (const BYTE *)cmd, (DWORD)((wcslen(cmd) + 1) * sizeof(wchar_t)));
     }
     RegCloseKey(k);
 }

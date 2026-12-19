@@ -189,7 +189,7 @@ bool popup_open(Popup *p)
     layout(p);
     if (!p->plain && app.cfg.fast_popups && p->t < 1.f) p->t = 0.24f;
     DWORD ex = WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | (p->no_activate ? WS_EX_NOACTIVATE : 0);
-    p->hwnd = CreateWindowExW(ex, L"LiteDockPopup", L"LiteDock", WS_POPUP, p->x, p->y, p->cw, p->ch,
+    p->hwnd = CreateWindowExW(ex, L"LiteDockPopup", APP_NAME, WS_POPUP, p->x, p->y, p->cw, p->ch,
                               NULL, NULL, app.inst, NULL);
     if (!p->hwnd) return false;
     float actual = (float)win_dpi(p->hwnd) / 96.f;

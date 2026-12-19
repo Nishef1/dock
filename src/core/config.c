@@ -420,7 +420,7 @@ bool config_write_default(const wchar_t *file)
     wchar_t *t = (wchar_t *)malloc(cap * sizeof(wchar_t));
     if (!t) return false;
 #define PUT(...) do { n += (size_t)swprintf(t + n, cap - n, __VA_ARGS__); } while (0)
-    PUT(L"; LiteDock settings. Right-click the dock > Dock Settings to change them with a\r\n");
+    PUT(L"; " APP_NAME L" settings. Right-click the dock > Dock Settings to change them with a\r\n");
     PUT(L"; live preview, or edit this file: the dock reloads the moment it is saved.\r\n");
     PUT(L"; Sizes are in pixels at 100%% display scaling; times are in milliseconds.\r\n");
     for (int si = 0; si < kSectionCount; si++)

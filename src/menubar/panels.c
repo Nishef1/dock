@@ -415,7 +415,7 @@ static void draw_control(Popup *p, Ui *u)
 
     /* quick actions */
     struct { const wchar_t *g, *label; } q[4] = {
-        { GL_CAMERA, L"Screenshot" }, { GL_LOCK, L"Lock" }, { GL_BATTERY, L"Battery" }, { GL_SETTINGS, L"LiteDock" } };
+        { GL_CAMERA, L"Screenshot" }, { GL_LOCK, L"Lock" }, { GL_BATTERY, L"Battery" }, { GL_SETTINGS, APP_NAME } };
     float qw = (W - 24.f) / 4.f;
     for (int i = 0; i < 4; i++) {
         float cx = 12.f + qw * ((float)i + 0.5f);
@@ -790,7 +790,7 @@ static void draw_calendar(Popup *p, Ui *u)
         ui_draw_text(u->c, t, cx, cy, (int)lroundf(12.5f * s), is_today ? FW_SEMIBOLD : FW_NORMAL, tc, UI_CENTER, 0.f);
     }
     y += 28.f * (float)rows + 8.f;
-    if (footer_link(u, p, 989, y, L"Customize LiteDock Clock\x2026")) {
+    if (footer_link(u, p, 989, y, L"Customize " APP_NAME L" Clock\x2026")) {
         p->done = true;
         settings_open_group(GROUP_WEATHER);
     }
