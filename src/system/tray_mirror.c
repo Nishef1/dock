@@ -1,5 +1,6 @@
 #include "tray_mirror.h"
 #include "tray_input.h"
+#include "core/platform.h"
 #include <uiautomationclient.h>
 #include <oleauto.h>
 #include <stdlib.h>
@@ -61,7 +62,14 @@ static void end_shot(Shot *s)
 static bool owner_at(HWND tray, LONG x, LONG y)
 {
     POINT p = {x, y};
-    return GetAncestor(WindowFromPoint(p), GA_ROOT) == tray;
+    HWND hit = WindowFromPoint(p);
+    if (!hit) return false;
+    if (GetAncestor(hit, GA_ROOT) == tray) return true;
+    if (GetAncestor(hit, GA_ROOTOWNER) != tray) return false;
+    DWORD a = 0, b = 0;
+    GetWindowThreadProcessId(tray, &a);
+    GetWindowThreadProcessId(hit, &b);
+    return a && a == b;
 }
 
 static bool grab_icon(Shot *s, HWND tray, RECT b, UINT dpi, TrayMirrorEntry *out)
@@ -82,17 +90,25 @@ static bool grab_icon(Shot *s, HWND tray, RECT b, UINT dpi, TrayMirrorEntry *out
        here would soften what the menu bar is about to downscale anyway. */
     int n = want < TRAY_PX ? want : TRAY_PX;
     memset(out->px, 0, sizeof out->px);
-    if (n == want) {
-        if (!BitBlt(s->dc, 0, 0, n, n, s->screen, x, y, SRCCOPY)) return false;
-    } else {
-        SetStretchBltMode(s->dc, HALFTONE);
-        SetBrushOrgEx(s->dc, 0, 0, NULL);
-        if (!StretchBlt(s->dc, 0, 0, TRAY_PX, TRAY_PX, s->screen, x, y, want, want, SRCCOPY)) return false;
-    }
-    GdiFlush();
-    if (!owner_at(tray, x + want / 2, y + want / 2)) return false;
     out->size = n;
-    return tray_pixels(s->bits, n, out->px);
+    const DWORD rops[] = { SRCCOPY | CAPTUREBLT, SRCCOPY };
+    for (int i = 0; i < (int)ARRAYSIZE(rops); i++) {
+        BOOL copied;
+        if (n == want) {
+            copied = BitBlt(s->dc, 0, 0, n, n, s->screen, x, y, rops[i]);
+        } else {
+            SetStretchBltMode(s->dc, HALFTONE);
+            SetBrushOrgEx(s->dc, 0, 0, NULL);
+            copied = StretchBlt(s->dc, 0, 0, TRAY_PX, TRAY_PX, s->screen, x, y, want, want, rops[i]);
+        }
+        if (!copied) continue;
+        GdiFlush();
+        if (!owner_at(tray, x, y) || !owner_at(tray, x+edge, y) ||
+            !owner_at(tray, x, y+edge) || !owner_at(tray, x+edge, y+edge) ||
+            !owner_at(tray, x+want/2, y+want/2)) return false;
+        if (tray_pixels(s->bits, n, out->px)) return true;
+    }
+    return false;
 }
 
 static uint64_t runtime_id(IUIAutomationElement *e)
@@ -239,6 +255,7 @@ static int scan(IUIAutomation *u, TrayMirrorEntry *out, int limit, bool refresh,
     bool use_shot = refresh && n > 0 && begin_shot(&shot);
     UINT dpi = win_dpi(shell);
     int result = refresh ? (n < limit ? n : limit) : 0;
+    int captured = 0;
     for (int i = 0; i < n; i++) {
         Candidate *a = &found[i];
         if (i < result) {
@@ -246,13 +263,15 @@ static int scan(IUIAutomation *u, TrayMirrorEntry *out, int limit, bool refresh,
             x->id = a->id;
             wcscpy(x->name, a->name);
             x->has_pixels = use_shot && grab_icon(&shot, shell, a->rect, dpi, x);
-            if (!x->has_pixels) memset(x->px, 0, sizeof x->px);
+            if (x->has_pixels) captured++;
+            else memset(x->px, 0, sizeof x->px);
         }
         if (click && click == a->id && wcscmp(name, a->name) == 0 && !*clicked)
             *clicked = right_click ? native_context(shell, a, from, at) : invoke(a->element);
         IUIAutomationElement_Release(a->element);
     }
     end_shot(&shot);
+    if (refresh && result) trace("tray mirror: artwork captured %d/%d", captured, result);
     return result;
 }
 
