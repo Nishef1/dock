@@ -1,4 +1,5 @@
 #include "glass.h"
+#include "glass_geometry.h"
 #include "core/platform.h"
 #include <dwmapi.h>
 #include <math.h>
@@ -112,7 +113,7 @@ bool glass_capture_reduced(Glass *g, RECT rc, int blur_px, const HWND *exclude, 
 
     if (g->src.w != w || g->src.h != h) {
         image_free(&g->src);
-        if (!image_alloc(&g->src, w, h)) return false;
+        if (!image_alloc(&g->src, w, h)) { g->clean = false; return false; }
     }
     for (size_t i = 0; i < n; i++) g->src.px[i] = px[i] | 0xFF000000u;
     image_blur(&g->src, blur_px);
@@ -174,6 +175,9 @@ void glass_rrect(Canvas *c, const Glass *g, int ox, int oy,
     if (y1 > c->h) y1 = c->h;
 
     float sx0 = (float)(ox - g->rc.left), sy0 = (float)(oy - g->rc.top);
+    float scale_x = glass_texel_scale(g->src.w, g->rc.right - g->rc.left);
+    float scale_y = glass_texel_scale(g->src.h, g->rc.bottom - g->rc.top);
+    if (scale_x <= 0.f || scale_y <= 0.f) return;
 
     float bevel = fmaxf(4.f * p->scale, fminf(r * 1.15f, hh));
     float rim = fmaxf(1.f, 1.75f * p->scale);
@@ -186,7 +190,8 @@ void glass_rrect(Canvas *c, const Glass *g, int ox, int oy,
     for (int py = y0; py < y1; py++) {
         uint32_t *row = c->px + (size_t)py * (size_t)c->w;
         float fy = (float)py + 0.5f, dy = fy - cy, qy = fabsf(dy) - (hh - r);
-        int src_y = (int)clampf((float)py + sy0, 0.f, (float)(g->src.h - 1));
+        float sy = glass_texel_position(fy, sy0, scale_y);
+        int src_y = (int)clampf(sy, 0.f, (float)(g->src.h - 1));
         const uint32_t *src_row = g->src.px + (size_t)src_y * (size_t)g->src.w;
         for (int px = x0; px < x1; px++) {
             float fx = (float)px + 0.5f, dx = fx - cx, qx = fabsf(dx) - (hw - r);
@@ -199,7 +204,7 @@ void glass_rrect(Canvas *c, const Glass *g, int ox, int oy,
 
             float cr, cg, cb;
             float k = t < bevel ? 1.f - clampf(t, 0.f, bevel) / bevel : 0.f;
-            float sx = fx + sx0, sy = fy + sy0;
+            float sx = glass_texel_position(fx, sx0, scale_x);
             float facing = 0.f;
             if (k > 0.f) {
                 float nx, ny;
@@ -212,9 +217,9 @@ void glass_rrect(Canvas *c, const Glass *g, int ox, int oy,
                 if (dy < 0.f) ny = -ny;
                 facing = nx * lx + ny * ly;
                 float bend = p->refraction * k * k * (3.f - 2.f * k);
-                sample(&g->src, sx + nx * bend, sy + ny * bend, &cr, &cg, &cb);
+                sample(&g->src, sx + nx * bend * scale_x, sy + ny * bend * scale_y, &cr, &cg, &cb);
             } else {
-                int x = (int)clampf((float)px + sx0, 0.f, (float)(g->src.w - 1));
+                int x = (int)clampf(sx, 0.f, (float)(g->src.w - 1));
                 uint32_t p = src_row[x];
                 cr = (float)((p >> 16) & 255u) / 255.f;
                 cg = (float)((p >> 8) & 255u) / 255.f;

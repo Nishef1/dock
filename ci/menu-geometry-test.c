@@ -1,4 +1,5 @@
 #include "ui/menu_geometry.h"
+#include "render/glass_geometry.h"
 #include "system/memory_devices.h"
 #include "system/cpu_model.h"
 #include <string.h>
@@ -11,6 +12,16 @@
 
 int main(void)
 {
+    assert(glass_texel_scale(120, 240) == 0.5f);
+    assert(glass_texel_position(210.f, -30.f, 0.5f) == 90.f);
+    assert(glass_texel_position(210.f, -30.f, 1.f) == 180.f);
+    assert(glass_texel_position(240.f, 0.f, glass_texel_scale(121, 241)) > 120.f);
+    assert(glass_texel_position(240.f, 0.f, glass_texel_scale(121, 241)) < 121.f);
+    assert(glass_texel_scale(120, 0) == 0.f);
+    GlassBounds panel = glass_body_bounds(-60, 100, 360, 300, 30, 30);
+    assert(panel.left == -30 && panel.top == 130 && panel.right == 270 && panel.bottom == 370);
+    GlassBounds expanded = glass_body_bounds(-60, 100, 410, 353, 45, 45);
+    assert(expanded.left == -15 && expanded.top == 145 && expanded.right == 305 && expanded.bottom == 408);
     float usage = cpu_process_pct(5000000, 10000000, 1000, 16);
     assert(usage > 3.12f && usage < 3.13f);
     assert(cpu_process_pct(20, 10, 1000, 16) < 0.f);

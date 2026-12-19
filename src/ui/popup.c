@@ -1,4 +1,5 @@
 #include "popup.h"
+#include "render/glass_geometry.h"
 #include "menu_geometry.h"
 #include "app/app.h"
 #include "core/platform.h"
@@ -168,7 +169,8 @@ static void capture(Popup *p)
     int n = app_windows(ex, 4);
     for (int i = 0; i < g_depth && n < MAX_STACK + 4; i++)
         if (g_stack[i]->hwnd) ex[n++] = g_stack[i]->hwnd;
-    RECT rc = { p->x, p->y, p->x + p->cw, p->y + p->ch };
+    GlassBounds body = glass_body_bounds(p->x, p->y, p->cw, p->ch, (int)p->ox, (int)p->oy);
+    RECT rc = { body.left, body.top, body.right, body.bottom };
     int blur = (int)lroundf((p->plain ? 46.f : 32.f) * p->s);
     glass_capture_reduced(&p->glass, rc, blur, ex, n, p->place == POP_FULLSCREEN && p->plain ? 4 : p->first_glass ? 2 : 1);
 }
@@ -214,7 +216,9 @@ bool popup_open(Popup *p)
         canvas_present_alpha(&p->cv, p->hwnd, p->x, p->y, 0);
     }
     ShowWindow(p->hwnd, SW_SHOWNOACTIVATE);
-    if (!p->plain && !p->first_glass && app.cfg.fast_popups && app.cfg.style != STYLE_SOLID)
+    if (!p->plain && app.cfg.style != STYLE_SOLID &&
+        ((!p->first_glass && app.cfg.fast_popups) ||
+         (p->first_glass && !measure_first && !p->glass.clean)))
         SetTimer(p->hwnd, TIMER_POPUP_GLASS, 130, NULL);
     if (!p->no_activate) {
         SetForegroundWindow(p->hwnd);
@@ -448,6 +452,8 @@ static void render(Popup *p)
         if (p->plain || (app.cfg.style != STYLE_SOLID && (!app.cfg.fast_popups || p->first_glass))) {
             capture(p);
             if (first_surface) trace("popup: first glass after layout %dx%d ready=%d", p->cw, p->ch, (int)p->glass.clean);
+            if (p->first_glass && !p->plain && !p->glass.clean)
+                SetTimer(p->hwnd, TIMER_POPUP_GLASS, 130, NULL);
         } else if (app.cfg.style != STYLE_SOLID) {
             p->glass.clean = false;
             SetTimer(p->hwnd, TIMER_POPUP_GLASS, 130, NULL);
