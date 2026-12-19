@@ -102,7 +102,7 @@ F140 regular/note-pencil
 F141 regular/calculator
 F142 regular/terminal-window
 F143 bold/magnifying-glass-bold
-F144 bold/speaker-high-bold
-F145 bold/speaker-low-bold
-F146 bold/speaker-none-bold
-F147 bold/speaker-slash-bold
+F144 fill/speaker-simple-high-fill
+F145 fill/speaker-simple-low-fill
+F146 fill/speaker-simple-none-fill
+F147 fill/speaker-simple-slash-fill
