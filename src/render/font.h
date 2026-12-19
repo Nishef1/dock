@@ -4,7 +4,7 @@
 #include "core/common.h"
 
 #define FONT_BUILTIN L"Vazirmatn"
-#define FONT_DEFAULT L"Microsoft YaHei UI"
+#define FONT_DEFAULT L"Segoe UI Variable Text"
 
 bool font_available(const wchar_t *face);
 bool font_configure(bool quality, bool bold, float scale);

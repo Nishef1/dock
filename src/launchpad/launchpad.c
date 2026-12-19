@@ -24,10 +24,12 @@ typedef struct LpApp {
     wchar_t path[300];
     wchar_t artwork[MAX_PATH];
     int category;
+    LpUsage usage;
 } LpApp;
 
 typedef struct ScanFolders { wchar_t apps[1024], games[1024]; } ScanFolders;
 typedef struct CategoryOverride { char key[17]; int category; } CategoryOverride;
+typedef struct UsageEntry { char key[17]; LpUsage usage; } UsageEntry;
 
 typedef struct IconSlot {
     wchar_t  path[300];
@@ -45,7 +47,11 @@ static struct {
     volatile LONG busy;
     ScanFolders *pending;
     CategoryOverride overrides[LP_MAX];
+    unsigned catalog_stamp, policy_stamp;
     int override_count;
+    CategoryOverride policies[LP_MAX];
+    int policy_count;
+    bool policy_ready;
     bool context_pending, pick_game_folder, filter_dirty;
     POINT context_at;
     LpApp context_app;
@@ -258,8 +264,106 @@ static void read_configured_folders(LpApp *list, int *n, wchar_t *folders, bool 
     }
 }
 
+static int by_usage_key(const void *a, const void *b)
+{
+    return strcmp(((const UsageEntry *)a)->key, ((const UsageEntry *)b)->key);
+}
+
+static void usage_identity(const wchar_t *name, char key[17])
+{
+    const wchar_t shell[] = L"shell:AppsFolder\\";
+    if (!_wcsnicmp(name, shell, ARRAYSIZE(shell) - 1)) name += ARRAYSIZE(shell) - 1;
+    lp_category_key(name, key);
+}
+
+static void read_usage_key(const wchar_t *group, UsageEntry *entries, int *n, int cap)
+{
+    wchar_t path[192];
+    swprintf(path, ARRAYSIZE(path), L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\UserAssist\\%ls\\Count", group);
+    HKEY key;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, path, 0, KEY_QUERY_VALUE, &key) != ERROR_SUCCESS) return;
+    for (DWORD i = 0; i < 8192 && *n < cap; ++i) {
+        wchar_t name[1024], expanded[1024];
+        unsigned char record[96];
+        DWORD chars = ARRAYSIZE(name), bytes = sizeof record, type = 0;
+        LONG status = RegEnumValueW(key, i, name, &chars, NULL, &type, record, &bytes);
+        if (status == ERROR_NO_MORE_ITEMS) break;
+        if (status != ERROR_SUCCESS || type != REG_BINARY || chars >= ARRAYSIZE(name)) continue;
+        LpUsage usage = lp_usage_read(record, bytes);
+        if (!usage.launches) continue;
+        for (DWORD j = 0; j < chars; j++) name[j] = lp_rot13(name[j]);
+        name[chars] = 0;
+        const wchar_t *identity = name;
+        if (chars > 39 && name[0] == L'{' && name[37] == L'}' && name[38] == L'\\') {
+            wchar_t guid[39];
+            wmemcpy(guid, name, 38);
+            guid[38] = 0;
+            GUID folder;
+            PWSTR dir = NULL;
+            if (SUCCEEDED(CLSIDFromString(guid, &folder)) &&
+                SUCCEEDED(SHGetKnownFolderPath(&folder, KF_FLAG_DONT_VERIFY, NULL, &dir)) && dir) {
+                int len = swprintf(expanded, ARRAYSIZE(expanded), L"%ls%ls", dir, name + 38);
+                if (len > 0 && len < (int)ARRAYSIZE(expanded)) identity = expanded;
+            }
+            CoTaskMemFree(dir);
+        }
+        if (identity[0] == L'{' || !*identity || !_wcsicmp(identity, L"UEME_CTLSESSION")) continue;
+        usage_identity(identity, entries[*n].key);
+        entries[(*n)++].usage = usage;
+    }
+    RegCloseKey(key);
+}
+
+static LpUsage find_usage(UsageEntry *entries, int count, const wchar_t *identity)
+{
+    UsageEntry needle = {0};
+    usage_identity(identity, needle.key);
+    UsageEntry *found = bsearch(&needle, entries, (size_t)count, sizeof *entries, by_usage_key);
+    return found ? found->usage : (LpUsage){0};
+}
+
+static void apply_windows_usage(LpApp *list, int n)
+{
+    DWORD tracking = 1, bytes = sizeof tracking;
+    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+                     L"Start_TrackProgs", RRF_RT_REG_DWORD, NULL, &tracking, &bytes) == ERROR_SUCCESS && !tracking) return;
+    enum { USAGE_CAP = 8192 };
+    UsageEntry *entries = malloc(USAGE_CAP * sizeof *entries);
+    if (!entries) return;
+    int count = 0;
+    read_usage_key(L"{CEBFF5CD-ACE2-4F4F-9178-9926F41749EA}", entries, &count, USAGE_CAP);
+    read_usage_key(L"{F4E57C4B-2036-45F0-A9AB-443BCFE33D9F}", entries, &count, USAGE_CAP);
+    qsort(entries, (size_t)count, sizeof *entries, by_usage_key);
+    int unique = 0;
+    for (int i = 0; i < count; ++i) {
+        if (!unique || by_usage_key(&entries[unique - 1], &entries[i])) entries[unique++] = entries[i];
+        else if (lp_usage_order(entries[i].usage, entries[unique - 1].usage) < 0) entries[unique - 1].usage = entries[i].usage;
+    }
+    static const PROPERTYKEY target_key = {
+        {0xb9b4b3fc, 0x2b51, 0x4a42, {0xb5, 0xd8, 0x32, 0x41, 0x46, 0xaf, 0xcf, 0x25}}, 2
+    };
+    if (unique) for (int i = 0; i < n; ++i) {
+        LpApp *a = &list[i];
+        a->usage = find_usage(entries, unique, a->path);
+        if (_wcsnicmp(a->path, L"shell:AppsFolder\\", 17) && !ends_with(a->path, L".lnk")) continue;
+        IShellItem2 *item = NULL;
+        if (SUCCEEDED(SHCreateItemFromParsingName(a->path, NULL, &IID_IShellItem2, (void **)&item)) && item) {
+            PWSTR target = NULL;
+            if (SUCCEEDED(IShellItem2_GetString(item, &target_key, &target)) && target) {
+                LpUsage fallback = find_usage(entries, unique, target);
+                if (lp_usage_order(fallback, a->usage) < 0) a->usage = fallback;
+            }
+            CoTaskMemFree(target);
+            IShellItem2_Release(item);
+        }
+    }
+    free(entries);
+}
+
 static int by_name(const void *a, const void *b)
 {
+    int usage = lp_usage_order(((const LpApp *)a)->usage, ((const LpApp *)b)->usage);
+    if (usage) return usage;
     return CompareStringEx(LOCALE_NAME_USER_DEFAULT, LINGUISTIC_IGNORECASE | SORT_DIGITSASNUMBERS,
                            ((const LpApp *)a)->name, -1, ((const LpApp *)b)->name, -1, NULL, NULL, 0) - 2;
 }
@@ -282,13 +386,14 @@ static DWORD WINAPI scan_thread(void *arg)
             read_desktop(list, &n, &FOLDERID_PublicDesktop);
             read_configured_folders(list, &n, folders->games, true);
             read_configured_folders(list, &n, folders->apps, false);
+            apply_windows_usage(list, n);
             qsort(list, (size_t)n, sizeof *list, by_name);
             trace("launchpad: %d apps (%d from the Applications folder) in %lu ms", n, from_shell, GetTickCount() - t0);
         }
         free(folders);
         EnterCriticalSection(&L.lock);
         LpApp *old = list ? L.list : NULL;
-        if (list) { L.list = list; L.n = n; }
+        if (list) { L.list = list; L.n = n; ++L.catalog_stamp; }
         folders = L.pending;
         L.pending = NULL;
         if (!folders) InterlockedExchange(&L.busy, 0);
@@ -500,10 +605,54 @@ static IconSlot *icon_for(const wchar_t *path, int px, int *budget, bool visible
 }
 
 
+static int by_category_key(const void *a, const void *b);
+
+static void read_policy(void *ctx, const char *key, const char *value)
+{
+    (void)ctx;
+    if (strlen(key) != 16 || value[0] < '1' || value[0] > '3' || value[1] || L.policy_count >= LP_MAX) return;
+    CategoryOverride *entry = &L.policies[L.policy_count++];
+    memcpy(entry->key, key, sizeof entry->key);
+    entry->category = value[0] - '0';
+}
+
+static void reload_policy(void)
+{
+    L.policy_count = 0;
+    config_read_section(app.cfg_path, "launchpad-result-options", read_policy, NULL);
+    qsort(L.policies, (size_t)L.policy_count, sizeof L.policies[0], by_category_key);
+    L.policy_ready = true;
+    ++L.policy_stamp;
+    L.filter_dirty = true;
+}
+
+int launchpad_result_policy(const wchar_t *path)
+{
+    if (!L.policy_ready) reload_policy();
+    if (!L.policy_count || !*path) return 0;
+    CategoryOverride key = {0};
+    lp_category_key(path, key.key);
+    const CategoryOverride *entry = bsearch(&key, L.policies, (size_t)L.policy_count, sizeof L.policies[0], by_category_key);
+    return entry ? entry->category : 0;
+}
+
+bool launchpad_result_option(const wchar_t *path, int option)
+{
+    if (!path || !*path || (option != LP_RESULT_PIN && option != LP_RESULT_HIDE)) return false;
+    char key[17];
+    lp_category_key(path, key);
+    int policy = launchpad_result_policy(path) ^ option;
+    wchar_t value[2] = {(wchar_t)(L'0' + policy), 0};
+    if (!config_set(app.cfg_path, "launchpad-result-options", key, value)) return false;
+    reload_policy();
+    return true;
+}
+
 static int word_start(const wchar_t *name, const wchar_t *q)
 {
     size_t n = wcslen(q);
     if (!n) return 0;
+    if (!_wcsicmp(name, q)) return 4;
     if (!_wcsnicmp(name, q, n)) return 3;
     for (const wchar_t *p = name + 1; *p; p++)
         if (!iswalnum(p[-1]) && !_wcsnicmp(p, q, n)) return 2;
@@ -514,25 +663,54 @@ static int by_hit(const void *a, const void *b)
 {
     const AppHit *x = a, *y = b;
     if (x->score != y->score) return y->score - x->score;
-    return _wcsicmp(x->name, y->name);
+    if (x->pinned != y->pinned) return y->pinned - x->pinned;
+    int usage = lp_usage_order((LpUsage){x->launches, x->last}, (LpUsage){y->launches, y->last});
+    return usage ? usage : _wcsicmp(x->name, y->name);
 }
 
-int launchpad_find(const wchar_t *query, AppHit *out, int cap)
+int launchpad_find(const wchar_t *query, AppHit *out, int cap, bool include_hidden)
 {
+    if (cap <= 0) return 0;
     if (!L.lock_ok) launchpad_refresh();
-    if (!L.list && !L.busy) launchpad_refresh();
-    if (!query[0] || cap <= 0) return 0;
-    AppHit best[64];
+    if (!L.policy_ready) reload_policy();
+    static struct {
+        AppHit best[16];
+        wchar_t query[128];
+        unsigned catalog, policy;
+        int n, cap;
+        bool hidden, valid;
+    } cache;
+    AppHit *best = cache.best;
+    if (cap > (int)ARRAYSIZE(cache.best)) cap = ARRAYSIZE(cache.best);
     int n = 0;
     EnterCriticalSection(&L.lock);
+    if (cache.valid && cache.catalog == L.catalog_stamp && cache.policy == L.policy_stamp && cache.cap == cap &&
+        cache.hidden == include_hidden && !wcscmp(cache.query, query)) {
+        n = cache.n;
+        memcpy(out, best, (size_t)n * sizeof *out);
+        LeaveCriticalSection(&L.lock);
+        return n;
+    }
+    cache.catalog = L.catalog_stamp;
+    cache.policy = L.policy_stamp;
     for (int i = 0; i < L.n; i++) {
-        int sc = word_start(L.list[i].name, query);
-        if (!sc) continue;
-        AppHit h;
-        wcscpy(h.name, L.list[i].name);
-        wcscpy(h.path, L.list[i].path);
-        h.score = sc * 100 - (int)wcslen(h.name);
-        if (n < 64) best[n++] = h;
+        const LpApp *a = &L.list[i];
+        int score = word_start(a->name, query);
+        if (*query && !score) continue;
+        int policy = launchpad_result_policy(a->path);
+        bool pinned = (policy & LP_RESULT_PIN) != 0;
+        bool hidden = (policy & LP_RESULT_HIDE) != 0;
+        if ((!include_hidden && hidden) || (!*query && !pinned && !a->usage.launches && !hidden)) continue;
+        AppHit h = {0};
+        wcscpy(h.name, a->name);
+        wcscpy(h.path, a->path);
+        wcscpy(h.artwork, a->artwork);
+        h.score = score;
+        h.pinned = pinned;
+        h.hidden = hidden;
+        h.launches = a->usage.launches;
+        h.last = a->usage.last;
+        if (n < cap) best[n++] = h;
         else {
             int worst = 0;
             for (int k = 1; k < n; k++) if (by_hit(&best[k], &best[worst]) > 0) worst = k;
@@ -541,7 +719,11 @@ int launchpad_find(const wchar_t *query, AppHit *out, int cap)
     }
     LeaveCriticalSection(&L.lock);
     qsort(best, (size_t)n, sizeof best[0], by_hit);
-    if (n > cap) n = cap;
+    cache.valid = wcslen(query) < ARRAYSIZE(cache.query);
+    if (cache.valid) wcscpy(cache.query, query);
+    cache.hidden = include_hidden;
+    cache.cap = cap;
+    cache.n = n;
     memcpy(out, best, (size_t)n * sizeof *out);
     return n;
 }
@@ -601,11 +783,13 @@ static int app_category(const LpApp *a)
 static void filter(void)
 {
     L.nf = 0;
-    for (int i = 0; i < L.n; i++) {
-        LpApp *a = &L.list[i];
-        if ((!L.float_category || app_category(a) == L.float_category) && contains_i(a->name, L.query))
-            L.filtered[L.nf++] = i;
-    }
+    for (int priority = 1; priority >= 0; --priority)
+        for (int i = 0; i < L.n; i++) {
+            LpApp *a = &L.list[i];
+            if ((!!(launchpad_result_policy(a->path) & LP_RESULT_PIN) == priority) &&
+                (!L.float_category || app_category(a) == L.float_category) && contains_i(a->name, L.query))
+                L.filtered[L.nf++] = i;
+        }
 }
 
 static void request_context(Popup *p, Ui *u, const LpApp *a)
@@ -647,7 +831,7 @@ static bool launch(const LpApp *a)
     return true;
 }
 
-enum { LP_OPEN = 1, LP_PIN, LP_REVEAL, LP_REFRESH, LP_ADD_GAMES, LP_ADD_APPS,
+enum { LP_OPEN = 1, LP_PIN, LP_REVEAL, LP_REFRESH, LP_ADD_GAMES, LP_ADD_APPS, LP_PIN_LAUNCHER,
        LP_SET_CATEGORY = 100, LP_SHOW_CATEGORY = 200 };
 
 static void context_menu(Popup *p)
@@ -658,6 +842,8 @@ static void context_menu(Popup *p)
     if (!m) return;
     if (a.path[0]) {
         AppendMenuW(m, MF_STRING, LP_OPEN, L"Open");
+        AppendMenuW(m, MF_STRING, LP_PIN_LAUNCHER,
+                    launchpad_result_policy(a.path) & LP_RESULT_PIN ? L"Unpin from Launcher and Search" : L"Pin in Launcher and Search");
         bool can_pin = app.napps < APP_MAX_ITEMS && !contains_i(a.path, L"://");
         for (int i = 0; i < app.napps && can_pin; ++i)
             if (!app.apps[i].separator && !_wcsicmp(app.apps[i].path, a.path)) can_pin = false;
@@ -689,7 +875,10 @@ static void context_menu(Popup *p)
     int choice = menu_track_child(m, p, anchor);
     DestroyMenu(m);
     if (choice == LP_OPEN) p->done = launch(&a);
-    else if (choice == LP_PIN && config_pin(app.cfg_path, a.path)) app_reload();
+    else if (choice == LP_PIN_LAUNCHER) {
+        if (launchpad_result_option(a.path, LP_RESULT_PIN)) { L.page = L.float_selected = 0; L.slide = 0.f; }
+        else MessageBoxW(p->hwnd, L"Launchpad could not save the pin.", L"Launchpad", MB_OK | MB_ICONERROR);
+    } else if (choice == LP_PIN && config_pin(app.cfg_path, a.path)) app_reload();
     else if (choice == LP_REVEAL) {
         wchar_t args[340];
         if (swprintf(args, ARRAYSIZE(args), L"/select,\"%ls\"", a.path) > 0)
@@ -1182,10 +1371,8 @@ static void draw_floating(Popup *p, Ui *u)
     int rows = (int)fmaxf(1.f, fminf(4.f, floorf((h - 112.f*s)/(84.f*s))));
     int per = cols * rows;
     EnterCriticalSection(&L.lock);
-    const bool all_apps = !L.float_category && !L.query[0];
     static const LpApp *seen_list;
-    if (all_apps) L.nf = L.n;
-    else if (reset || L.filter_dirty || seen_list != L.list) filter();
+    if (reset || L.filter_dirty || seen_list != L.list) filter();
     seen_list = L.list;
     L.filter_dirty = false;
     if (reset) L.float_selected = L.page = 0;
@@ -1218,7 +1405,7 @@ static void draw_floating(Popup *p, Ui *u)
     const LpApp *context_app = NULL;
     for (int j = 0; j < per && L.page*per+j < L.nf; j++) {
         int k = L.page*per+j, ident = 100+j;
-        const LpApp *a = &L.list[all_apps ? k : L.filtered[k]];
+        const LpApp *a = &L.list[L.filtered[k]];
         float left = start + (float)(j%cols)*cell, top = y + (64.f + (float)(j/cols)*84.f)*s;
         float cx = left + cell*0.5f, sz = 47.f*s;
         if (ui_row(u, ident, left + 2.f*s, top, cell - 4.f*s, 76.f*s,
@@ -1234,7 +1421,7 @@ static void draw_floating(Popup *p, Ui *u)
                      FW_MEDIUM, u->th.text, UI_CENTER, cell - 9.f*s);
     }
     if (u->context_click) request_context(p, u, context_app);
-    if (enter && L.nf && !p->done) p->done = launch(&L.list[all_apps ? L.float_selected : L.filtered[L.float_selected]]);
+    if (enter && L.nf && !p->done) p->done = launch(&L.list[L.filtered[L.float_selected]]);
     if (!L.nf) ui_draw_text(u->c, L.n ? L"No matching apps" : L"Finding your apps…",
                             start + usable*0.5f, y + h*0.49f, (int)lroundf(14.f*s),
                             FW_NORMAL, u->th.text2, UI_CENTER, usable);
@@ -1260,6 +1447,7 @@ void launchpad_show(bool search)
     open = true;
     launchpad_refresh();
     read_categories();
+    reload_policy();
     L.context_pending = L.pick_game_folder = false;
     L.filter_dirty = true;
     L.query[0] = 0;

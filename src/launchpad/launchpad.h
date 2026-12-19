@@ -11,9 +11,16 @@ void launchpad_add_folder(HWND owner, bool games);
 typedef struct AppHit {
     wchar_t name[96];
     wchar_t path[300];
+    wchar_t artwork[MAX_PATH];
     int     score;
+    bool    pinned, hidden;
+    uint32_t launches;
+    uint64_t last;
 } AppHit;
-int  launchpad_find(const wchar_t *query, AppHit *out, int cap);
+enum { LP_RESULT_PIN = 1, LP_RESULT_HIDE = 2 };
+int  launchpad_result_policy(const wchar_t *path);
+bool launchpad_result_option(const wchar_t *path, int option);
+int  launchpad_find(const wchar_t *query, AppHit *out, int cap, bool include_hidden);
 const Image *launchpad_icon(const wchar_t *path, float px, int *budget, bool *pending);
 
 #endif

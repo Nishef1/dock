@@ -139,7 +139,7 @@ const Setting kSettings[] = {
       "auto|gregorian|persian", L"Follow the menu bar|Gregorian|Persian (Solar Hijri)", L"Calendar popup grid", GROUP_WEATHER },
     { "menubar", "text_size",       NULL,            SET_FLOAT, OFF(mb_text),            13,   10,   22,   0.5f, "px", NULL, NULL, L"Text size", GROUP_MENUBAR },
     { "menubar", "autohide",        NULL,            SET_BOOL,  OFF(mb_autohide),        0,    0,    1,    1,  "",   NULL, NULL, L"Hide the menu bar until the pointer reaches the top", GROUP_MENUBAR },
-    { "dock", "font",               NULL,            SET_TEXT,  OFF(font),               0,    0,    64,   0,  "",   "auto", NULL, L"Global font (auto = Microsoft YaHei UI)", GROUP_LOOK },
+    { "dock", "font",               NULL,            SET_TEXT,  OFF(font),               0,    0,    64,   0,  "",   "auto", NULL, L"Global font (auto = Segoe UI Variable)", GROUP_LOOK },
     { "dock", "font_quality",       NULL,            SET_BOOL,  OFF(font_quality),       1,    0,    1,    1,  "",   NULL, NULL, L"High-quality font rendering", GROUP_LOOK },
     { "dock", "font_bold",          NULL,            SET_BOOL,  OFF(font_bold),          0,    0,    1,    1,  "",   NULL, NULL, L"Always use bold font", GROUP_LOOK },
     { "dock", "font_scale",         NULL,            SET_FLOAT, OFF(font_scale),       100,   75,  125,    1,  "%",  NULL, NULL, L"Global font scale", GROUP_LOOK },
@@ -158,7 +158,7 @@ const Setting kSettings[] = {
 
     { "dock", "previews",           NULL,            SET_BOOL,  OFF(previews),           1,    0,    1,    1,  "",   NULL, NULL, L"Window previews on hover", GROUP_BEHAVIOUR },
     { "dock", "preview_peek", NULL, SET_BOOL, OFF(preview_peek), 1, 0, 1, 1, "", NULL, NULL, L"Spotlight a hovered window preview", GROUP_BEHAVIOUR },
-    { "dock", "preview_delay",      NULL,            SET_FLOAT, OFF(preview_delay),     1500,  0,    5000, 50, "ms", NULL, NULL, L"Preview hover delay", GROUP_BEHAVIOUR },
+    { "dock", "preview_delay",      NULL,            SET_FLOAT, OFF(preview_delay),     1250,  0,    5000, 50, "ms", NULL, NULL, L"Preview hover delay", GROUP_BEHAVIOUR },
     { "dock", "scroll_cycle",       NULL,            SET_BOOL,  OFF(scroll_cycle),       1,    0,    1,    1,  "",   NULL, NULL, L"Scroll over an icon to cycle its windows", GROUP_BEHAVIOUR },
     { "dock", "launchpad_icon",     NULL,            SET_BOOL,  OFF(launchpad_icon),     1,    0,    1,    1,  "",   NULL, NULL, L"Launchpad icon in the dock", GROUP_LAUNCHPAD },
     { "dock", "launchpad_floating", NULL, SET_BOOL, OFF(launchpad_floating), 1, 0, 1, 1, "", NULL, NULL, L"Open Launchpad as a floating panel", GROUP_LAUNCHPAD },

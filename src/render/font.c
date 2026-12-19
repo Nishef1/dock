@@ -4,7 +4,7 @@
 static INIT_ONCE font_once = INIT_ONCE_STATIC_INIT;
 static bool registered;
 static INIT_ONCE default_once = INIT_ONCE_STATIC_INIT;
-static bool default_available;
+static const wchar_t *default_face = L"Segoe UI";
 static bool high_quality = true, always_bold;
 static float text_scale = 100.f;
 
@@ -65,7 +65,8 @@ bool font_available(const wchar_t *face)
 static BOOL CALLBACK load_default(PINIT_ONCE once, PVOID param, PVOID *ctx)
 {
     (void)once; (void)param; (void)ctx;
-    default_available = font_available(FONT_DEFAULT);
+    if (font_available(FONT_DEFAULT)) default_face = FONT_DEFAULT;
+    else if (font_available(L"Segoe UI Variable")) default_face = L"Segoe UI Variable";
     return TRUE;
 }
 
@@ -73,7 +74,7 @@ const wchar_t *font_face(const wchar_t *face)
 {
     if (!face || !*face || !_wcsicmp(face, L"auto")) {
         InitOnceExecuteOnce(&default_once, load_default, NULL, NULL);
-        if (default_available) return FONT_DEFAULT;
+        return default_face;
     } else if (_wcsicmp(face, FONT_BUILTIN)) {
         return face;
     }
@@ -84,7 +85,8 @@ const wchar_t *font_face(const wchar_t *face)
 const wchar_t *font_face_for_text(const wchar_t *face, const wchar_t *text)
 {
     const wchar_t *active = font_face(face);
-    if (!_wcsicmp(active, FONT_DEFAULT)) {
+    if (!face || !*face || !_wcsicmp(face, L"auto") || !_wcsicmp(active, FONT_DEFAULT) ||
+        !_wcsicmp(active, L"Segoe UI Variable") || !_wcsicmp(active, L"Microsoft YaHei UI")) {
         for (const wchar_t *p = text; p && *p; p++) {
             unsigned code = (unsigned)*p;
             if ((code >= 0x0600 && code <= 0x06ff) || (code >= 0x0750 && code <= 0x077f) ||

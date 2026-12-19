@@ -53,4 +53,29 @@ static inline int lp_category(const wchar_t *name, const wchar_t *path, bool gam
     return LP_OTHER;
 }
 
+
+typedef struct LpUsage { uint32_t launches; uint64_t last; } LpUsage;
+
+static inline wchar_t lp_rot13(wchar_t c)
+{
+    if (c >= L'A' && c <= L'Z') return L'A' + (c - L'A' + 13) % 26;
+    if (c >= L'a' && c <= L'z') return L'a' + (c - L'a' + 13) % 26;
+    return c;
+}
+
+static inline LpUsage lp_usage_read(const unsigned char *record, unsigned bytes)
+{
+    LpUsage usage = {0};
+    if (bytes < 68) return usage;
+    for (unsigned i = 0; i < 4; ++i) usage.launches |= (uint32_t)record[4 + i] << (8 * i);
+    for (unsigned i = 0; i < 8; ++i) usage.last |= (uint64_t)record[60 + i] << (8 * i);
+    return usage;
+}
+
+static inline int lp_usage_order(LpUsage a, LpUsage b)
+{
+    if (a.launches != b.launches) return a.launches > b.launches ? -1 : 1;
+    return a.last == b.last ? 0 : a.last > b.last ? -1 : 1;
+}
+
 #endif

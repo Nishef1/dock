@@ -15,9 +15,8 @@ One small executable, no runtime, no background CPU when you are not touching it
   The shelf is a full capsule with no hard border. Also *Frosted glass*, *Windows
   blur*, *Windows acrylic* and *Solid*.
 - Light and dark themes, following Windows or set by hand.
-- **Microsoft YaHei UI** is the default global font when installed. Dock uses bundled
-  **Vazirmatn** for Persian text with YaHei, or for all text when YaHei is unavailable.
-  Both use the same Windows shaping and grayscale rendering path. Custom font
+- **Segoe UI Variable Text** is the automatic Latin font when Windows makes it available to the renderer; it falls back to Segoe UI Variable or Segoe UI.
+  Dock uses bundled **Vazirmatn** for Persian in Auto. Both use the same Windows shaping and rendering path. Custom font
   choices and **Phosphor** icons remain independent. **Appearance** also has global
   scale, high-quality rendering and an always-bold switch.
 - Squircle frames around original Windows app icons, with no substituted graphics. Custom ICOs are unframed. Turn frames off in Appearance for plain Windows icons.
@@ -60,7 +59,10 @@ One small executable, no runtime, no background CPU when you are not touching it
 - The grid includes apps Windows publishes to Start, shortcuts on the user and public desktops, and Steam games registered in Windows with an existing install folder. Recognized Steam, Epic and GOG desktop shortcuts are included under **Games**. This is not a scan of every installed store library or drive.
 - Add a specific local game folder such as `D:\Games` with **Add game folder**; add utility folders in Launchpad settings. Folder discovery runs outside the UI, skips junctions, and has depth and entry limits. Add a specific subfolder if a wider library does not expose its launcher.
 - Left-click opens an app. Right-click opens its actions, including **Move to category** and **Automatic** to undo an override. Rename **Projects** and **Favorites** under Launchpad settings. Category assignments are stored per app in `dock.ini`. Right-click empty space for categories, folder shortcuts and refresh.
-- Search by typing, switch pages by scrolling, and press Enter to open the selection.
+- Pinned apps are first; other apps use the current Windows user's recorded launch counts and last launch time, then alphabetical order when unavailable. This is a local, read-only best effort, not a copy of Windows Start's ranking.
+- Search by typing, switch pages by scrolling, and press Enter to open the selection. Search also lets you pin and hide results, undo hiding via **Show removed**, clear the current query, or remove individual recent queries. Hiding does not delete files.
+
+- The Dock shows the hovered app name before showing a preview. The preview delay is configurable and defaults to 1,250 ms from hover.
 
 **Menu bar** (same process, same exe)
 - **Drive connection banners** show a small notification when a local volume becomes available. Open the drive from its banner, or turn the feature off in Menu bar settings. **Menu bar → Notifications → Preview Notification** shows a sample email without reading an inbox. The position, slide direction and optional chime settings apply to Dock banners. No network volumes are announced and no drive is opened automatically.

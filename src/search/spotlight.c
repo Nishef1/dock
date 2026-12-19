@@ -4,6 +4,7 @@
 #include "core/platform.h"
 #include "launchpad/launchpad.h"
 #include "ui/popup.h"
+#include "ui/menu.h"
 #include <shellapi.h>
 #include <math.h>
 #include <stdio.h>
@@ -23,13 +24,15 @@ static wchar_t recent[MAX_RECENT][128];
 static int recent_count;
 
 typedef struct Row {
-    bool    app, dir, action;
+    bool    app, dir, action, pinned, hidden;
     wchar_t name[128];
-    wchar_t path[MAX_PATH];
+    wchar_t path[300], artwork[MAX_PATH];
 } Row;
 
 static struct {
-    bool     open;
+    bool     open, show_hidden, context_pending;
+    POINT    context_at;
+    Row      context_row;
     Popup   *p;
     wchar_t  query[128];
     wchar_t  asked[128];
@@ -67,24 +70,30 @@ static void refresh_rows(void)
 {
     S.nrows = 0;
     AppHit apps[MAX_APPS];
-    int na = S.mode == SP_MODE_FILES || S.mode == SP_MODE_ACTIONS ? 0 : launchpad_find(S.query, apps, MAX_APPS);
+    int na = S.mode == SP_MODE_FILES || S.mode == SP_MODE_ACTIONS ? 0 : launchpad_find(S.query, apps, MAX_APPS, S.show_hidden);
     for (int i = 0; i < na; i++) {
         Row *r = &S.rows[S.nrows++];
         memset(r, 0, sizeof *r);
         r->app = true;
         wcsncpy(r->name, apps[i].name, 127);
-        wcsncpy(r->path, apps[i].path, MAX_PATH - 1);
+        wcscpy(r->path, apps[i].path);
+        wcscpy(r->artwork, apps[i].artwork);
+        r->pinned = apps[i].pinned;
+        r->hidden = apps[i].hidden;
     }
     S.napps = S.nrows;
     static SearchHit hits[HIT_MAX];
     wchar_t for_q[128];
-    bool files = (S.mode == SP_MODE_ALL || S.mode == SP_MODE_FILES) && app.cfg.sr_enabled;
+    bool files = S.query[0] && (S.mode == SP_MODE_ALL || S.mode == SP_MODE_FILES) && app.cfg.sr_enabled;
     int nh = files ? index_results(hits, HIT_MAX, for_q, 128) : 0;
     S.files_current = !files || !wcscmp(for_q, S.query);
     if (!S.files_current) nh = 0;
     int cap = S.max_rows > 0 ? S.max_rows : MAX_APPS + MAX_FILES;
     if (S.nrows > cap) S.nrows = S.napps = cap;
-    for (int i = 0; i < nh && S.nrows < cap; i++) {
+    for (int priority = 1; priority >= 0 && S.nrows < cap; --priority) for (int i = 0; i < nh && S.nrows < cap; i++) {
+        int policy = launchpad_result_policy(hits[i].path);
+        bool pinned = (policy & LP_RESULT_PIN) != 0, hidden = (policy & LP_RESULT_HIDE) != 0;
+        if (pinned != priority || (hidden && !S.show_hidden)) continue;
         bool dup = false;
         for (int k = 0; k < S.napps; k++)
             if (!_wcsicmp(S.rows[k].path, hits[i].path)) dup = true;
@@ -92,8 +101,10 @@ static void refresh_rows(void)
         Row *r = &S.rows[S.nrows++];
         memset(r, 0, sizeof *r);
         r->dir = hits[i].dir;
-        wcsncpy(r->name, hits[i].name, 127);
-        wcsncpy(r->path, hits[i].path, MAX_PATH - 1);
+        r->pinned = pinned;
+        r->hidden = hidden;
+        wcsncpy(r->name, hits[i].name, ARRAYSIZE(r->name) - 1);
+        wcsncpy(r->path, hits[i].path, ARRAYSIZE(r->path) - 1);
     }
     if (S.mode == SP_MODE_ACTIONS) {
         static const struct { const wchar_t *name, *uri; } actions[] = {
@@ -149,8 +160,8 @@ static bool has_shell_icon(const Row *r)
 static bool open_row(const Row *r, bool reveal)
 {
     if (reveal && !r->app && !r->action) {
-        wchar_t args[MAX_PATH + 16];
-        swprintf(args, MAX_PATH + 16, L"/select,\"%ls\"", r->path);
+        wchar_t args[ARRAYSIZE(r->path) + 16];
+        swprintf(args, ARRAYSIZE(args), L"/select,\"%ls\"", r->path);
         return (INT_PTR)ShellExecuteW(NULL, L"open", L"explorer.exe", args, NULL, SW_SHOWNORMAL) > 32;
     }
     SHELLEXECUTEINFOW sei;
@@ -180,6 +191,35 @@ static void paste(void)
     CloseClipboard();
 }
 
+
+static void result_option(Popup *p, const Row *r, int option)
+{
+    if (r->action || !launchpad_result_option(r->path, option)) {
+        if (!r->action) MessageBoxW(p->hwnd, L"Search could not save the result option.", L"Search", MB_OK | MB_ICONERROR);
+        return;
+    }
+    S.sel = 0;
+    p->dirty = true;
+}
+
+static void result_menu(Popup *p)
+{
+    S.context_pending = false;
+    HMENU m = CreatePopupMenu();
+    if (!m) return;
+    Row *r = &S.context_row;
+    AppendMenuW(m, MF_STRING, 1, L"Open");
+    AppendMenuW(m, MF_STRING, 2, r->pinned ? L"Unpin result" : L"Pin result");
+    AppendMenuW(m, MF_STRING, 3, r->hidden ? L"Restore to Search" : L"Hide from Search");
+    POINT pt = S.context_at;
+    RECT anchor = {pt.x, pt.y, pt.x + 1, pt.y + 1};
+    int choice = menu_track_child(m, p, anchor);
+    DestroyMenu(m);
+    if (choice == 1 && open_row(r, false)) { remember_search(S.query); p->done = true; }
+    else if (choice == 2) result_option(p, r, LP_RESULT_PIN);
+    else if (choice == 3) result_option(p, r, LP_RESULT_HIDE);
+    p->dirty = true;
+}
 
 static void draw(Popup *p, Ui *u)
 {
@@ -216,15 +256,21 @@ static void draw(Popup *p, Ui *u)
         if (S.query[0] && app.cfg.sr_enabled && (S.mode == SP_MODE_ALL || S.mode == SP_MODE_FILES)) index_query(S.query);
     }
     bool empty = !S.query[0] && S.mode != SP_MODE_ACTIONS;
-    if (empty) S.nrows = S.napps = 0;
-    else refresh_rows();
-    if (empty && u->key == VK_UP && recent_count) { wcscpy(S.query, recent[0]); u->again = true; }
+    refresh_rows();
+    if (ctrl && u->key == 'P' && S.nrows) result_option(p, &S.rows[S.sel], LP_RESULT_PIN);
+    if (empty && !S.nrows && u->key == VK_UP && recent_count) { wcscpy(S.query, recent[0]); u->again = true; }
     if (u->key == VK_DOWN && S.nrows) S.sel = (S.sel + 1) % S.nrows;
     if (u->key == VK_UP && S.nrows) S.sel = (S.sel + S.nrows - 1) % S.nrows;
 
     float fy = oy, fh = FIELD_DIP * s;
     ui_draw_glyph(c, GL_SEARCH, ox + 30.f * s, fy + fh * 0.5f, (int)lroundf(21.f * s), u->th.text2);
-    float tx = ox + 54.f * s, avail = (W - 54.f - 22.f) * s;
+    float tx = ox + 54.f * s, avail = (W - 54.f - (S.query[0] ? 54.f : 22.f)) * s;
+    if (S.query[0] && ui_row(u, 690, ox + (W - 42.f)*s, fy + 14.f*s, 30.f*s, 30.f*s,
+                            NULL, L"×", NULL, false, true, false)) {
+        S.query[0] = 0;
+        S.sel = 0;
+        u->again = true;
+    }
     int px = (int)lroundf(22.f * s);
     float tw = 0.f;
     if (S.query[0]) {
@@ -260,30 +306,46 @@ static void draw(Popup *p, Ui *u)
     }
     y += 38.f;
     if (empty) {
+        if (ui_row(u, 710, ox + (W-146.f)*s, oy + y*s, 136.f*s, 24.f*s, NULL,
+                   S.show_hidden ? L"Hide removed" : L"Show removed", NULL, false, true, S.show_hidden)) {
+            S.show_hidden = !S.show_hidden;
+            S.sel = 0;
+            u->again = true;
+        }
         if (recent_count) {
             ui_draw_text(c, L"Recent searches", ox + 18.f*s, oy + (y+12.f)*s, (int)lroundf(12.f*s),
                          FW_SEMIBOLD, u->th.text2, UI_LEFT, 0);
-            if (ui_row(u, 711, ox + (W-76.f)*s, oy + y*s, 66.f*s, 24.f*s, NULL, L"Clear",
+            if (ui_row(u, 711, ox + (W-212.f)*s, oy + y*s, 64.f*s, 24.f*s, NULL, L"Clear",
                        NULL, false, true, false)) {
                 SecureZeroMemory(recent, sizeof recent);
                 recent_count = 0;
                 u->again = true;
             }
-            y += 24.f;
-            for (int i = 0; i < recent_count && i < S.max_rows; i++) {
-                if (ui_row(u, 720+i, ox+10.f*s, oy+y*s, (W-20.f)*s, 28.f*s, GL_SEARCH,
-                           recent[i], NULL, false, true, false)) {
-                    wcscpy(S.query, recent[i]);
-                    u->again = true;
-                }
-                y += 28.f;
-            }
         }
-        ui_draw_text(c, L"Type to search   •   ↑ Recent searches   •   Esc Close",
-                     ox + 18.f*s, oy + (y+15.f)*s, (int)lroundf(11.f*s), FW_NORMAL, u->th.text2,
-                     UI_LEFT, (W-36.f)*s);
-        p->h = y + 30.f;
-        return;
+        y += 24.f;
+        int history_limit = S.max_rows - S.nrows;
+        if (history_limit < 0) history_limit = 0;
+        for (int i = 0; i < recent_count && i < history_limit; i++) {
+            if (ui_row(u, 720+i, ox+10.f*s, oy+y*s, (W-58.f)*s, 28.f*s, GL_SEARCH,
+                       recent[i], NULL, false, true, false)) {
+                wcscpy(S.query, recent[i]);
+                u->again = true;
+            }
+            if (ui_row(u, 730+i, ox+(W-46.f)*s, oy+y*s, 34.f*s, 28.f*s, NULL, L"×", NULL, false, true, false)) {
+                memmove(recent+i, recent+i+1, (size_t)(recent_count-i-1) * sizeof recent[0]);
+                SecureZeroMemory(recent[--recent_count], sizeof recent[0]);
+                u->again = true;
+                break;
+            }
+            y += 28.f;
+        }
+        if (!S.nrows) {
+            ui_draw_text(c, L"Type to search   •   ↑ Recent searches   •   Esc Close",
+                         ox + 18.f*s, oy + (y+15.f)*s, (int)lroundf(11.f*s), FW_NORMAL, u->th.text2,
+                         UI_LEFT, (W-36.f)*s);
+            p->h = y + 30.f;
+            return;
+        }
     }
     ui_separator(u, ox, oy + y * s, W * s);
     y += 6.f;
@@ -294,7 +356,7 @@ static void draw(Popup *p, Ui *u)
     for (int i = 0; i < S.nrows; i++) {
         const Row *r = &S.rows[i];
         if (i == 0 || (i == S.napps && S.napps)) {
-            const wchar_t *head = r->action ? L"Actions" : r->app ? L"Applications" : L"Files and Folders";
+            const wchar_t *head = r->action ? L"Actions" : r->app ? (empty ? L"Pinned & frequently used" : L"Applications") : L"Files and Folders";
             ui_draw_text(c, head, ox + 18.f * s, oy + (y + 12.f) * s, (int)lroundf(11.f * s), FW_SEMIBOLD, u->th.text2, UI_LEFT, 0.f);
             y += 22.f;
         }
@@ -308,14 +370,16 @@ static void draw(Popup *p, Ui *u)
         float isz = 28.f * s, icx = rx + 12.f * s + isz * 0.5f, icy = ry + rh * 0.5f;
         const Image *im = NULL;
         if (has_shell_icon(r)) {
-            im = launchpad_icon(r->path, isz, &budget, NULL);
+            im = launchpad_icon(r->artwork[0] ? r->artwork : r->path, isz, &budget, NULL);
         }
         if (im) canvas_image(c, im, icx - isz * 0.5f, icy - isz * 0.5f, isz, 1.f, 1.f);
         else ui_draw_glyph(c, r->action ? GL_SETTINGS : r->app ? GL_APPWINDOW : file_glyph(r), icx, icy, (int)lroundf(20.f * s), sel ? t1 : u->th.accent);
         float nx = rx + 12.f * s + isz + 12.f * s;
         float nw = ui_draw_text(c, r->name, nx, icy, (int)lroundf(13.5f * s), FW_MEDIUM, t1, UI_LEFT, rw * 0.5f);
         wchar_t where[MAX_PATH];
-        if (r->action) wcscpy(where, L"Windows Settings");
+        if (r->hidden) wcscpy(where, L"Removed from Search");
+        else if (r->pinned) wcscpy(where, L"Pinned");
+        else if (r->action) wcscpy(where, L"Windows Settings");
         else if (r->app) wcscpy(where, L"Application");
         else {
             wcsncpy(where, r->path, MAX_PATH - 1);
@@ -339,6 +403,12 @@ static void draw(Popup *p, Ui *u)
                 t = cut;
             }
             ui_draw_text(c, t, rx + rw - 12.f * s, icy, wpx, FW_NORMAL, t2, UI_RIGHT, room);
+        }
+        if (inside && u->context_click && !r->action) {
+            S.context_row = *r;
+            S.context_at = (POINT){(LONG)u->mx, (LONG)u->my};
+            ClientToScreen(p->hwnd, &S.context_at);
+            S.context_pending = u->again = true;
         }
         if (inside && u->released && !u->consumed) {
             u->consumed = true;
@@ -392,6 +462,13 @@ void spotlight_toggle(void)
         return;
     }
     S.open = true;
+    S.show_hidden = S.context_pending = false;
+    static ULONGLONG last_refresh;
+    ULONGLONG now = GetTickCount64();
+    if (!last_refresh || now - last_refresh >= 15000) {
+        launchpad_refresh();
+        last_refresh = now;
+    }
     memset(S.query, 0, sizeof S.query);
     memset(S.asked, 0, sizeof S.asked);
     S.nrows = S.napps = S.sel = 0;
@@ -417,7 +494,7 @@ void spotlight_toggle(void)
     Popup p;
     memset(&p, 0, sizeof p);
     p.draw = draw;
-    p.first_glass = true;
+    p.first_glass = p.separate_context_click = true;
     p.place = POP_BELOW;
     p.anchor.left = cx - bw / 2;
     p.anchor.right = p.anchor.left + 1;
@@ -429,7 +506,11 @@ void spotlight_toggle(void)
     p.radius = 18.f;
     p.tick_ms = 530;
     S.p = &p;
-    popup_run(&p);
+    if (popup_open(&p)) {
+        while (popup_step(&p))
+            if (S.context_pending) result_menu(&p);
+        popup_close(&p);
+    }
     S.p = NULL;
     S.open = false;
     app_wake();

@@ -270,12 +270,28 @@ $dock = WinRect "LiteDock"
 $preview = $null
 $previewY = $dock.Bottom - 17
 for ($x = $dock.Right - 20; $x -gt $dock.Left + 12 -and -not $preview; $x -= 17) {
+    [W]::SetCursorPos(400, 300) | Out-Null
+    Start-Sleep -Milliseconds 150
     [W]::SetCursorPos($x, $previewY) | Out-Null
-    Start-Sleep -Milliseconds 1650
+    Start-Sleep -Milliseconds 900
+    if (WinRect "LiteDockPreview") { Diagnose "Window preview appeared before its 1250 ms delay" }
+    Start-Sleep -Milliseconds 660
     $preview = WinRect "LiteDockPreview"
     if ($preview) { $previewTileX = $x }
 }
 if ($preview) {
+    $previewTrace = @(Get-Content $env:LITEDOCK_TRACE)
+    $previewOwner = $null
+    $foundSequence = $false
+    foreach ($line in $previewTrace) {
+        if ($line -match 'dock: name before preview for (.+)$') { $previewOwner = $Matches[1] }
+        if ($line -match 'preview: \d+ windows of (.+)$' -and $Matches[1] -eq $previewOwner) {
+            $foundSequence = $true
+            break
+        }
+    }
+    if (-not $foundSequence) { Diagnose "Dock did not render the app name before the preview" }
+    "Dock displayed the app name before the delayed preview."
     "Preview window: {0},{1} - {2},{3}" -f $preview.Left, $preview.Top, $preview.Right, $preview.Bottom
     $area = New-Object System.Drawing.Rectangle 0, ($preview.Top - 10), $screen.Width, ($screen.Height - $preview.Top + 10)
     Shot "09-preview" $area
@@ -429,11 +445,17 @@ $launchHandle = [W]::FindWindow("LiteDockPopup", [IntPtr]::Zero)
 $launchScale = [W]::GetDpiForWindow($launchHandle) / 96.0
 [W]::RightClick([int]($launchPanel.Left + 260 * $launchScale),
                 [int]($launchPanel.Top + 126 * $launchScale))
-Start-Sleep -Milliseconds 650
-if (([regex]::Matches([W]::Windows([uint32]$p.Id), "LiteDockPopup visible=True")).Count -lt 2 -or
-    -not (Select-String -Path $env:LITEDOCK_TRACE -Pattern "launchpad: context for LiteDockFixtureGame \\(category=Games\\)" -Quiet)) {
-    Diagnose "Launchpad did not open a context menu for a game discovered in a custom folder"
+$fixtureMenu = $false
+for ($i = 0; $i -lt 30; $i++) {
+    $popups = [regex]::Matches([W]::Windows([uint32]$p.Id), "LiteDockPopup visible=True").Count
+    if ($popups -ge 2 -and
+        (Select-String -Path $env:LITEDOCK_TRACE -SimpleMatch "launchpad: context for LiteDockFixtureGame (category=Games)" -Quiet)) {
+        $fixtureMenu = $true
+        break
+    }
+    Start-Sleep -Milliseconds 130
 }
+if (-not $fixtureMenu) { Diagnose "Launchpad did not open a context menu for a game discovered in a custom folder" }
 "Launchpad showed a separate right-click menu for a game in a configured folder."
 [System.Windows.Forms.SendKeys]::SendWait("{ESC}")
 Start-Sleep -Milliseconds 300

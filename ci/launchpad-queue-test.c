@@ -26,5 +26,14 @@ int main(void)
     lp_category_key(L"d:\\games\\test.exe", two);
     lp_category_key(L"d:\\tools\\test.exe", three);
     assert(!strcmp(one, two) && strcmp(one, three));
+    unsigned char record[72] = {0};
+    record[4] = 5;
+    record[60] = 7;
+    LpUsage a = lp_usage_read(record, sizeof record);
+    assert(a.launches == 5 && a.last == 7);
+    assert(lp_usage_read(record, 16).launches == 0);
+    assert(lp_usage_order(a, (LpUsage){4, 8}) < 0);
+    assert(lp_usage_order(a, (LpUsage){5, 8}) > 0);
+    assert(lp_rot13(lp_rot13(L'M')) == L'M' && lp_rot13(L'-') == L'-');
     return 0;
 }

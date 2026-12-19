@@ -103,6 +103,7 @@ static struct {
     bool  bin_empty;
     int   preview_wait;
     ULONGLONG preview_due;
+    bool preview_label_logged;
     UINT  msg_shellhook, msg_taskbar;
 } d;
 
@@ -867,13 +868,16 @@ static void render(void)
             } else draw_icon(c, it, x, y, size, d.drag_remove ? 0.45f : 0.95f, 1.f);
         }
 
-        if (cfg()->labels && d.hot >= 0 && (cfg()->zoom_trigger || d.hover_amt > 0.05f) && d.pressed < 0 && !preview_visible() &&
-            !(cfg()->previews && has_windows(d.hot))) {
+        if (cfg()->labels && d.hot >= 0 && d.pressed < 0 && !d.menu_open && !preview_visible()) {
             const Slot *hs = slot_of(d.hot);
             if (hs) {
                 const Item *it = &d.items[d.hot];
                 float top = v_icon + hs->size + bounce_offset(it->bounce_t) * d.bounce_h;
                 draw_label(c, it, hs, top);
+                if (d.preview_wait == d.hot && !d.preview_label_logged) {
+                    d.preview_label_logged = true;
+                    trace("dock: name before preview for %ls", it->label);
+                }
             }
         }
     }
@@ -1976,6 +1980,7 @@ static void preview_cancel_wait(void)
     KillTimer(d.hwnd, TIMER_PREVIEW);
     d.preview_wait = -1;
     d.preview_due = 0;
+    d.preview_label_logged = false;
 }
 
 static bool preview_blocked(void)

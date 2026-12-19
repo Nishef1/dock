@@ -10,7 +10,7 @@
 
 static void check_launchpad_category(void *ctx, const char *key, const char *value)
 {
-    if (!strcmp(key, "0123456789abcdef") && !strcmp(value, "7")) *(bool *)ctx = true;
+    if (!strcmp(key, "0123456789abcdef") && (!strcmp(value, "7") || !strcmp(value, "3"))) *(bool *)ctx = true;
 }
 
 static bool test_settings(const wchar_t *path)
@@ -74,7 +74,7 @@ static bool test_settings(const wchar_t *path)
     CHECK(config_load(path, &cfg, apps, &n, 4) && cfg.mb_clock_position == 0);
     CHECK(config_set(path, "menubar", "clock_position", L"right"));
     CHECK(config_load(path, &cfg, apps, &n, 4) && cfg.mb_clock_position == 2);
-    CHECK((int)cfg.preview_delay == 1500);
+    CHECK((int)cfg.preview_delay == 1250);
     CHECK(cfg.icon_size == 36.f && cfg.max_size == 43.f);
     CHECK(cfg.windows_taskbar_hide);
     CHECK(config_set(path, "dock", "icon_size", L"40"));
@@ -86,6 +86,7 @@ static bool test_settings(const wchar_t *path)
     CHECK(config_set(path, "dock", "launchpad_game_folders", L"D:\\Games"));
     CHECK(config_set(path, "dock", "launchpad_group_1", L"Local projects"));
     CHECK(config_set(path, "launchpad-categories", "0123456789abcdef", L"7"));
+    CHECK(config_set(path, "launchpad-result-options", "0123456789abcdef", L"3"));
     CHECK(config_load(path, &cfg, apps, &n, 4));
     CHECK(!wcscmp(cfg.lp_game_folders, L"D:\\Games") && !wcscmp(cfg.lp_group_names[0], L"Local projects"));
     CHECK(config_set(path, "menubar", "gregorian_template", L"{year}/{month}/{day}"));
@@ -118,6 +119,9 @@ static bool test_settings(const wchar_t *path)
     bool launcher_category = false;
     config_read_section(path, "launchpad-categories", check_launchpad_category, &launcher_category);
     CHECK(launcher_category);
+    bool result_option = false;
+    config_read_section(path, "launchpad-result-options", check_launchpad_category, &result_option);
+    CHECK(result_option);
     CHECK(config_load(path, &cfg, apps, &n, 4));
     CHECK((int)cfg.spacing == 7 && (int)cfg.mb_gap == 11);
     CHECK(cfg.mb_clock_position == 2 && cfg.mb_weather_position == 1);
