@@ -26,6 +26,7 @@ typedef struct Config {
     bool  drive_notices, autohide, intellihide, show_running, reserve_space, hide_on_fullscreen;
     float hide_delay, glass_refresh;
     int notice_position, notice_direction;
+    bool notice_sound;
     bool  mb_enabled, mb_seconds, mb_date, mb_battery, mb_app_menus;
     float mb_height;
     int   mb_style, mb_calendar, mb_date_format, mb_clock_mode, mb_date_digits, mb_contrast, calendar_grid;

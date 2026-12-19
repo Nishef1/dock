@@ -1,3 +1,4 @@
+using System.Media;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -14,9 +15,11 @@ internal sealed class Program : Application
     public static void Main() => new Program().Run();
 
     private readonly TextBlock status = new() { TextWrapping = TextWrapping.Wrap };
+    private readonly CheckBox sound = new() { Content = "Play Dock chime", Margin = new Thickness(0, 8, 0, 0) };
     private readonly CheckBox details = new() { Content = "Show title and message text", Margin = new Thickness(0, 12, 0, 16) };
     private readonly CheckBox browsers = new() { Content = "Browser notifications", IsChecked = true, Margin = new Thickness(0, 0, 0, 8) };
-    private readonly CheckBox mail = new() { Content = "Email app notifications", IsChecked = true };
+    private readonly CheckBox mail = new() { Content = "Email app notifications", IsChecked = true, Margin = new Thickness(0, 0, 0, 8) };
+    private readonly CheckBox otherApps = new() { Content = "Other Windows app notifications (including Claude)" };
     private readonly Button enable = new() { Content = "Enable with Windows permission", Padding = new Thickness(12, 6, 12, 6) };
     private readonly HashSet<uint> seen = [];
     private readonly Queue<(string App, string Title, string Body)> pending = new();
@@ -25,23 +28,26 @@ internal sealed class Program : Application
     private bool quitting;
     private Window? banner;
     private DispatcherTimer? timer;
+    private SoundPlayer? chime;
 
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
         ShutdownMode = ShutdownMode.OnMainWindowClose;
         MainWindow = new Window {
-            Title = "Dock Notifications", Width = 430, Height = 320, MinHeight = 300, MinWidth = 385,
+            Title = "Dock Notifications", Width = 450, Height = 355, MinHeight = 305, MinWidth = 385,
             WindowStartupLocation = WindowStartupLocation.CenterScreen
         };
         var box = new StackPanel { Margin = new Thickness(22) };
         box.Children.Add(new TextBlock { Text = "Notifications", FontSize = 22, FontWeight = FontWeights.SemiBold });
         box.Children.Add(new TextBlock {
-            Text = "Show a local banner for supported email and browser alerts. Windows keeps the original notifications.",
+            Text = "Mirror new Windows app notifications in local banners. Windows keeps the original notifications.",
             TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 16)
         });
         box.Children.Add(browsers);
         box.Children.Add(mail);
+        box.Children.Add(otherApps);
+        box.Children.Add(sound);
         box.Children.Add(details);
         box.Children.Add(enable);
         status.Margin = new Thickness(0, 10, 0, 0);
@@ -125,7 +131,7 @@ internal sealed class Program : Application
                         if (pending.Count == 8) pending.Dequeue();
                         pending.Enqueue((Clip(name, 72), title, body));
                     }
-                    catch (System.Runtime.InteropServices.COMException) {   }
+                    catch (System.Runtime.InteropServices.COMException) { }
                 }
                 seen.IntersectWith(active);
                 ShowNext();
@@ -141,8 +147,10 @@ internal sealed class Program : Application
     {
         string[] web = ["Chrome", "Microsoft Edge", "Firefox", "Brave", "Vivaldi", "Opera", "Waterfox"];
         string[] email = ["Outlook", "Thunderbird", "Mail and Calendar", "Windows Mail", "eM Client"];
-        return (browsers.IsChecked == true && web.Any(n => name.Contains(n, StringComparison.OrdinalIgnoreCase))) ||
-               (mail.IsChecked == true && email.Any(n => name.Contains(n, StringComparison.OrdinalIgnoreCase)));
+        if (string.IsNullOrWhiteSpace(name)) return false;
+        if (web.Any(n => name.Contains(n, StringComparison.OrdinalIgnoreCase))) return browsers.IsChecked == true;
+        if (email.Any(n => name.Contains(n, StringComparison.OrdinalIgnoreCase))) return mail.IsChecked == true;
+        return otherApps.IsChecked == true;
     }
 
     private static string Clip(string? text, int max)
@@ -197,7 +205,24 @@ internal sealed class Program : Application
         banner = win;
         timer = expiry;
         win.Show();
+        if (sound.IsChecked is true) PlayChime();
         expiry.Start();
+    }
+
+    private void PlayChime()
+    {
+        try
+        {
+            if (chime is null)
+            {
+                var resource = typeof(Program).Assembly.GetManifestResourceStream("Dock.NotificationChime.wav");
+                if (resource is null) return;
+                chime = new SoundPlayer(resource);
+            }
+            chime.Play();
+        }
+        catch (InvalidOperationException) { }
+        catch (TimeoutException) { }
     }
 
     private void Stop(string message = "Off. Windows keeps all original notifications.")
@@ -209,6 +234,8 @@ internal sealed class Program : Application
         seen.Clear();
         pending.Clear();
         timer?.Stop();
+        chime?.Stop();
+        if (quitting) chime?.Dispose();
         banner?.Close();
         status.Text = message;
         enable.Content = "Enable with Windows permission";

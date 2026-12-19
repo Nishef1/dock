@@ -8,6 +8,7 @@
 #include <shellapi.h>
 #include <dbt.h>
 #include <windowsx.h>
+#include <mmsystem.h>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -129,6 +130,15 @@ static void paint(void)
     }
 }
 
+static void play_notice_sound(void)
+{
+    if (!app.cfg.notice_sound) return;
+    HRSRC resource = FindResourceW(app.inst, MAKEINTRESOURCEW(207), MAKEINTRESOURCEW(10));
+    HGLOBAL data = resource ? LoadResource(app.inst, resource) : NULL;
+    const void *wave = data ? LockResource(data) : NULL;
+    if (wave) PlaySoundW((LPCWSTR)wave, NULL, SND_MEMORY | SND_ASYNC | SND_NODEFAULT | SND_NOSTOP);
+}
+
 static void show(const wchar_t *title, const wchar_t *body, wchar_t drive)
 {
     if (app.fullscreen && drive) return;
@@ -177,6 +187,7 @@ static void show(const wchar_t *title, const wchar_t *body, wchar_t drive)
     canvas_present_alpha(&N.c, N.h, N.x, N.y, N.animating ? 0 : 255);
     ShowWindow(N.h, SW_SHOWNOACTIVATE);
     SetTimer(N.h, NOTICE_EXPIRE, NOTICE_LIFE, NULL);
+    play_notice_sound();
     trace("notice: %ls", drive ? L"drive connected" : L"preview shown");
     app_wake();
 }

@@ -85,6 +85,7 @@ file(CONFIGURE OUTPUT ${GEN}/assets.rc CONTENT
 "204 RCDATA \"${VAZIR_TTF}/Vazirmatn-Regular.ttf\"
 205 RCDATA \"${VAZIR_TTF}/Vazirmatn-Medium.ttf\"
 206 RCDATA \"${VAZIR_TTF}/Vazirmatn-SemiBold.ttf\"
+207 RCDATA \"${CMAKE_CURRENT_SOURCE_DIR}/res/notice.wav\"
 " @ONLY)
 
 set(LITEDOCK_SOURCES
