@@ -138,6 +138,17 @@ static void layout(Popup *p)
     case POP_ABOVE:       bx = (a->left + a->right - bw) / 2; by = a->top - gap - bh; break;
     case POP_RIGHT:       bx = a->right + gap; by = a->top - (int)lroundf(6.f * s); break;
     case POP_LEFT:        bx = a->left - gap - bw; by = a->top - (int)lroundf(6.f * s); break;
+    case POP_CENTER: {
+        int margin = M + (int)lroundf(10.f * s);
+        int ww = work.right - work.left, wh = work.bottom - work.top;
+        if (ww > 2*margin && bw > ww - 2*margin) bw = ww - 2*margin;
+        if (wh > 2*margin && bh > wh - 2*margin) bh = wh - 2*margin;
+        p->w = (float)bw / s;
+        p->h = (float)bh / s;
+        bx = work.left + (ww - bw) / 2;
+        by = work.top + (wh - bh) / 2;
+        break;
+    }
     case POP_FULLSCREEN:  bx = mon.left; by = mon.top; bw = mon.right - mon.left; bh = mon.bottom - mon.top;
                           p->w = (float)bw / s; p->h = (float)bh / s; break;
     default:              bx = a->left; by = a->bottom + gap; break;

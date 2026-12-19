@@ -56,7 +56,7 @@ typedef struct Config {
     int   weather_units;     /* 0 celsius, 1 fahrenheit */
     int   calendar2;         /* second calendar in the clock panel: 0 none, 1 Persian */
     /* dock extras */
-    bool  previews, preview_peek, scroll_cycle, launchpad_icon;
+    bool  previews, preview_peek, scroll_cycle, launchpad_icon, launchpad_floating;
     float preview_delay;
     int   corner_tl, corner_tr, corner_bl, corner_br;   /* hot corner actions */
     wchar_t lp_folders[1024];/* Launchpad: extra folders, ';' separated */

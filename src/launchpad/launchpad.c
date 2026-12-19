@@ -48,6 +48,7 @@ static struct {
     /* the open popup */
     wchar_t query[96];
     int     page;
+    int     float_category, float_selected;
     float   slide, slide_v; /* page animation */
     bool    focus_search, started;
     bool    armed;            /* a button went down inside Launchpad */
@@ -862,6 +863,105 @@ static void draw(Popup *p, Ui *u)
     if (u->released && !u->consumed && !on_field) p->done = true;
 }
 
+static int float_category(const wchar_t *path)
+{
+    const wchar_t uri[] = L"shell:AppsFolder\\";
+    if (_wcsnicmp(path, uri, ARRAYSIZE(uri) - 1)) return 3;
+    const wchar_t *bang = wcschr(path + ARRAYSIZE(uri) - 1, L'!');
+    if (bang && bang - path > 14 && bang[-14] == L'_') {
+        bool family = true;
+        for (const wchar_t *c = bang - 13; c < bang; c++)
+            if (!((*c >= L'a' && *c <= L'z') || (*c >= L'0' && *c <= L'9'))) family = false;
+        if (family) return 1;
+    }
+    return 2;
+}
+
+static void draw_floating(Popup *p, Ui *u)
+{
+    float s = u->s, x = p->ox, y = p->oy, w = p->w * s, h = p->h * s;
+    if (!L.started) {
+        L.started = true;
+        u->focus = 1;
+    }
+    wchar_t previous[96];
+    wcscpy(previous, L.query);
+    bool enter = ui_text_field(u, 1, x + 16.f*s, y + 14.f*s, w - 32.f*s, 34.f*s,
+                               L.query, 96, L"Search apps", GL_SEARCH, false);
+    bool reset = wcscmp(previous, L.query) != 0;
+    static const wchar_t *const labels[] = {L"All apps", L"Packaged", L"Other installed", L"Custom folders"};
+    float rail = fminf(w * 0.34f, 142.f*s), start = x + rail + 16.f*s, usable = w - rail - 28.f*s;
+    ui_draw_text(u->c, L"Categories", x + 19.f*s, y + 74.f*s,
+                 (int)lroundf(11.f*s), FW_SEMIBOLD, u->th.text2, UI_LEFT, rail - 20.f*s);
+    for (int i = 0; i < (int)ARRAYSIZE(labels); i++) {
+        if (ui_row(u, 41 + i, x + 9.f*s, y + (87.f+29.f*i)*s, rail - 8.f*s, 27.f*s,
+                   NULL, labels[i], NULL, false, true, L.float_category == i)) {
+            L.float_category = i;
+            reset = true;
+        }
+    }
+    int cols = (int)fmaxf(1.f, fminf(6.f, floorf(usable/(91.f*s))));
+    int rows = (int)fmaxf(1.f, fminf(4.f, floorf((h - 112.f*s)/(84.f*s))));
+    int per = cols * rows;
+    EnterCriticalSection(&L.lock);
+    L.nf = 0;
+    for (int i = 0; i < L.n; i++)
+        if ((!L.float_category || float_category(L.list[i].path) == L.float_category) &&
+            contains_i(L.list[i].name, L.query)) L.filtered[L.nf++] = i;
+    if (reset) L.float_selected = L.page = 0;
+    int pages = L.nf ? (L.nf + per - 1) / per : 1;
+    int delta_page = (u->wheel < 0.f || u->key == VK_NEXT) - (u->wheel > 0.f || u->key == VK_PRIOR);
+    if (ui_row(u, 61, start, y + h - 42.f*s, 85.f*s, 25.f*s, NULL, L"Previous", NULL, false, L.page > 0, false))
+        delta_page = -1;
+    if (ui_row(u, 62, x + w - 92.f*s, y + h - 42.f*s, 76.f*s, 25.f*s, NULL, L"Next", NULL, false, L.page+1 < pages, false))
+        delta_page = 1;
+    if (delta_page) {
+        L.page = (int)fmaxf(0.f, fminf((float)(pages-1), (float)(L.page+delta_page)));
+        L.float_selected = L.page*per;
+    }
+    int step = (u->key == VK_DOWN ? cols : u->key == VK_UP ? -cols : 0);
+    if (step && L.nf) {
+        L.float_selected = (int)fmaxf(0.f, fminf((float)(L.nf-1), (float)(L.float_selected+step)));
+        L.page = L.float_selected/per;
+    }
+    if (L.page >= pages) L.page = pages - 1;
+    if (L.float_selected >= L.nf) L.float_selected = L.page * per;
+    if (G.demand_page != L.page || G.demand_stamp != (unsigned)L.float_category + 1u || reset) {
+        G.demand_page = L.page;
+        G.demand_stamp = (unsigned)L.float_category + 1u;
+        AcquireSRWLockExclusive(&icon_lock);
+        if (!++icon_demand) ++icon_demand;
+        ReleaseSRWLockExclusive(&icon_lock);
+    }
+    float cell = usable / (float)cols;
+    int budget = per;
+    for (int j = 0; j < per && L.page*per+j < L.nf; j++) {
+        int k = L.page*per+j, ident = 100+j;
+        const LpApp *a = &L.list[L.filtered[k]];
+        float left = start + (float)(j%cols)*cell, top = y + (64.f + (float)(j/cols)*84.f)*s;
+        float cx = left + cell*0.5f, sz = 47.f*s;
+        if (ui_row(u, ident, left + 2.f*s, top, cell - 4.f*s, 76.f*s,
+                   NULL, L"", NULL, false, true, k == L.float_selected)) {
+            L.float_selected = k;
+            p->done = launch(a);
+        }
+        const Image *im = launchpad_icon(a->path, sz, &budget, NULL);
+        if (im) canvas_image(u->c, im, cx - sz*0.5f, top + 4.f*s, sz, 1.f, 1.f);
+        else ui_draw_glyph(u->c, GL_APPWINDOW, cx, top + 28.f*s, (int)lroundf(24.f*s), u->th.text2);
+        ui_draw_text(u->c, a->name, cx, top + 63.f*s, (int)lroundf(11.f*s),
+                     FW_MEDIUM, u->th.text, UI_CENTER, cell - 9.f*s);
+    }
+    if (enter && L.nf && !p->done) p->done = launch(&L.list[L.filtered[L.float_selected]]);
+    if (!L.nf) ui_draw_text(u->c, L.n ? L"No matching apps" : L"Finding your apps…",
+                            start + usable*0.5f, y + h*0.49f, (int)lroundf(14.f*s),
+                            FW_NORMAL, u->th.text2, UI_CENTER, usable);
+    LeaveCriticalSection(&L.lock);
+    wchar_t count[32];
+    swprintf(count, ARRAYSIZE(count), L"%d / %d", L.page+1, pages);
+    ui_draw_text(u->c, count, start + usable*0.5f, y + h - 29.f*s, (int)lroundf(11.f*s),
+                 FW_MEDIUM, u->th.text2, UI_CENTER, 0);
+}
+
 void launchpad_show(bool search)
 {
     static bool open;
@@ -869,7 +969,7 @@ void launchpad_show(bool search)
     open = true;
     launchpad_refresh();
     L.query[0] = 0;
-    L.page = 0;
+    L.page = L.float_category = L.float_selected = 0;
     L.slide = 0.f;
     L.slide_v = 0.f;
     L.started = false;
@@ -880,18 +980,21 @@ void launchpad_show(bool search)
     (void)search;          /* the field always takes the keyboard; typing starts a search */
     Popup p;
     memset(&p, 0, sizeof p);
-    p.draw = draw;
-    p.body_draw = body;
-    p.on_alpha = on_alpha;
-    p.place = POP_FULLSCREEN;
-    p.plain = true;
+    const bool floating = app.cfg.launchpad_floating;
+    p.draw = floating ? draw_floating : draw;
+    p.body_draw = floating ? NULL : body;
+    p.on_alpha = floating ? NULL : on_alpha;
+    p.place = floating ? POP_CENTER : POP_FULLSCREEN;
+    p.plain = !floating;
+    p.radius = floating ? 20.f : 0.f;
     POINT pt;
     GetCursorPos(&pt);
     p.anchor.left = pt.x;
     p.anchor.top = pt.y;
     p.anchor.right = pt.x + 1;
     p.anchor.bottom = pt.y + 1;
-    p.w = p.h = 100.f;
+    p.w = floating ? 790.f : 100.f;
+    p.h = floating ? 455.f : 100.f;
     popup_run(&p);
     layers_free(false);    /* already faded out with the popup, if it faded */
     dock_background_changed();

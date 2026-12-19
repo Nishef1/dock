@@ -1,5 +1,7 @@
 # Dock
 
+Launchpad opens as a floating app grid with search and categories; turn off **Open Launchpad as a floating panel** in Launchpad settings to use the full-screen view.
+
 A macOS-style dock **and menu bar** for Windows 10 and 11, written in C11 and the Win32 API.
 One small executable, no runtime, no background CPU when you are not touching it.
 

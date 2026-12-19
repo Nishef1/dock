@@ -145,6 +145,7 @@ const Setting kSettings[] = {
     { "dock", "preview_delay",      NULL,            SET_FLOAT, OFF(preview_delay),      450,  0,    2000, 50, "ms", NULL, NULL, L"Show previews after", GROUP_BEHAVIOUR },
     { "dock", "scroll_cycle",       NULL,            SET_BOOL,  OFF(scroll_cycle),       1,    0,    1,    1,  "",   NULL, NULL, L"Scroll over an icon to cycle its windows", GROUP_BEHAVIOUR },
     { "dock", "launchpad_icon",     NULL,            SET_BOOL,  OFF(launchpad_icon),     1,    0,    1,    1,  "",   NULL, NULL, L"Launchpad icon in the dock", GROUP_LAUNCHPAD },
+    { "dock", "launchpad_floating", NULL, SET_BOOL, OFF(launchpad_floating), 1, 0, 1, 1, "", NULL, NULL, L"Open Launchpad as a floating panel", GROUP_LAUNCHPAD },
     { "dock", "launchpad_folders",  NULL,            SET_TEXT,  OFF(lp_folders),         0,    0,    1024, 0,  "",   "", NULL, L"Extra folders to scan, separated by |", GROUP_LAUNCHPAD },
 
     { "dock", "popup_speed",        NULL,            SET_FLOAT, OFF(popup_speed),        200,  0,    800,  10, "ms", NULL, NULL, L"Menus and panels open in", GROUP_ANIM },

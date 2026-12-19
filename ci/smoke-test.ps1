@@ -282,8 +282,14 @@ Shot "26-tray" (New-Object System.Drawing.Rectangle ($screen.Width - 520), ($scr
 # Launchpad (a second start with --launchpad opens it), then a search in it
 Start-Process -FilePath $exe -ArgumentList "--launchpad" | Out-Null
 Start-Sleep -Seconds 4
+$launchPanel = WinRect "LiteDockPopup"
+if (-not $launchPanel) { Diagnose "Floating Launchpad did not open" }
+if ($launchPanel -and (($launchPanel.Right - $launchPanel.Left) -ge $screen.Width -or
+                     ($launchPanel.Bottom - $launchPanel.Top) -ge $screen.Height)) {
+    Diagnose "Floating Launchpad unexpectedly covered the full monitor"
+}
 Shot "20-launchpad" $null
-[System.Windows.Forms.SendKeys]::SendWait("{RIGHT}{LEFT}")
+[System.Windows.Forms.SendKeys]::SendWait("{PGDN}{PGUP}")
 Start-Sleep -Milliseconds 600
 if ($p.HasExited) { throw "dock.exe crashed while switching Launchpad pages" }
 [System.Windows.Forms.SendKeys]::SendWait("note")

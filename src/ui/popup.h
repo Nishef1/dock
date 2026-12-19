@@ -17,7 +17,8 @@ enum {
     POP_ABOVE,          /* above the anchor, centred (dock at the bottom)     */
     POP_RIGHT,          /* right of the anchor, top aligned (submenus, dock left) */
     POP_LEFT,           /* left of the anchor (dock right)                    */
-    POP_FULLSCREEN      /* covers the monitor (Launchpad)                     */
+    POP_FULLSCREEN,     /* covers the monitor (Launchpad)                     */
+    POP_CENTER          /* centered inside the selected monitor work area */
 };
 
 typedef struct Popup Popup;
