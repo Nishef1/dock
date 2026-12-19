@@ -385,7 +385,7 @@ static const wchar_t *stats_label(int kind)
 
 static int stats_marker(int kind)
 {
-    return (kind == STAT_CPU || kind == STAT_RAM) ? cfg()->st_marker[kind] : 0;
+    return (kind == STAT_CPU || kind == STAT_RAM) ? cfg()->st_marker[kind] : 1;
 }
 
 static int stats_label_font(void) { return (int)roundf(font_px() * 0.93f); }
@@ -457,7 +457,7 @@ static void draw_stats_item(Canvas *c, const El *e, float H, Rgba text)
                 ui_draw_text(c, t, x + mw * 0.5f, cy, text_px, FW_SEMIBOLD, number, UI_CENTER, 0.f);
                 x += mw + s;
             } else {
-                ui_draw_text(c, t, x + tw, cy, text_px, FW_SEMIBOLD, number, UI_RIGHT, 0.f);
+                ui_draw_text(c, t, x, cy, text_px, FW_SEMIBOLD, number, UI_LEFT, 0.f);
                 x += tw + s;
             }
         }
@@ -487,7 +487,7 @@ static void draw_stats_item(Canvas *c, const El *e, float H, Rgba text)
                     canvas_rrect(c, x, y, pw, h, 2.f*s, bg, bg, 0.f);
                     if (v > 0.f) canvas_rrect(c, x, y, pw*v/100.f, h, 2.f*s, fill, fill, 0.f);
                     ui_draw_text(c, percent, x + pw*0.5f, cy, text_px, FW_SEMIBOLD, number, UI_CENTER, 0.f);
-                } else ui_draw_text(c, percent, x + pw, cy, text_px, FW_SEMIBOLD, number, UI_RIGHT, 0.f);
+                } else ui_draw_text(c, percent, x, cy, text_px, FW_SEMIBOLD, number, UI_LEFT, 0.f);
                 x += pw + 6.f*s;
             }
             if (!e->compact)
