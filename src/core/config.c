@@ -146,7 +146,7 @@ const Setting kSettings[] = {
 
     { "dock", "previews",           NULL,            SET_BOOL,  OFF(previews),           1,    0,    1,    1,  "",   NULL, NULL, L"Window previews on hover", GROUP_BEHAVIOUR },
     { "dock", "preview_peek", NULL, SET_BOOL, OFF(preview_peek), 1, 0, 1, 1, "", NULL, NULL, L"Spotlight a hovered window preview", GROUP_BEHAVIOUR },
-    { "dock", "preview_delay",      NULL,            SET_FLOAT, OFF(preview_delay),      450,  0,    2000, 50, "ms", NULL, NULL, L"Show previews after", GROUP_BEHAVIOUR },
+    { "dock", "preview_delay",      NULL,            SET_FLOAT, OFF(preview_delay),     1000,  0,    5000, 50, "ms", NULL, NULL, L"Preview hover delay", GROUP_BEHAVIOUR },
     { "dock", "scroll_cycle",       NULL,            SET_BOOL,  OFF(scroll_cycle),       1,    0,    1,    1,  "",   NULL, NULL, L"Scroll over an icon to cycle its windows", GROUP_BEHAVIOUR },
     { "dock", "launchpad_icon",     NULL,            SET_BOOL,  OFF(launchpad_icon),     1,    0,    1,    1,  "",   NULL, NULL, L"Launchpad icon in the dock", GROUP_LAUNCHPAD },
     { "dock", "launchpad_floating", NULL, SET_BOOL, OFF(launchpad_floating), 1, 0, 1, 1, "", NULL, NULL, L"Open Launchpad as a floating panel", GROUP_LAUNCHPAD },

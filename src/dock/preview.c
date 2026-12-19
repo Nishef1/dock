@@ -12,6 +12,7 @@
  */
 #include "preview.h"
 #include "dock.h"
+#include "menubar/menubar.h"
 #include "app/app.h"
 #include "core/platform.h"
 #include "shell/shell.h"
@@ -81,6 +82,21 @@ static LRESULT CALLBACK peek_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     return DefWindowProcW(h, msg, wp, lp);
 }
 
+static HWND peek_after(void)
+{
+    HWND dock = dock_hwnd(), bar = menubar_hwnd();
+    HWND dock_back = dock ? GetWindow(dock, GW_OWNER) : NULL;
+    HWND bar_back = bar ? GetWindow(bar, GW_OWNER) : NULL;
+    HWND after = P.hwnd;
+    HWND h = GetTopWindow(NULL);
+    for (unsigned n = 0; h && n < 4096; n++, h = GetWindow(h, GW_HWNDNEXT)) {
+        if (!(GetWindowLongPtrW(h, GWL_EXSTYLE) & WS_EX_TOPMOST)) break;
+        if (h == P.hwnd || h == dock || h == dock_back || h == bar || h == bar_back)
+            after = h;
+    }
+    return after;
+}
+
 static void peek_at(HWND source)
 {
     if (!app.cfg.preview_peek || !P.visible || !IsWindow(source) || popup_any_open()) return;
@@ -122,12 +138,16 @@ static void peek_at(HWND source)
     props.rcDestination = (RECT){x, y, x + ww, y + hh};
     props.fVisible = TRUE;
     props.opacity = 255;
-    SetWindowPos(P.peek, P.hwnd, m.left, m.top, m.right - m.left, m.bottom - m.top, SWP_NOACTIVATE);
+    HWND after = peek_after();
+    if (!SetWindowPos(P.peek, after, m.left, m.top, m.right - m.left, m.bottom - m.top,
+                      SWP_NOACTIVATE | SWP_NOOWNERZORDER)) { stop_peek(); return; }
     if (FAILED(DwmUpdateThumbnailProperties(P.peek_thumb, &props))) { stop_peek(); return; }
     P.peek_source = source;
     P.peek_foreground = GetForegroundWindow();
     InvalidateRect(P.peek, NULL, FALSE);
-    ShowWindow(P.peek, SW_SHOWNOACTIVATE);
+    if (!SetWindowPos(P.peek, after, 0, 0, 0, 0,
+                      SWP_SHOWWINDOW | SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER))
+        stop_peek();
 }
 
 static void unregister_thumbs(void)

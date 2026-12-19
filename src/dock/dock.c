@@ -764,6 +764,8 @@ static void draw_icon(Canvas *c, const Item *it, float x, float y, float size, f
                       (Rgba){1.f, 1.f, 1.f, alpha});
 }
 
+static bool has_windows(int idx);
+
 static void draw_label(Canvas *c, const Item *it, const Slot *hs, float v_top)
 {
     const Theme *t = &d.theme;
@@ -896,7 +898,8 @@ static void render(void)
             } else draw_icon(c, it, x, y, size, d.drag_remove ? 0.45f : 0.95f, 1.f);
         }
 
-        if (cfg()->labels && d.hot >= 0 && (cfg()->zoom_trigger || d.hover_amt > 0.05f) && d.pressed < 0 && !preview_visible()) {
+        if (cfg()->labels && d.hot >= 0 && (cfg()->zoom_trigger || d.hover_amt > 0.05f) && d.pressed < 0 && !preview_visible() &&
+            !(cfg()->previews && has_windows(d.hot))) {
             const Slot *hs = slot_of(d.hot);
             if (hs) {
                 const Item *it = &d.items[d.hot];

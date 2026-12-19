@@ -13,6 +13,15 @@ public static class W {
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, IntPtr title);
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint direction);
+  public static bool Above(IntPtr above, IntPtr below) {
+    if (above == IntPtr.Zero || below == IntPtr.Zero) return false;
+    for (int i = 0; i < 2048 && below != IntPtr.Zero; i++) {
+      below = GetWindow(below, 3); // GW_HWNDPREV in the z-order
+      if (below == above) return true;
+    }
+    return false;
+  }
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern bool SystemParametersInfo(int a, int b, string c, int d);
   public delegate bool EnumProc(IntPtr h, IntPtr l);
   [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc f, IntPtr l);
@@ -200,7 +209,7 @@ $dock = WinRect "LiteDock"
 $preview = $null
 for ($x = $dock.Right - 40; $x -gt $dock.Left + 20 -and -not $preview; $x -= 30) {
     [W]::SetCursorPos($x, $dock.Bottom - 30) | Out-Null
-    Start-Sleep -Milliseconds 900
+    Start-Sleep -Milliseconds 1200
     $preview = WinRect "LiteDockPreview"
     if ($preview) { $previewTileX = $x }
 }
@@ -212,6 +221,14 @@ if ($preview) {
     Start-Sleep -Milliseconds 450
     $peek = WinRect "LiteDockWindowSpotlight"
     if ($peek) {
+        $peekHwnd = [W]::FindWindow("LiteDockWindowSpotlight", [IntPtr]::Zero)
+        $dockHwnd = [W]::FindWindow("LiteDock", [IntPtr]::Zero)
+        $backdrop = [W]::FindWindow("LiteDockBackdrop", [IntPtr]::Zero)
+        $previewHwnd = [W]::FindWindow("LiteDockPreview", [IntPtr]::Zero)
+        if (-not [W]::Above($dockHwnd, $peekHwnd) -or -not [W]::Above($previewHwnd, $peekHwnd) -or
+            ([W]::IsWindowVisible($backdrop) -and -not [W]::Above($backdrop, $peekHwnd))) {
+            Diagnose "Window spotlight was painted in front of Dock or its preview/backdrop"
+        }
         Shot "09b-window-spotlight" $null
         [W]::SetCursorPos(400, 300) | Out-Null
         Start-Sleep -Milliseconds 500
