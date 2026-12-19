@@ -152,6 +152,32 @@ if ($bar) { "Menu bar window: {0},{1} - {2},{3}" -f $bar.Left, $bar.Top, $bar.Ri
 $bottom = New-Object System.Drawing.Rectangle 0, ($screen.Height - 240), $screen.Width, 240
 Shot "1-dock" $bottom
 if ($bar) {
+    $barSpan = $bar.Right - $bar.Left
+    foreach ($position in @("center", "left", "right")) {
+        SetIni "clock_position" $position
+        $expected = (@{ left = 0; center = 1; right = 2 })[$position]
+        $at = $null
+        for ($attempt = 0; $attempt -lt 15; $attempt++) {
+            Start-Sleep -Milliseconds 125
+            $rows = Select-String -Path $env:LITEDOCK_TRACE -Pattern "menubar clock group: position=(\d+) start=(\d+) width=(\d+)"
+            $at = $rows | Select-Object -Last 1
+            if ($at -and [int]$at.Matches[0].Groups[1].Value -eq $expected) { break }
+        }
+        if (-not $at -or [int]$at.Matches[0].Groups[1].Value -ne $expected) {
+            Diagnose "Clock and date position did not update to $position"
+        }
+        $start = [int]$at.Matches[0].Groups[2].Value
+        $width = [int]$at.Matches[0].Groups[3].Value
+        $middle = $start + $width / 2.0
+        if (($position -eq "center" -and [math]::Abs($middle - $barSpan / 2.0) -gt 2) -or
+            ($position -eq "left" -and $start -ge $barSpan / 4.0) -or
+            ($position -eq "right" -and ($start + $width) -le $barSpan * 0.75)) {
+            Diagnose "Clock and date are not in the selected area: $position"
+        }
+    }
+    SetIni "clock_position" "center"
+    Start-Sleep -Milliseconds 600
+    "Clock and date group checked in left, center and right positions"
     Shot "2-menubar" (New-Object System.Drawing.Rectangle 0, 0, $screen.Width, 60)
     $mirror = Select-String -Path $env:LITEDOCK_TRACE -Pattern 'menubar item tray-app ' -Quiet
     if ($mirror) { "Windows tray detected in the menu bar" }

@@ -1,4 +1,5 @@
 #include "config.h"
+#include "ui/menu_geometry.h"
 #include <ini.h>
 #include <ctype.h>
 #include <math.h>
@@ -100,7 +101,7 @@ const Setting kSettings[] = {
       L"Notification slide direction", GROUP_MENUBAR },
     { "menubar", "tray_gap", NULL, SET_FLOAT, OFF(mb_tray_gap), 0, 0, 16, 1, "px", NULL, NULL, L"Extra space between tray icons", GROUP_MENUBAR },
     { "menubar", "status_order", NULL, SET_TEXT, OFF(mb_order), 0, 0, 192, 0, "",
-      "tray, input, stats, weather, battery, wifi, volume, search, control, date, clock", NULL, L"Status item order (left to right)", GROUP_MENUBAR },
+      "tray, input, stats, weather, battery, wifi, volume, search, control", NULL, L"Status item order (excluding clock and date)", GROUP_MENUBAR },
     { "menubar", "app_menus", NULL, SET_BOOL, OFF(mb_app_menus), 1, 0, 1, 1, "", NULL, NULL, L"Show the active app's menus", GROUP_MENUBAR },
     { "menubar", "show_system", NULL, SET_BOOL, OFF(mb_system), 1, 0, 1, 1, "", NULL, NULL, L"Show the system menu", GROUP_MENUBAR },
     { "menubar", "show_app_name", NULL, SET_BOOL, OFF(mb_app_name), 1, 0, 1, 1, "", NULL, NULL, L"Show the active app name", GROUP_MENUBAR },
@@ -114,6 +115,9 @@ const Setting kSettings[] = {
     { "menubar", "show_battery", NULL, SET_BOOL, OFF(mb_battery), 1, 0, 1, 1, "", NULL, NULL, L"Show battery", GROUP_MENUBAR },
     { "menubar", "show_date", NULL, SET_BOOL, OFF(mb_date), 1, 0, 1, 1, "", NULL, NULL, L"Show date in the menu bar", GROUP_WEATHER },
     { "menubar", "show_clock", NULL, SET_BOOL, OFF(mb_clock), 1, 0, 1, 1, "", NULL, NULL, L"Show time in the menu bar", GROUP_WEATHER },
+    { "menubar", "clock_position", NULL, SET_ENUM, OFF(mb_clock_position), BAR_CLOCK_CENTER,
+      BAR_CLOCK_LEFT, BAR_CLOCK_RIGHT, 1, "", "left|center|right", L"Left|Center|Right",
+      L"Clock and date position", GROUP_WEATHER },
     { "menubar", "show_weekday", NULL, SET_BOOL, OFF(mb_weekday), 1, 0, 1, 1, "", NULL, NULL, L"Show the weekday", GROUP_WEATHER },
     { "menubar", "show_seconds", NULL, SET_BOOL, OFF(mb_seconds), 0, 0, 1, 1, "", NULL, NULL, L"Show seconds", GROUP_WEATHER },
     { "menubar", "date_calendar", NULL, SET_ENUM, OFF(mb_calendar), 2, 0, 2, 1, "",

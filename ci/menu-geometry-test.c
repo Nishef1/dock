@@ -53,6 +53,16 @@ int main(void)
     assert(menu_tail_center(15, 30, 26) == 15);
     assert(menu_tail_width(8, 8, 7) == 0);
     assert(menu_tail_width(4, 8, 8) == 4);
+    MenuBarBands center = menu_bar_clock_bands(1024.f, 8.f, 200.f, BAR_CLOCK_CENTER);
+    assert(center.clock_start == 412.f && center.left_end == 404.f && center.right_start == 620.f);
+    MenuBarBands left = menu_bar_clock_bands(1024.f, 8.f, 200.f, BAR_CLOCK_LEFT);
+    assert(left.clock_start == 8.f && left.left_start == 216.f && left.right_start == 216.f);
+    MenuBarBands right = menu_bar_clock_bands(1024.f, 8.f, 200.f, BAR_CLOCK_RIGHT);
+    assert(right.clock_start == 816.f && right.right_end == 808.f && right.left_end == 808.f);
+    MenuBarBands empty = menu_bar_clock_bands(1024.f, 8.f, 0.f, BAR_CLOCK_CENTER);
+    assert(empty.left_end == 1016.f && empty.right_start == 8.f);
+    MenuBarBands narrow = menu_bar_clock_bands(180.f, 8.f, 160.f, BAR_CLOCK_CENTER);
+    assert(narrow.clock_start == 10.f && narrow.left_end == 8.f && narrow.right_start == 172.f);
     assert(menu_bar_separation(8.f, true, 0.f, 40.f) == 4.f);
     assert(menu_bar_separation(12.f, true, 0.f, 40.f) == 6.f);
     assert(menu_bar_separation(8.f, false, 0.f, 40.f) == 0.f);

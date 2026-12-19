@@ -483,7 +483,7 @@ static ElKind bar_group(ElKind kind)
     }
 }
 
-static void layout_status_items(float *right, float gap)
+static void layout_status_items(float *right, float floor, float gap)
 {
     static const wchar_t *names[] = {
         L"input", L"stats", L"weather", L"battery", L"wifi", L"volume", L"search", L"control", L"date", L"clock", L"tray"
@@ -518,15 +518,15 @@ static void layout_status_items(float *right, float gap)
     for (int j = count - 1; j >= 0; j--) {
         for (int i = 0; i < b.nel; i++) {
             El *e = &b.el[i];
-            if (!e->right || order_key(e->kind) != order[j]) continue;
-            if (*right - e->w < 0.f) {
+            if (!e->right || bar_group(e->kind) == EL_CLOCK || order_key(e->kind) != order[j]) continue;
+            if (*right - e->w < floor) {
                 mask_free(&e->mask);
                 e->w = 0.f;
             } else {
                 if (previous) {
                     bool different = bar_group(previous->kind) != bar_group(e->kind);
                     float extra = e->kind == EL_TRAY_APP ? tray_extra : 0.f;
-                    *right -= menu_bar_separation(gap, different, extra, *right - e->w);
+                    *right -= menu_bar_separation(gap, different, extra, *right - e->w - floor);
                 }
                 *right -= e->w;
                 e->x = *right;
@@ -534,6 +534,38 @@ static void layout_status_items(float *right, float gap)
             }
         }
     }
+}
+
+static MenuBarBands layout_clock(float gap)
+{
+    El *group[3] = {NULL, NULL, NULL};
+    for (int i = 0; i < b.nel; i++) {
+        El *e = &b.el[i];
+        if (e->kind == EL_DATE) group[0] = e;
+        else if (e->kind == EL_DATE_SOLAR) group[1] = e;
+        else if (e->kind == EL_CLOCK) group[2] = e;
+    }
+    float width = 0.f;
+    for (int i = 0; i < (int)ARRAYSIZE(group); i++)
+        if (group[i]) width += group[i]->w;
+    float available = fmaxf(0.f, (float)b.win_w - 2.f * gap);
+    for (int i = 0; i < (int)ARRAYSIZE(group) && width > available; i++) {
+        if (!group[i]) continue;
+        width -= group[i]->w;
+        mask_free(&group[i]->mask);
+        group[i]->w = 0.f;
+    }
+    MenuBarBands bands = menu_bar_clock_bands((float)b.win_w, gap, width, cfg()->mb_clock_position);
+    float x = bands.clock_start;
+    if (b.log_layout && width > 0.f)
+        trace("menubar clock group: position=%d start=%d width=%d", cfg()->mb_clock_position,
+              (int)lroundf(x), (int)lroundf(width));
+    for (int i = 0; i < (int)ARRAYSIZE(group); i++) {
+        if (!group[i] || group[i]->w <= 0.f) continue;
+        group[i]->x = x;
+        x += group[i]->w;
+    }
+    return bands;
 }
 
 static void rebuild(void)
@@ -606,9 +638,10 @@ static void rebuild(void)
         if (e->kind == EL_WEATHER) e->icon_w = roundf(px * 1.35f) + (e->text[0] ? 2.f * s : 0.f);
         e->w += e->icon_w;
     }
-    float x = gap, rx = (float)b.win_w - gap;
-    layout_status_items(&rx, gap);
-    float left_limit = rx - gap;
+    MenuBarBands bands = layout_clock(gap);
+    float x = bands.left_start, rx = bands.right_end;
+    layout_status_items(&rx, bands.right_start, gap);
+    float left_limit = fminf(bands.left_end, rx - gap);
     const El *previous = NULL;
     for (int i = 0; i < b.nel; i++) {
         El *e = &b.el[i];

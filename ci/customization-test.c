@@ -60,6 +60,11 @@ static bool test_settings(const wchar_t *path)
     CHECK(config_set(path, "menubar", "date_digits", L"persian"));
     CHECK(config_load(path, &cfg, apps, &n, 4) && cfg.mb_solar_words && cfg.mb_date_digits == 2);
     CHECK(cfg.mb_volume_feedback && cfg.mb_reserve_space);
+    CHECK(cfg.mb_clock_position == 1);
+    CHECK(config_set(path, "menubar", "clock_position", L"left"));
+    CHECK(config_load(path, &cfg, apps, &n, 4) && cfg.mb_clock_position == 0);
+    CHECK(config_set(path, "menubar", "clock_position", L"right"));
+    CHECK(config_load(path, &cfg, apps, &n, 4) && cfg.mb_clock_position == 2);
     CHECK((int)cfg.preview_delay == 1500);
     CHECK((int)cfg.icon_size == 25 && (int)cfg.max_size == 43);
     CHECK(config_set(path, "dock", "preview_delay", L"1000"));
@@ -94,6 +99,7 @@ static bool test_settings(const wchar_t *path)
     CHECK(config_save(path, &cfg));
     CHECK(config_load(path, &cfg, apps, &n, 4));
     CHECK((int)cfg.spacing == 7 && (int)cfg.mb_gap == 11);
+    CHECK(cfg.mb_clock_position == 2);
     CHECK(!cfg.st_gpu_temp);
     CHECK(cfg.st_marker[0] == 2 && cfg.st_marker[1] == 1);
     CHECK(n == 3 && apps[1].separator);
