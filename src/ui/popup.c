@@ -202,7 +202,8 @@ bool popup_open(Popup *p)
     g_stack[g_depth++] = p;
     g_notify = p->hwnd;
     p->dirty = true;
-    QueryPerformanceCounter(&p->last);
+    p->open_from = p->t;
+    QueryPerformanceCounter(&p->opened_at);
     /* first frame fully transparent, then show and fade in */
     if (!p->plain || p->place != POP_FULLSCREEN) {
         canvas_resize(&p->cv, p->cw, p->ch);
@@ -238,7 +239,7 @@ void popup_close(Popup *p)
         if (fade && GetForegroundWindow() == p->hwnd && g_depth == 0 && app.last_app && IsWindow(app.last_app))
             SetForegroundWindow(app.last_app);
         if (fade && p->on_alpha) p->on_alpha(p, -1);   /* the owner fades its layers too */
-        if (fade) popup_fade_out(p->hwnd, p->shown_alpha, popup_anim_seconds() * 0.75f);
+        if (fade) popup_fade_out(p->hwnd, &p->cv, p->shown_alpha, popup_anim_seconds() * 0.75f);
         else DestroyWindow(p->hwnd);
     }
     p->hwnd = NULL;
@@ -265,14 +266,14 @@ static float ease_out(float t)
 
 static void advance(Popup *p)
 {
-    LARGE_INTEGER now, f;
+    if (p->t >= 1.f) return;
+    static LARGE_INTEGER frequency;
+    LARGE_INTEGER now;
+    if (!frequency.QuadPart) QueryPerformanceFrequency(&frequency);
     QueryPerformanceCounter(&now);
-    QueryPerformanceFrequency(&f);
-    float dt = (float)((double)(now.QuadPart - p->last.QuadPart) / (double)f.QuadPart);
-    p->last = now;
-    if (dt > 0.05f) dt = 0.05f;
+    double elapsed = (double)(now.QuadPart - p->opened_at.QuadPart) / (double)frequency.QuadPart;
     float secs = popup_anim_seconds();
-    if (p->t < 1.f) p->t = secs <= 0.f ? 1.f : fminf(1.f, p->t + dt / secs);
+    p->t = secs <= 0.f ? 1.f : fminf(1.f, fmaxf(p->t, p->open_from + (float)(elapsed / secs)));
 }
 
 /* window position and opacity at the current point of the open animation:
@@ -294,14 +295,20 @@ static void pose(Popup *p, int *x, int *y, int *alpha)
     *alpha = (int)lroundf(255.f * fminf(1.f, e * 1.15f));
 }
 
-/* animation frames move the window and change its opacity only; DWM does the
-   rest on the GPU, so no pixels are drawn or copied */
 static void animate_frame(Popup *p)
 {
     int x, y, a;
     pose(p, &x, &y, &a);
     if (x == p->shown_at.x && y == p->shown_at.y && a == p->shown_alpha) return;
-    layered_move(p->hwnd, x, y, a);
+    if (a != p->shown_alpha) {
+        if (!layered_pose(&p->cv, p->hwnd, x, y, a)) {
+            p->dirty = true;
+            return;
+        }
+    } else if (!SetWindowPos(p->hwnd, NULL, x, y, 0, 0,
+                             SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER)) {
+        return;
+    }
     if (p->on_alpha && a != p->shown_alpha) p->on_alpha(p, a);
     p->shown_at.x = x;
     p->shown_at.y = y;
@@ -311,20 +318,22 @@ static void animate_frame(Popup *p)
 /* ---------- fading out ---------- */
 
 #define MAX_FADE 12
-static struct { HWND h; int from; float secs; LARGE_INTEGER t0; } g_fade[MAX_FADE];
+static struct { HWND h; Canvas canvas; int from, last_alpha; float secs; LARGE_INTEGER t0; } g_fade[MAX_FADE];
 static int g_nfade;
 
-void popup_fade_out(HWND h, int from_alpha, float seconds)
+void popup_fade_out(HWND h, Canvas *canvas, int from_alpha, float seconds)
 {
     if (!h) return;
     LONG_PTR ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
     SetWindowLongPtrW(h, GWL_EXSTYLE, ex | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE);
-    if (seconds <= 0.f || g_nfade >= MAX_FADE || from_alpha <= 0) {
+    if (seconds <= 0.f || g_nfade >= MAX_FADE || from_alpha <= 0 || !canvas || !canvas->dc) {
         DestroyWindow(h);
         return;
     }
     g_fade[g_nfade].h = h;
-    g_fade[g_nfade].from = from_alpha;
+    g_fade[g_nfade].canvas = *canvas;
+    memset(canvas, 0, sizeof *canvas);
+    g_fade[g_nfade].from = g_fade[g_nfade].last_alpha = from_alpha;
     g_fade[g_nfade].secs = seconds;
     QueryPerformanceCounter(&g_fade[g_nfade].t0);
     g_nfade++;
@@ -335,18 +344,24 @@ bool popup_fading(void) { return g_nfade > 0; }
 
 void popup_fade_tick(void)
 {
-    LARGE_INTEGER now, f;
+    if (!g_nfade) return;
+    static LARGE_INTEGER f;
+    LARGE_INTEGER now;
+    if (!f.QuadPart) QueryPerformanceFrequency(&f);
     QueryPerformanceCounter(&now);
-    QueryPerformanceFrequency(&f);
     for (int i = 0; i < g_nfade;) {
         float t = (float)((double)(now.QuadPart - g_fade[i].t0.QuadPart) / (double)f.QuadPart) / g_fade[i].secs;
         if (t >= 1.f) {
             DestroyWindow(g_fade[i].h);
+            canvas_free(&g_fade[i].canvas);
             g_fade[i] = g_fade[--g_nfade];
             continue;
         }
         float e = 1.f - t * t;
-        layered_move(g_fade[i].h, INT_MIN, INT_MIN, (int)lroundf((float)g_fade[i].from * e));
+        int alpha = (int)lroundf((float)g_fade[i].from * e);
+        if (alpha != g_fade[i].last_alpha &&
+            layered_pose(&g_fade[i].canvas, g_fade[i].h, INT_MIN, INT_MIN, alpha))
+            g_fade[i].last_alpha = alpha;
         i++;
     }
 }

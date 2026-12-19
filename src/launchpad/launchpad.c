@@ -476,7 +476,7 @@ typedef struct Layer {
     int      page;          /* page drawn into it, or -1 */
     unsigned stamp;         /* content version it was drawn for */
     unsigned icons;         /* completed icon-cache revision it saw */
-    bool     complete;      /* every icon was ready */
+    uint64_t pending;
     bool     visible;
     int      x, y;
 } Layer;
@@ -518,7 +518,7 @@ static void layers_free(bool fade)
     for (int i = 0; i < 3; i++) {
         Layer *l = &G.ly[i];
         if (l->h) {
-            if (fade && l->visible) popup_fade_out(l->h, G.alpha, popup_anim_seconds() * 0.75f);
+            if (fade && l->visible) popup_fade_out(l->h, &l->cv, G.alpha, popup_anim_seconds() * 0.75f);
             else DestroyWindow(l->h);
         }
         canvas_free(&l->cv);
@@ -539,7 +539,7 @@ static void layer_draw(Layer *l, int pg, int *budget, unsigned icons)
     canvas_clear(&l->cv);
     Canvas *c = &l->cv;
     Rgba white = { 1.f, 1.f, 1.f, 0.96f };
-    l->complete = true;
+    l->pending = 0;
     for (int k = 0; k < G.per; k++) {
         int idx = pg * G.per + k;
         if (idx >= L.nf) break;
@@ -556,7 +556,7 @@ static void layer_draw(Layer *l, int pg, int *budget, unsigned icons)
             canvas_rrect(c, ix + 4.f * s, iy + 4.f * s, isz - 8.f * s, isz - 8.f * s, 14.f * s, ph, ph, 0.f);
             ui_draw_glyph(c, GL_APPWINDOW, ix + isz * 0.5f, iy + isz * 0.48f,
                           (int)roundf(isz * 0.48f), (Rgba){1.f, 1.f, 1.f, 0.6f});
-            if (!slot) l->complete = false;
+            if (!slot) l->pending |= UINT64_C(1) << k;
         }
         ui_draw_text(c, a->name, cx + G.cellw * 0.5f, cy + 10.f * s + isz + 18.f * s, G.label_px, FW_MEDIUM,
                      white, UI_CENTER, G.cellw - 14.f * s);
@@ -588,7 +588,39 @@ static Layer *layer_for(int pg, int keep_a, int keep_b)
     return &G.ly[0];
 }
 
-/* put the visible pages in place; returns false while icons are still loading */
+static void layer_patch(Layer *l, int pg, int *budget, unsigned icons)
+{
+    Canvas *c = &l->cv;
+    RECT dirty = { 0 };
+    GdiFlush();
+    for (int k = 0; k < G.per; k++) {
+        uint64_t bit = UINT64_C(1) << k;
+        if (!(l->pending & bit)) continue;
+        int idx = pg * G.per + k;
+        if (idx >= L.nf) break;
+        IconSlot *slot = icon_for(L.list[L.filtered[idx]].path, (int)G.isz, budget, true);
+        if (!slot) continue;
+        l->pending &= ~bit;
+        const Image *im = slot->ok ? icon_pick(&slot->mips, G.isz) : NULL;
+        if (!im) continue;
+        float ix = G.gx + (float)(k % G.cols) * G.cellw + (G.cellw - G.isz) * 0.5f;
+        float iy = (float)(k / G.cols) * G.cellh + 10.f * G.scale;
+        RECT cell = { (LONG)fmaxf(0.f, floorf(ix)), (LONG)fmaxf(0.f, floorf(iy)),
+                      (LONG)fminf((float)c->w, ceilf(ix + G.isz)),
+                      (LONG)fminf((float)c->h, ceilf(iy + G.isz)) };
+        if (IsRectEmpty(&cell)) continue;
+        for (LONG y = cell.top; y < cell.bottom; y++)
+            memset(c->px + (size_t)y * (size_t)c->w + (size_t)cell.left, 0,
+                   (size_t)(cell.right - cell.left) * sizeof(*c->px));
+        canvas_image(c, im, ix, iy, G.isz, 1.f, 1.f);
+        UnionRect(&dirty, &dirty, &cell);
+    }
+    l->icons = icons;
+    if (!IsRectEmpty(&dirty))
+        canvas_present_rect(c, l->h, l->x, l->y, G.alpha, &dirty);
+}
+
+/* put the visible pages in place */
 static void layers_update(void)
 {
     int first = (int)floorf(L.slide), last = (int)ceilf(L.slide);
@@ -601,7 +633,7 @@ static void layers_update(void)
     for (int pg = first; pg <= last; pg++) {
         Layer *l = layer_for(pg, first, last);
         if (!l->h || l->page != pg || l->stamp != G.stamp ||
-            (!moving && !l->complete && l->icons != icons)) {
+            l->cv.w != (int)G.W || l->cv.h != G.lh) {
             layer_draw(l, pg, &budget, icons);
         } else {
             int x = layer_x(pg), y = layer_y();
@@ -611,6 +643,8 @@ static void layers_update(void)
                 l->x = x;
                 l->y = y;
             }
+            if (!moving && l->pending && l->icons != icons)
+                layer_patch(l, pg, &budget, icons);
         }
         if (l->h && !l->visible) { ShowWindow(l->h, SW_SHOWNOACTIVATE); l->visible = true; }
         used[l - G.ly] = true;
@@ -640,7 +674,7 @@ static void on_alpha(Popup *p, int alpha)
     }
     G.alpha = alpha;
     for (int i = 0; i < 3; i++)
-        if (G.ly[i].h && G.ly[i].visible) layered_move(G.ly[i].h, INT_MIN, INT_MIN, alpha);
+        if (G.ly[i].h && G.ly[i].visible) layered_pose(&G.ly[i].cv, G.ly[i].h, INT_MIN, INT_MIN, alpha);
 }
 
 /* critically damped: eases into place without overshoot, like a Mac */

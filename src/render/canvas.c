@@ -411,11 +411,13 @@ void canvas_present_rect(Canvas *c, HWND hwnd, int x, int y, int alpha, const RE
         UpdateLayeredWindow(hwnd, NULL, &dst, &sz, c->dc, &src, 0, &bf, ULW_ALPHA);
 }
 
-void layered_move(HWND hwnd, int x, int y, int alpha)
+bool layered_pose(const Canvas *c, HWND hwnd, int x, int y, int alpha)
 {
-    POINT dst = { x, y };
-    BLENDFUNCTION bf = { AC_SRC_OVER, 0, (BYTE)(alpha < 0 ? 0 : alpha > 255 ? 255 : alpha), AC_SRC_ALPHA };
-    UpdateLayeredWindow(hwnd, NULL, x == INT_MIN ? NULL : &dst, NULL, NULL, NULL, 0, &bf, ULW_ALPHA);
+    if (!c || !c->dc) return false;
+    POINT dst = { x, y }, src = { 0, 0 };
+    BLENDFUNCTION bf = { AC_SRC_OVER, 0, (BYTE)alpha, AC_SRC_ALPHA };
+    return UpdateLayeredWindow(hwnd, NULL, x == INT_MIN ? NULL : &dst, NULL,
+                               c->dc, &src, 0, &bf, ULW_ALPHA) != FALSE;
 }
 
 /* ---------- blur ---------- */

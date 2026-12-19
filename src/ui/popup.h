@@ -73,7 +73,8 @@ struct Popup {
     POINT     shown_at;    /* position last sent to the window */
     bool      dirty, tracking, vsync;
     Ui        ui;
-    LARGE_INTEGER last;
+    LARGE_INTEGER opened_at;
+    float open_from;
 };
 
 /* open, run until closed, close; returns p->result */
@@ -92,7 +93,7 @@ void popup_work_area(const RECT *anchor, RECT *work);
 void popup_invalidate(void);
 /* fade a layered window out and destroy it, without blocking: the frame loop
    drives it (popup_fade_tick) while popup_fading() is true */
-void popup_fade_out(HWND h, int from_alpha, float seconds);
+void popup_fade_out(HWND h, Canvas *canvas, int from_alpha, float seconds);
 bool popup_fading(void);
 void popup_fade_tick(void);
 /* seconds the open animation of menus and panels takes */
