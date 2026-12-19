@@ -74,6 +74,7 @@ const Setting kSettings[] = {
     { "dock", "autohide",           NULL,            SET_BOOL,  OFF(autohide),           0,    0,    1,    1,  "",   NULL, NULL, L"Automatically hide and show the dock", GROUP_BEHAVIOUR },
     { "dock", "intellihide",        NULL,            SET_BOOL,  OFF(intellihide),        1,    0,    1,    1,  "",   NULL, NULL, L"IntelliHide when the active window overlaps the Dock", GROUP_BEHAVIOUR },
     { "dock", "windows_taskbar_autohide", NULL,       SET_BOOL,  OFF(windows_taskbar_autohide), 1, 0, 1, 1, "", NULL, NULL, L"Auto-hide the Windows taskbar while LiteDock runs", GROUP_BEHAVIOUR },
+    { "dock", "windows_taskbar_hide", NULL, SET_BOOL, OFF(windows_taskbar_hide), 0, 0, 1, 1, "", NULL, NULL, L"Completely hide Windows taskbar on the Dock display (experimental)", GROUP_BEHAVIOUR },
     { "dock", "hide_delay",         NULL,            SET_FLOAT, OFF(hide_delay),         350,  0,    5000, 50, "ms", NULL, NULL, L"Hide after", GROUP_BEHAVIOUR },
     { "dock", "show_unpinned_windows", NULL,           SET_BOOL, OFF(show_running),       1,    0,    1,    1,  "",   NULL, NULL, L"Show unpinned apps while open", GROUP_BEHAVIOUR },
     { "dock", "auto_separator", NULL, SET_BOOL, OFF(auto_separator), 1, 0, 1, 1, "", NULL, NULL, L"Separate running apps automatically", GROUP_BEHAVIOUR },

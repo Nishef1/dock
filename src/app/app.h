@@ -25,6 +25,8 @@ bool app_set_pin_icon(int entry, const wchar_t *path, const wchar_t *icon);
 void app_open_settings(void);
 void app_edit_ini(void);
 void app_quit(void);
+void app_restore_taskbar(void);
+bool app_taskbar_can_restore(void);
 
 bool app_startup_enabled(void);
 void app_set_startup(bool on);

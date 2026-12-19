@@ -35,6 +35,17 @@ static inline TaskbarAction taskbar_autohide_action(bool enabled, bool owns_auto
     return TASKBAR_LEAVE;
 }
 
+typedef enum TaskbarWindowAction {
+    TASKBAR_WINDOW_LEAVE, TASKBAR_WINDOW_HIDE, TASKBAR_WINDOW_SHOW,
+} TaskbarWindowAction;
+
+static inline TaskbarWindowAction taskbar_window_action(bool enabled, bool visible, bool owned)
+{
+    if (enabled && visible) return TASKBAR_WINDOW_HIDE;
+    if (!enabled && !visible && owned) return TASKBAR_WINDOW_SHOW;
+    return TASKBAR_WINDOW_LEAVE;
+}
+
 static inline uint64_t hover_preview_delay_left(uint64_t deadline, uint64_t now)
 {
     return deadline > now ? deadline - now : 0;

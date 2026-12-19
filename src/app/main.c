@@ -33,7 +33,8 @@ static struct {
     HWND          wnd;
     bool          wake;
     UINT          msg_open_settings, msg_taskbar_created;
-    bool          taskbar_owns_autohide;
+    bool          taskbar_owns_autohide, taskbar_restored;
+    HANDLE        taskbar_guard, taskbar_stop;
     bool          background_pending, overlap_pending;
     FILETIME      cfg_time;
     wchar_t       cfg_dir[MAX_PATH];
@@ -198,12 +199,223 @@ static void taskbar_autohide(bool enabled)
 }
 
 
+static struct {
+    HWND wnd, owned;
+    DWORD owned_pid, explorer_pid;
+    HWINEVENTHOOK show_hook;
+    UINT taskbar_created;
+    wchar_t monitor[CCHDEVICENAME];
+} guard;
+
+static bool taskbar_window(HWND h)
+{
+    wchar_t cls[32];
+    if (!h || !GetClassNameW(h, cls, ARRAYSIZE(cls))) return false;
+    return !wcscmp(cls, L"Shell_TrayWnd") || !wcscmp(cls, L"Shell_SecondaryTrayWnd");
+}
+
+static void guard_restore(void)
+{
+    DWORD pid = 0;
+    if (guard.owned && taskbar_window(guard.owned)) GetWindowThreadProcessId(guard.owned, &pid);
+    if (pid && pid == guard.owned_pid &&
+        taskbar_window_action(false, IsWindowVisible(guard.owned) != 0, true) == TASKBAR_WINDOW_SHOW)
+        ShowWindowAsync(guard.owned, SW_SHOWNOACTIVATE);
+    guard.owned = NULL;
+    guard.owned_pid = 0;
+}
+
+static BOOL CALLBACK guard_find(HWND h, LPARAM lp)
+{
+    HWND *out = (HWND *)lp;
+    if (!taskbar_window(h)) return TRUE;
+    HMONITOR monitor = MonitorFromWindow(h, MONITOR_DEFAULTTONULL);
+    if (!monitor) return TRUE;
+    MONITORINFOEXW info = {0};
+    info.cbSize = sizeof info;
+    if (!GetMonitorInfoW(monitor, (MONITORINFO *)&info)) return TRUE;
+    bool primary = (info.dwFlags & MONITORINFOF_PRIMARY) != 0;
+    if ((*guard.monitor && _wcsicmp(guard.monitor, L"primary")) ?
+            _wcsicmp(guard.monitor, info.szDevice) != 0 : !primary) return TRUE;
+    *out = h;
+    return FALSE;
+}
+
+static void CALLBACK guard_on_show(HWINEVENTHOOK hook, DWORD event, HWND h, LONG object,
+                                  LONG child, DWORD thread, DWORD time)
+{
+    (void)event; (void)thread; (void)time;
+    if (hook == guard.show_hook && object == OBJID_WINDOW && child == CHILDID_SELF && taskbar_window(h))
+        SetTimer(guard.wnd, 1, 80, NULL);
+}
+
+static void guard_refresh(void)
+{
+    HWND shell = FindWindowW(L"Shell_TrayWnd", NULL);
+    DWORD pid = 0;
+    if (shell) GetWindowThreadProcessId(shell, &pid);
+    if (pid != guard.explorer_pid || (pid && !guard.show_hook)) {
+        if (guard.show_hook) UnhookWinEvent(guard.show_hook);
+        guard.explorer_pid = pid;
+        guard.show_hook = pid ? SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, NULL, guard_on_show,
+                                               pid, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS) : NULL;
+    }
+    HWND target = NULL;
+    if (pid && guard.show_hook) EnumWindows(guard_find, (LPARAM)&target);
+    DWORD target_pid = 0;
+    if (target) GetWindowThreadProcessId(target, &target_pid);
+    if (target_pid != pid) target = NULL;
+    if (guard.owned != target) guard_restore();
+    if (!target) {
+        taskbar_autohide(false);
+        return;
+    }
+    if (!guard.owned && !IsWindowVisible(target)) return;
+    taskbar_autohide(GetSystemMetrics(SM_CMONITORS) == 1);
+    if (taskbar_window_action(true, IsWindowVisible(target) != 0, guard.owned == target) == TASKBAR_WINDOW_HIDE &&
+        ShowWindowAsync(target, SW_HIDE)) {
+        guard.owned = target;
+        guard.owned_pid = pid;
+    }
+}
+
+static LRESULT CALLBACK guard_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
+{
+    if ((guard.taskbar_created && msg == guard.taskbar_created) || msg == WM_DISPLAYCHANGE) {
+        SetTimer(h, 1, 80, NULL);
+        return 0;
+    }
+    if (msg == WM_TIMER && wp == 1) {
+        KillTimer(h, 1);
+        guard_refresh();
+        return 0;
+    }
+    if (msg == WM_CLOSE) { PostQuitMessage(0); return 0; }
+    return DefWindowProcW(h, msg, wp, lp);
+}
+
+static int taskbar_guard_run(HINSTANCE inst, const wchar_t *cmd)
+{
+    unsigned long long parent = 0, stop = 0;
+    if (swscanf(cmd, L"%llu %llu %31ls", &parent, &stop, guard.monitor) != 3) return 1;
+    HANDLE wait[2] = {(HANDLE)(uintptr_t)parent, (HANDLE)(uintptr_t)stop};
+    if (!GetProcessId(wait[0]) || WaitForMultipleObjects(ARRAYSIZE(wait), wait, FALSE, 0) != WAIT_TIMEOUT) return 1;
+    enable_per_monitor_dpi();
+    guard.taskbar_created = RegisterWindowMessageW(L"TaskbarCreated");
+    WNDCLASSW wc = {0};
+    wc.hInstance = inst;
+    wc.lpfnWndProc = guard_proc;
+    wc.lpszClassName = L"LiteDockTaskbarGuard";
+    if (!RegisterClassW(&wc)) return 1;
+    guard.wnd = CreateWindowExW(0, wc.lpszClassName, L"", WS_OVERLAPPED, 0, 0, 0, 0, NULL, NULL, inst, NULL);
+    if (!guard.wnd) return 1;
+    guard_refresh();
+    for (;;) {
+        DWORD result = MsgWaitForMultipleObjectsEx(ARRAYSIZE(wait), wait, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+        if (result != WAIT_OBJECT_0 + ARRAYSIZE(wait)) break;
+        MSG msg;
+        bool done = false;
+        while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) {
+            if (msg.message == WM_QUIT || WaitForMultipleObjects(ARRAYSIZE(wait), wait, FALSE, 0) != WAIT_TIMEOUT) {
+                done = true;
+                break;
+            }
+            DispatchMessageW(&msg);
+        }
+        if (done) break;
+    }
+    if (guard.show_hook) UnhookWinEvent(guard.show_hook);
+    taskbar_autohide(false);
+    guard_restore();
+    DestroyWindow(guard.wnd);
+    CloseHandle(wait[0]);
+    CloseHandle(wait[1]);
+    return 0;
+}
+
+static bool taskbar_guard_stop(void)
+{
+    if (!m.taskbar_guard) return true;
+    SetEvent(m.taskbar_stop);
+    if (WaitForSingleObject(m.taskbar_guard, 1200) != WAIT_OBJECT_0) return false;
+    CloseHandle(m.taskbar_guard);
+    CloseHandle(m.taskbar_stop);
+    m.taskbar_guard = m.taskbar_stop = NULL;
+    return true;
+}
+
+static bool taskbar_guard_start(void)
+{
+    wchar_t exe[PATH_CAP], cmd[PATH_CAP + 112];
+    DWORD n = GetModuleFileNameW(NULL, exe, ARRAYSIZE(exe));
+    if (!n || n >= ARRAYSIZE(exe)) return false;
+    const wchar_t *monitor = _wcsnicmp(app.cfg.monitor, L"\\\\.\\DISPLAY", 11) == 0 &&
+                             !wcschr(app.cfg.monitor, L'"') && !wcschr(app.cfg.monitor, L' ') ?
+                             app.cfg.monitor : L"primary";
+    SECURITY_ATTRIBUTES security = {sizeof security, NULL, TRUE};
+    HANDLE inherit[2] = {NULL, CreateEventW(&security, TRUE, FALSE, NULL)};
+    STARTUPINFOEXW startup = {0};
+    startup.StartupInfo.cb = sizeof startup;
+    PROCESS_INFORMATION process = {0};
+    SIZE_T size = 0;
+    InitializeProcThreadAttributeList(NULL, 1, 0, &size);
+    if (size) startup.lpAttributeList = HeapAlloc(GetProcessHeap(), 0, size);
+    bool initialized = startup.lpAttributeList && InitializeProcThreadAttributeList(startup.lpAttributeList, 1, 0, &size);
+    bool ok = inherit[1] && initialized &&
+        DuplicateHandle(GetCurrentProcess(), GetCurrentProcess(), GetCurrentProcess(), &inherit[0],
+                        SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, TRUE, 0) &&
+        UpdateProcThreadAttribute(startup.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+                                  inherit, sizeof inherit, NULL, NULL) &&
+        swprintf(cmd, ARRAYSIZE(cmd), L"\"%ls\" --taskbar-guard %llu %llu %ls", exe,
+                 (unsigned long long)(uintptr_t)inherit[0], (unsigned long long)(uintptr_t)inherit[1], monitor) > 0 &&
+        CreateProcessW(exe, cmd, NULL, NULL, TRUE, EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW,
+                       NULL, NULL, &startup.StartupInfo, &process);
+    if (initialized) DeleteProcThreadAttributeList(startup.lpAttributeList);
+    if (startup.lpAttributeList) HeapFree(GetProcessHeap(), 0, startup.lpAttributeList);
+    if (inherit[0]) CloseHandle(inherit[0]);
+    if (!ok) {
+        if (inherit[1]) CloseHandle(inherit[1]);
+        return false;
+    }
+    CloseHandle(process.hThread);
+    m.taskbar_guard = process.hProcess;
+    m.taskbar_stop = inherit[1];
+    return true;
+}
+
+static void taskbar_apply(void)
+{
+    if (app.cfg.windows_taskbar_hide && !m.taskbar_restored) {
+        if (m.taskbar_guard) return;
+        taskbar_autohide(false);
+        if (taskbar_guard_start()) return;
+        trace("taskbar guard: start failed");
+    }
+    if (taskbar_guard_stop())
+        taskbar_autohide(app.cfg.windows_taskbar_autohide && !m.taskbar_restored);
+}
+
+bool app_taskbar_can_restore(void)
+{
+    return app.cfg.windows_taskbar_hide && !m.taskbar_restored;
+}
+
+void app_restore_taskbar(void)
+{
+    m.taskbar_restored = true;
+    taskbar_apply();
+}
+
 void app_reload(void)
 {
-    bool taskbar = app.cfg.windows_taskbar_autohide;
+    bool hide = app.cfg.windows_taskbar_hide;
+    wchar_t monitor[CCHDEVICENAME];
+    wcscpy(monitor, app.cfg.monitor);
     if (!load_config()) return;
-    if (taskbar != app.cfg.windows_taskbar_autohide) taskbar_autohide(app.cfg.windows_taskbar_autohide);
+    if (hide != app.cfg.windows_taskbar_hide) m.taskbar_restored = false;
+    if (_wcsicmp(monitor, app.cfg.monitor)) taskbar_guard_stop();
     display_select(app.cfg.monitor);
+    taskbar_apply();
     resolve_theme();
     dock_apply(true);
     menubar_apply();
@@ -221,14 +433,17 @@ void app_set_config(const Config *c)
 {
     bool theme = c->theme != app.cfg.theme;
     bool changed_display = _wcsicmp(c->monitor, app.cfg.monitor) != 0;
-    bool taskbar_changed = c->windows_taskbar_autohide != app.cfg.windows_taskbar_autohide;
+    if (c->windows_taskbar_hide != app.cfg.windows_taskbar_hide) m.taskbar_restored = false;
     bool appearance_change = theme || c->style != app.cfg.style || c->mb_style != app.cfg.mb_style ||
                              c->blur != app.cfg.blur || c->tint != app.cfg.tint ||
                              c->highlight != app.cfg.highlight || c->refraction != app.cfg.refraction;
     apply_font_options(c);
     app.cfg = *c;
-    if (taskbar_changed) taskbar_autohide(app.cfg.windows_taskbar_autohide);
-    if (changed_display) display_select(app.cfg.monitor);
+    if (changed_display) {
+        taskbar_guard_stop();
+        display_select(app.cfg.monitor);
+    }
+    taskbar_apply();
     if (theme) resolve_theme();
     if (appearance_change) popup_appearance_changed();
     dock_apply(false);
@@ -271,6 +486,7 @@ void app_quit(void)
 {
     if (m.quitting) return;
     m.quitting = true;
+    taskbar_guard_stop();
     taskbar_autohide(false);
     save_now();
     PostQuitMessage(0);
@@ -373,7 +589,7 @@ static LRESULT CALLBACK app_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     }
     if (msg == m.msg_taskbar_created && msg) {
-        if (!m.quitting && dock_hwnd()) taskbar_autohide(app.cfg.windows_taskbar_autohide);
+        if (!m.quitting && dock_hwnd()) taskbar_apply();
         return 0;
     }
     switch (msg) {
@@ -381,7 +597,7 @@ static LRESULT CALLBACK app_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         app_quit();
         return 0;
     case WM_ENDSESSION:
-        if (wp) taskbar_autohide(false);
+        if (wp) { taskbar_guard_stop(); taskbar_autohide(false); }
         return 0;
     case WM_DEVICECHANGE:
         notice_device_event(wp, lp);
@@ -501,6 +717,7 @@ static bool pump(void)
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
 {
     (void)prev; (void)show;
+    if (cmd && !wcsncmp(cmd, L"--taskbar-guard ", 16)) return taskbar_guard_run(inst, cmd + 16);
     bool want_settings = cmd && wcsstr(cmd, L"--settings");
     m.msg_open_settings = RegisterWindowMessageW(L"LiteDock.OpenSettings");
     m.msg_taskbar_created = RegisterWindowMessageW(L"TaskbarCreated");
@@ -547,7 +764,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
     trace("menu bar created: %d", (int)mb);
     if (!dock_create()) { trace("dock_create failed"); return 1; }
     trace("dock created");
-    taskbar_autohide(app.cfg.windows_taskbar_autohide);
+    taskbar_apply();
     edges_apply();
     usage_apply();
     search_apply();
@@ -595,6 +812,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
         }
     }
 
+    taskbar_guard_stop();
     taskbar_autohide(false);
     save_now();
     edges_stop();

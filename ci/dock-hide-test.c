@@ -23,6 +23,11 @@ int main(void)
     assert(!hide_defer_capture(true, false, false));
     assert(!hide_defer_capture(false, true, false));
     assert(!hide_defer_capture(false, false, true));
+    assert(taskbar_window_action(true, true, false) == TASKBAR_WINDOW_HIDE);
+    assert(taskbar_window_action(true, false, false) == TASKBAR_WINDOW_LEAVE);
+    assert(taskbar_window_action(false, false, true) == TASKBAR_WINDOW_SHOW);
+    assert(taskbar_window_action(false, false, false) == TASKBAR_WINDOW_LEAVE);
+    assert(taskbar_window_action(true, false, true) == TASKBAR_WINDOW_LEAVE);
     assert(taskbar_autohide_action(true, false, false) == TASKBAR_ENABLE);
     assert(taskbar_autohide_action(true, false, true) == TASKBAR_LEAVE);
     assert(taskbar_autohide_action(true, true, true) == TASKBAR_LEAVE);

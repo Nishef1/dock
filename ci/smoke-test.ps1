@@ -531,3 +531,48 @@ if ($taskbarPresent) {
     "Windows taskbar auto-hide enabled while LiteDock ran and restored on normal exit (prior=$taskbarWasAutoHidden)"
 }
 if (Test-Path $ini) { "dock.ini was created:"; Get-Content $ini | Select-Object -First 12 }
+
+if ($taskbarPresent -and [W]::IsWindowVisible([W]::FindWindow("Shell_TrayWnd", [IntPtr]::Zero))) {
+    $guardBaseline = [W]::TaskbarAutoHide()
+    SetIni "monitor" "primary"
+    SetIni "windows_taskbar_hide" "1"
+    function WaitTaskbarVisibility([bool]$visible) {
+        for ($i = 0; $i -lt 64; $i++) {
+            $shell = [W]::FindWindow("Shell_TrayWnd", [IntPtr]::Zero)
+            if ($shell -ne [IntPtr]::Zero -and [W]::IsWindowVisible($shell) -eq $visible) { return $true }
+            Start-Sleep -Milliseconds 125
+        }
+        return $false
+    }
+    try {
+        foreach ($force in @($false, $true)) {
+            $p = Start-Process -FilePath $exe -PassThru
+            if (-not (WaitTaskbarVisibility $false) -or $p.HasExited) {
+                Diagnose "Complete taskbar hide did not hide the Explorer taskbar"
+            }
+            [W]::SetCursorPos(($screen.Width / 2), ($screen.Height - 1)) | Out-Null
+            Start-Sleep -Milliseconds 700
+            if ([W]::IsWindowVisible([W]::FindWindow("Shell_TrayWnd", [IntPtr]::Zero))) {
+                Diagnose "Complete taskbar hide revealed the taskbar at the screen edge"
+            }
+            if ($force) {
+                Stop-Process -Id $p.Id -Force
+            } else {
+                $app = [W]::FindWindow("LiteDockApp", [IntPtr]::Zero)
+                if ($app -eq [IntPtr]::Zero -or -not [W]::PostMessage($app, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)) {
+                    Diagnose "Could not close LiteDock during taskbar guard verification"
+                }
+            }
+            if (-not $p.WaitForExit(8000) -or -not (WaitTaskbarVisibility $true) -or
+                [W]::TaskbarAutoHide() -ne $guardBaseline) {
+                Diagnose "Taskbar guard did not restore visibility and native auto-hide"
+            }
+            "Taskbar guard hid the taskbar at the screen edge and restored it after exit (forced=$force)"
+        }
+    } finally {
+        if ($p -and -not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+        SetIni "windows_taskbar_hide" "0"
+    }
+} else {
+    "Native taskbar was not visible; complete taskbar hide smoke test skipped."
+}

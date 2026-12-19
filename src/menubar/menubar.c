@@ -69,7 +69,7 @@ typedef struct El {
 
 enum {
     ID_ABOUT = 100, ID_SYSSETTINGS, ID_DOCKSETTINGS, ID_TASKMGR, ID_SLEEP, ID_RESTART, ID_SHUTDOWN,
-    ID_LOCK, ID_SIGNOUT, ID_QUIT_LITEDOCK, ID_FORCEQUIT, ID_LAUNCHPAD,
+    ID_LOCK, ID_SIGNOUT, ID_QUIT_LITEDOCK, ID_RESTORE_TASKBAR, ID_FORCEQUIT, ID_LAUNCHPAD,
     ID_MINIMIZE, ID_ZOOM, ID_CLOSEWIN, ID_QUITAPP, ID_HIDE, ID_HIDEOTHERS,
     ID_CHROME_NEW, ID_CHROME_PRIVATE, ID_CHROME_DOWNLOADS,
     ID_APP_WINDOW = 1000,
@@ -1227,6 +1227,7 @@ static HMENU system_menu(void)
     AppendMenuW(m, MF_STRING, ID_LOCK, L"Lock Screen\tWin+L");
     AppendMenuW(m, MF_STRING, ID_SIGNOUT, L"Sign Out\x2026");
     AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+    if (app_taskbar_can_restore()) AppendMenuW(m, MF_STRING, ID_RESTORE_TASKBAR, L"Show Windows taskbar");
     AppendMenuW(m, MF_STRING, ID_QUIT_LITEDOCK, L"Quit " APP_NAME);
     return m;
 }
@@ -1281,6 +1282,7 @@ static void do_command(int cmd, HWND target)
     case ID_FORCEQUIT:
     case ID_TASKMGR:      ShellExecuteW(NULL, L"open", L"taskmgr.exe", NULL, NULL, SW_SHOWNORMAL); break;
     case ID_SLEEP: case ID_RESTART: case ID_SHUTDOWN: case ID_LOCK: case ID_SIGNOUT: power(cmd); break;
+    case ID_RESTORE_TASKBAR: app_restore_taskbar(); break;
     case ID_QUIT_LITEDOCK: app_quit(); break;
     case ID_HIDE:         if (target) ShowWindowAsync(target, SW_MINIMIZE); break;
     case ID_HIDEOTHERS:

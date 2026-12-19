@@ -23,7 +23,7 @@ typedef struct Config {
     bool  bounce;
     float bounce_height, bounce_duration, bounce_count, fade_speed, hide_speed;
     bool  drive_notices, autohide, intellihide, show_running, reserve_space, hide_on_fullscreen;
-    bool  windows_taskbar_autohide;
+    bool  windows_taskbar_autohide, windows_taskbar_hide;
     float hide_delay, glass_refresh;
     int notice_position, notice_direction;
     bool notice_sound;

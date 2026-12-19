@@ -32,7 +32,7 @@
 enum {
     ID_OPEN = 100, ID_SHOWFOLDER, ID_PIN, ID_UNPIN, ID_QUIT_APP, ID_EMPTY_BIN,
     ID_AUTOHIDE, ID_INTELLIHIDE, ID_MAGNIFY, ID_POS_LEFT, ID_POS_BOTTOM, ID_POS_RIGHT,
-    ID_SETTINGS, ID_EXIT, ID_ADD_SEPARATOR, ID_REMOVE_SEPARATOR,
+    ID_SETTINGS, ID_EXIT, ID_RESTORE_TASKBAR, ID_ADD_SEPARATOR, ID_REMOVE_SEPARATOR,
     ID_PICK_APP, ID_EDIT_ICON, ID_RESET_ICON, ID_RUN_AS_ADMIN, ID_VSCODE_PROJECTS, ID_APP_RECENT,
     ID_VSCODE_ROOT, ID_VSCODE_NEW, ID_PROJECT_PREV, ID_PROJECT_NEXT, ID_SHORTCUT0 = 200,
     ID_WINDOW0 = 300,
@@ -1775,6 +1775,7 @@ static void show_menu(int idx)
         AppendMenuW(m, MF_STRING | (cfg()->magnify ? MF_CHECKED : 0), ID_MAGNIFY, L"Magnification");
         AppendMenuW(m, MF_SEPARATOR, 0, NULL);
         AppendMenuW(m, MF_STRING, ID_SETTINGS, L"Dock Settings\x2026");
+        if (app_taskbar_can_restore()) AppendMenuW(m, MF_STRING, ID_RESTORE_TASKBAR, L"Show Windows taskbar");
         AppendMenuW(m, MF_STRING, ID_EXIT, L"Quit " APP_NAME);
     }
     ProjectMenu list = project_menu(recent, recent_count, source == 2);
@@ -1871,6 +1872,7 @@ static void show_menu(int idx)
     case ID_POS_LEFT:  c.position = POS_LEFT;    set_and_sync(&c); break;
     case ID_POS_BOTTOM:c.position = POS_BOTTOM;  set_and_sync(&c); break;
     case ID_POS_RIGHT: c.position = POS_RIGHT;   set_and_sync(&c); break;
+    case ID_RESTORE_TASKBAR: app_restore_taskbar(); break;
     case ID_SETTINGS:  app_open_settings(); break;
     case ID_EXIT:      app_quit(); break;
     default: break;
