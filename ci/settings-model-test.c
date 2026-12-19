@@ -18,5 +18,15 @@ int main(void)
     assert(settings_compact(560.f, 490.f));
     assert(settings_compact(780.f, 390.f));
     assert(!settings_compact(780.f, 580.f));
+    assert(settings_section("menubar", "tray_apps", false) == 2);
+    assert(settings_section("menubar", "tray_gap", false) == 2);
+    assert(settings_section("menubar", "drive_notices", false) == 3);
+    assert(settings_section("menubar", "show_volume", false) == 1);
+    assert(settings_section("menubar", "status_order", false) == 1);
+    assert(settings_section("menubar", "persian_template", true) == 0);
+    assert(settings_section("menubar", "weather_lon", true) == 1);
+    assert(settings_section("menubar", "second_calendar", true) == 0);
+    assert(settings_section("menubar", "future_setting", false) == 0);
+    assert(settings_section("other", "tray_gap", false) == 0);
     return 0;
 }

@@ -2,6 +2,7 @@
 #define LITEDOCK_SETTINGS_MODEL_H
 #include <stdbool.h>
 #include <stddef.h>
+#include <string.h>
 #include <wchar.h>
 #include <wctype.h>
 #include <ctype.h>
@@ -46,6 +47,17 @@ static inline bool settings_match(const wchar_t *q, const wchar_t *label, const 
         return false;
     }
     return true;
+}
+
+static inline int settings_section(const char *ini_section, const char *key, bool weather_page)
+{
+    if (strcmp(ini_section, "menubar") != 0) return 0;
+    if (weather_page) return strncmp(key, "weather", 7) == 0 ? 1 : 0;
+    if (strncmp(key, "tray_", 4) == 0) return 2;
+    if (strcmp(key, "drive_notices") == 0) return 3;
+    if (strncmp(key, "show_", 5) == 0 || strncmp(key, "app_", 4) == 0 ||
+        strcmp(key, "volume_feedback") == 0 || strcmp(key, "status_order") == 0) return 1;
+    return 0;
 }
 
 static inline int settings_next_focus(int current, int count, int direction)

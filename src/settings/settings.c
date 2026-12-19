@@ -2,7 +2,7 @@
  * settings.c - LiteDock Settings, drawn like macOS System Settings.
  *
  * The window has no Windows title bar: it draws its own traffic lights, a
- * sidebar of coloured page icons and, for the page in view, grouped boxes
+ * sidebar with monochrome page icons and, for the page in view, grouped boxes
  * of rows built from the same schema table (kSettings) that reads and
  * writes dock.ini. Every control is immediate-mode (ui/ui.c): a frame is
  * drawn into a software canvas and copied to the window when the user
@@ -323,11 +323,11 @@ static bool mac_popup(int id, float xr, float cy, const wchar_t *text, RECT *scr
     stop(id, x, y, ww, hh);
     bool inside = ui_inside(u, x, y, ww, hh);
     bool hit = clicked(id, inside);
-    if (inside || u->active == id) {
-        Rgba bg = u->th.dark ? rgba(1.f, 1.f, 1.f, 0.10f) : rgba(0.f, 0.f, 0.f, 0.06f);
-        canvas_rrect(u->c, x, y, ww, hh, S(6), bg, bg, 0.f);
-    }
-    ui_draw_text(u->c, text, x + S(9), cy, px13(), FW_NORMAL, u->th.text, UI_LEFT, ww - S(35));
+    bool hover = inside || u->active == id;
+    Rgba bg = u->th.dark ? rgba(1.f, 1.f, 1.f, hover ? 0.11f : 0.045f)
+                         : rgba(0.f, 0.f, 0.f, hover ? 0.065f : 0.025f);
+    canvas_rrect(u->c, x, y, ww, hh, S(6), bg, u->th.sep, S(0.75f));
+    ui_draw_text(u->c, text, x + S(9), cy, px13(), FW_NORMAL, u->th.text, UI_LEFT, ww - S(32));
     ui_draw_glyph(u->c, GL_UPDOWN, x + ww - S(12), cy, (int)lroundf(S(12)), u->th.text2);
     if (hit && screen) {
         POINT a = { (LONG)x, (LONG)y }, b = { (LONG)(x + ww), (LONG)(y + hh) };
@@ -497,30 +497,37 @@ static void draw_row(int i, float bx, float y, float bw)
 
 static void draw_box(float bx, float y, float bw, float h)
 {
-    canvas_rrect(w.u.c, bx, y, bw, h, S(10), box_fill(), box_edge(), S(0.75f));
+    canvas_rrect(w.u.c, bx, y, bw, h, S(12), box_fill(), box_edge(), S(0.75f));
 }
 
-static float draw_settings_box(float bx, float y, float bw, bool wide_only, int group, bool searching, int *matched)
+static float draw_settings_box(float bx, float y, float bw, int part, const wchar_t *heading, int group, bool searching, int *matched)
 {
+    wchar_t crumb[128];
+    const wchar_t *search_group = kGroupTitles[group];
+    if (searching && heading) {
+        swprintf(crumb, ARRAYSIZE(crumb), L"%ls  /  %ls", kGroupTitles[group], heading);
+        search_group = crumb;
+    }
     int rows[64], n = 0;
     for (int i = 0; i < kSettingCount && n < 64; i++) {
         const Setting *s = &kSettings[i];
         if (s->offset == offsetof(Config, auto_separator) && !app.cfg.show_running) continue;
-        if (s->group == group && is_wide(s) == wide_only &&
-            (!searching || settings_match(w.query, s->title, kGroupTitles[group], s->key))) rows[n++] = i;
+        if (s->group == group && (part < 0 || settings_section(s->section, s->key, group == GROUP_WEATHER) == part) &&
+            (!searching || settings_match(w.query, s->title, search_group, s->key))) rows[n++] = i;
     }
-    bool startup = !wide_only && group == GROUP_BEHAVIOUR &&
-                   (!searching || settings_match(w.query, L"Start " APP_NAME L" with Windows", kGroupTitles[group], "startup"));
-    bool sample = !wide_only && group == GROUP_MENUBAR &&
-                  (!searching || settings_match(w.query, L"Preview notification banner", kGroupTitles[group], "notice_preview"));
-    bool tray_copy = !wide_only && group == GROUP_MENUBAR &&
-                     (!searching || settings_match(w.query, L"Copy Tray Diagnostics", kGroupTitles[group], "tray_diagnostics"));
+    bool startup = group == GROUP_BEHAVIOUR &&
+                   (!searching || settings_match(w.query, L"Start " APP_NAME L" with Windows", search_group, "startup"));
+    bool sample = part == 3 && group == GROUP_MENUBAR &&
+                  (!searching || settings_match(w.query, L"Preview notification banner", search_group, "notice_preview"));
+    bool tray_copy = part == 2 && group == GROUP_MENUBAR &&
+                     (!searching || settings_match(w.query, L"Copy Tray Diagnostics", search_group, "tray_diagnostics"));
     if (matched) *matched += n + (startup ? 1 : 0) + (sample ? 1 : 0) + (tray_copy ? 1 : 0);
     if (!n && !startup && !sample && !tray_copy) return y;
-    if (searching) {
-        ui_draw_text(w.u.c, kGroupTitles[group], bx + S(4), y + S(10), (int)lroundf(S(11)),
-                     FW_SEMIBOLD, w.u.th.text2, UI_LEFT, bw - S(8));
-        y += S(24);
+    if (heading || searching) {
+        const wchar_t *title = searching ? search_group : heading;
+        ui_draw_text(w.u.c, title, bx + S(3), y + S(9), (int)lroundf(S(12)),
+                     FW_SEMIBOLD, w.u.th.text2, UI_LEFT, bw - S(6));
+        y += S(23);
     }
     float h = 0.f;
     for (int k = 0; k < n; k++) h += S(row_height(&kSettings[rows[k]]));
@@ -552,7 +559,18 @@ static float draw_settings_box(float bx, float y, float bw, bool wide_only, int 
                                w.tray_copy < 0 ? L"Copy Tray Diagnostics (retry)" : L"Copy Tray Diagnostics";
         if (mac_button(ID_TRAY_COPY, bx + S(14), ry + S(20), label, NULL, false, 0.f)) w.act = ACT_TRAY_COPY;
     }
-    return y + h + S(18);
+    return y + h + S(20);
+}
+
+static float draw_settings_group(float x, float y, float width, int group, bool searching, int *matched)
+{
+    static const wchar_t *const menu[] = { L"Layout and appearance", L"Menu bar items", L"Windows tray", L"Notifications" };
+    static const wchar_t *const weather[] = { L"Date and time", L"Weather" };
+    const wchar_t *const *headings = group == GROUP_MENUBAR ? menu : group == GROUP_WEATHER ? weather : NULL;
+    if (!headings) return draw_settings_box(x, y, width, -1, NULL, group, searching, matched);
+    int count = group == GROUP_MENUBAR ? ARRAYSIZE(menu) : ARRAYSIZE(weather);
+    for (int i = 0; i < count; i++) y = draw_settings_box(x, y, width, i, headings[i], group, searching, matched);
+    return y;
 }
 
 static void move_app(int dir)
@@ -646,16 +664,6 @@ static const wchar_t *group_glyph(int g)
     return k[g];
 }
 
-static Rgba group_color(int g)
-{
-    static const float k[GROUP_COUNT][3] = {
-        { 0.36f, 0.36f, 0.40f }, { 0.20f, 0.67f, 0.96f }, { 0.35f, 0.34f, 0.84f }, { 1.00f, 0.18f, 0.33f },
-        { 0.56f, 0.56f, 0.58f }, { 0.00f, 0.48f, 1.00f }, { 1.00f, 0.58f, 0.00f }, { 0.20f, 0.78f, 0.35f },
-        { 0.35f, 0.34f, 0.84f }, { 0.69f, 0.32f, 0.87f }, { 0.20f, 0.78f, 0.35f }, { 0.56f, 0.56f, 0.58f },
-    };
-    return rgb(k[g][0], k[g][1], k[g][2]);
-}
-
 static void traffic_light(int id, float cx, float cy, Rgba col, const wchar_t *glyph, bool group_hover, bool enabled)
 {
     Ui *u = &w.u;
@@ -672,16 +680,17 @@ static void draw_sidebar(float H)
 {
     Ui *u = &w.u;
     float SW = S(SIDE_W);
-    Rgba bg = u->th.dark ? rgb(0.17f, 0.17f, 0.18f) : rgb(0.925f, 0.925f, 0.93f);
+    Rgba bg = u->th.dark ? rgb(0.14f, 0.15f, 0.17f) : rgb(0.928f, 0.937f, 0.951f);
     canvas_fill_rect(u->c, 0.f, 0.f, SW, H, bg);
     canvas_fill_rect(u->c, SW - S(0.75f), 0.f, S(0.75f), H, u->th.dark ? rgba(0.f, 0.f, 0.f, 0.5f) : rgba(0.f, 0.f, 0.f, 0.08f));
 
     bool hover = ui_inside(u, S(10), S(10), S(60), S(20));
     traffic_light(ID_CLOSE, S(20), S(20), rgb(1.f, 0.37f, 0.34f), GL_CLOSE, hover, true);
     traffic_light(ID_MIN, S(40), S(20), rgb(1.f, 0.74f, 0.18f), GL_MINUS, hover, true);
-    traffic_light(0, S(60), S(20), rgb(0.16f, 0.79f, 0.25f), NULL, hover, false);
 
-    float y = S(BAR_H) - S(4), rh = S(30);
+    ui_draw_text(u->c, L"Dock Settings", S(16), S(57), (int)lroundf(S(14)), FW_SEMIBOLD,
+                 u->th.text, UI_LEFT, SW - S(32));
+    float y = S(79), rh = S(30);
     for (int g = 0; g < GROUP_COUNT; g++) {
         float x = S(10), wdt = SW - S(20);
         bool inside = ui_inside(u, x, y, wdt, rh);
@@ -692,14 +701,17 @@ static void draw_sidebar(float H)
             u->again = true;
         }
         bool sel = g == w.group;
-        if (sel) canvas_rrect(u->c, x, y, wdt, rh, S(6), u->th.accent, u->th.accent, 0.f);
-        else if (inside) canvas_rrect(u->c, x, y, wdt, rh, S(6), u->th.hover, u->th.hover, 0.f);
-        float iz = S(20), ix = x + S(6), iy = y + (rh - iz) * 0.5f;
-        Rgba ic = group_color(g);
-        canvas_rrect(u->c, ix, iy, iz, iz, S(5), ic, sel ? rgba(1.f, 1.f, 1.f, 0.35f) : ic, sel ? S(0.75f) : 0.f);
-        ui_draw_glyph(u->c, group_glyph(g), ix + iz * 0.5f, iy + iz * 0.5f, (int)lroundf(S(13)), rgb(1.f, 1.f, 1.f));
-        ui_draw_text(u->c, kGroupTitles[g], ix + iz + S(9), y + rh * 0.5f, px13(), FW_NORMAL,
-                     sel ? rgb(1.f, 1.f, 1.f) : u->th.text, UI_LEFT, wdt - iz - S(20));
+        Rgba tint = u->th.accent;
+        tint.a = u->th.dark ? 0.20f : 0.12f;
+        if (sel) {
+            canvas_rrect(u->c, x, y, wdt, rh, S(8), tint, tint, 0.f);
+            canvas_rrect(u->c, x + S(3), y + S(7), S(2.5f), rh - S(14), S(1.25f),
+                         u->th.accent, u->th.accent, 0.f);
+        } else if (inside) canvas_rrect(u->c, x, y, wdt, rh, S(8), u->th.hover, u->th.hover, 0.f);
+        ui_draw_glyph(u->c, group_glyph(g), x + S(22), y + rh * 0.5f, (int)lroundf(S(16)),
+                      sel ? u->th.text : u->th.text2);
+        ui_draw_text(u->c, kGroupTitles[g], x + S(40), y + rh * 0.5f, px13(),
+                     sel ? FW_SEMIBOLD : FW_NORMAL, u->th.text, UI_LEFT, wdt - S(50));
         outline(ID_SIDE0 + g, x, y, wdt, rh);
         y += rh + S(2);
     }
@@ -728,7 +740,7 @@ static void frame(void)
     u->consumed = false;
     u->hot = 0;
 
-    Rgba bg = u->th.dark ? rgb(0.12f, 0.12f, 0.125f) : rgb(0.965f, 0.965f, 0.97f);
+    Rgba bg = u->th.dark ? rgb(0.105f, 0.112f, 0.13f) : rgb(0.969f, 0.974f, 0.984f);
     canvas_fill_rect(&w.cv, 0.f, 0.f, (float)W, (float)H, bg);
     w.act = ACT_NONE;
 
@@ -749,13 +761,11 @@ static void frame(void)
     float y = S(BAR_H) + S(8) - w.scroll, top = y;
     if (!searching) {
         if (w.group == GROUP_APPS) y = draw_apps(x0, y, bw);
-        y = draw_settings_box(x0, y, bw, false, w.group, false, NULL);
-        y = draw_settings_box(x0, y, bw, true, w.group, false, NULL);
+        y = draw_settings_group(x0, y, bw, w.group, false, NULL);
     } else {
         int matched = 0;
         for (int g = 0; g < GROUP_COUNT; g++) {
-            y = draw_settings_box(x0, y, bw, false, g, true, &matched);
-            y = draw_settings_box(x0, y, bw, true, g, true, &matched);
+            y = draw_settings_group(x0, y, bw, g, true, &matched);
         }
         if (!matched) ui_draw_text(u->c, L"No matching settings. Try a different term.", x0, y + S(14),
                                    px13(), FW_NORMAL, u->th.text2, UI_LEFT, bw);
@@ -765,8 +775,9 @@ static void frame(void)
     u->my = real_my;
     /* Cover scrolled content above the fixed header. The field was already fed input. */
     canvas_fill_rect(&w.cv, SW, 0.f, (float)W - SW, S(BAR_H), bg);
-    ui_draw_text(&w.cv, searching ? L"Search results" : w.compact ? L"Settings" : kGroupTitles[w.group],
-                 w.compact ? S(82) : x0, S(23), (int)lroundf(S(15)), FW_BOLD, u->th.text, UI_LEFT, S(215));
+    ui_draw_text(&w.cv, searching ? L"Search results" : kGroupTitles[w.group],
+                 w.compact ? S(64) : x0, S(23), (int)lroundf(S(19)), FW_SEMIBOLD, u->th.text, UI_LEFT,
+                 w.compact ? (float)W - S(195) : bw);
     bool was_pressed = u->pressed;
     u->pressed = false;
     ui_text_field(u, ID_QUERY, x0, S(46), bw, S(29), w.query, ARRAYSIZE(w.query),
