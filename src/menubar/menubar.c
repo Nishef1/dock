@@ -1222,6 +1222,19 @@ static void power(int what)
     ShellExecuteW(NULL, L"open", L"shutdown.exe", what == ID_RESTART ? L"/r /t 0" : L"/s /t 0", NULL, SW_HIDE);
 }
 
+void menubar_power_menu(Popup *parent, RECT anchor)
+{
+    HMENU menu = CreatePopupMenu();
+    if (!menu) return;
+    AppendMenuW(menu, MF_STRING, ID_LOCK, L"Lock");
+    AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(menu, MF_STRING, ID_RESTART, L"Restart\x2026");
+    AppendMenuW(menu, MF_STRING, ID_SHUTDOWN, L"Shut Down\x2026");
+    int cmd = menu_track_child(menu, parent, anchor);
+    DestroyMenu(menu);
+    if (cmd == ID_LOCK || cmd == ID_RESTART || cmd == ID_SHUTDOWN) power(cmd);
+}
+
 static BOOL CALLBACK close_process_windows(HWND h, LPARAM lp)
 {
     DWORD pid = 0;

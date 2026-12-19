@@ -6,7 +6,7 @@
 #include <wchar.h>
 
 enum { LP_ALL, LP_GAMES, LP_WORK, LP_WEB, LP_MEDIA, LP_SYSTEM, LP_OTHER,
-       LP_CUSTOM_1, LP_CUSTOM_2, LP_GROUPS };
+       LP_CUSTOM_1, LP_CUSTOM_2, LP_GROUPS, LP_RECENT = LP_GROUPS, LP_FREQUENT, LP_VIEWS };
 
 static inline wchar_t lp_fold(wchar_t c)
 {
@@ -76,6 +76,16 @@ static inline int lp_usage_order(LpUsage a, LpUsage b)
 {
     if (a.launches != b.launches) return a.launches > b.launches ? -1 : 1;
     return a.last == b.last ? 0 : a.last > b.last ? -1 : 1;
+}
+
+static inline int lp_recent_order(LpUsage a, LpUsage b)
+{
+    return a.last == b.last ? lp_usage_order(a, b) : a.last > b.last ? -1 : 1;
+}
+
+static inline bool lp_rank_match(int view, LpUsage usage)
+{
+    return view == LP_RECENT ? usage.last != 0 : view == LP_FREQUENT ? usage.launches != 0 : true;
 }
 
 #endif

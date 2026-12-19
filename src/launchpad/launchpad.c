@@ -31,6 +31,8 @@ typedef struct ScanFolders { wchar_t apps[1024], games[1024]; } ScanFolders;
 typedef struct CategoryOverride { char key[17]; int category; } CategoryOverride;
 typedef struct UsageEntry { char key[17]; LpUsage usage; } UsageEntry;
 
+enum { LP_SESSION_RECENT = 32 };
+
 typedef struct IconSlot {
     wchar_t  path[300];
     IconMips mips;
@@ -52,7 +54,9 @@ static struct {
     CategoryOverride policies[LP_MAX];
     int policy_count;
     bool policy_ready;
-    bool context_pending, pick_game_folder, filter_dirty;
+    bool context_pending, pick_game_folder, filter_dirty, power_pending, usage_tracking;
+    RECT power_at;
+    UsageEntry session_recent[LP_SESSION_RECENT];
     POINT context_at;
     LpApp context_app;
     wchar_t query[96];
@@ -322,11 +326,17 @@ static LpUsage find_usage(UsageEntry *entries, int count, const wchar_t *identit
     return found ? found->usage : (LpUsage){0};
 }
 
-static void apply_windows_usage(LpApp *list, int n)
+static bool usage_tracking_enabled(void)
 {
     DWORD tracking = 1, bytes = sizeof tracking;
-    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
-                     L"Start_TrackProgs", RRF_RT_REG_DWORD, NULL, &tracking, &bytes) == ERROR_SUCCESS && !tracking) return;
+    RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+                 L"Start_TrackProgs", RRF_RT_REG_DWORD, NULL, &tracking, &bytes);
+    return tracking != 0;
+}
+
+static void apply_windows_usage(LpApp *list, int n)
+{
+    if (!usage_tracking_enabled()) return;
     enum { USAGE_CAP = 8192 };
     UsageEntry *entries = malloc(USAGE_CAP * sizeof *entries);
     if (!entries) return;
@@ -739,7 +749,8 @@ const Image *launchpad_icon(const wchar_t *path, float px, int *budget, bool *pe
 static const wchar_t *category_label(int category)
 {
     static const wchar_t *const labels[] = {L"All apps", L"Games", L"Work & development", L"Web browsers",
-                                            L"Media", L"System tools", L"Other apps", L"Projects", L"Favorites"};
+                                            L"Media", L"System tools", L"Other apps", L"Projects", L"Favorites",
+                                            L"Recent", L"Most used"};
     if (category >= LP_CUSTOM_1 && category < LP_GROUPS) {
         const wchar_t *name = app.cfg.lp_group_names[category - LP_CUSTOM_1];
         if (*name) return name;
@@ -780,9 +791,40 @@ static int app_category(const LpApp *a)
     return entry ? entry->category : a->category;
 }
 
+static LpUsage ranking_usage(const LpApp *a)
+{
+    if (!L.usage_tracking) return (LpUsage){0};
+    LpUsage usage = a->usage;
+    char key[17];
+    if (L.float_category == LP_RECENT) {
+        lp_category_key(a->path, key);
+        for (int i = 0; i < LP_SESSION_RECENT; i++)
+            if (!strcmp(L.session_recent[i].key, key) && L.session_recent[i].usage.last > usage.last)
+                usage.last = L.session_recent[i].usage.last;
+    }
+    return usage;
+}
+
+static int by_recent_index(const void *left, const void *right)
+{
+    int a = *(const int *)left, b = *(const int *)right;
+    int rank = lp_recent_order(ranking_usage(&L.list[a]), ranking_usage(&L.list[b]));
+    return rank ? rank : (a > b) - (a < b);
+}
+
 static void filter(void)
 {
     L.nf = 0;
+    if (L.float_category == LP_RECENT || L.float_category == LP_FREQUENT) {
+        for (int i = 0; i < L.n; i++) {
+            LpApp *a = &L.list[i];
+            if (contains_i(a->name, L.query) && lp_rank_match(L.float_category, ranking_usage(a)))
+                L.filtered[L.nf++] = i;
+        }
+        if (L.float_category == LP_RECENT)
+            qsort(L.filtered, (size_t)L.nf, sizeof L.filtered[0], by_recent_index);
+        return;
+    }
     for (int priority = 1; priority >= 0; --priority)
         for (int i = 0; i < L.n; i++) {
             LpApp *a = &L.list[i];
@@ -790,6 +832,44 @@ static void filter(void)
                 (!L.float_category || app_category(a) == L.float_category) && contains_i(a->name, L.query))
                 L.filtered[L.nf++] = i;
         }
+}
+
+static void record_launch(const wchar_t *path)
+{
+    if (!usage_tracking_enabled()) return;
+    FILETIME ft;
+    GetSystemTimeAsFileTime(&ft);
+    uint64_t now = ((uint64_t)ft.dwHighDateTime << 32) | ft.dwLowDateTime;
+    UsageEntry recent = {0};
+    recent.usage.last = now;
+    lp_category_key(path, recent.key);
+    EnterCriticalSection(&L.lock);
+    int slot = 0;
+    for (int i = 0; i < LP_SESSION_RECENT; i++) {
+        if (!strcmp(L.session_recent[i].key, recent.key)) { slot = i; break; }
+        if (L.session_recent[i].usage.last < L.session_recent[slot].usage.last) slot = i;
+    }
+    L.session_recent[slot] = recent;
+    LeaveCriticalSection(&L.lock);
+}
+
+static const wchar_t *empty_message(void)
+{
+    if (!L.n) return L"Finding your apps…";
+    if (*L.query) return L"No matching apps";
+    if (L.float_category == LP_RECENT || L.float_category == LP_FREQUENT)
+        return L.usage_tracking ? L"No app history yet" : L"App tracking is off in Windows";
+    return L"No apps in this category";
+}
+
+static void power_button(Popup *p, Ui *u, float x, float y)
+{
+    float s = u->s;
+    float w = 84.f*s, h = 28.f*s;
+    if (!ui_row(u, 63, x, y, w, h, GL_POWER, L"Power", NULL, false, true, false)) return;
+    L.power_at = (RECT){(LONG)x, (LONG)y, (LONG)(x+w), (LONG)(y+h)};
+    MapWindowPoints(p->hwnd, NULL, (POINT *)&L.power_at, 2);
+    L.power_pending = u->again = true;
 }
 
 static void request_context(Popup *p, Ui *u, const LpApp *a)
@@ -816,7 +896,8 @@ static DWORD WINAPI launch_worker(void *arg)
         if (slash) { slash[slash == dir + 2] = 0; sei.lpDirectory = dir; }
     }
     sei.nShow = SW_SHOWNORMAL;
-    if (!ShellExecuteExW(&sei)) trace("launchpad: could not open %ls (%lu)", path, GetLastError());
+    if (ShellExecuteExW(&sei)) record_launch(path);
+    else trace("launchpad: could not open %ls (%lu)", path, GetLastError());
     free(path);
     if (SUCCEEDED(co)) CoUninitialize();
     return 0;
@@ -1193,11 +1274,23 @@ static void draw(Popup *p, Ui *u)
     wchar_t before[96];
     wcscpy(before, L.query);
     bool enter = ui_text_field(u, 1, fx, fy, fw, fh, L.query, 96, L"Search", GL_SEARCH, false);
-    bool on_field = ui_inside(u, fx, fy, fw, fh);
+    const int views[] = { LP_ALL, LP_RECENT, LP_FREQUENT };
+    bool view_changed = false;
+    for (int i = 0; i < (int)ARRAYSIZE(views); i++) {
+        int view = views[i];
+        if (ui_row(u, 70 + i, fx + (float)i*fw/3.f, fy + fh + 6.f*s, fw/3.f, 28.f*s,
+                   NULL, category_label(view), NULL, false, true, L.float_category == view)) {
+            L.float_category = view;
+            view_changed = true;
+        }
+    }
+    power_button(p, u, W - 106.f*s, 20.f*s);
+    bool on_field = ui_inside(u, fx, fy, fw, fh + 35.f*s) ||
+                    ui_inside(u, W - 106.f*s, 20.f*s, 84.f*s, 28.f*s);
 
     EnterCriticalSection(&L.lock);
     static const LpApp *seen_list;
-    if (!G.stamp || L.filter_dirty || wcscmp(before, L.query) || seen_list != L.list) {
+    if (!G.stamp || view_changed || L.filter_dirty || wcscmp(before, L.query) || seen_list != L.list) {
         seen_list = L.list;
         L.filter_dirty = false;
         filter();
@@ -1295,7 +1388,7 @@ static void draw(Popup *p, Ui *u)
 
     float my = G.top + (bottom - G.top) * 0.5f;
     if (L.nf == 0) {
-        const wchar_t *msg = L.n == 0 ? L"Finding your apps\x2026" : L"No apps match your search";
+        const wchar_t *msg = empty_message();
         ui_draw_text(c, msg, W * 0.5f, my, (int)roundf(15.f * s), FW_MEDIUM, dim, UI_CENTER, 0.f);
     }
     LeaveCriticalSection(&L.lock);
@@ -1319,8 +1412,9 @@ static void draw(Popup *p, Ui *u)
     u->th = keep;
 
     int pad = (int)(10.f * s);
-    p->nclip = 3;
-    p->clip[0] = (RECT){ (int)fx - pad, (int)fy - pad, (int)(fx + fw) + pad, (int)(fy + fh) + pad };
+    p->nclip = 4;
+    p->clip[0] = (RECT){ (int)fx - pad, (int)fy - pad, (int)(fx + fw) + pad, (int)(fy + fh + 36.f*s) + pad };
+    p->clip[3] = (RECT){(int)(W - 110.f*s), 0, (int)W, (int)(58.f*s)};
     p->clip[1] = (RECT){ 0, (int)(dy - 12.f * s), (int)W, (int)(dy + 20.f * s) };
     p->clip[2] = (RECT){ 0, (int)(my - 16.f * s), (int)W, (int)(my + 16.f * s) };
 
@@ -1342,21 +1436,24 @@ static void draw_floating(Popup *p, Ui *u)
     }
     wchar_t previous[96];
     wcscpy(previous, L.query);
-    bool enter = ui_text_field(u, 1, x + 16.f*s, y + 14.f*s, w - 32.f*s, 34.f*s,
+    bool enter = ui_text_field(u, 1, x + 16.f*s, y + 14.f*s, w - 127.f*s, 34.f*s,
                                L.query, 96, L"Search apps", GL_SEARCH, false);
+    power_button(p, u, x + w - 101.f*s, y + 17.f*s);
     bool reset = wcscmp(previous, L.query) != 0;
     float rail = fminf(w * 0.34f, 172.f*s), start = x + rail + 16.f*s, usable = w - rail - 28.f*s;
-    ui_draw_text(u->c, L"Categories", x + 19.f*s, y + 74.f*s,
+    ui_draw_text(u->c, L"Library", x + 19.f*s, y + 74.f*s,
                  (int)lroundf(11.f*s), FW_SEMIBOLD, u->th.text2, UI_LEFT, rail - 20.f*s);
-    int visible_groups = (int)fmaxf(1.f, fminf((float)LP_GROUPS, floorf((h / s - 133.f) / 29.f)));
+    static const int views[] = {LP_ALL, LP_RECENT, LP_FREQUENT, LP_GAMES, LP_WORK, LP_WEB, LP_MEDIA,
+                                LP_SYSTEM, LP_OTHER, LP_CUSTOM_1, LP_CUSTOM_2};
+    int visible_groups = (int)fmaxf(1.f, fminf((float)LP_VIEWS, floorf((h / s - 133.f) / 29.f)));
     if (ui_inside(u, x, y + 80.f*s, rail, h - 80.f*s) && u->wheel != 0.f) {
         L.category_scroll += u->wheel < 0.f ? 1 : -1;
         u->wheel = 0.f;
     }
     if (L.category_scroll < 0) L.category_scroll = 0;
-    if (L.category_scroll > LP_GROUPS - visible_groups) L.category_scroll = LP_GROUPS - visible_groups;
+    if (L.category_scroll > LP_VIEWS - visible_groups) L.category_scroll = LP_VIEWS - visible_groups;
     for (int row = 0; row < visible_groups; row++) {
-        int i = L.category_scroll + row;
+        int i = views[L.category_scroll + row];
         if (ui_row(u, 41 + i, x + 9.f*s, y + (87.f+29.f*row)*s, rail - 8.f*s, 27.f*s,
                    NULL, category_label(i), NULL, false, true, L.float_category == i)) {
             L.float_category = i;
@@ -1422,7 +1519,7 @@ static void draw_floating(Popup *p, Ui *u)
     }
     if (u->context_click) request_context(p, u, context_app);
     if (enter && L.nf && !p->done) p->done = launch(&L.list[L.filtered[L.float_selected]]);
-    if (!L.nf) ui_draw_text(u->c, L.n ? L"No matching apps" : L"Finding your apps…",
+    if (!L.nf) ui_draw_text(u->c, empty_message(),
                             start + usable*0.5f, y + h*0.49f, (int)lroundf(14.f*s),
                             FW_NORMAL, u->th.text2, UI_CENTER, usable);
     LeaveCriticalSection(&L.lock);
@@ -1448,7 +1545,8 @@ void launchpad_show(bool search)
     launchpad_refresh();
     read_categories();
     reload_policy();
-    L.context_pending = L.pick_game_folder = false;
+    L.context_pending = L.pick_game_folder = L.power_pending = false;
+    L.usage_tracking = usage_tracking_enabled();
     L.filter_dirty = true;
     L.query[0] = 0;
     L.page = L.float_category = L.float_selected = L.category_scroll = 0;
@@ -1480,10 +1578,16 @@ void launchpad_show(bool search)
     p.anchor.top = pt.y;
     p.anchor.right = pt.x + 1;
     p.anchor.bottom = pt.y + 1;
-    p.w = floating ? 790.f : 100.f;
-    p.h = floating ? 455.f : 100.f;
+    p.w = floating ? app.cfg.lp_width : 100.f;
+    p.h = floating ? app.cfg.lp_height : 100.f;
+    if (floating) { p.min_w = 540.f; p.min_h = 360.f; p.max_w = 1160.f; p.max_h = 780.f; }
     if (popup_open(&p)) {
         while (popup_step(&p)) {
+            if (L.power_pending) {
+                L.power_pending = false;
+                menubar_power_menu(&p, L.power_at);
+                p.dirty = true;
+            }
             if (!L.context_pending) continue;
             if (L.pick_game_folder) {
                 L.context_pending = L.pick_game_folder = false;
@@ -1492,6 +1596,14 @@ void launchpad_show(bool search)
             } else context_menu(&p);
         }
         popup_close(&p);
+        if (p.size_axes) {
+            wchar_t w[16], h[16];
+            float width = fmaxf(p.min_w, p.w), height = fmaxf(p.min_h, p.h);
+            swprintf(w, ARRAYSIZE(w), L"%d", (int)lroundf(width));
+            swprintf(h, ARRAYSIZE(h), L"%d", (int)lroundf(height));
+            if ((p.size_axes & 1u) && config_set(app.cfg_path, "dock", "launchpad_width", w)) app.cfg.lp_width = width;
+            if ((p.size_axes & 2u) && config_set(app.cfg_path, "dock", "launchpad_height", h)) app.cfg.lp_height = height;
+        }
     }
     if (float_profile && float_render_count) {
         LARGE_INTEGER freq;

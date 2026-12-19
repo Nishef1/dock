@@ -296,7 +296,7 @@ static float draw_media(Popup *p, Ui *u, float y, float width)
     MediaState a;
     media_state(&a);
     float s = u->s, left = p->ox + 12.f*s, top = p->oy + y*s, w = (width - 24.f)*s;
-    card(u, left, top, w, 120.f*s);
+    card(u, left, top, w, (a.token ? 120.f : 86.f)*s);
     float icon_x = left + 12.f*s, icon_y = top + 11.f*s;
     float title_x = left + 58.f*s;
     if (a.have_art) {
@@ -314,8 +314,8 @@ static float draw_media(Popup *p, Ui *u, float y, float width)
                      u->th.text, UI_LEFT, w - 70.f*s);
         ui_draw_text(u->c, msg, title_x, top + 39.f*s, time_px, FW_NORMAL,
                      u->th.text2, UI_LEFT, w - 70.f*s);
-        media_buttons(u, &a, buttons_x, buttons_y);
-        return y + 130.f;
+        media_buttons(u, &a, buttons_x, top + 65.f*s);
+        return y + 96.f;
     }
     const wchar_t *source = media_source_name(a.source);
     wchar_t label[220];
@@ -430,48 +430,13 @@ static void draw_control(Popup *p, Ui *u)
     }
 
     float rx = 12.f + cw + 12.f;
-    int ntiles = nrows == 3 ? 3 : 2;
-    float th = (ch - 10.f * (float)(ntiles - 1)) / (float)ntiles;
+    float th = (ch - 10.f) * 0.5f;
     int t = ui_toggle_tile(u, 30, PX(rx), PY(12), cw * s, th * s, GL_MOON, L"Dark Mode", S.dark ? L"On" : L"Off", S.dark, true);
     if (t) { dark_mode_set(!S.dark); S.dark = !S.dark; }
     float ns = night_shift();
     t = ui_toggle_tile(u, 31, PX(rx), PY(12 + th + 10), cw * s, th * s, GL_BRIGHTNESS, L"Night Shift", ns > 0 ? L"On" : L"Off", ns > 0, true);
     if (t) night_shift_set(ns > 0 ? 0.f : S.warm);
-    if (ntiles == 3) {
-        wchar_t act[48];
-        if (S.st.valid) swprintf(act, 48, L"CPU %.0f%% \x00B7 RAM %.0f%%", S.st.pct[STAT_CPU], S.st.pct[STAT_RAM]);
-        else wcscpy(act, L"Reading\x2026");
-        t = ui_toggle_tile(u, 32, PX(rx), PY(12 + 2 * (th + 10)), cw * s, th * s, GL_CHART, L"Activity", act, false, true);
-        if (t) { go(PANEL_STATS); return; }
-    }
-
     float y = 12.f + ch + 12.f;
-    if (ntiles == 2) {
-        card(u, PX(12), PY(y), (W - 24.f) * s, 44.f * s);
-        bool in = ui_inside(u, PX(12), PY(y), (W - 24.f) * s, 44.f * s);
-        UiMotion motion = ui_control_motion(u, 33, in, in && u->active == 33 && u->down);
-        if (motion.hover > 0.f || motion.press > 0.f) {
-            Rgba accent = u->th.accent, clear = {0};
-            accent.a = 0.45f*motion.hover + 0.25f*motion.press;
-            canvas_rrect(u->c, PX(12), PY(y), (W - 24.f) * s, 44.f * s, 14.f * s, clear, accent, s);
-        }
-        ui_draw_glyph(u->c, GL_CHART, PX(34), PY(y + 22), (int)lroundf(16.f * s), u->th.text2);
-        ui_draw_text(u->c, L"Activity", PX(52), PY(y + 22), (int)lroundf(12.5f * s), FW_SEMIBOLD, u->th.text, UI_LEFT, 0.f);
-        static const wchar_t *const nm[STAT_COUNT] = { L"CPU", L"RAM", L"GPU", L"Disk" };
-        float bx = W - 24.f - 4.f * 46.f + 8.f;
-        for (int k = 0; k < STAT_COUNT; k++) {
-            float v = S.st.valid ? S.st.pct[k] : 0.f;
-            wchar_t t2[16];
-            if (S.st.valid && v >= 0.f) swprintf(t2, 16, L"%.0f%%", v); else wcscpy(t2, L"\x2013");
-            float x0 = bx + (float)k * 46.f;
-            ui_draw_text(u->c, nm[k], PX(x0 + 18), PY(y + 15), (int)lroundf(9.5f * s), FW_MEDIUM, u->th.text2, UI_CENTER, 0.f);
-            ui_draw_text(u->c, t2, PX(x0 + 18), PY(y + 30), (int)lroundf(11.5f * s), FW_SEMIBOLD,
-                         panel_load_color(v, u->th.text), UI_CENTER, 0.f);
-        }
-        if (in && u->pressed && !u->consumed) { u->active = 33; u->consumed = true; }
-        if (u->active == 33 && u->released) { u->active = 0; if (in) { go(PANEL_STATS); return; } }
-        y += 54.f;
-    }
 
     bool warm_row = night_shift() > 0;
     float dh = 34.f + (S.have_bright ? 32.f : 0.f) + (warm_row ? 32.f : 0.f) + (!S.have_bright && !warm_row ? 18.f : 0.f);
@@ -502,8 +467,8 @@ static void draw_control(Popup *p, Ui *u)
                      FW_NORMAL, u->th.text2, UI_LEFT, (W - 52.f) * s);
     y += dh + 10.f;
 
-    card(u, PX(12), PY(y), (W - 24.f) * s, 70.f * s);
-    if (ui_link(u, 50, PX(18), PY(y + 18), L"Sound", (int)lroundf(12.5f * s), UI_LEFT)) { go(PANEL_SOUND); return; }
+    card(u, PX(12), PY(y), (W - 24.f) * s, 66.f * s);
+    if (ui_link(u, 50, PX(26), PY(y + 18), L"Sound", (int)lroundf(12.5f * s), UI_LEFT)) { go(PANEL_SOUND); return; }
     if (S.have_audio) {
         if (ui_round_button(u, 51, PX(W - 12 - 22), PY(y + 18), 11.f * s, S.mute ? GL_MUTE : GL_VOLUME, S.mute, true)) {
             S.mute = !S.mute;
@@ -511,19 +476,19 @@ static void draw_control(Popup *p, Ui *u)
         }
         float v = S.mute ? 0.f : S.vol;
         float sx = PX(54.f), sw = (W - 118.f)*s, sh = 22.f*s;
-        if (ui_slider_input(u, 52, sx, PY(y + 36), sw, sh, &v)) {
+        if (ui_slider_input(u, 52, sx, PY(y + 32), sw, sh, &v)) {
             S.vol = v;
             S.mute = false;
             audio_set_volume(v);
         }
         float shown = animate_level(p, u, v, u->active == 52, &S.sound_visual, &S.sound_at);
-        ui_slider_draw(u, sx, PY(y + 36), sw, sh, NULL, shown);
-        panel_volume_icon(u->c, PX(35.f), PY(y + 47.f), s, shown, u->th.text);
-        draw_level_percent(u, PX(W - 24.f), PY(y + 47.f), v);
+        ui_slider_draw(u, sx, PY(y + 32), sw, sh, NULL, shown);
+        panel_volume_icon(u->c, PX(35.f), PY(y + 43.f), s, shown, u->th.text);
+        draw_level_percent(u, PX(W - 24.f), PY(y + 43.f), v);
     } else {
         ui_draw_text(u->c, L"No sound output", PX(26), PY(y + 44), (int)lroundf(11.f * s), FW_NORMAL, u->th.text2, UI_LEFT, 0.f);
     }
-    y += 80.f;
+    y += 76.f;
 
     y = draw_media(p, u, y, W);
 

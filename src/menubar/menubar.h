@@ -19,4 +19,7 @@ void menubar_volume_changed(float volume, bool mute);
 void menubar_open_panel(int which);
 void menubar_reveal(void);
 
+struct Popup;
+void menubar_power_menu(struct Popup *parent, RECT anchor);
+
 #endif

@@ -54,7 +54,7 @@ typedef struct Config {
     wchar_t lp_folders[1024], lp_game_folders[1024], lp_group_names[2][40];
     wchar_t vscode_projects[MAX_PATH];
     float popup_speed;
-    float lp_speed;
+    float lp_speed, lp_width, lp_height;
     bool  st_menubar, st_colors, st_cpu, st_ram, st_gpu, st_disk, st_net;
     int   st_style;
     int   st_display[4], st_net_mode;

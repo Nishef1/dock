@@ -161,6 +161,8 @@ const Setting kSettings[] = {
     { "dock", "preview_delay",      NULL,            SET_FLOAT, OFF(preview_delay),     1250,  0,    5000, 50, "ms", NULL, NULL, L"Preview hover delay", GROUP_BEHAVIOUR },
     { "dock", "scroll_cycle",       NULL,            SET_BOOL,  OFF(scroll_cycle),       1,    0,    1,    1,  "",   NULL, NULL, L"Scroll over an icon to cycle its windows", GROUP_BEHAVIOUR },
     { "dock", "launchpad_icon",     NULL,            SET_BOOL,  OFF(launchpad_icon),     1,    0,    1,    1,  "",   NULL, NULL, L"Launchpad icon in the dock", GROUP_LAUNCHPAD },
+    { "dock", "launchpad_width", NULL, SET_FLOAT, OFF(lp_width), 790, 540, 1160, 10, "px", NULL, NULL, L"Floating width", GROUP_LAUNCHPAD },
+    { "dock", "launchpad_height", NULL, SET_FLOAT, OFF(lp_height), 455, 360, 780, 10, "px", NULL, NULL, L"Floating height", GROUP_LAUNCHPAD },
     { "dock", "launchpad_floating", NULL, SET_BOOL, OFF(launchpad_floating), 1, 0, 1, 1, "", NULL, NULL, L"Open Launchpad as a floating panel", GROUP_LAUNCHPAD },
     { "dock", "vscode_projects",    NULL,            SET_TEXT,  OFF(vscode_projects),    0,    0, MAX_PATH, 0, "", "", NULL, L"VS Code projects folder", GROUP_APPS },
     { "dock", "launchpad_folders",  NULL,            SET_TEXT,  OFF(lp_folders),         0,    0,    1024, 0,  "",   "", NULL, L"Extra app folders, separated by |", GROUP_LAUNCHPAD },

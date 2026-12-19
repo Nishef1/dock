@@ -496,7 +496,41 @@ for ($i = 0; $i -lt 30; $i++) {
 if (-not $fixtureMenu) { Diagnose "Launchpad did not open a context menu for a game discovered in a custom folder" }
 "Launchpad showed a separate right-click menu for a game in a configured folder."
 [System.Windows.Forms.SendKeys]::SendWait("{ESC}")
-Start-Sleep -Milliseconds 300
+Start-Sleep -Milliseconds 450
+$beforeDrag = WinRect "LiteDockPopup"
+if (-not $beforeDrag) { Diagnose "The launcher closed when its app menu was dismissed" }
+$oldSpan = $beforeDrag.Right - $beforeDrag.Left
+if ($oldSpan -gt 660 * $launchScale) {
+    $edgeX = [int]($beforeDrag.Right - 34 * $launchScale)
+    $edgeY = [int](($beforeDrag.Top + $beforeDrag.Bottom) / 2)
+    [W]::SetCursorPos($edgeX, $edgeY) | Out-Null
+    Start-Sleep -Milliseconds 160
+    [W]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero)
+    Start-Sleep -Milliseconds 100
+    [W]::SetCursorPos([int]($edgeX - 38 * $launchScale), $edgeY) | Out-Null
+    Start-Sleep -Milliseconds 380
+    [W]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero)
+    Start-Sleep -Milliseconds 380
+    $afterDrag = WinRect "LiteDockPopup"
+    if (-not $afterDrag -or ($afterDrag.Right - $afterDrag.Left) -gt ($oldSpan - 40 * $launchScale)) {
+        Diagnose "Dragging the floating launcher edge did not resize it"
+    }
+    "Launcher resized from an edge without closing."
+}
+$powerPanel = WinRect "LiteDockPopup"
+[W]::Click([int]($powerPanel.Right - 89 * $launchScale), [int]($powerPanel.Top + 61 * $launchScale))
+$powerOpen = $false
+for ($i = 0; $i -lt 20; $i++) {
+    if ([regex]::Matches([W]::Windows([uint32]$p.Id), "LiteDockPopup visible=True").Count -ge 2) {
+        $powerOpen = $true
+        break
+    }
+    Start-Sleep -Milliseconds 120
+}
+if (-not $powerOpen) { Diagnose "Launchpad Power menu did not open" }
+"Launchpad Power menu opened; no power action was selected."
+[System.Windows.Forms.SendKeys]::SendWait("{ESC}")
+Start-Sleep -Milliseconds 350
 [System.Windows.Forms.SendKeys]::SendWait("{ESC}")
 Start-Sleep -Milliseconds 600
 if ($p.HasExited) { throw "dock.exe crashed in Launchpad (code $($p.ExitCode))" }

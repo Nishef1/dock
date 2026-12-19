@@ -1,5 +1,6 @@
 #include "launchpad/icon_queue.h"
 #include "launchpad/catalog.h"
+#include "ui/menu_geometry.h"
 #include <string.h>
 #undef NDEBUG
 #include <assert.h>
@@ -35,5 +36,17 @@ int main(void)
     assert(lp_usage_order(a, (LpUsage){4, 8}) < 0);
     assert(lp_usage_order(a, (LpUsage){5, 8}) > 0);
     assert(lp_rot13(lp_rot13(L'M')) == L'M' && lp_rot13(L'-') == L'-');
+    LpUsage older = {20, 700}, newer = {2, 900}, never = {0};
+    assert(lp_recent_order(newer, older) < 0);
+    assert(lp_usage_order(newer, older) > 0);
+    assert(lp_rank_match(LP_RECENT, newer));
+    assert(!lp_rank_match(LP_RECENT, never));
+    assert(lp_rank_match(LP_FREQUENT, older));
+    assert(!lp_rank_match(LP_FREQUENT, never));
+    assert(menu_drag_span(790, 100, 1, 540, 1160) == 990);
+    assert(menu_drag_span(790, -100, -1, 540, 1160) == 990);
+    assert(menu_drag_span(790, -900, 1, 540, 1160) == 540);
+    assert(menu_drag_span(790, 900, 1, 540, 1160) == 1160);
+    assert(menu_drag_span(455, 200, 0, 360, 780) == 455);
     return 0;
 }

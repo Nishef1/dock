@@ -79,7 +79,7 @@ static LRESULT CALLBACK popup_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     case WM_TIMER:
         if (wp != TIMER_POPUP_GLASS) break;
         if (!p || p->done) { KillTimer(h, wp); return 0; }
-        if (p->ui.down || p->t < 1.f || g_stack[g_depth - 1] != p) return 0;
+        if (p->resizing || p->ui.down || p->t < 1.f || g_stack[g_depth - 1] != p) return 0;
         KillTimer(h, wp);
         if (!p->plain && popup_style(p) == STYLE_SOLID) return 0;
         capture(p);
@@ -540,8 +540,61 @@ static void paste(Ui *u)
     CloseClipboard();
 }
 
+static bool resize_input(Popup *p, const MSG *m)
+{
+    if (!(p->min_w > 0.f && p->min_h > 0.f)) return false;
+    if (p->resizing) {
+        if (m->message == WM_LBUTTONUP || GetCapture() != p->hwnd) {
+            p->resizing = false;
+            if (GetCapture() == p->hwnd) ReleaseCapture();
+            if (p->surface_style != STYLE_SOLID) SetTimer(p->hwnd, TIMER_POPUP_GLASS, 80, NULL);
+            p->dirty = true;
+            return m->message == WM_LBUTTONUP;
+        }
+        if (m->message == WM_MOUSEMOVE) {
+            POINT now;
+            if (!GetCursorPos(&now)) return true;
+            float w = menu_drag_span(p->resize_w, (now.x - p->resize_origin.x)/p->s, p->resize_x, p->min_w, p->max_w);
+            float h = menu_drag_span(p->resize_h, (now.y - p->resize_origin.y)/p->s, p->resize_y, p->min_h, p->max_h);
+            if (fabsf(w - p->w) >= 0.5f || fabsf(h - p->h) >= 0.5f) {
+                float old_w = p->w, old_h = p->h;
+                p->w = w; p->h = h;
+                layout(p);
+                if (fabsf(old_w - p->w) >= 0.5f) p->size_axes |= 1u;
+                if (fabsf(old_h - p->h) >= 0.5f) p->size_axes |= 2u;
+                if (old_w != p->w || old_h != p->h) {
+                    image_free(&p->body);
+                    p->dirty = true;
+                }
+            }
+            return true;
+        }
+        return m->message == WM_RBUTTONUP || m->message == WM_MOUSEWHEEL;
+    }
+    if (m->message != WM_MOUSEMOVE && m->message != WM_LBUTTONDOWN) return false;
+    float x = (float)GET_X_LPARAM(m->lParam) - p->ox, y = (float)GET_Y_LPARAM(m->lParam) - p->oy;
+    float w = p->w*p->s, h = p->h*p->s, zone = 9.f*p->s;
+    if (x < 0.f || y < 0.f || x >= w || y >= h) return false;
+    int dx = x <= zone ? -1 : x >= w-zone ? 1 : 0;
+    int dy = y <= zone ? -1 : y >= h-zone ? 1 : 0;
+    if (!dx && !dy) return false;
+    SetCursor(LoadCursorW(NULL, dx && dy ? (dx == dy ? IDC_SIZENWSE : IDC_SIZENESW) : dx ? IDC_SIZEWE : IDC_SIZENS));
+    if (m->message == WM_MOUSEMOVE) return false;
+    if (!GetCursorPos(&p->resize_origin)) return false;
+    SetCapture(p->hwnd);
+    if (GetCapture() != p->hwnd) return false;
+    p->resize_x = dx; p->resize_y = dy;
+    p->resize_w = p->w; p->resize_h = p->h;
+    p->resizing = true;
+    p->ui.active = 0;
+    p->ui.mx = p->ui.my = -1e6f;
+    p->ui.pressed = p->ui.released = p->ui.down = false;
+    return true;
+}
+
 static void feed(Popup *p, const MSG *m)
 {
+    if (resize_input(p, m)) return;
     Ui *u = &p->ui;
     switch (m->message) {
     case WM_MOUSEMOVE:

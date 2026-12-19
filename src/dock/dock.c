@@ -1,4 +1,5 @@
 #include "dock.h"
+#include "system/system.h"
 #include "hide_policy.h"
 #include <dwmapi.h>
 #include "core/platform.h"
@@ -1850,11 +1851,14 @@ static void show_menu(int idx)
             ShellExecuteW(NULL, L"open", L"explorer.exe", buf, NULL, SW_SHOWNORMAL);
         }
         break;
-    case ID_EMPTY_BIN:
+    case ID_EMPTY_BIN: {
         if (!it || !is_recycle_bin(it->path)) break;
-        SHEmptyRecycleBinW(d.hwnd, NULL, 0);
+        bool had_items = !recycle_bin_empty();
+        HRESULT emptied = had_items ? SHEmptyRecycleBinW(d.hwnd, NULL, SHERB_NOSOUND) : S_FALSE;
         check_recycle_bin();
+        if (had_items && emptied == S_OK && d.bin_empty) audio_bin_emptied();
         break;
+    }
     case ID_PIN:
         if (it && config_pin(app.cfg_path, it->path)) app_reload();
         break;

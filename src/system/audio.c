@@ -91,33 +91,46 @@ bool audio_get(float *volume, bool *mute)
     return true;
 }
 
-static void volume_chime(void)
+static bool play_feedback(bool empty_bin)
 {
     enum { RATE = 16000, SAMPLES = 1280, BYTES = SAMPLES * 2 };
-    static BYTE wave[44 + BYTES] = {
+    static const BYTE header[44] = {
         'R','I','F','F', (36 + BYTES) & 255, (36 + BYTES) >> 8, 0, 0,
         'W','A','V','E', 'f','m','t',' ', 16,0,0,0, 1,0,1,0,
         RATE & 255,RATE >> 8,0,0, (RATE*2) & 255,(RATE*2) >> 8,0,0, 2,0,16,0,
         'd','a','t','a', BYTES & 255,BYTES >> 8,0,0
     };
-    static bool ready;
-    static ULONGLONG last;
-    ULONGLONG now = GetTickCount64();
-    if (!app.cfg.mb_volume_feedback || (last && now - last < 105)) return;
-    if (!ready) {
+    static BYTE waves[2][44 + BYTES];
+    static bool ready[2];
+    int which = empty_bin ? 1 : 0;
+    BYTE *wave = waves[which];
+    if (!ready[which]) {
+        memcpy(wave, header, sizeof header);
         for (int i = 0; i < SAMPLES; i++) {
-            double t = (double)i / RATE, fade = 1.0 - (double)i / SAMPLES;
+            double t = (double)i / RATE, q = (double)i / SAMPLES, fade = 1.0 - q;
             double gain = fade * fade * (i < 96 ? (double)i / 96.0 : 1.0);
-            short sample = (short)(4100.0 * gain * (sin(2.0 * 3.141592653589793 * 880.0 * t) +
-                                                    0.23 * sin(2.0 * 3.141592653589793 * 1320.0 * t)));
+            double base = empty_bin ? (650.0 - 210.0*q) : 880.0;
+            double over = empty_bin ? (1010.0 - 270.0*q) : 1320.0;
+            short sample = (short)(4100.0 * gain * (sin(2.0 * 3.141592653589793 * base * t) +
+                                                    0.23 * sin(2.0 * 3.141592653589793 * over * t)));
             unsigned bits = (unsigned)(unsigned short)sample;
             wave[44 + i*2] = (BYTE)(bits & 255u);
             wave[45 + i*2] = (BYTE)(bits >> 8);
         }
-        ready = true;
+        ready[which] = true;
     }
-    if (PlaySoundW((LPCWSTR)(const void *)wave, NULL, SND_MEMORY | SND_ASYNC | SND_NODEFAULT | SND_NOSTOP))
-        last = now;
+    return PlaySoundW((LPCWSTR)(const void *)wave, NULL, SND_MEMORY | SND_ASYNC | SND_NODEFAULT |
+                      (empty_bin ? 0 : SND_NOSTOP)) != FALSE;
+}
+
+void audio_bin_emptied(void) { play_feedback(true); }
+
+static void volume_chime(void)
+{
+    static ULONGLONG last;
+    ULONGLONG now = GetTickCount64();
+    if (!app.cfg.mb_volume_feedback || (last && now - last < 105)) return;
+    if (play_feedback(false)) last = now;
 }
 
 static void volume_apply(float value, bool relative)

@@ -16,6 +16,7 @@ typedef struct AudioDevice {
 
 bool audio_get(float *volume, bool *mute);
 bool audio_system_sounds(float *level, bool set);
+void audio_bin_emptied(void);
 void audio_set_volume(float v);
 void audio_step_volume(float delta);
 void audio_set_mute(bool mute);

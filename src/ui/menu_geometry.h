@@ -76,4 +76,9 @@ static inline MenuBarBands menu_bar_bands(float width, float inset, float left, 
     return b;
 }
 
+static inline float menu_drag_span(float start, float delta, int edge, float min, float max)
+{
+    return edge ? menu_bound(start + 2.f*delta*(float)edge, min, max) : start;
+}
+
 #endif

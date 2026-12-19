@@ -24,6 +24,12 @@ struct Popup {
     float     w, h;
     float     radius;
     int       tick_ms;
+    float     min_w, min_h, max_w, max_h;
+    POINT     resize_origin;
+    float     resize_w, resize_h;
+    int       resize_x, resize_y;
+    bool      resizing;
+    unsigned  size_axes;
     bool      no_activate, separate_context_click;
     bool      first_glass, menubar_surface;
     int       surface_style;
