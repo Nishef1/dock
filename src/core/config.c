@@ -104,6 +104,8 @@ const Setting kSettings[] = {
       "tray, input, stats, weather, battery, wifi, volume, search, control", NULL, L"Status item order (excluding clock and date)", GROUP_MENUBAR },
     { "menubar", "app_menus", NULL, SET_BOOL, OFF(mb_app_menus), 1, 0, 1, 1, "", NULL, NULL, L"Show the active app's menus", GROUP_MENUBAR },
     { "menubar", "show_system", NULL, SET_BOOL, OFF(mb_system), 1, 0, 1, 1, "", NULL, NULL, L"Show the system menu", GROUP_MENUBAR },
+    { "menubar", "show_virtual_desktops", NULL, SET_BOOL, OFF(mb_workspaces), 1, 0, 1, 1, "",
+      NULL, NULL, L"Show virtual desktops and their open applications", GROUP_MENUBAR },
     { "menubar", "show_app_name", NULL, SET_BOOL, OFF(mb_app_name), 1, 0, 1, 1, "", NULL, NULL, L"Show the active app name", GROUP_MENUBAR },
     { "menubar", "show_input", NULL, SET_BOOL, OFF(mb_input), 1, 0, 1, 1, "", NULL, NULL, L"Show keyboard language", GROUP_MENUBAR },
     { "menubar", "show_input_name", NULL, SET_BOOL, OFF(mb_input_name), 0, 0, 1, 1, "", NULL, NULL, L"Show keyboard layout name", GROUP_MENUBAR },

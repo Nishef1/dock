@@ -1,4 +1,5 @@
 #include "ui/menu_geometry.h"
+#include "shell/workspace_policy.h"
 #include "render/appearance.h"
 #include "render/glass_geometry.h"
 #include "system/memory_devices.h"
@@ -44,6 +45,13 @@ int main(void)
     assert(usage > 3.12f && usage < 3.13f);
     assert(cpu_process_pct(20, 10, 1000, 16) < 0.f);
     assert(cpu_process_pct(10, 15, 0, 16) < 0.f);
+    assert(workspace_first(2, 1, 8) == 0);
+    assert(workspace_first(12, 11, 8) == 4);
+    assert(workspace_action(2, 0, 1) == WORKSPACE_NEXT);
+    assert(workspace_action(2, 1, 0) == WORKSPACE_PREVIOUS);
+    assert(workspace_action(2, 1, 1) == WORKSPACE_KEEP);
+    assert(workspace_action(0, -1, 0) == WORKSPACE_OVERVIEW);
+    assert(workspace_action(4, 0, 3) == WORKSPACE_OVERVIEW);
     assert(menu_visible_offset(100, 26, 0, 80, 200) == 46);
     assert(menu_visible_offset(15, 26, 46, 80, 200) == 15);
     assert(menu_visible_offset(190, 26, 0, 80, 200) == 120);

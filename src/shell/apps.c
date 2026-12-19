@@ -104,6 +104,105 @@ static bool is_app_window(HWND h)
     return true;
 }
 
+static const GUID kWorkspaceManager = {0xaa509086, 0x5ca9, 0x4c25, {0x8f,0x95,0x58,0x9d,0x3c,0x07,0xb4,0x8a}};
+static const GUID kWorkspaceInterface = {0xa5cd92ff, 0x29be, 0x454c, {0x8d,0x94,0xd8,0x28,0x79,0xfb,0x3f,0x1b}};
+static IVirtualDesktopManager *workspace_manager;
+static const wchar_t workspace_key[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\VirtualDesktops";
+
+static IVirtualDesktopManager *workspace_get(void)
+{
+    if (!workspace_manager)
+        CoCreateInstance(&kWorkspaceManager, NULL, CLSCTX_ALL, &kWorkspaceInterface,
+                         (void **)&workspace_manager);
+    return workspace_manager;
+}
+
+bool apps_workspace_contains(HWND window)
+{
+    BOOL current = FALSE;
+    IVirtualDesktopManager *manager = workspace_get();
+    return window && IsWindow(window) && manager &&
+        SUCCEEDED(IVirtualDesktopManager_IsWindowOnCurrentVirtualDesktop(manager, window, &current)) && current;
+}
+
+void apps_workspace_stop(void)
+{
+    if (workspace_manager) IVirtualDesktopManager_Release(workspace_manager);
+    workspace_manager = NULL;
+}
+
+int apps_workspace_state(int *active)
+{
+    GUID ids[64], current = {0}, zero = {0};
+    DWORD size = sizeof ids;
+    *active = -1;
+    if (RegGetValueW(HKEY_CURRENT_USER, workspace_key, L"VirtualDesktopIDs", RRF_RT_REG_BINARY,
+                     NULL, ids, &size) != ERROR_SUCCESS ||
+        !size || size > sizeof ids || size % sizeof ids[0]) return 0;
+    int count = (int)(size / sizeof ids[0]);
+    for (int i = 0; i < count; i++) {
+        if (memcmp(&ids[i], &zero, sizeof zero) == 0) return 0;
+        for (int j = 0; j < i; j++) if (memcmp(&ids[i], &ids[j], sizeof current) == 0) return 0;
+    }
+    HWND foreground = GetForegroundWindow();
+    IVirtualDesktopManager *manager = workspace_get();
+    bool known = manager && is_app_window(foreground) && apps_workspace_contains(foreground) &&
+                 SUCCEEDED(IVirtualDesktopManager_GetWindowDesktopId(manager, foreground, &current));
+    if (!known) {
+        size = sizeof current;
+        known = RegGetValueW(HKEY_CURRENT_USER, workspace_key, L"CurrentVirtualDesktop",
+                             RRF_RT_REG_BINARY, NULL, &current, &size) == ERROR_SUCCESS &&
+                size == sizeof current;
+    }
+    if (!known) {
+        DWORD session;
+        wchar_t key[160];
+        if (ProcessIdToSessionId(GetCurrentProcessId(), &session) &&
+            swprintf(key, ARRAYSIZE(key), L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\SessionInfo\\%lu\\VirtualDesktops", session) > 0) {
+            size = sizeof current;
+            known = RegGetValueW(HKEY_CURRENT_USER, key, L"CurrentVirtualDesktop",
+                                 RRF_RT_REG_BINARY, NULL, &current, &size) == ERROR_SUCCESS &&
+                    size == sizeof current;
+        }
+    }
+    if (!known) return 0;
+    for (int i = 0; i < count; i++) if (memcmp(&ids[i], &current, sizeof current) == 0) {
+        *active = i;
+        return count;
+    }
+    return 0;
+}
+
+typedef struct WorkspaceWindows {
+    HWND *windows;
+    DWORD pids[12];
+    int count, cap;
+} WorkspaceWindows;
+
+static BOOL CALLBACK workspace_window(HWND window, LPARAM data)
+{
+    WorkspaceWindows *list = (WorkspaceWindows *)data;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(window, &pid);
+    if (!pid || pid == GetCurrentProcessId() || !is_app_window(window)) return TRUE;
+    HWND core = FindWindowExW(window, NULL, L"Windows.UI.Core.CoreWindow", NULL);
+    if (core) GetWindowThreadProcessId(core, &pid);
+    for (int i = 0; i < list->count; i++) if (list->pids[i] == pid) return TRUE;
+    if (!apps_workspace_contains(window)) return TRUE;
+    list->pids[list->count] = pid;
+    list->windows[list->count++] = window;
+    return list->count < list->cap;
+}
+
+int apps_workspace_windows(HWND *windows, int cap)
+{
+    WorkspaceWindows list = {0};
+    list.windows = windows;
+    list.cap = cap < (int)ARRAYSIZE(list.pids) ? cap : (int)ARRAYSIZE(list.pids);
+    if (windows && list.cap > 0 && workspace_get()) EnumWindows(workspace_window, (LPARAM)&list);
+    return list.count;
+}
+
 static bool ends_with(const wchar_t *s, const wchar_t *suffix)
 {
     size_t a = wcslen(s), b = wcslen(suffix);

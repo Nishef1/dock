@@ -10,7 +10,9 @@
 #include "render/canvas.h"
 #include "render/glass.h"
 #include "render/font.h"
+#include "render/icon_source.h"
 #include "shell/shell.h"
+#include "shell/workspace_policy.h"
 #include "system/system.h"
 #include "system/tray_mirror.h"
 #include "ui/menu.h"
@@ -31,11 +33,16 @@
 #define TIMER_HIDE    3
 #define TIMER_TRAY    4
 #define MAX_EL        64
+#define WORKSPACE_BUTTONS 6
+#define WORKSPACE_WINDOWS 6
 
 typedef enum {
     EL_SYSTEM, EL_APPNAME, EL_MENU, EL_INPUT, EL_WEATHER, EL_BATTERY, EL_WIFI, EL_VOLUME,
-    EL_SEARCH, EL_CONTROL, EL_CLOCK, EL_STATS, EL_DATE, EL_DATE_SOLAR, EL_TRAY_APP
+    EL_SEARCH, EL_CONTROL, EL_CLOCK, EL_STATS, EL_DATE, EL_DATE_SOLAR, EL_TRAY_APP,
+    EL_WORKSPACE, EL_WORKSPACE_ADD, EL_WORKSPACE_APP
 } ElKind;
+
+typedef struct WorkspaceIcon { HWND window; Image image; } WorkspaceIcon;
 
 typedef struct El {
     ElKind  kind;
@@ -80,6 +87,8 @@ static struct {
     bool   volume_ready;
     TrayMirrorEntry tray[TRAY_MIRROR_MAX];
     int    tray_n;
+    int    workspace_count, workspace_current, workspace_n;
+    WorkspaceIcon workspace[WORKSPACE_WINDOWS];
     ULONGLONG device_poll;
     NetState net;
     Stats  st;
@@ -479,6 +488,7 @@ static ElKind bar_group(ElKind kind)
     case EL_BATTERY: case EL_WIFI: case EL_VOLUME: return EL_VOLUME;
     case EL_SEARCH: case EL_CONTROL: return EL_CONTROL;
     case EL_SYSTEM: case EL_APPNAME: return EL_APPNAME;
+    case EL_WORKSPACE: case EL_WORKSPACE_ADD: case EL_WORKSPACE_APP: return EL_WORKSPACE;
     default: return kind;
     }
 }
@@ -585,6 +595,19 @@ static void rebuild(void)
     float px = font_px();
     const wchar_t *icons = ui_icon_font();
     if (cfg()->mb_system) add(EL_SYSTEM, L"", false, 0, false);
+    if (cfg()->mb_workspaces) {
+        int first = workspace_first(b.workspace_count, b.workspace_current, WORKSPACE_BUTTONS);
+        for (int i = first; i < b.workspace_count && i < first + WORKSPACE_BUTTONS; i++) {
+            wchar_t label[12];
+            swprintf(label, ARRAYSIZE(label), L"%d", i + 1);
+            add(EL_WORKSPACE, label, false, i, false);
+        }
+        if (!b.workspace_count || b.workspace_count > WORKSPACE_BUTTONS)
+            add(EL_WORKSPACE, L"\x22EF", false, -1, false);
+        add(EL_WORKSPACE_ADD, L"+", false, 0, false);
+        for (int i = 0; i < b.workspace_n; i++)
+            add(EL_WORKSPACE_APP, L"", false, i, false);
+    }
     if (cfg()->mb_app_name && b.app_name[0]) add(EL_APPNAME, b.app_name, false, 0, false);
 
     HMENU menu = cfg()->mb_app_menus ? app_menu() : NULL;
@@ -634,7 +657,7 @@ static void rebuild(void)
         if (e->kind == EL_SYSTEM) { e->w = roundf(px * 1.25f) + gap; continue; }
         if (e->kind == EL_VOLUME) { e->w = app_icon_size() + gap; continue; }
         if (e->kind == EL_CONTROL) { e->w = roundf(px * 1.3f) + gap; continue; }
-        if (e->kind == EL_TRAY_APP) { e->w = app_icon_size() + gap; continue; }
+        if (e->kind == EL_TRAY_APP || e->kind == EL_WORKSPACE_APP) { e->w = app_icon_size() + gap; continue; }
         if (e->kind == EL_STATS) {
             e->w = stats_width(e->index) + gap;
             continue;
@@ -670,7 +693,8 @@ static void rebuild(void)
     }
     if (b.log_layout) {
         static const char *names[] = { "system", "appname", "menu", "input", "weather", "battery", "wifi", "volume",
-                                       "search", "control", "clock", "stats", "date", "persian-date", "tray-app" };
+                                       "search", "control", "clock", "stats", "date", "persian-date", "tray-app",
+                                       "workspace", "workspace-add", "workspace-app" };
         b.log_layout = false;
         for (int i = 0; i < b.nel; i++)
             if (b.el[i].w > 0.f) {
@@ -731,6 +755,41 @@ void menubar_volume_changed(float volume, bool mute)
     if (b.shown && cfg()->mb_volume) { b.dirty = true; app_wake(); }
 }
 
+static bool workspace_refresh(void)
+{
+    HWND windows[WORKSPACE_WINDOWS] = {0};
+    int current = -1;
+    int count = cfg()->mb_workspaces ? apps_workspace_state(&current) : 0;
+    int n = cfg()->mb_workspaces ? apps_workspace_windows(windows, ARRAYSIZE(windows)) : 0;
+    bool changed = count != b.workspace_count || current != b.workspace_current || n != b.workspace_n;
+    for (int i = 0; i < n && !changed; i++) changed = windows[i] != b.workspace[i].window;
+    if (!changed) return false;
+
+    WorkspaceIcon next[WORKSPACE_WINDOWS] = {0};
+    for (int i = 0; i < n; i++) {
+        next[i].window = windows[i];
+        bool known = false;
+        for (int j = 0; j < b.workspace_n; j++) {
+            if (b.workspace[j].window != windows[i]) continue;
+            next[i].image = b.workspace[j].image;
+            b.workspace[j].image = (Image){0};
+            known = true;
+            break;
+        }
+        if (!known) {
+            HICON icon = (HICON)GetClassLongPtrW(windows[i], GCLP_HICON);
+            if (!icon) icon = (HICON)GetClassLongPtrW(windows[i], GCLP_HICONSM);
+            if (icon) icon_render_hicon(icon, &next[i].image);
+        }
+    }
+    for (int j = 0; j < b.workspace_n; j++) image_free(&b.workspace[j].image);
+    memcpy(b.workspace, next, sizeof next);
+    b.workspace_n = n;
+    b.workspace_count = count;
+    b.workspace_current = current;
+    return true;
+}
+
 static void refresh_facts(bool force)
 {
     wchar_t clock[96], date[96], solar[96], lang[96], wx[24];
@@ -756,7 +815,8 @@ static void refresh_facts(bool force)
     b.net = net;
     menubar_usage_changed();
     read_weather(wx, 24, &code, &day);
-    if (force || wcscmp(clock, b.clock) || wcscmp(date, b.date) || wcscmp(solar, b.solar) || wcscmp(lang, b.lang) || pct != b.battery || bat.charging != b.charging ||
+    bool workspaces_changed = workspace_refresh();
+    if (force || workspaces_changed || wcscmp(clock, b.clock) || wcscmp(date, b.date) || wcscmp(solar, b.solar) || wcscmp(lang, b.lang) || pct != b.battery || bat.charging != b.charging ||
         wcscmp(wx, b.weather) || code != b.weather_code || day != b.weather_day || net_changed) {
         wcscpy(b.clock, clock);
         wcscpy(b.date, date);
@@ -862,9 +922,10 @@ static void render(void)
     for (int i = 0; i < b.nel; i++) {
         El *e = &b.el[i];
         if (e->w <= 0.f) continue;
-        if ((i == b.open || i == b.hot) && e->w > 4.f * s) {
+        bool current_workspace = e->kind == EL_WORKSPACE && e->index >= 0 && e->index == b.workspace_current;
+        if ((i == b.open || i == b.hot || current_workspace) && e->w > 4.f * s) {
             Rgba col = hl;
-            if (i == b.open) col.a *= 1.6f;
+            if (i == b.open || current_workspace) col.a *= 1.6f;
             canvas_rrect(c, e->x + 2.f * s, (H - pill_h) * 0.5f, e->w - 4.f * s, pill_h, 6.f * s, col, col, 0.f);
         }
         float cy = H * 0.5f;
@@ -880,6 +941,14 @@ static void render(void)
         if (e->kind == EL_STATS) { draw_stats_item(c, e, H, text); continue; }
         if (e->kind == EL_VOLUME) {
             panel_volume_icon(c, e->x + e->w * 0.5f, cy, app_icon_size() / 20.f, b.volume_drawn, text);
+            continue;
+        }
+        if (e->kind == EL_WORKSPACE_APP) {
+            Image *icon = &b.workspace[e->index].image;
+            float px = app_icon_size(), cx = e->x + e->w * 0.5f;
+            if (icon->px && icon->w == icon->h)
+                canvas_image(c, icon, roundf(cx - px * 0.5f), roundf(cy - px * 0.5f), px, 1.f, 1.f);
+            else ui_draw_glyph(c, GL_APPWINDOW, cx, cy, (int)px, text);
             continue;
         }
         if (e->kind == EL_TRAY_APP) {
@@ -1186,7 +1255,9 @@ static int bar_hit(POINT pt, void *ctx)
     (void)ctx;
     if (pt.y < b.y_now || pt.y >= b.y_now + b.win_h || pt.x < b.win_x || pt.x >= b.win_x + b.win_w) return -1;
     int i = hit(pt.x - b.win_x);
-    if (i >= 0 && (b.el[i].kind == EL_SEARCH || b.el[i].kind == EL_TRAY_APP)) return -1;
+    if (i >= 0 && (b.el[i].kind == EL_SEARCH || b.el[i].kind == EL_TRAY_APP ||
+                   b.el[i].kind == EL_WORKSPACE || b.el[i].kind == EL_WORKSPACE_ADD ||
+                   b.el[i].kind == EL_WORKSPACE_APP)) return -1;
     return i;
 }
 
@@ -1259,7 +1330,7 @@ static int open_one(int i, HWND target)
     case EL_DATE:
     case EL_DATE_SOLAR: next = panel_show(PANEL_CALENDAR, &ph); break;
     case EL_STATS:   next = panel_show(stats_panel_for(e->index), &ph); break;
-    case EL_TRAY_APP:
+    case EL_TRAY_APP: case EL_WORKSPACE: case EL_WORKSPACE_ADD: case EL_WORKSPACE_APP:
         break;
     case EL_SEARCH:
         b.open = -1;
@@ -1384,6 +1455,27 @@ static void hide_check(void)
 }
 
 
+static void workspace_click(const El *item)
+{
+    if (item->kind == EL_WORKSPACE_ADD) {
+        send_chord(VK_LWIN, VK_CONTROL, 'D');
+        return;
+    }
+    if (item->kind == EL_WORKSPACE_APP) {
+        HWND window = b.workspace[item->index].window;
+        if (apps_workspace_contains(window)) apps_activate(window);
+        return;
+    }
+    int active = -1;
+    int count = apps_workspace_state(&active);
+    WorkspaceAction action = count == b.workspace_count && active == b.workspace_current
+        ? workspace_action(count, active, item->index) : WORKSPACE_OVERVIEW;
+    if (action == WORKSPACE_PREVIOUS || action == WORKSPACE_NEXT)
+        send_chord(VK_LWIN, VK_CONTROL, action == WORKSPACE_PREVIOUS ? VK_LEFT : VK_RIGHT);
+    else if (action == WORKSPACE_OVERVIEW)
+        send_chord(VK_LWIN, 0, VK_TAB);
+}
+
 static LRESULT CALLBACK bar_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 {
     switch (msg) {
@@ -1419,6 +1511,8 @@ static LRESULT CALLBACK bar_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     case WM_LBUTTONDOWN: {
         int i = hit(GET_X_LPARAM(lp));
         if (i >= 0 && b.el[i].kind == EL_TRAY_APP) tray_mirror_invoke(&b.tray[b.el[i].index]);
+        else if (i >= 0 && (b.el[i].kind == EL_WORKSPACE || b.el[i].kind == EL_WORKSPACE_ADD ||
+                           b.el[i].kind == EL_WORKSPACE_APP)) workspace_click(&b.el[i]);
         else open_element(i);
         return 0;
     }
@@ -1643,6 +1737,9 @@ void menubar_destroy(void)
 {
     if (!b.hwnd) return;
     tray_mirror_stop();
+    for (int i = 0; i < b.workspace_n; i++) image_free(&b.workspace[i].image);
+    b.workspace_n = 0;
+    apps_workspace_stop();
     appbar_set(false);
     free_elements();
     icon_free(&b.app_icon);
