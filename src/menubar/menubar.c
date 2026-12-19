@@ -518,7 +518,8 @@ static void layout_status_items(float *right, float floor, float gap)
     for (int j = count - 1; j >= 0; j--) {
         for (int i = 0; i < b.nel; i++) {
             El *e = &b.el[i];
-            if (!e->right || bar_group(e->kind) == EL_CLOCK || order_key(e->kind) != order[j]) continue;
+            if (!e->right || bar_group(e->kind) == EL_CLOCK || order_key(e->kind) != order[j] ||
+                (e->kind == EL_WEATHER && cfg()->mb_weather_position != BAR_POSITION_RIGHT)) continue;
             if (*right - e->w < floor) {
                 mask_free(&e->mask);
                 e->w = 0.f;
@@ -536,36 +537,46 @@ static void layout_status_items(float *right, float floor, float gap)
     }
 }
 
-static MenuBarBands layout_clock(float gap)
+static MenuBarBands layout_pinned_status(float gap)
 {
-    El *group[3] = {NULL, NULL, NULL};
+    El *group[4] = {NULL, NULL, NULL, NULL};
+    int clock = cfg()->mb_clock_position, weather = cfg()->mb_weather_position;
     for (int i = 0; i < b.nel; i++) {
         El *e = &b.el[i];
         if (e->kind == EL_DATE) group[0] = e;
         else if (e->kind == EL_DATE_SOLAR) group[1] = e;
         else if (e->kind == EL_CLOCK) group[2] = e;
+        else if (e->kind == EL_WEATHER && weather != BAR_POSITION_RIGHT) group[3] = e;
     }
-    float width = 0.f;
-    for (int i = 0; i < (int)ARRAYSIZE(group); i++)
-        if (group[i]) width += group[i]->w;
+    int zones[] = {clock, clock, clock, weather};
+    float widths[3] = {0.f, 0.f, 0.f}, total = 0.f;
+    for (int i = 0; i < (int)ARRAYSIZE(group); i++) if (group[i]) {
+        total += group[i]->w;
+        widths[zones[i]] += group[i]->w;
+    }
+    const int overflow[] = {0, 3, 1, 2};
     float available = fmaxf(0.f, (float)b.win_w - 2.f * gap);
-    for (int i = 0; i < (int)ARRAYSIZE(group) && width > available; i++) {
+    for (int j = 0; j < (int)ARRAYSIZE(overflow) && total > available; j++) {
+        int i = overflow[j];
         if (!group[i]) continue;
-        width -= group[i]->w;
+        total -= group[i]->w;
+        widths[zones[i]] -= group[i]->w;
         mask_free(&group[i]->mask);
         group[i]->w = 0.f;
     }
-    MenuBarBands bands = menu_bar_clock_bands((float)b.win_w, gap, width, cfg()->mb_clock_position);
-    float x = bands.clock_start;
-    if (b.log_layout && width > 0.f)
-        trace("menubar clock group: position=%d start=%d width=%d", cfg()->mb_clock_position,
-              (int)lroundf(x), (int)lroundf(width));
+    MenuBarBands bnd = menu_bar_bands((float)b.win_w, gap, widths[0], widths[1], widths[2]);
+    float x[3] = {bnd.start[0], bnd.start[1], bnd.start[2]};
+    float clock_start = x[clock], clock_width = 0.f;
     for (int i = 0; i < (int)ARRAYSIZE(group); i++) {
         if (!group[i] || group[i]->w <= 0.f) continue;
-        group[i]->x = x;
-        x += group[i]->w;
+        group[i]->x = x[zones[i]];
+        x[zones[i]] += group[i]->w;
+        if (i < 3) clock_width += group[i]->w;
     }
-    return bands;
+    if (b.log_layout && clock_width > 0.f)
+        trace("menubar clock group: position=%d start=%d width=%d", clock,
+              (int)lroundf(clock_start), (int)lroundf(clock_width));
+    return bnd;
 }
 
 static void rebuild(void)
@@ -638,7 +649,7 @@ static void rebuild(void)
         if (e->kind == EL_WEATHER) e->icon_w = roundf(px * 1.35f) + (e->text[0] ? 2.f * s : 0.f);
         e->w += e->icon_w;
     }
-    MenuBarBands bands = layout_clock(gap);
+    MenuBarBands bands = layout_pinned_status(gap);
     float x = bands.left_start, rx = bands.right_end;
     layout_status_items(&rx, bands.right_start, gap);
     float left_limit = fminf(bands.left_end, rx - gap);

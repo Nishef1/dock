@@ -35,28 +35,31 @@ static inline float menu_bar_separation(float spacing, bool new_group, float ext
     float separation = new_group ? spacing * 0.5f : extra;
     return separation <= remaining ? separation : 0.f;
 }
-enum { BAR_CLOCK_LEFT, BAR_CLOCK_CENTER, BAR_CLOCK_RIGHT };
+enum { BAR_POSITION_LEFT, BAR_POSITION_CENTER, BAR_POSITION_RIGHT };
 
 typedef struct MenuBarBands {
-    float left_start, left_end, right_start, right_end, clock_start;
+    float left_start, left_end, right_start, right_end;
+    float start[3];
 } MenuBarBands;
 
-static inline MenuBarBands menu_bar_clock_bands(float width, float inset, float clock_width, int alignment)
+static inline MenuBarBands menu_bar_bands(float width, float inset, float left, float center, float right)
 {
     inset = menu_bound(inset, 0.f, width * 0.5f);
-    float right = width - inset;
-    MenuBarBands b = {inset, right, inset, right, inset};
-    if (clock_width <= 0.f) return b;
-    clock_width = menu_bound(clock_width, 0.f, right - inset);
-    if (alignment == BAR_CLOCK_LEFT) {
-        b.left_start = b.right_start = menu_bound(inset + clock_width + inset, inset, right);
-    } else if (alignment == BAR_CLOCK_RIGHT) {
-        b.clock_start = right - clock_width;
-        b.left_end = b.right_end = menu_bound(b.clock_start - inset, inset, right);
-    } else {
-        b.clock_start = (width - clock_width) * 0.5f;
-        b.left_end = menu_bound(b.clock_start - inset, inset, right);
-        b.right_start = menu_bound(b.clock_start + clock_width + inset, inset, right);
+    float end = width - inset;
+    float room = end - inset;
+    left = menu_bound(left, 0.f, room);
+    right = menu_bound(right, 0.f, room - left);
+    center = menu_bound(center, 0.f, room - left - right);
+    float center_start = menu_bound((width - center) * 0.5f, inset + left, end - right - center);
+    MenuBarBands b = {inset, end, inset, end, {inset, center_start, end - right}};
+    float start = inset + left, finish = end - right;
+    b.left_start = left > 0.f ? menu_bound(start + inset, start, center > 0.f ? center_start : finish) : start;
+    b.right_end = right > 0.f ? menu_bound(finish - inset, center > 0.f ? center_start + center : b.left_start, finish) : finish;
+    b.left_end = b.right_end;
+    b.right_start = b.left_start;
+    if (center > 0.f) {
+        b.left_end = menu_bound(center_start - inset, b.left_start, center_start);
+        b.right_start = menu_bound(center_start + center + inset, center_start + center, b.right_end);
     }
     return b;
 }
