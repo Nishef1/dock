@@ -162,7 +162,7 @@ const Setting kSettings[] = {
     METRIC_MODE(3, "disk", L"Disk display"),
     { "stats", "network_display", NULL, SET_ENUM, OFF(st_net_mode), 0, 0, 1, 1, "",
       "rate|total", L"Transfer rate|Adapter totals", L"Network display", GROUP_STATS },
-    { "stats", "gpu_temperature", NULL, SET_BOOL, OFF(st_gpu_temp), 0, 0, 1, 1, "", NULL, NULL,
+    { "stats", "gpu_temperature", NULL, SET_BOOL, OFF(st_gpu_temp), 1, 0, 1, 1, "", NULL, NULL,
       L"GPU temperature (NVIDIA)", GROUP_STATS },
     METRIC_COLOR(0, "cpu", L"CPU colour"),
     METRIC_COLOR(1, "memory", L"RAM colour"),
