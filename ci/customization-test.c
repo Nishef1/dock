@@ -144,11 +144,16 @@ static bool test_settings(const wchar_t *path)
     CHECK(config_load(path, &cfg, apps, &n, 4) && !cfg.mb_tray_apps && (int)cfg.mb_tray_limit == 16);
     f = _wfopen(path, L"rb");
     CHECK(f);
-    char contents[4096] = {0};
-    fread(contents, 1, sizeof contents - 1, f);
+    char line[2048];
+    bool standalone_preserved = false, inline_preserved = false;
+    while (fgets(line, sizeof line, f)) {
+        if (strstr(line, "; keep this comment")) standalone_preserved = true;
+        if (strstr(line, "; inline comment stays")) inline_preserved = true;
+        if (standalone_preserved && inline_preserved) break;
+    }
     fclose(f);
-    CHECK(strstr(contents, "; keep this comment"));
-    CHECK(strstr(contents, "; inline comment stays"));
+    CHECK(standalone_preserved);
+    CHECK(inline_preserved);
     return true;
 }
 
