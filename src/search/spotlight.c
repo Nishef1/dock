@@ -225,11 +225,11 @@ static void draw(Popup *p, Ui *u)
     if (wcscmp(S.query, S.asked) || previous_mode != S.mode) {
         wcscpy(S.asked, S.query);
         S.sel = 0;
-        if (app.cfg.sr_enabled && (S.mode == SP_MODE_ALL || S.mode == SP_MODE_FILES)) index_query(S.query);
+        if (S.query[0] && app.cfg.sr_enabled && (S.mode == SP_MODE_ALL || S.mode == SP_MODE_FILES)) index_query(S.query);
     }
-    refresh_rows();
     bool empty = !S.query[0] && S.mode != SP_MODE_ACTIONS;
-    if (empty) S.nrows = 0;
+    if (empty) S.nrows = S.napps = 0;
+    else refresh_rows();
     if (empty && u->key == VK_UP && recent_count) { wcscpy(S.query, recent[0]); u->again = true; }
     if (u->key == VK_DOWN && S.nrows) S.sel = (S.sel + 1) % S.nrows;
     if (u->key == VK_UP && S.nrows) S.sel = (S.sel + S.nrows - 1) % S.nrows;
@@ -267,7 +267,7 @@ static void draw(Popup *p, Ui *u)
                    NULL, modes[i], W >= 485.f ? key : NULL, false, true, i == S.mode)) {
             S.mode = i;
             S.sel = 0;
-            if (app.cfg.sr_enabled && (i == SP_MODE_ALL || i == SP_MODE_FILES)) index_query(S.query);
+            if (S.query[0] && app.cfg.sr_enabled && (i == SP_MODE_ALL || i == SP_MODE_FILES)) index_query(S.query);
             u->again = true;
         }
     }
@@ -414,7 +414,6 @@ void spotlight_toggle(void)
     S.nrows = S.napps = S.sel = 0;
     S.mode = SP_MODE_ALL;
     S.hover_y = -1e9f;
-    index_query(L"");                         /* starts the index if it is not running */
     POINT pt;
     GetCursorPos(&pt);
     HMONITOR hm = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
@@ -437,6 +436,7 @@ void spotlight_toggle(void)
     Popup p;
     memset(&p, 0, sizeof p);
     p.draw = draw;
+    p.first_glass = true;
     p.place = POP_BELOW;
     p.anchor.left = cx - bw / 2;
     p.anchor.right = p.anchor.left + 1;
