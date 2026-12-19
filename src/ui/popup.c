@@ -203,6 +203,7 @@ bool popup_open(Popup *p)
 {
     register_class();
     if (g_depth >= MAX_STACK) return false;
+    if (p->menu_surface) p->first_glass = true;
     if (p->radius <= 0.f) p->radius = 12.f;
     p->s = (float)win_dpi(NULL) / 96.f;
     p->done = p->back = false;
@@ -517,6 +518,9 @@ static void render(Popup *p)
         p->painted = true;
     }
     if (p->on_alpha && a != p->shown_alpha) p->on_alpha(p, a);
+    if (p->menu_surface && a > 0 && !p->shown_alpha)
+        trace("popup: menu first frame surface=%s eager=%d ready=%d",
+              p->menubar_surface ? "bar" : "dock", (int)p->first_glass, (int)p->glass.clean);
     p->shown_at.x = x;
     p->shown_at.y = y;
     p->shown_alpha = a;

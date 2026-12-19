@@ -696,6 +696,7 @@ static void rebuild(void)
                                        "search", "control", "clock", "stats", "date", "persian-date", "tray-app",
                                        "workspace", "workspace-add", "workspace-app" };
         b.log_layout = false;
+        trace("menubar layout begin");
         for (int i = 0; i < b.nel; i++)
             if (b.el[i].w > 0.f) {
                 static const char *const stats_names[] = {

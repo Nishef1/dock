@@ -271,11 +271,17 @@ if ($preview) {
         if (WinRect "LiteDockWindowSpotlight") { Diagnose "Window spotlight did not hide when the pointer left" }
     } else { "Window spotlight unavailable on this runner" }
 
+    $beforeContext = @(Get-Content $env:LITEDOCK_TRACE).Count
     [W]::RightClick($previewTileX, $previewY)
     Start-Sleep -Milliseconds 600
     $context = WinRect "LiteDockPopup"
     if ($context -and (WinRect "LiteDockPreview")) { Diagnose "Preview overlapped the right-click menu" }
     if ($context) {
+        $first = Get-Content $env:LITEDOCK_TRACE | Select-Object -Skip $beforeContext |
+            Where-Object { $_ -match 'popup: menu first frame surface=dock eager=1 ready=[01]' } |
+            Select-Object -First 1
+        if (-not $first) { Diagnose "Dock context menu did not request glass before its first frame" }
+        $first
         Shot "09c-app-context" (Pad $context 20)
         [System.Windows.Forms.SendKeys]::SendWait("{ESC}")
         Start-Sleep -Milliseconds 400
@@ -286,7 +292,10 @@ if ($p.HasExited) { throw "dock.exe crashed while showing previews (code $($p.Ex
 Start-Sleep -Seconds 1
 
 function BarItem($kind) {
-    $line = Get-Content $env:LITEDOCK_TRACE | Where-Object { $_ -match "menubar item $kind (\d+) (\d+)" } | Select-Object -Last 1
+    $layout = Select-String -Path $env:LITEDOCK_TRACE -SimpleMatch "menubar layout begin" | Select-Object -Last 1
+    if (-not $layout) { return $null }
+    $line = Get-Content $env:LITEDOCK_TRACE | Select-Object -Skip $layout.LineNumber |
+        Where-Object { $_ -match "menubar item $kind (\d+) (\d+)" } | Select-Object -Last 1
     if ($line -match "menubar item $kind (\d+) (\d+)") { return @([int]$Matches[1], [int]$Matches[2]) }
     return $null
 }
@@ -316,10 +325,15 @@ if ($systemItem -and $trayItem) {
     Start-Sleep -Milliseconds 450
     $menuBeforeHover = [W]::FindWindow("LiteDockPopup", [IntPtr]::Zero)
     if ($menuBeforeHover -eq [IntPtr]::Zero) { Diagnose "System menu did not open for the tray hover check" }
-    [W]::SetCursorPos($trayItem[0], $trayItem[1]) | Out-Null
-    Start-Sleep -Milliseconds 450
-    if ([W]::FindWindow("LiteDockPopup", [IntPtr]::Zero) -ne $menuBeforeHover) {
-        Diagnose "Hovering a tray icon switched away from the open menu"
+    $trayItem = BarItem "tray-app"
+    if ($trayItem) {
+        [W]::SetCursorPos($trayItem[0], $trayItem[1]) | Out-Null
+        Start-Sleep -Milliseconds 450
+        $after = BarItem "tray-app"
+        if ($after -and $after[0] -eq $trayItem[0] -and $after[1] -eq $trayItem[1] -and
+            [W]::FindWindow("LiteDockPopup", [IntPtr]::Zero) -ne $menuBeforeHover) {
+            Diagnose "Hovering a tray icon switched away from the open menu"
+        }
     }
     [System.Windows.Forms.SendKeys]::SendWait("{ESC}")
     Start-Sleep -Milliseconds 500
@@ -408,10 +422,16 @@ $settingsWindow = [W]::FindWindow("LiteDockSettings", [IntPtr]::Zero)
 [System.Windows.Forms.SendKeys]::SendWait("^fspace between dock icons")
 Start-Sleep -Milliseconds 600
 Shot "32-settings-search" (Pad $set 8)
+$spacingPattern = '(?ms)^\[dock\](?:(?!^\[).)*?^[ \t]*spacing[ \t]*=[ \t]*([0-9]+(?:\.[0-9]+)?)[ \t]*\r?$'
+$invariant = [System.Globalization.CultureInfo]::InvariantCulture
+$spacingBefore = [regex]::Match((Get-Content -Raw $ini), $spacingPattern)
+if (-not $spacingBefore.Success) { Diagnose "Could not read the starting Dock icon spacing" }
+$spacingExpected = [double]::Parse($spacingBefore.Groups[1].Value, $invariant) + 1
 [System.Windows.Forms.SendKeys]::SendWait("{TAB}{RIGHT}")
 Start-Sleep -Milliseconds 1600
-$iniText = Get-Content -Raw $ini
-if ($iniText -notmatch '(?ms)^\[dock\](?:(?!^\[).)*?^spacing\s*=\s*7(?:\.0+)?\s*$') {
+$spacingAfter = [regex]::Match((Get-Content -Raw $ini), $spacingPattern)
+if (-not $spacingAfter.Success -or
+    [math]::Abs([double]::Parse($spacingAfter.Groups[1].Value, $invariant) - $spacingExpected) -gt 0.001) {
     Diagnose "Keyboard did not adjust Dock icon spacing after settings search"
 }
 [System.Windows.Forms.SendKeys]::SendWait("{ESC}")
