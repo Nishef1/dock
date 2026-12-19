@@ -146,6 +146,7 @@ set(LITEDOCK_SOURCES
   src/ui/notice.c
   src/ui/menu.c
   src/system/audio.c
+  src/system/media.c
   src/system/radios.c
   src/system/wifi.c
   src/system/display.c
@@ -219,6 +220,15 @@ if(BUILD_TESTING)
   add_executable(dock-hide-test ci/dock-hide-test.c)
   target_include_directories(dock-hide-test PRIVATE src)
   add_test(NAME dock-hide COMMAND dock-hide-test)
+  add_executable(sound-motion-test ci/sound-motion-test.c)
+  target_include_directories(sound-motion-test PRIVATE src)
+  if(NOT MSVC)
+    target_link_libraries(sound-motion-test PRIVATE m)
+  endif()
+  add_test(NAME sound-motion COMMAND sound-motion-test)
+  add_executable(media-model-test ci/media-model-test.c)
+  target_include_directories(media-model-test PRIVATE src)
+  add_test(NAME media-model COMMAND media-model-test)
   add_executable(settings-model-test ci/settings-model-test.c)
   target_include_directories(settings-model-test PRIVATE src)
   add_test(NAME settings-model COMMAND settings-model-test)

@@ -1,0 +1,314 @@
+#include "media.h"
+#include <windows.h>
+#include <string.h>
+
+typedef struct { FARPROC const *v; } MediaObject;
+typedef HRESULT (WINAPI *Out)(MediaObject *, void *);
+typedef HRESULT (WINAPI *At)(MediaObject *, UINT32, MediaObject **);
+typedef HRESULT (WINAPI *Query)(MediaObject *, REFIID, void **);
+typedef ULONG (WINAPI *Release)(MediaObject *);
+typedef HRESULT (WINAPI *Seek)(MediaObject *, INT64, MediaObject **);
+typedef HRESULT (WINAPI *RoInit)(int);
+typedef HRESULT (WINAPI *RoFactory)(void *, REFIID, void **);
+typedef HRESULT (WINAPI *MakeString)(LPCWSTR, UINT32, void **);
+typedef HRESULT (WINAPI *DeleteString)(void *);
+typedef LPCWSTR (WINAPI *RawString)(void *, UINT32 *);
+
+static const IID manager_statics = {0x2050c4ee,0x11a0,0x57de,{0xae,0xd7,0xc9,0x7c,0x70,0x33,0x82,0x45}};
+static const IID async_info = {0x00000036,0,0,{0xc0,0,0,0,0,0,0,0x46}};
+static const IID unknown = {0,0,0,{0xc0,0,0,0,0,0,0,0x46}};
+
+enum {
+    ABI_RELEASE = 2, ABI_FIRST = 6, ABI_RESULTS = 8, ABI_ASYNC_STATUS = 7,
+    ABI_SOURCE = 6, ABI_PROPERTIES = 7, ABI_TIMELINE = 8, ABI_PLAYBACK = 9,
+    ABI_PLAY = 10, ABI_PAUSE = 11, ABI_NEXT = 16, ABI_PREVIOUS = 17,
+    ABI_TOGGLE = 20, ABI_SEEK = 24, ABI_ARTIST = 9
+};
+
+static struct {
+    SRWLOCK lock;
+    HANDLE wake;
+    bool visible, started;
+    unsigned generation;
+    uint64_t serial, action_token;
+    int action;
+    int64_t target;
+    MediaState state;
+} m = { .lock = SRWLOCK_INIT };
+static DeleteString del;
+static RawString raw;
+
+int64_t media_now(void)
+{
+    FILETIME ft;
+    GetSystemTimePreciseAsFileTime(&ft);
+    return (int64_t)(((uint64_t)ft.dwHighDateTime << 32) | ft.dwLowDateTime);
+}
+
+static void drop(MediaObject *p) { if (p) ((Release)p->v[ABI_RELEASE])(p); }
+
+static HRESULT out(MediaObject *p, int i, void *res)
+{
+    return p ? ((Out)p->v[i])(p, res) : E_POINTER;
+}
+
+static bool same(MediaObject *a, MediaObject *b)
+{
+    if (!a || !b) return false;
+    if (a == b) return true;
+    MediaObject *x = NULL, *y = NULL;
+    ((Query)a->v[0])(a, &unknown, (void **)&x);
+    ((Query)b->v[0])(b, &unknown, (void **)&y);
+    bool match = x && x == y;
+    drop(x);
+    drop(y);
+    return match;
+}
+
+static bool await_result(MediaObject *operation, void *result)
+{
+    MediaObject *info = NULL;
+    if (!operation || FAILED(((Query)operation->v[0])(operation, &async_info, (void **)&info)) || !info)
+        return false;
+    int status = 0;
+    for (int i = 0; i < 80; i++) {
+        if (FAILED(out(info, ABI_ASYNC_STATUS, &status))) { status = 3; break; }
+        if (status) break;
+        Sleep(15);
+    }
+    if (!status) ((HRESULT (WINAPI *)(MediaObject *))info->v[9])(info);
+    bool ok = status == 1 && SUCCEEDED(out(operation, ABI_RESULTS, result));
+    drop(info);
+    return ok;
+}
+
+static void read_string(MediaObject *p, int index, wchar_t *dest, size_t cap)
+{
+    void *str = NULL;
+    if (SUCCEEDED(out(p, index, &str)) && str) {
+        UINT32 len = 0;
+        LPCWSTR source = raw(str, &len);
+        if (len >= cap) len = (UINT32)cap - 1;
+        if (len && source) {
+            if (source[len - 1] >= 0xd800 && source[len - 1] <= 0xdbff) len--;
+            memcpy(dest, source, len * sizeof *dest);
+        } else len = 0;
+        dest[len] = 0;
+        del(str);
+    }
+}
+
+static bool flag(MediaObject *p, int slot)
+{
+    BYTE enabled = 0;
+    return SUCCEEDED(out(p, slot, &enabled)) && enabled;
+}
+
+static void media_snapshot(MediaObject *session, MediaState *s)
+{
+    s->title[0] = s->artist[0] = s->source[0] = 0;
+    s->controls = 0;
+    s->playing = s->have_time = false;
+    s->rate = 1.0;
+    s->position = s->start = s->end = s->left = s->right = s->updated = 0;
+    read_string(session, ABI_SOURCE, s->source, ARRAYSIZE(s->source));
+    MediaObject *playback = NULL, *controls = NULL, *time = NULL, *op = NULL, *props = NULL, *rate = NULL;
+    if (SUCCEEDED(out(session, ABI_PLAYBACK, &playback)) && playback) {
+        int state = 0;
+        out(playback, 7, &state);
+        s->playing = state == 4;
+        s->rate = 1.0;
+        if (SUCCEEDED(out(playback, 10, &rate)) && rate) out(rate, 6, &s->rate);
+        out(playback, 6, &controls);
+        static const int slots[] = {0, 6, 7, 16, 13, 12, 20};
+        for (int i = MEDIA_PLAY; i <= MEDIA_SEEK; i++)
+            if (flag(controls, slots[i])) s->controls |= MEDIA_BIT(i);
+    }
+    if (SUCCEEDED(out(session, ABI_TIMELINE, &time)) && time) {
+        s->have_time = SUCCEEDED(out(time, 6, &s->start)) && SUCCEEDED(out(time, 7, &s->end)) &&
+                       SUCCEEDED(out(time, 10, &s->position)) && s->start >= 0 && s->position >= s->start;
+        out(time, 8, &s->left);
+        out(time, 9, &s->right);
+        out(time, 11, &s->updated);
+        s->have_time = s->have_time && (s->updated > 0 || s->end > s->start || s->position > s->start);
+        if (!s->have_time || media_seek(s->start, s->end, s->left, s->right, 0) < 0)
+            s->controls &= ~MEDIA_BIT(MEDIA_SEEK);
+    } else s->controls &= ~MEDIA_BIT(MEDIA_SEEK);
+    if (SUCCEEDED(out(session, ABI_PROPERTIES, &op)) && await_result(op, &props) && props) {
+        read_string(props, 6, s->title, ARRAYSIZE(s->title));
+        read_string(props, ABI_ARTIST, s->artist, ARRAYSIZE(s->artist));
+        if (!s->artist[0]) read_string(props, 7, s->artist, ARRAYSIZE(s->artist));
+    }
+    drop(props); drop(op); drop(time); drop(controls); drop(rate); drop(playback);
+}
+
+static bool execute(MediaObject *session, const MediaState *s, int action, int64_t target)
+{
+    static const int slots[] = {0, ABI_PLAY, ABI_PAUSE, ABI_TOGGLE, ABI_PREVIOUS, ABI_NEXT};
+    if (action < MEDIA_PLAY || action > MEDIA_SEEK || !(s->controls & MEDIA_BIT(action))) return false;
+    MediaObject *op = NULL;
+    HRESULT hr;
+    if (action == MEDIA_SEEK) {
+        if (target < s->left || target > s->right || target < s->start || target > s->end) return false;
+        hr = ((Seek)session->v[ABI_SEEK])(session, target, &op);
+    } else hr = out(session, slots[action], &op);
+    BYTE ok = 0;
+    bool success = SUCCEEDED(hr) && await_result(op, &ok) && ok;
+    drop(op);
+    return success;
+}
+
+static MediaObject *connect_manager(RoFactory factory, MakeString make)
+{
+    static const wchar_t name[] = L"Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager";
+    MediaObject *f = NULL, *op = NULL, *manager = NULL;
+    void *cls = NULL;
+    if (SUCCEEDED(make(name, ARRAYSIZE(name) - 1, &cls))) {
+        if (SUCCEEDED(factory(cls, &manager_statics, (void **)&f)) && SUCCEEDED(out(f, ABI_FIRST, &op)))
+            await_result(op, &manager);
+        del(cls);
+    }
+    drop(op); drop(f);
+    return manager;
+}
+
+static DWORD WINAPI worker(void *arg)
+{
+    (void)arg;
+    HMODULE lib = GetModuleHandleW(L"combase.dll");
+    if (!lib) lib = LoadLibraryW(L"combase.dll");
+    RoInit init = lib ? (RoInit)GetProcAddress(lib, "RoInitialize") : NULL;
+    RoFactory factory = lib ? (RoFactory)GetProcAddress(lib, "RoGetActivationFactory") : NULL;
+    MakeString make = lib ? (MakeString)GetProcAddress(lib, "WindowsCreateString") : NULL;
+    del = lib ? (DeleteString)GetProcAddress(lib, "WindowsDeleteString") : NULL;
+    raw = lib ? (RawString)GetProcAddress(lib, "WindowsGetStringRawBuffer") : NULL;
+    bool available = init && factory && make && del && raw && SUCCEEDED(init(1));
+    MediaObject *manager = NULL, *held = NULL;
+    unsigned generation = 0;
+    uint64_t token = 0, retry = 0;
+    bool pinned = false, rejected = false;
+    for (;;) {
+        AcquireSRWLockExclusive(&m.lock);
+        bool visible = m.visible;
+        unsigned gen = m.generation;
+        int action = m.action;
+        uint64_t at = m.action_token;
+        int64_t target = m.target;
+        m.action = 0;
+        ReleaseSRWLockExclusive(&m.lock);
+        if (!visible || gen != generation) {
+            drop(held); held = NULL;
+            pinned = rejected = false;
+            token = retry = 0;
+            generation = gen;
+        }
+        if (!visible) {
+            drop(manager); manager = NULL;
+            WaitForSingleObject(m.wake, INFINITE);
+            continue;
+        }
+        MediaState next = {0};
+        next.ready = true;
+        uint64_t now = GetTickCount64();
+        if (available && !manager && now >= retry) {
+            manager = connect_manager(factory, make);
+            retry = now + 2000;
+        }
+        next.connected = manager != NULL;
+        MediaObject *current = NULL, *list = NULL, *items[24] = {0};
+        unsigned n = 0, selected = 0, current_idx = 0;
+        int held_idx = -1;
+        if (manager) {
+            out(manager, 6, &current);
+            if (SUCCEEDED(out(manager, 7, &list)) && list) {
+                UINT32 size = 0;
+                out(list, 7, &size);
+                for (UINT32 i = 0; i < size && n < ARRAYSIZE(items); i++) {
+                    MediaObject *p = NULL;
+                    if (FAILED(((At)list->v[6])(list, i, &p)) || !p) continue;
+                    if (same(p, current)) current_idx = n;
+                    if (same(p, held)) held_idx = (int)n;
+                    items[n++] = p;
+                }
+            }
+            if (!n && current) { items[n++] = current; current = NULL; }
+        }
+        if (n) {
+            selected = pinned && held_idx >= 0 ? (unsigned)held_idx : current_idx;
+            if (action == MEDIA_SOURCE && at == token && held_idx >= 0 && n > 1) {
+                selected = ((unsigned)held_idx + 1) % n;
+                pinned = true;
+            }
+            bool unchanged = same(held, items[selected]);
+            if (!unchanged) {
+                drop(held); held = items[selected]; items[selected] = NULL;
+                token = ++m.serial;
+                rejected = false;
+            }
+            next.count = n; next.index = selected; next.token = token;
+            media_snapshot(held, &next);
+            if (action && action != MEDIA_SOURCE && at == token && unchanged) {
+                AcquireSRWLockShared(&m.lock);
+                bool valid = m.visible && generation == m.generation;
+                ReleaseSRWLockShared(&m.lock);
+                if (valid) {
+                    rejected = !execute(held, &next, action, target);
+                    if (!rejected) {
+                        media_snapshot(held, &next);
+                    }
+                }
+            }
+            next.rejected = rejected;
+        } else {
+            drop(held); held = NULL;
+            pinned = rejected = false;
+            token = 0;
+        }
+        for (unsigned i = 0; i < n; i++) drop(items[i]);
+        drop(list); drop(current);
+        AcquireSRWLockExclusive(&m.lock);
+        if (m.visible && generation == m.generation) m.state = next;
+        ReleaseSRWLockExclusive(&m.lock);
+        WaitForSingleObject(m.wake, 500);
+    }
+}
+
+void media_watch(bool visible)
+{
+    AcquireSRWLockExclusive(&m.lock);
+    if (visible != m.visible) {
+        m.visible = visible;
+        m.generation++;
+        m.state = (MediaState){0};
+        m.action = 0;
+        if (visible && !m.started) {
+            if (!m.wake) m.wake = CreateEventW(NULL, FALSE, FALSE, NULL);
+            HANDLE thread = m.wake ? CreateThread(NULL, 0, worker, NULL, 0, NULL) : NULL;
+            if (thread) { CloseHandle(thread); m.started = true; }
+            else m.state.ready = true;
+        }
+        if (m.wake) SetEvent(m.wake);
+    }
+    ReleaseSRWLockExclusive(&m.lock);
+}
+
+void media_state(MediaState *state)
+{
+    AcquireSRWLockShared(&m.lock);
+    *state = m.state;
+    ReleaseSRWLockShared(&m.lock);
+}
+
+bool media_action(uint64_t token, int action, int64_t target)
+{
+    AcquireSRWLockExclusive(&m.lock);
+    bool ok = m.visible && m.started && token && token == m.state.token && !m.action;
+    if (ok) {
+        m.action_token = token;
+        m.action = action;
+        m.target = target;
+        SetEvent(m.wake);
+    }
+    ReleaseSRWLockExclusive(&m.lock);
+    return ok;
+}

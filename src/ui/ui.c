@@ -304,9 +304,8 @@ int ui_toggle_tile(Ui *u, int id, float x, float y, float w, float h, const wcha
     return 0;
 }
 
-bool ui_slider(Ui *u, int id, float x, float y, float w, float h, const wchar_t *glyph, float *value)
+bool ui_slider_input(Ui *u, int id, float x, float y, float w, float h, float *value)
 {
-    float s = u->s;
     bool inside = ui_inside(u, x, y, w, h);
     if (inside) u->hot = id;
     if (inside && u->pressed && !u->consumed) { u->active = id; u->consumed = true; }
@@ -322,6 +321,14 @@ bool ui_slider(Ui *u, int id, float x, float y, float w, float h, const wchar_t 
         u->wheel = 0.f;
         changed = true;
     }
+    *value = v;
+    return changed;
+}
+
+void ui_slider_draw(Ui *u, float x, float y, float w, float h, const wchar_t *glyph, float v)
+{
+    float s = u->s;
+    v = clampf(v, 0.f, 1.f);
     /* macOS Control Center: a pill track with an inner shadow, a white fill
        up to the knob, and a white knob with a soft shadow. On the light
        theme the fill gets a thin outline so it never vanishes on white. */
@@ -340,7 +347,12 @@ bool ui_slider(Ui *u, int id, float x, float y, float w, float h, const wchar_t 
         Rgba gc = v < 0.02f && u->th.dark ? rgba(1.f, 1.f, 1.f, 0.75f) : rgba(0.f, 0.f, 0.f, 0.62f);
         ui_draw_glyph(u->c, glyph, x + h * 0.5f + 2.f * s, y + h * 0.5f, (int)lroundf(h * 0.55f), gc);
     }
-    *value = v;
+}
+
+bool ui_slider(Ui *u, int id, float x, float y, float w, float h, const wchar_t *glyph, float *value)
+{
+    bool changed = ui_slider_input(u, id, x, y, w, h, value);
+    ui_slider_draw(u, x, y, w, h, glyph, *value);
     return changed;
 }
 
