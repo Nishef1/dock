@@ -617,12 +617,13 @@ static void rebuild(void)
             wchar_t label[12];
             swprintf(label, ARRAYSIZE(label), L"%d", i + 1);
             add(EL_WORKSPACE, label, false, i, false);
+            if (i == b.workspace_current)
+                for (int j = 0; j < b.workspace_n; j++)
+                    add(EL_WORKSPACE_APP, L"", false, j, false);
         }
         if (!b.workspace_count || b.workspace_count > WORKSPACE_BUTTONS)
             add(EL_WORKSPACE, L"\x22EF", false, -1, false);
         add(EL_WORKSPACE_ADD, L"+", false, 0, false);
-        for (int i = 0; i < b.workspace_n; i++)
-            add(EL_WORKSPACE_APP, L"", false, i, false);
     }
     if (cfg()->mb_app_name && b.app_name[0]) add(EL_APPNAME, b.app_name, false, 0, false);
 
