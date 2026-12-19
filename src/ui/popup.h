@@ -34,6 +34,7 @@ struct Popup {
     float     radius;      /* corner radius in DIPs (default 12) */
     int       tick_ms;     /* redraw at least this often (0: only on input) */
     bool      no_activate; /* show without taking the keyboard (submenus) */
+    bool      first_glass;
     bool      menu_surface;   /* compact glass and an anchor marker on root menus */
     bool      plain;       /* no shadow margin and no body (Launchpad draws its own) */
     /* draws a plain popup's background once; it is kept between frames */

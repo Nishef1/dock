@@ -1,4 +1,5 @@
 #include "media.h"
+#include "ui/popup.h"
 #include <windows.h>
 #include <string.h>
 
@@ -172,6 +173,15 @@ static MediaObject *connect_manager(RoFactory factory, MakeString make)
     return manager;
 }
 
+static bool visible_change(const MediaState *a, const MediaState *b)
+{
+    return a->token != b->token || a->ready != b->ready || a->connected != b->connected ||
+           a->playing != b->playing || a->controls != b->controls || a->have_time != b->have_time ||
+           a->count != b->count || a->index != b->index || a->rejected != b->rejected ||
+           a->start != b->start || a->end != b->end ||
+           wcscmp(a->title, b->title) || wcscmp(a->artist, b->artist) || wcscmp(a->source, b->source);
+}
+
 static DWORD WINAPI worker(void *arg)
 {
     (void)arg;
@@ -267,8 +277,13 @@ static DWORD WINAPI worker(void *arg)
         for (unsigned i = 0; i < n; i++) drop(items[i]);
         drop(list); drop(current);
         AcquireSRWLockExclusive(&m.lock);
-        if (m.visible && generation == m.generation) m.state = next;
+        bool redraw = false;
+        if (m.visible && generation == m.generation) {
+            redraw = visible_change(&m.state, &next) || action != 0;
+            m.state = next;
+        }
         ReleaseSRWLockExclusive(&m.lock);
+        if (redraw) popup_invalidate();
         WaitForSingleObject(m.wake, 500);
     }
 }

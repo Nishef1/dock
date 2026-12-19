@@ -9,5 +9,11 @@ int main(void)
     assert(down > 0.2f && down < 0.8f);
     assert(sound_motion(0.2f, 0.8f, 0.016f, true) == 0.8f);
     assert(sound_motion(0.8f, 0.0f, 0.25f, false) == 0.0f);
+    assert(sound_wave_alpha(0.0f, 0) == 0.f);
+    assert(sound_wave_alpha(0.5f, 0) == 1.f);
+    assert(sound_wave_alpha(0.5f, 1) == 1.f);
+    assert(sound_wave_alpha(0.5f, 2) == 0.f);
+    assert(sound_wave_alpha(0.7f, 2) > 0.f && sound_wave_alpha(0.7f, 2) < 1.f);
+    assert(sound_wave_alpha(1.f, 2) == 1.f);
     return 0;
 }

@@ -35,6 +35,7 @@ void stats_sparkline(Canvas *c, float x, float y, float w, float h,
 Rgba panel_load_color(float pct, Rgba accent);
 
 /* a small weather symbol for a WMO code, drawn with shapes */
+void panel_volume_icon(Canvas *c, float x, float cy, float scale, float level, Rgba color);
 void panel_weather_icon(Canvas *c, float cx, float cy, float size, int code, bool day, Rgba col);
 
 #endif

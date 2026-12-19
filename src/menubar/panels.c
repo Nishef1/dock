@@ -674,17 +674,15 @@ static float animate_volume(Popup *p, Ui *u, float level, bool direct)
     return S.sound_visual;
 }
 
-static void draw_sound_waves(Ui *u, float x, float cy, float shown)
+void panel_volume_icon(Canvas *c, float x, float cy, float s, float shown, Rgba ink)
 {
-    float s = u->s;
-    Rgba ink = u->th.text;
     if (shown <= 0.005f) {
-        ui_draw_glyph(u->c, L"\xF147", x, cy, (int)lroundf(20.f*s), ink);
+        ui_draw_glyph(c, L"\xF147", x, cy, (int)lroundf(20.f*s), ink);
         return;
     }
-    ui_draw_glyph(u->c, L"\xF146", x - 4.f*s, cy, (int)lroundf(20.f*s), ink);
+    ui_draw_glyph(c, L"\xF146", x - 4.f*s, cy, (int)lroundf(20.f*s), ink);
     for (int wave = 0; wave < 3; wave++) {
-        float a = fmaxf(0.f, fminf(1.f, shown*4.f - (float)wave));
+        float a = sound_wave_alpha(shown, wave);
         if (a < 0.02f) continue;
         Rgba color = ink;
         color.a *= a;
@@ -693,7 +691,7 @@ static void draw_sound_waves(Ui *u, float x, float cy, float shown)
             float angle = 0.114f*(float)i;
             float px = x - 2.f*s + cosf(angle)*radius;
             float py = cy + sinf(angle)*radius;
-            canvas_rrect(u->c, px-thickness/2.f, py-thickness/2.f, thickness, thickness,
+            canvas_rrect(c, px-thickness/2.f, py-thickness/2.f, thickness, thickness,
                          thickness/2.f, color, color, 0.f);
         }
     }
@@ -717,7 +715,7 @@ static void draw_sound(Popup *p, Ui *u)
         }
         float shown = animate_volume(p, u, v, direct || u->active == 500);
         ui_slider_draw(u, sx, sy, sw, sh, NULL, shown);
-        draw_sound_waves(u, ox + 26.f*s, oy + (y + 11.f)*s, shown);
+        panel_volume_icon(u->c, ox + 26.f*s, oy + (y + 11.f)*s, s, shown, u->th.text);
         draw_level_percent(u, ox + (W - 19.f)*s, oy + (y + 11.f)*s, v);
         y += 34.f;
     } else p->vsync = false;
@@ -1557,6 +1555,7 @@ int panel_show(int which, const PanelHost *h)
         ? 206.f + (S.have_audio ? 34.f : 0.f) + (S.nouts ? 29.f * (float)S.nouts : 28.f) : 200.f;
     p.radius = 16.f;
     p.tick_ms = which == PANEL_SOUND ? 250 : 1000;
+    p.first_glass = true;
     p.bar = h->bar;
     p.bar_hit = h->bar_hit;
     p.bar_ctx = h->bar_ctx;

@@ -25,7 +25,7 @@ static void capture(Popup *p);
 
 static Popup *g_stack[MAX_STACK];
 static int g_depth;
-static volatile HWND g_notify;
+static PVOID volatile g_notify;
 static bool g_registered;
 
 bool popup_any_open(void) { return g_depth > 0; }
@@ -45,7 +45,7 @@ bool popup_covers(HWND window)
 
 void popup_invalidate(void)
 {
-    HWND h = g_notify;
+    HWND h = (HWND)InterlockedCompareExchangePointer(&g_notify, NULL, NULL);
     if (h) PostMessageW(h, WM_POPUP_DIRTY, 0, 0);
 }
 
@@ -179,7 +179,7 @@ static void capture(Popup *p)
         if (g_stack[i]->hwnd) ex[n++] = g_stack[i]->hwnd;
     RECT rc = { p->x, p->y, p->x + p->cw, p->y + p->ch };
     int blur = (int)lroundf((p->plain ? 46.f : p->menu_surface ? 34.f : 30.f) * p->s);
-    glass_capture_reduced(&p->glass, rc, blur, ex, n, p->place == POP_FULLSCREEN && p->plain ? 4 : 1);
+    glass_capture_reduced(&p->glass, rc, blur, ex, n, p->place == POP_FULLSCREEN && p->plain ? 4 : p->first_glass ? 2 : 1);
 }
 
 bool popup_open(Popup *p)
@@ -198,7 +198,7 @@ bool popup_open(Popup *p)
     memset(&p->ui, 0, sizeof p->ui);
     p->ui.mx = p->ui.my = -1e6f;
     layout(p);
-    if (!p->plain && app.cfg.fast_popups && p->t < 1.f) p->t = 0.24f;
+    if (!p->plain && !p->first_glass && app.cfg.fast_popups && p->t < 1.f) p->t = 0.24f;
     DWORD ex = WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | (p->no_activate ? WS_EX_NOACTIVATE : 0);
     p->hwnd = CreateWindowExW(ex, L"LiteDockPopup", APP_NAME, WS_POPUP, p->x, p->y, p->cw, p->ch,
                               NULL, NULL, app.inst, NULL);
@@ -209,9 +209,9 @@ bool popup_open(Popup *p)
         layout(p);
         SetWindowPos(p->hwnd, NULL, p->x, p->y, p->cw, p->ch, SWP_NOZORDER | SWP_NOACTIVATE);
     }
-    if (p->plain || !app.cfg.fast_popups) capture(p);
+    if (p->plain || !app.cfg.fast_popups || (p->first_glass && app.cfg.style != 4)) capture(p);
     g_stack[g_depth++] = p;
-    g_notify = p->hwnd;
+    InterlockedExchangePointer(&g_notify, p->hwnd);
     p->dirty = true;
     p->open_from = p->t;
     QueryPerformanceCounter(&p->opened_at);
@@ -222,7 +222,7 @@ bool popup_open(Popup *p)
         canvas_present_alpha(&p->cv, p->hwnd, p->x, p->y, 0);
     }
     ShowWindow(p->hwnd, SW_SHOWNOACTIVATE);
-    if (!p->plain && app.cfg.fast_popups && app.cfg.style != 4)
+    if (!p->plain && !p->first_glass && app.cfg.fast_popups && app.cfg.style != 4)
         SetTimer(p->hwnd, TIMER_POPUP_GLASS, 130, NULL);
     if (!p->no_activate) {
         SetForegroundWindow(p->hwnd);
@@ -240,7 +240,7 @@ void popup_close(Popup *p)
         for (int i = at; i < g_depth - 1; i++) g_stack[i] = g_stack[i + 1];
         g_depth--;
     }
-    g_notify = g_depth ? g_stack[g_depth - 1]->hwnd : NULL;
+    InterlockedExchangePointer(&g_notify, g_depth ? g_stack[g_depth - 1]->hwnd : NULL);
     if (GetCapture() == p->hwnd) ReleaseCapture();
     if (p->hwnd) {
         KillTimer(p->hwnd, TIMER_POPUP_GLASS);
@@ -459,7 +459,7 @@ static void render(Popup *p)
         /* the content asked for another size: move, re-capture, draw again */
         layout(p);
         image_free(&p->body);
-        if (p->plain || !app.cfg.fast_popups) capture(p);
+        if (p->plain || !app.cfg.fast_popups || (p->first_glass && app.cfg.style != 4)) capture(p);
         else if (app.cfg.style != 4) {
             p->glass.clean = false;
             SetTimer(p->hwnd, TIMER_POPUP_GLASS, 130, NULL);

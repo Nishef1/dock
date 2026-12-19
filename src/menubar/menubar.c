@@ -17,6 +17,7 @@
 #include "menubar.h"
 #include "ui/icons.h"
 #include "panels.h"
+#include "system/sound_motion.h"
 #include "app/app.h"
 #include "settings/settings.h"
 #include "core/platform.h"
@@ -88,7 +89,8 @@ static struct {
     wchar_t lang[96];
     int    battery;         /* -1 none, else percent */
     bool   charging;
-    const wchar_t *vol_glyph;
+    float  volume, volume_drawn;
+    bool   volume_ready;
     TrayMirrorEntry tray[TRAY_MIRROR_MAX];
     int    tray_n;
     ULONGLONG device_poll;
@@ -117,7 +119,7 @@ bool menubar_busy(void)
 {
     if (!b.shown) return false;
     float target = b.reveal_want ? 1.f : 0.f;
-    return b.dirty || b.need_capture || (hiding() && fabsf(b.reveal - target) > 0.001f);
+    return b.dirty || b.need_capture || (cfg()->mb_volume && b.volume_drawn != b.volume) || (hiding() && fabsf(b.reveal - target) > 0.001f);
 }
 
 /* ---------- facts shown in the bar ---------- */
@@ -216,24 +218,6 @@ static void read_lang(wchar_t *out, int cap)
     CharUpperW(name);
     wcsncpy(out, name, (size_t)cap - 1);
     out[cap - 1] = 0;
-}
-
-static const wchar_t kVolMute[] = L"\xF147", kVolZero[] = L"\xF146",
-                     kVolLow[] = L"\xF145", kVolHigh[] = L"\xF144";
-
-static const wchar_t *volume_symbol(float v, bool mute)
-{
-    if (mute || v < 0.005f) return kVolMute;
-    if (v < 0.34f) return kVolZero;
-    if (v < 0.67f) return kVolLow;
-    return kVolHigh;
-}
-
-static const wchar_t *volume_glyph(void)
-{
-    float v = 0.f;
-    bool mute = false;
-    return audio_get(&v, &mute) ? volume_symbol(v, mute) : kVolHigh;
 }
 
 static bool have_place(void)
@@ -581,7 +565,7 @@ static void rebuild(void)
     if (icons) {
         if (cfg()->mb_control) add(EL_CONTROL, L"", true, 0, false);
         if (cfg()->mb_search) add(EL_SEARCH, L"\xF143", true, 0, true);
-        if (cfg()->mb_volume) add(EL_VOLUME, b.vol_glyph ? b.vol_glyph : L"\xF144", true, 0, true);
+        if (cfg()->mb_volume) add(EL_VOLUME, L"", true, 0, false);
         const wchar_t *ng = b.net.kind == NET_ETHERNET ? GL_ETHERNET : b.net.kind == NET_WIFI ? GL_WIFI
                           : b.net.has_ethernet ? GL_NET_OFF : GL_WIFI_OFF;
         if (cfg()->mb_wifi) add(EL_WIFI, ng, true, 0, true);
@@ -608,6 +592,7 @@ static void rebuild(void)
     for (int i = 0; i < b.nel; i++) {
         El *e = &b.el[i];
         if (e->kind == EL_SYSTEM) { e->w = roundf(px * 1.25f) + 2.f * gap; continue; }
+        if (e->kind == EL_VOLUME) { e->w = app_icon_size() + 2.f * gap; continue; }
         if (e->kind == EL_CONTROL) { e->w = roundf(px * 1.3f) + 2.f * gap; continue; }
         if (e->kind == EL_TRAY_APP) { e->w = app_icon_size() + gap + tg; continue; }
         if (e->kind == EL_STATS) {
@@ -687,13 +672,12 @@ void menubar_usage_changed(void)
 
 void menubar_volume_changed(float volume, bool mute)
 {
-    const wchar_t *glyph = volume_symbol(volume, mute);
-    if (glyph == b.vol_glyph) return;
-    b.vol_glyph = glyph;
-    if (b.shown && cfg()->mb_volume) {
-        rebuild();
-        app_wake();
-    }
+    float level = mute ? 0.f : fminf(1.f, fmaxf(0.f, volume));
+    if (!b.volume_ready || !b.shown || !cfg()->mb_volume) b.volume_drawn = level;
+    if (b.volume_ready && b.volume == level) return;
+    b.volume_ready = true;
+    b.volume = level;
+    if (b.shown && cfg()->mb_volume) { b.dirty = true; app_wake(); }
 }
 
 static void refresh_facts(bool force)
@@ -706,12 +690,15 @@ static void refresh_facts(bool force)
     read_lang(lang, ARRAYSIZE(lang));
     battery_read(&bat);
     int pct = cfg()->mb_battery && bat.present ? bat.percent : -1;
-    const wchar_t *vg = b.vol_glyph;
     NetState net = b.net;
     ULONGLONG now = GetTickCount64();
     if (force || now - b.device_poll >= 5000) {
         b.device_poll = now;
-        if (cfg()->mb_volume) vg = volume_glyph();
+        if (cfg()->mb_volume) {
+            float v;
+            bool mute;
+            if (audio_get(&v, &mute)) menubar_volume_changed(v, mute);
+        }
         if (cfg()->mb_wifi) net_read(&net);
     }
     bool net_changed = net.kind != b.net.kind || net.has_ethernet != b.net.has_ethernet || net.connected != b.net.connected;
@@ -719,7 +706,7 @@ static void refresh_facts(bool force)
     menubar_usage_changed();
     read_weather(wx, 24, &code, &day);
     if (force || wcscmp(clock, b.clock) || wcscmp(date, b.date) || wcscmp(solar, b.solar) || wcscmp(lang, b.lang) || pct != b.battery || bat.charging != b.charging ||
-        vg != b.vol_glyph || wcscmp(wx, b.weather) || code != b.weather_code || day != b.weather_day || net_changed) {
+        wcscmp(wx, b.weather) || code != b.weather_code || day != b.weather_day || net_changed) {
         wcscpy(b.clock, clock);
         wcscpy(b.date, date);
         wcscpy(b.solar, solar);
@@ -729,7 +716,6 @@ static void refresh_facts(bool force)
         b.weather_day = day;
         b.battery = pct;
         b.charging = bat.charging;
-        b.vol_glyph = vg;
         rebuild();
         app_wake();
     }
@@ -848,6 +834,10 @@ static void render(void)
         }
         if (e->kind == EL_CONTROL) { draw_control_icon(c, e->x + e->w * 0.5f, cy, text); continue; }
         if (e->kind == EL_STATS) { draw_stats_item(c, e, H, text); continue; }
+        if (e->kind == EL_VOLUME) {
+            panel_volume_icon(c, e->x + e->w * 0.5f, cy, app_icon_size() / 20.f, b.volume_drawn, text);
+            continue;
+        }
         if (e->kind == EL_TRAY_APP) {
             TrayMirrorEntry *item = &b.tray[e->index];
             float px = app_icon_size(), cx = e->x + e->w * 0.5f;
@@ -1458,6 +1448,10 @@ static LRESULT CALLBACK backdrop_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 bool menubar_frame(float dt)
 {
     if (!b.shown) return false;
+    if (cfg()->mb_volume && b.volume_drawn != b.volume) {
+        b.volume_drawn = sound_motion(b.volume_drawn, b.volume, dt, false);
+        b.dirty = true;
+    }
     if (hiding()) {
         float target = b.reveal_want ? 1.f : 0.f;
         if (fabsf(b.reveal - target) > 0.001f) {
