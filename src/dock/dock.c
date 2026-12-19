@@ -1813,7 +1813,7 @@ bool dock_frame(float dt)
         RECT bounds = { d.win_x, d.win_y, d.win_x + d.win_w, d.win_y + d.win_h };
         bool sliding = d.hide_amt != d.hide_target || fabsf(d.hide_vel) >= 0.02f;
         bool matching = d.glass.src.px && d.glass.clean && EqualRect(&bounds, &d.glass.rc);
-        if (!hide_defer_capture(sliding, matching)) capture_background();
+        if (!hide_defer_capture(sliding, d.hide_target > 0.5f, matching)) capture_background();
     }
     tick(dt);
     if (d.dirty || d.animating) render();

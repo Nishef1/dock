@@ -266,16 +266,16 @@ static void check_fullscreen(void)
     dock_foreground_changed(fg);
 }
 
-static void background_changed_soon(void)
+static void background_changed_soon(bool moving)
 {
-    if (!m.background_pending)
+    if (moving || !m.background_pending)
         m.background_pending = SetTimer(m.wnd, T_BACKGROUND, 72, NULL) != 0;
 }
 
 static void overlap_changed_soon(void)
 {
     if (!m.overlap_pending)
-        m.overlap_pending = SetTimer(m.wnd, T_FULLSCREEN, 32, NULL) != 0;
+        m.overlap_pending = SetTimer(m.wnd, T_FULLSCREEN, 16, NULL) != 0;
 }
 
 static void CALLBACK on_win_event(HWINEVENTHOOK hook, DWORD ev, HWND h, LONG obj, LONG child,
@@ -303,14 +303,14 @@ static void CALLBACK on_win_event(HWINEVENTHOOK hook, DWORD ev, HWND h, LONG obj
         watch_foreground_moves(h);
         check_fullscreen();
         menubar_foreground_changed(h);
-        background_changed_soon();
+        background_changed_soon(false);
     } else if (ev == EVENT_SYSTEM_MINIMIZEEND || ev == EVENT_SYSTEM_MINIMIZESTART) {
         overlap_changed_soon();
-        background_changed_soon();
+        background_changed_soon(false);
     } else if (ev == EVENT_OBJECT_LOCATIONCHANGE && obj == OBJID_WINDOW && child == CHILDID_SELF &&
                h == GetForegroundWindow()) {
         overlap_changed_soon();
-        background_changed_soon();
+        background_changed_soon(true);
     }
 }
 
@@ -347,6 +347,7 @@ static LRESULT CALLBACK app_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         }
         else if (wp == T_BACKGROUND || wp == T_GLASS) {
             if (wp == T_BACKGROUND) m.background_pending = false;
+            else if (m.background_pending) return 0;
             dock_background_changed();
             menubar_background_changed();
         }
@@ -389,7 +390,7 @@ static LRESULT CALLBACK app_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
                 app_wake();
             }
         }
-        if (wp == SPI_SETDESKWALLPAPER) background_changed_soon();
+        if (wp == SPI_SETDESKWALLPAPER) background_changed_soon(false);
         return 0;
     }
     return DefWindowProcW(h, msg, wp, lp);

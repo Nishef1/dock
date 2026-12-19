@@ -17,8 +17,8 @@ static inline bool hide_requested(bool auto_hide, bool smart_hide, bool reserve,
 {
     return auto_hide || (smart_hide && !reserve && covered);
 }
-static inline bool hide_defer_capture(bool sliding, bool have_matching_background)
+static inline bool hide_defer_capture(bool sliding, bool hiding, bool have_matching_background)
 {
-    return sliding && have_matching_background;
+    return sliding && (hiding || have_matching_background);
 }
 #endif
