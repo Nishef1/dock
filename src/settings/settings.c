@@ -1,4 +1,5 @@
 #include "settings.h"
+#include "dock/dock.h"
 #include "ui/notice.h"
 #include "settings_model.h"
 #include "core/platform.h"
@@ -59,7 +60,7 @@ static struct {
     int     tray_copy;
 } w;
 
-HWND settings_hwnd(void) { return NULL; }
+HWND settings_hwnd(void) { return w.wnd; }
 
 
 static Rgba rgba(float r, float g, float b, float a) { Rgba c = { r, g, b, a }; return c; }
@@ -1141,6 +1142,7 @@ static LRESULT CALLBACK settings_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         if (u->focus) commit_field(u->focus - ID_FIELD0, true);
         canvas_free(&w.cv);
         memset(&w, 0, sizeof w);
+        dock_windows_changed();
         return 0;
     }
     return DefWindowProcW(h, msg, wp, lp);
@@ -1258,4 +1260,5 @@ void settings_open(void)
     frame();
     ShowWindow(w.wnd, SW_SHOWNORMAL);
     SetForegroundWindow(w.wnd);
+    dock_windows_changed();
 }

@@ -432,8 +432,6 @@ static bool pump(void)
     MSG msg;
     while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) {
         if (msg.message == WM_QUIT) return false;
-        HWND s = settings_hwnd();
-        if (s && IsDialogMessageW(s, &msg)) continue;
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }

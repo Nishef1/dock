@@ -22,7 +22,7 @@ typedef struct ScanResult {
 } ScanResult;
 
 ScanResult apps_scan(Item *items, int *count, int cap, bool show_running,
-                     const HWND *self, int nself);
+                     const HWND *self, int nself, HWND settings);
 bool apps_owns_window(const Item *it, HWND h);
 void apps_click(Item *it);
 void apps_close(Item *it);

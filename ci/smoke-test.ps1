@@ -13,7 +13,7 @@ public static class W {
   public static bool Above(IntPtr above, IntPtr below) {
     if (above == IntPtr.Zero || below == IntPtr.Zero) return false;
     for (int i = 0; i < 2048 && below != IntPtr.Zero; i++) {
-      below = GetWindow(below, 3); // GW_HWNDPREV in the z-order
+      below = GetWindow(below, 3);
       if (below == above) return true;
     }
     return false;
@@ -329,10 +329,15 @@ Start-Sleep -Milliseconds 600
 Get-Content $env:LITEDOCK_TRACE | Where-Object { $_ -match "launchpad|preview|weather|edges|index|search|spotlight|stats|tray" }
 Stop-Process -Id $np1.Id, $np2.Id -Force -ErrorAction SilentlyContinue
 
+SetIni "show_unpinned_windows" "0"
+Start-Sleep -Milliseconds 800
 Start-Process -FilePath $exe -ArgumentList "--settings" | Out-Null
 Start-Sleep -Seconds 2
 $set = WinRect "LiteDockSettings"
 if (-not $set) { Diagnose "Settings window did not open" }
+if (-not (Select-String -Path $env:LITEDOCK_TRACE -Pattern "dock: settings listed=1" -Quiet)) {
+    Diagnose "Settings window was not shown in Dock with unpinned apps disabled"
+}
 Shot "05-settings" (Pad $set 8)
 $settingsWindow = [W]::FindWindow("LiteDockSettings", [IntPtr]::Zero)
 [W]::SetForegroundWindow($settingsWindow) | Out-Null
@@ -395,5 +400,11 @@ $p.Refresh()
 $idle = $p.TotalProcessorTime.TotalMilliseconds - $cpu
 "Later: working set {0:N1} MB, private memory {1:N1} MB, CPU while idle for 10 s: {2:N0} ms ({3:N2}% of one core)" -f ($p.WorkingSet64 / 1MB), ($p.PrivateMemorySize64 / 1MB), $idle, ($idle / 100)
 
+[W]::SetForegroundWindow($settingsWindow) | Out-Null
+[System.Windows.Forms.SendKeys]::SendWait("%{F4}")
+Start-Sleep -Seconds 1
+if ((WinRect "LiteDockSettings") -or -not (Select-String -Path $env:LITEDOCK_TRACE -Pattern "dock: settings listed=0" -Quiet)) {
+    Diagnose "Closing Settings did not remove its Dock entry"
+}
 Stop-Process -Id $p.Id -Force
 if (Test-Path $ini) { "dock.ini was created:"; Get-Content $ini | Select-Object -First 12 }

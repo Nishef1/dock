@@ -25,6 +25,7 @@ typedef struct ScanCtx {
     bool     added;
     const HWND *self;
     int      nself;
+    HWND     settings;
     ProcInfo procs[96];
     int      nprocs;
 } ScanCtx;
@@ -112,18 +113,17 @@ static BOOL CALLBACK enum_cb(HWND h, LPARAM lp)
     ScanCtx *c = (ScanCtx *)lp;
     for (int i = 0; i < c->nself; i++)
         if (h == c->self[i]) return TRUE;
-    DWORD owner_pid = 0;
-    GetWindowThreadProcessId(h, &owner_pid);
-    if (owner_pid == GetCurrentProcessId()) return TRUE;
-    if (!is_app_window(h)) return TRUE;
-
+    bool own_settings = h == c->settings;
     DWORD pid = 0;
     GetWindowThreadProcessId(h, &pid);
-    const ProcInfo *pi = proc_info(c, pid);
+    if ((pid == GetCurrentProcessId() && !own_settings) || !is_app_window(h)) return TRUE;
+
+    const ProcInfo *pi = own_settings ? NULL : proc_info(c, pid);
     const wchar_t *exe = pi ? pi->exe : L"";
     const wchar_t *pkg = pi ? pi->aumid : L"";
     wchar_t waumid[256];
-    window_aumid(h, waumid, 256);
+    if (own_settings) waumid[0] = 0;
+    else window_aumid(h, waumid, 256);
 
     if (ends_with(exe, L"\\applicationframehost.exe")) {
         HWND core = FindWindowExW(h, NULL, L"Windows.UI.Core.CoreWindow", NULL);
@@ -160,7 +160,7 @@ static BOOL CALLBACK enum_cb(HWND h, LPARAM lp)
     if (found < 0) found = by_exe;
 
     if (found < 0) {
-        if (!c->show_running || *c->count >= c->cap) return TRUE;
+        if ((!c->show_running && !own_settings) || *c->count >= c->cap) return TRUE;
         Item *it = &items[*c->count];
         memset(it, 0, sizeof *it);
         it->kind = ITEM_APP;
@@ -193,7 +193,7 @@ static BOOL CALLBACK enum_cb(HWND h, LPARAM lp)
 }
 
 ScanResult apps_scan(Item *items, int *count, int cap, bool show_running,
-                     const HWND *self, int nself)
+                     const HWND *self, int nself, HWND settings)
 {
     static ScanCtx ctx;
     static bool before[256];
@@ -211,6 +211,7 @@ ScanResult apps_scan(Item *items, int *count, int cap, bool show_running,
     ctx.show_running = show_running;
     ctx.self = self;
     ctx.nself = nself;
+    ctx.settings = settings;
     EnumWindows(enum_cb, (LPARAM)&ctx);
 
     res.added = ctx.added;
@@ -221,7 +222,7 @@ ScanResult apps_scan(Item *items, int *count, int cap, bool show_running,
         if (i < n0 && i < 256 && now_running != before[i]) res.changed = true;
         if (it->attention && !now_running) it->attention = false;
         if (it->pinned || it->kind != ITEM_APP) continue;
-        bool show = show_running && now_running;
+        bool show = now_running && (show_running || (settings && it->transient_window == settings));
         if (it->alive != show) {
             it->alive = show;
             it->presence_target = show ? 1.f : 0.f;

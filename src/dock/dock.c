@@ -70,6 +70,7 @@ static struct {
     float B, M, gap, pad, shelf_h, radius, sep_w, margin, label_h, bounce_h, shadow;
 
     bool  hovering, tracking, menu_open, animating, dirty;
+    bool  settings_listed;
     float mouse_u, mouse_v;
     float hover_amt, hover_vel, hide_amt, hide_vel, hide_target;
     ULONGLONG zoom_until;
@@ -953,6 +954,7 @@ static void tick(float dt)
                       d.hovering ? mag : mag * 2.f, spring);
     float before = d.hide_amt;
     moving |= animate(&d.hide_amt, &d.hide_vel, d.hide_target, dt, c->hide_speed / 1000.f, spring);
+    if (before != d.hide_amt) d.dirty = true;
     if (before > 0.99f && d.hide_amt <= 0.99f) d.need_capture = true;
 
     bool removed = false;
@@ -988,7 +990,8 @@ static void scan_apps(bool animate_in)
     HWND self[8];
     int nself = app_windows(self, 8);
     if (d.backdrop && nself < 8) self[nself++] = d.backdrop;
-    ScanResult r = apps_scan(d.items, &d.count, APP_MAX_ITEMS, cfg()->show_running, self, nself);
+    HWND settings = settings_hwnd();
+    ScanResult r = apps_scan(d.items, &d.count, APP_MAX_ITEMS, cfg()->show_running, self, nself, settings);
     if (r.added && d.icon_px > 0) {
         load_missing_icons();
         update_geometry();
@@ -999,8 +1002,20 @@ static void scan_apps(bool animate_in)
         d.dirty = true;
         d.animating = true;
     }
+    bool listed = false;
+    for (int i = 0; settings && i < d.count && !listed; i++)
+        listed = d.items[i].alive && d.items[i].transient_window == settings && d.items[i].nwin > 0;
+    if (listed != d.settings_listed) {
+        d.settings_listed = listed;
+        trace("dock: settings listed=%d", (int)listed);
+    }
     check_recycle_bin();
     app_wake();
+}
+
+void dock_windows_changed(void)
+{
+    if (d.hwnd) SetTimer(d.hwnd, TIMER_SCAN, 150, NULL);
 }
 
 static void start_bounce(Item *it)
@@ -1078,7 +1093,9 @@ static void rebuild_items(void)
         }
         n++;
     }
-    for (int j = 0; cfg()->show_running && j < oldn && n < APP_MAX_ITEMS; j++) {
+    HWND settings = settings_hwnd();
+    for (int j = 0; j < oldn && n < APP_MAX_ITEMS; j++) {
+        if (!cfg()->show_running && (!settings || old[j].transient_window != settings)) continue;
         if (used[j] || old[j].kind != ITEM_APP || is_launchpad(&old[j]) || old[j].nwin == 0) continue;
         bool pinned_now = false;
         for (int i = 0; i < n; i++)
@@ -1516,7 +1533,7 @@ static void on_click(int idx, bool new_instance)
     if (it->nwin > 0 && !new_instance) {
         apps_click(it);
         it->attention = false;
-    } else if (launch_item(it)) {
+    } else if (it->path[0] && launch_item(it)) {
         start_bounce(it);
         SetTimer(d.hwnd, TIMER_SCAN, 700, NULL);
     }
@@ -1615,10 +1632,10 @@ static LRESULT CALLBACK dock_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
                     d.dirty = true;
                     app_wake();
                 }
-            SetTimer(h, TIMER_SCAN, 150, NULL);
+            dock_windows_changed();
         } else if (code == HSHELL_WINDOWCREATED || code == HSHELL_WINDOWDESTROYED ||
                    code == HSHELL_WINDOWREPLACED) {
-            SetTimer(h, TIMER_SCAN, 150, NULL);
+            dock_windows_changed();
         }
         return 0;
     }
@@ -1792,7 +1809,12 @@ bool dock_busy(void) { return d.dirty || d.animating || d.need_capture; }
 bool dock_frame(float dt)
 {
     if (!d.hwnd) return false;
-    if (d.need_capture) capture_background();
+    if (d.need_capture) {
+        RECT bounds = { d.win_x, d.win_y, d.win_x + d.win_w, d.win_y + d.win_h };
+        bool sliding = d.hide_amt != d.hide_target || fabsf(d.hide_vel) >= 0.02f;
+        bool matching = d.glass.src.px && d.glass.clean && EqualRect(&bounds, &d.glass.rc);
+        if (!hide_defer_capture(sliding, matching)) capture_background();
+    }
     tick(dt);
     if (d.dirty || d.animating) render();
     return d.animating;

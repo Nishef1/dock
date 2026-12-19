@@ -18,5 +18,8 @@ int main(void)
     assert(!hide_requested(false,true,true,true));
     assert(!hide_requested(false,true,false,false));
     assert(hide_requested(true,false,true,false));
+    assert(hide_defer_capture(true, true));
+    assert(!hide_defer_capture(false, true));
+    assert(!hide_defer_capture(true, false));
     return 0;
 }
