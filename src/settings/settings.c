@@ -11,6 +11,7 @@
  * a moment later.
  */
 #include "settings.h"
+#include "ui/notice.h"
 #include "settings_model.h"
 #include "core/platform.h"
 #include "system/system.h"
@@ -40,11 +41,11 @@
 enum {
     ID_CLOSE = 10, ID_MIN, ID_DEFAULTS, ID_EDITINI, ID_STARTUP, ID_FIND, ID_ADDFOLDER,
     ID_APP_ADD, ID_APP_SEPARATOR, ID_APP_DEL, ID_APP_UP, ID_APP_DOWN, ID_APP_ICON, ID_APP_ICON_RESET,
-    ID_QUERY = 80, ID_CATEGORY = 81,
+    ID_QUERY = 80, ID_CATEGORY = 81, ID_NOTICE_PREVIEW = 82,
     ID_SIDE0 = 100, ID_APP0 = 300, ID_CTRL0 = 1000, ID_FIELD0 = 3000
 };
 
-enum { ACT_NONE, ACT_ENUM, ACT_DISPLAY, ACT_COLOR, ACT_CATEGORY, ACT_ADD_APP, ACT_ADD_SEPARATOR, ACT_CHOOSE_ICON, ACT_RESET_ICON, ACT_ADD_FOLDER, ACT_DEFAULTS, ACT_EDITINI, ACT_FIND, ACT_CLOSE, ACT_MIN };
+enum { ACT_NONE, ACT_ENUM, ACT_DISPLAY, ACT_COLOR, ACT_CATEGORY, ACT_NOTICE_PREVIEW, ACT_ADD_APP, ACT_ADD_SEPARATOR, ACT_CHOOSE_ICON, ACT_RESET_ICON, ACT_ADD_FOLDER, ACT_DEFAULTS, ACT_EDITINI, ACT_FIND, ACT_CLOSE, ACT_MIN };
 
 static struct {
     HWND    wnd;
@@ -505,8 +506,10 @@ static float draw_settings_box(float bx, float y, float bw, bool wide_only, int 
     }
     bool startup = !wide_only && group == GROUP_BEHAVIOUR &&
                    (!searching || settings_match(w.query, L"Start LiteDock with Windows", kGroupTitles[group], "startup"));
-    if (matched) *matched += n + (startup ? 1 : 0);
-    if (!n && !startup) return y;
+    bool sample = !wide_only && group == GROUP_MENUBAR &&
+                  (!searching || settings_match(w.query, L"Preview notification banner", kGroupTitles[group], "notice_preview"));
+    if (matched) *matched += n + (startup ? 1 : 0) + (sample ? 1 : 0);
+    if (!n && !startup && !sample) return y;
     if (searching) {
         ui_draw_text(w.u.c, kGroupTitles[group], bx + S(4), y + S(10), (int)lroundf(S(11)),
                      FW_SEMIBOLD, w.u.th.text2, UI_LEFT, bw - S(8));
@@ -515,6 +518,7 @@ static float draw_settings_box(float bx, float y, float bw, bool wide_only, int 
     float h = 0.f;
     for (int k = 0; k < n; k++) h += S(row_height(&kSettings[rows[k]]));
     if (startup) h += S(40);
+    if (sample) h += S(40);
     draw_box(bx, y, bw, h);
     float ry = y;
     for (int k = 0; k < n; k++) {
@@ -527,6 +531,11 @@ static float draw_settings_box(float bx, float y, float bw, bool wide_only, int 
         ui_draw_text(w.u.c, L"Start LiteDock with Windows", bx + S(14), ry + S(20), px13(), FW_NORMAL, w.u.th.text, UI_LEFT, 0.f);
         bool on = app_startup_enabled();
         if (mac_switch(ID_STARTUP, bx + bw - S(50), ry + S(20), on)) app_set_startup(!on);
+    }
+    if (sample) {
+        if (n) ui_separator(&w.u, bx + S(14), ry, bw - S(28));
+        if (mac_button(ID_NOTICE_PREVIEW, bx + S(14), ry + S(20), L"Preview Notification", NULL, false, 0.f))
+            w.act = ACT_NOTICE_PREVIEW;
     }
     return y + h + S(18);
 }
@@ -795,6 +804,7 @@ static void run_action(void)
     int act = w.act;
     w.act = ACT_NONE;
     switch (act) {
+    case ACT_NOTICE_PREVIEW: notice_preview(); break;
     case ACT_CATEGORY: {
         HMENU m = CreatePopupMenu();
         if (!m) break;

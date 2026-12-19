@@ -345,6 +345,16 @@ Start-Sleep -Milliseconds 500
 $smallSettings = WinRect "LiteDockSettings"
 if (-not $smallSettings) { Diagnose "Settings disappeared during resize" }
 Shot "33-settings-compact" (Pad $smallSettings 8)
+[System.Windows.Forms.SendKeys]::SendWait("^fpreview notification")
+Start-Sleep -Milliseconds 300
+[System.Windows.Forms.SendKeys]::SendWait("{TAB}{ENTER}")
+Start-Sleep -Milliseconds 400
+$notice = WinRect "LiteDockNotice"
+if (-not $notice) { Diagnose "Notification preview did not open from Settings" }
+if ([W]::GetForegroundWindow() -ne $settingsWindow) { Diagnose "Notification banner took keyboard focus" }
+Shot "34-notification-preview" (Pad $notice 10)
+[System.Windows.Forms.SendKeys]::SendWait("{ESC}")
+
 
 # dark theme and the left position, through dock.ini (the dock reloads it live)
 if (Test-Path $ini) {

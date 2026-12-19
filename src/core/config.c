@@ -97,6 +97,7 @@ const Setting kSettings[] = {
     { "menubar", "spacing", NULL, SET_FLOAT, OFF(mb_gap), 8, 3, 16, 1, "px", NULL, NULL, L"Menu bar item spacing", GROUP_MENUBAR },
     { "menubar", "tray_apps", NULL, SET_BOOL, OFF(mb_tray_apps), 1, 0, 1, 1, "", NULL, NULL, L"Show Windows tray apps", GROUP_MENUBAR },
     { "menubar", "tray_limit", NULL, SET_FLOAT, OFF(mb_tray_limit), 10, 1, 16, 1, "", NULL, NULL, L"Maximum Windows tray icons", GROUP_MENUBAR },
+    { "menubar", "drive_notices", NULL, SET_BOOL, OFF(drive_notices), 1, 0, 1, 1, "", NULL, NULL, L"Show a banner when a drive is connected", GROUP_MENUBAR },
     { "menubar", "tray_gap", NULL, SET_FLOAT, OFF(mb_tray_gap), 0, 0, 16, 1, "px", NULL, NULL, L"Extra space between tray icons", GROUP_MENUBAR },
     { "menubar", "status_order", NULL, SET_TEXT, OFF(mb_order), 0, 0, 192, 0, "",
       "tray, input, stats, weather, battery, wifi, volume, search, control, date, clock", NULL, L"Status item order (left to right)", GROUP_MENUBAR },

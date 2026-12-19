@@ -143,6 +143,7 @@ set(LITEDOCK_SOURCES
   src/settings/settings.c
   src/ui/ui.c
   src/ui/popup.c
+  src/ui/notice.c
   src/ui/menu.c
   src/system/audio.c
   src/system/radios.c
@@ -212,6 +213,9 @@ if(BUILD_TESTING)
     set_property(TARGET icon-alpha-test PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
   endif()
   add_test(NAME icon-alpha COMMAND icon-alpha-test)
+  add_executable(notice-model-test ci/notice-model-test.c)
+  target_include_directories(notice-model-test PRIVATE src)
+  add_test(NAME notice-model COMMAND notice-model-test)
   add_executable(dock-hide-test ci/dock-hide-test.c)
   target_include_directories(dock-hide-test PRIVATE src)
   add_test(NAME dock-hide COMMAND dock-hide-test)

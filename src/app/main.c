@@ -5,6 +5,7 @@
  * display refresh (DwmFlush paces us to vsync); when everything has settled
  * we block in MsgWaitForMultipleObjects and use no CPU at all.
  */
+#include "ui/notice.h"
 #include "app.h"
 #include "core/platform.h"
 #include "dock/dock.h"
@@ -72,8 +73,8 @@ bool app_owns(HWND h)
 int app_windows(HWND *out, int cap)
 {
     int n = 0;
-    HWND all[2] = { dock_hwnd(), menubar_hwnd() };
-    for (int i = 0; i < 2 && n < cap; i++)
+    HWND all[] = { dock_hwnd(), menubar_hwnd(), notice_hwnd() };
+    for (int i = 0; i < (int)ARRAYSIZE(all) && n < cap; i++)
         if (all[i]) out[n++] = all[i];
     for (HWND h = FindWindowExW(NULL, NULL, L"LiteDockPopup", NULL); h && n < cap;
          h = FindWindowExW(NULL, h, L"LiteDockPopup", NULL))
@@ -335,6 +336,9 @@ static LRESULT CALLBACK app_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     }
     if (tray_message(msg, wp, lp)) return 0;
     switch (msg) {
+    case WM_DEVICECHANGE:
+        notice_device_event(wp, lp);
+        return TRUE;
     case WM_USAGE_CHANGED:
         tray_update();
         menubar_usage_changed();
@@ -412,7 +416,7 @@ static void on_dir_change(void)
 
 static bool busy(void)
 {
-    return m.wake || dock_busy() || menubar_busy() || popup_fading();
+    return m.wake || dock_busy() || menubar_busy() || popup_fading() || notice_busy();
 }
 
 static void frame(void)
@@ -425,6 +429,7 @@ static void frame(void)
     if (dt < 0.f) dt = 0.f;
     m.wake = false;
     popup_fade_tick();
+    notice_frame(dt);
     dock_frame(dt);
     menubar_frame(dt);
 }
@@ -551,6 +556,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
     edges_stop();
     preview_hide();
     tray_remove();
+    notice_shutdown();
     index_shutdown();
     stats_shutdown();
     system_shutdown();

@@ -59,6 +59,7 @@ One small executable, no runtime, no background CPU when you are not touching it
   Control Center.
 
 **Menu bar** (same process, same exe)
+- **Drive connection banners** show a small notification when a local volume becomes available. Open the drive from its banner, or turn the feature off in Menu bar settings. **Preview Notification** works without a device. No network volumes are announced and no drive is opened automatically.
 - Across the top of the selected screen; maximised windows stop below it. Height and
   text size are adjustable, and it can hide itself until the pointer reaches the top.
 - Every item opens LiteDock's own menu or glass panel, not a Windows flyout:
