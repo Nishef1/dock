@@ -1,5 +1,5 @@
 /*
- * input.c - keyboard layouts (the menu bar's input menu) and media keys.
+ * input.c - keyboard layouts (the menu bar's input menu) and the emoji shortcut.
  */
 #include "system.h"
 #include <string.h>
@@ -40,13 +40,15 @@ void keyboard_activate(HWND fg, HKL hkl)
     ActivateKeyboardLayout(hkl, 0);
 }
 
-void media_key(WORD vk)
+void keyboard_emoji(void)
 {
-    INPUT in[2];
+    INPUT in[4];
     memset(in, 0, sizeof in);
-    in[0].type = in[1].type = INPUT_KEYBOARD;
-    in[0].ki.wVk = in[1].ki.wVk = vk;
-    in[0].ki.dwFlags = KEYEVENTF_EXTENDEDKEY;
-    in[1].ki.dwFlags = KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP;
-    SendInput(2, in, sizeof(INPUT));
+    for (int i = 0; i < 4; i++) {
+        in[i].type = INPUT_KEYBOARD;
+        in[i].ki.wVk = i == 0 || i == 3 ? VK_LWIN : VK_OEM_PERIOD;
+        in[i].ki.dwFlags = (i == 0 || i == 3 ? KEYEVENTF_EXTENDEDKEY : 0) |
+                           (i >= 2 ? KEYEVENTF_KEYUP : 0);
+    }
+    SendInput(4, in, sizeof(INPUT));
 }

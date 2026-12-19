@@ -47,7 +47,8 @@ static struct {
     float      vol;
     float      sound_visual;
     LARGE_INTEGER sound_at;
-    bool       mute, have_audio;
+    bool       mute, have_audio, have_system_volume;
+    float      system_volume;
     AudioDevice outs[12];
     int        nouts;
     /* display */
@@ -74,6 +75,7 @@ static struct {
     KbLayout   kb[16];
     int        nkb;
     HKL        kb_cur;
+    int        keyboard_action;
     HWND       target;
     /* calendar */
     int        cal_y, cal_m;
@@ -104,7 +106,10 @@ static void read_system(void)
         S.wifi_ok = S.wifi_on_now || wifi_available();
         net_read(&S.net);
     }
-    if (view == PANEL_SOUND) S.nouts = audio_outputs(S.outs, 12);
+    if (view == PANEL_SOUND) {
+        S.nouts = audio_outputs(S.outs, 12);
+        S.have_system_volume = audio_system_sounds(&S.system_volume, false);
+    }
     if (view == PANEL_WIFI) S.nnets = wifi_list(S.nets, 32);
     if (view == PANEL_BLUETOOTH || view == PANEL_CONTROL) S.nbt = bt_devices(S.bts, 16);
     if (view == PANEL_KEYBOARD) {
@@ -298,7 +303,7 @@ static float draw_media(Popup *p, Ui *u, float y, float width)
     media_state(&a);
     float s = u->s, left = p->ox + 12.f*s, top = p->oy + y*s, w = (width - 24.f)*s;
     card(u, left, top, w, (a.token ? 126.f : 52.f)*s);
-    int small = (int)lroundf(11.f*s), normal = (int)lroundf(13.f*s);
+    int time_px = (int)lroundf(11.f*s), normal = (int)lroundf(13.f*s);
     if (!a.token) {
         const wchar_t *msg = !a.ready ? L"Finding media…" : a.connected ? L"No media shared with Windows" : L"Media controls unavailable";
         ui_draw_text(u->c, msg, left + 12.f*s, top + 26.f*s, normal, FW_MEDIUM, u->th.text2, UI_LEFT, w - 24.f*s);
@@ -311,7 +316,7 @@ static float draw_media(Popup *p, Ui *u, float y, float width)
     else swprintf(label, ARRAYSIZE(label), L"%ls", source);
     ui_draw_text(u->c, a.title[0] ? a.title : L"Untitled media", left + 12.f*s, top + 17.f*s, normal, FW_SEMIBOLD,
                  u->th.text, UI_LEFT, w - (a.count > 1 ? 64.f : 24.f)*s);
-    ui_draw_text(u->c, label, left + 12.f*s, top + 35.f*s, small, FW_NORMAL, u->th.text2, UI_LEFT, w - 24.f*s);
+    ui_draw_text(u->c, label, left + 12.f*s, top + 35.f*s, time_px, FW_NORMAL, u->th.text2, UI_LEFT, w - 24.f*s);
     if (a.count > 1 && ui_round_button(u, 63, left + w - 22.f*s, top + 17.f*s, 12.f*s, GL_UPDOWN, false, true))
         media_action(a.token, MEDIA_SOURCE, 0);
 
@@ -346,8 +351,8 @@ static float draw_media(Popup *p, Ui *u, float y, float width)
     wchar_t cur[24] = L"—", total[24] = L"—";
     if (a.have_time) time_label(elapsed, cur);
     if (duration) time_label(duration, total);
-    ui_draw_text(u->c, cur, left + 12.f*s, top + 74.f*s, small, FW_NORMAL, u->th.text2, UI_LEFT, 0.f);
-    ui_draw_text(u->c, total, left + w - 12.f*s, top + 74.f*s, small, FW_NORMAL, u->th.text2, UI_RIGHT, 0.f);
+    ui_draw_text(u->c, cur, left + 12.f*s, top + 74.f*s, time_px, FW_NORMAL, u->th.text2, UI_LEFT, 0.f);
+    ui_draw_text(u->c, total, left + w - 12.f*s, top + 74.f*s, time_px, FW_NORMAL, u->th.text2, UI_RIGHT, 0.f);
 
     int play = a.playing ? MEDIA_PAUSE : MEDIA_PLAY;
     if (!(a.controls & MEDIA_BIT(play))) play = MEDIA_TOGGLE;
@@ -715,6 +720,27 @@ static void draw_sound(Popup *p, Ui *u)
         draw_level_percent(u, ox + (W - 19.f)*s, oy + (y + 11.f)*s, v);
         y += 34.f;
     } else p->vsync = false;
+    ui_separator(u, ox + 16.f*s, oy + y*s, (W - 32.f)*s);
+    ui_section(u, ox + 18.f*s, oy + (y + 14.f)*s, L"System Sounds");
+    y += 24.f;
+    if (S.have_system_volume) {
+        float sys = S.system_volume;
+        if (ui_slider(u, 501, ox + 18.f*s, oy + y*s, (W - 82.f)*s, 18.f*s, NULL, &sys) &&
+            audio_system_sounds(&sys, true)) S.system_volume = sys;
+        draw_level_percent(u, ox + (W - 19.f)*s, oy + (y + 9.f)*s, S.system_volume);
+        y += 24.f;
+    } else {
+        ui_draw_text(u->c, L"System sounds are not exposed on this output", ox + 18.f*s, oy + (y + 7.f)*s,
+                     (int)lroundf(11.f*s), FW_NORMAL, u->th.text2, UI_LEFT, (W - 36.f)*s);
+        y += 20.f;
+    }
+    ui_separator(u, ox + 16.f*s, oy + y*s, (W - 32.f)*s);
+    y += 6.f;
+    if (footer_link(u, p, 592, y, L"Spatial audio in Windows…")) {
+        open_uri(L"ms-settings:sound");
+        p->done = true;
+    }
+    y += 31.f;
     ui_section(u, ox + 18.f * s, oy + (y + 8.f) * s, L"Output");
     y += 18.f;
     for (int i = 0; i < S.nouts; i++) {
@@ -723,6 +749,7 @@ static void draw_sound(Popup *p, Ui *u)
         if (hit && !S.outs[i].is_default && audio_set_default(S.outs[i].id)) {
             for (int k = 0; k < S.nouts; k++) S.outs[k].is_default = k == i;
             audio_get(&S.vol, &S.mute);
+            S.have_system_volume = audio_system_sounds(&S.system_volume, false);
         }
         y += 29.f;
     }
@@ -837,8 +864,18 @@ static void draw_keyboard(Popup *p, Ui *u)
         y += 27.f;
     }
     y += 4.f;
-    if (footer_link(u, p, 890, y, L"Keyboard Settings\x2026")) { open_uri(L"ms-settings:keyboard"); p->done = true; }
-    p->h = y + 36.f;
+    ui_separator(u, ox + 12.f*s, oy + y*s, (W - 24.f)*s);
+    y += 5.f;
+    static const wchar_t *const labels[] = { L"Show emoji and symbols", L"Show on-screen keyboard", L"Show keyboard layout name", L"Keyboard Settings…" };
+    for (int i = 0; i < 4; i++) {
+        if (ui_row(u, 890 + i, ox + 5.f*s, oy + y*s, (W - 10.f)*s, 25.f*s, NULL, labels[i], NULL,
+                   i == 2 && app.cfg.mb_input_name, true, false)) {
+            S.keyboard_action = i + 1;
+            p->done = true;
+        }
+        y += 25.f;
+    }
+    p->h = y + 6.f;
 }
 
 /* ---------- calendar ---------- */
@@ -1480,6 +1517,7 @@ int panel_show(int which, const PanelHost *h)
 {
     S.root = which;
     S.target = h->target;
+    S.keyboard_action = 0;
     S.cal_y = S.cal_m = S.cpu_thread_page = 0;
     S.searched = S.show_coords = false;
     S.query[0] = 0;
@@ -1501,8 +1539,8 @@ int panel_show(int which, const PanelHost *h)
     p.place = POP_BELOW_RIGHT;
     if (which == PANEL_KEYBOARD) p.place = POP_BELOW;
     p.w = which == PANEL_KEYBOARD ? 260.f : which == PANEL_CPU || which == PANEL_MEMORY ? 330.f : 300.f;
-    p.h = which == PANEL_KEYBOARD ? 48.f + 27.f * (float)S.nkb : which == PANEL_SOUND
-        ? 124.f + (S.have_audio ? 34.f : 0.f) + (S.nouts ? 29.f * (float)S.nouts : 28.f) : 200.f;
+    p.h = which == PANEL_KEYBOARD ? 123.f + 27.f * (float)S.nkb : which == PANEL_SOUND
+        ? 206.f + (S.have_audio ? 34.f : 0.f) + (S.nouts ? 29.f * (float)S.nouts : 28.f) : 200.f;
     p.radius = 16.f;
     p.tick_ms = which == PANEL_SOUND ? 250 : 1000;
     p.bar = h->bar;
@@ -1510,6 +1548,21 @@ int panel_show(int which, const PanelHost *h)
     p.bar_ctx = h->bar_ctx;
     p.bar_current = h->bar_current;
     popup_run(&p);
+    if (S.keyboard_action == 1) {
+        if (S.target && IsWindow(S.target)) SetForegroundWindow(S.target);
+        keyboard_emoji();
+    } else if (S.keyboard_action == 2) {
+        wchar_t osk[MAX_PATH];
+        UINT n = GetSystemDirectoryW(osk, ARRAYSIZE(osk));
+        if (n && n + 9 < ARRAYSIZE(osk)) {
+            wcscpy(osk + n, L"\\osk.exe");
+            open_uri(osk);
+        }
+    } else if (S.keyboard_action == 3) {
+        Config next = app.cfg;
+        next.mb_input_name = !next.mb_input_name;
+        app_set_config(&next);
+    } else if (S.keyboard_action == 4) open_uri(L"ms-settings:typing");
     media_watch(false);
     stats_cpu_details(false);
     if (S.stats_on) { stats_hold(false); S.stats_on = false; }

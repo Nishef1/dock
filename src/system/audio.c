@@ -12,6 +12,7 @@
 #include <math.h>
 #include <mmdeviceapi.h>
 #include <endpointvolume.h>
+#include <audiopolicy.h>
 #include <propsys.h>
 #include <string.h>
 #include <wchar.h>
@@ -42,6 +43,45 @@ static IAudioEndpointVolume *endpoint(void)
     }
     IMMDeviceEnumerator_Release(e);
     return v;
+}
+
+bool audio_system_sounds(float *level, bool set)
+{
+    static const GUID manager_id = {0x77aa99a0,0x1bd6,0x484f,{0x8b,0xc7,0x2c,0x65,0x4c,0x9a,0x9b,0x6f}};
+    static const GUID control_id = {0xbfb7ff88,0x7239,0x4fc9,{0x8f,0xa2,0x07,0xc9,0x50,0xbe,0x9c,0x6d}};
+    static const GUID volume_id = {0x87ce5498,0x68d6,0x44e5,{0x92,0x15,0x6d,0xa4,0x7e,0xf8,0x83,0xd8}};
+    IMMDeviceEnumerator *devices = enumerator();
+    if (!devices) return false;
+    IMMDevice *dev = NULL;
+    IAudioSessionManager2 *manager = NULL;
+    IAudioSessionEnumerator *sessions = NULL;
+    int count = 0;
+    bool ok = false;
+    if (SUCCEEDED(IMMDeviceEnumerator_GetDefaultAudioEndpoint(devices, eRender, eMultimedia, &dev)) && dev &&
+        SUCCEEDED(IMMDevice_Activate(dev, &manager_id, CLSCTX_ALL, NULL, (void **)&manager)) && manager &&
+        SUCCEEDED(IAudioSessionManager2_GetSessionEnumerator(manager, &sessions)) && sessions &&
+        SUCCEEDED(IAudioSessionEnumerator_GetCount(sessions, &count))) {
+        for (int i = 0; i < count && !ok; i++) {
+            IAudioSessionControl *base = NULL;
+            IAudioSessionControl2 *control = NULL;
+            ISimpleAudioVolume *volume = NULL;
+            if (SUCCEEDED(IAudioSessionEnumerator_GetSession(sessions, i, &base)) && base &&
+                SUCCEEDED(IAudioSessionControl_QueryInterface(base, &control_id, (void **)&control)) && control &&
+                IAudioSessionControl2_IsSystemSoundsSession(control) == S_OK &&
+                SUCCEEDED(IAudioSessionControl2_QueryInterface(control, &volume_id, (void **)&volume)) && volume) {
+                ok = SUCCEEDED(set ? ISimpleAudioVolume_SetMasterVolume(volume, clampf(*level, 0.f, 1.f), NULL)
+                                   : ISimpleAudioVolume_GetMasterVolume(volume, level));
+            }
+            if (volume) ISimpleAudioVolume_Release(volume);
+            if (control) IAudioSessionControl2_Release(control);
+            if (base) IAudioSessionControl_Release(base);
+        }
+    }
+    if (sessions) IAudioSessionEnumerator_Release(sessions);
+    if (manager) IAudioSessionManager2_Release(manager);
+    if (dev) IMMDevice_Release(dev);
+    IMMDeviceEnumerator_Release(devices);
+    return ok;
 }
 
 bool audio_get(float *volume, bool *mute)

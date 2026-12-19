@@ -31,7 +31,8 @@ typedef struct AudioDevice {
     bool    is_default;
 } AudioDevice;
 
-bool audio_get(float *volume, bool *mute);       /* default output, volume 0..1 */
+bool audio_get(float *volume, bool *mute);
+bool audio_system_sounds(float *level, bool set);       /* default output, volume 0..1 */
 void audio_set_volume(float v);
 void audio_step_volume(float delta);
 void audio_set_mute(bool mute);
@@ -193,7 +194,7 @@ typedef struct KbLayout {
 int  keyboard_layouts(KbLayout *out, int cap);
 HKL  keyboard_current(HWND fg);
 void keyboard_activate(HWND fg, HKL hkl);
-void media_key(WORD vk);
+void keyboard_emoji(void);
 
 /* ---------- weather.c (Open-Meteo) ---------- */
 

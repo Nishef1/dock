@@ -85,7 +85,7 @@ static struct {
     wchar_t app_name[128], app_icon_source[MAX_PATH];
     IconMips app_icon;
     wchar_t clock[96], date[96], solar[96];
-    wchar_t lang[16];
+    wchar_t lang[96];
     int    battery;         /* -1 none, else percent */
     bool   charging;
     const wchar_t *vol_glyph;
@@ -210,6 +210,7 @@ static void read_lang(wchar_t *out, int cap)
     HWND fg = b.fg ? b.fg : GetForegroundWindow();
     HKL hkl = keyboard_current(fg);
     LCID lcid = MAKELCID(LOWORD((DWORD_PTR)hkl), SORT_DEFAULT);
+    if (cfg()->mb_input_name && GetLocaleInfoW(lcid, LOCALE_SLOCALIZEDDISPLAYNAME, out, cap)) return;
     wchar_t name[16] = L"";
     if (!GetLocaleInfoW(lcid, LOCALE_SISO639LANGNAME, name, 16)) wcscpy(name, L"--");
     CharUpperW(name);
@@ -679,12 +680,12 @@ void menubar_volume_changed(float volume, bool mute)
 
 static void refresh_facts(bool force)
 {
-    wchar_t clock[96], date[96], solar[96], lang[16], wx[24];
+    wchar_t clock[96], date[96], solar[96], lang[96], wx[24];
     Battery bat;
     int code;
     bool day;
     read_clock(clock, date, solar, 96);
-    read_lang(lang, 16);
+    read_lang(lang, ARRAYSIZE(lang));
     battery_read(&bat);
     int pct = cfg()->mb_battery && bat.present ? bat.percent : -1;
     const wchar_t *vg = b.vol_glyph;
@@ -1504,7 +1505,7 @@ void menubar_foreground_changed(HWND fg)
         app_name_of(fg, exe, b.app_name, 128);
     }
     refresh_app_icon(exe);
-    read_lang(b.lang, 16);
+    read_lang(b.lang, ARRAYSIZE(b.lang));
     if (b.shown) {
         b.log_layout = true;
         rebuild();
