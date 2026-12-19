@@ -1352,19 +1352,39 @@ static const wchar_t *project_glyph(UINT id, void *ctx)
     return list->entries[id - ID_PROJECT0].folder ? GL_FOLDER : GL_FILE;
 }
 
+static void dock_menu_label(const wchar_t *title, bool editor, wchar_t out[MAX_PATH * 2])
+{
+    size_t len = wcslen(title);
+    if (editor) {
+        static const wchar_t *const suffixes[] = {L" - Visual Studio Code", L" - Visual Studio Code Insiders"};
+        for (size_t i = 0; i < ARRAYSIZE(suffixes); i++) {
+            size_t n = wcslen(suffixes[i]);
+            if (len > n && !wcscmp(title + len - n, suffixes[i])) {
+                len -= n;
+                break;
+            }
+        }
+    }
+    size_t n = 0;
+    for (size_t i = 0; i < len && n < MAX_PATH * 2 - 2; i++) {
+        wchar_t ch = title[i];
+        if (ch == L'&') out[n++] = L'&';
+        out[n++] = ch == L'\t' || ch == L'\r' || ch == L'\n' ? L' ' : ch;
+    }
+    out[n] = 0;
+}
+
 static void project_label(const wchar_t *path, wchar_t out[MAX_PATH * 2])
 {
     size_t len = wcslen(path);
     while (len > 3 && path[len - 1] == L'\\') len--;
     size_t start = len;
     while (start > 0 && path[start - 1] != L'\\') start--;
-    if (start >= len) start = 0;
-    size_t n = 0;
-    for (size_t i = start; i < len; i++) {
-        if (path[i] == L'&') out[n++] = L'&';
-        out[n++] = path[i];
-    }
-    out[n] = 0;
+    if (start == len) start = 0;
+    wchar_t name[MAX_PATH];
+    wmemcpy(name, path + start, len - start);
+    name[len - start] = 0;
+    dock_menu_label(name, false, out);
 }
 
 static void append_projects(HMENU menu, const ProjectPath *entries, int first, int end)
@@ -1497,13 +1517,10 @@ static void show_menu(int idx)
         int windows = 0;
         for (int i = 0; i < selected.nwin && i < 20; i++) {
             if (!GetWindowTextW(selected.wins[i], title, ARRAYSIZE(title)) || !title[0]) continue;
-            for (wchar_t *p = title; *p; p++) if (*p == L'\t' || *p == L'\r' || *p == L'\n') *p = L' ';
-            if (editor) {
-                wchar_t *app_suffix = wcsstr(title, L" - Visual Studio Code");
-                if (app_suffix) *app_suffix = 0;
-            }
+            wchar_t label[MAX_PATH * 2];
+            dock_menu_label(title, editor, label);
             AppendMenuW(m, MF_STRING | (fg == selected.wins[i] ? MF_CHECKED : 0),
-                        (UINT_PTR)(ID_WINDOW0 + i), title);
+                        (UINT_PTR)(ID_WINDOW0 + i), label);
             windows++;
         }
         if (windows) AppendMenuW(m, MF_SEPARATOR, 0, NULL);

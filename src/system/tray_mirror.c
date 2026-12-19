@@ -11,6 +11,7 @@ static const CLSID kAutomation = {0xff48dba4,0x60ef,0x4201,{0xaa,0x87,0x54,0x10,
 static const IID kAutomationIID = {0x30cbe57d,0xd9d0,0x452a,{0xab,0x13,0x7a,0xc5,0xac,0x48,0x25,0xee}};
 static const IID kAutomation2IID = {0x34723aff,0x0c9d,0x49d0,{0x98,0x96,0x7a,0xb5,0x2d,0xf8,0xcd,0x8a}};
 static const IID kInvokeIID = {0xfb377fbe,0x8ea6,0x46d5,{0x9c,0x73,0x64,0x99,0x64,0x2d,0x30,0x59}};
+static const IID kExpandIID = {0x619be086,0x1f4e,0x4ee4,{0xba,0xfa,0x21,0x01,0x28,0x73,0x87,0x30}};
 static const IID kLegacyIID = {0x828055ad,0x355b,0x4435,{0x86,0xd5,0x3b,0x51,0xc1,0x4a,0x9b,0x1b}};
 
 typedef enum ShotResult {
@@ -25,7 +26,7 @@ typedef enum ContextResult {
 typedef struct TrayDiagnostics {
     unsigned scans, dpi;
     int listed, visible, attempted, outcomes[SHOT_COUNT];
-    const wchar_t *source;
+    const wchar_t *source, *overflow;
     ContextResult context;
     bool authoritative;
 } TrayDiagnostics;
@@ -203,9 +204,24 @@ static bool invoke(IUIAutomationElement *e)
     return false;
 }
 
-static bool invoke_overflow(IUIAutomation *u)
+static bool open_chevron(IUIAutomationElement *e)
+{
+    IUIAutomationExpandCollapsePattern *p = NULL;
+    if (SUCCEEDED(IUIAutomationElement_GetCurrentPatternAs(e, UIA_ExpandCollapsePatternId, &kExpandIID, (void **)&p)) && p) {
+        enum ExpandCollapseState state;
+        HRESULT hr = IUIAutomationExpandCollapsePattern_get_CurrentExpandCollapseState(p, &state);
+        bool opened = SUCCEEDED(hr) && (state == ExpandCollapseState_Expanded ||
+                      (state != ExpandCollapseState_LeafNode && SUCCEEDED(IUIAutomationExpandCollapsePattern_Expand(p))));
+        IUIAutomationExpandCollapsePattern_Release(p);
+        if (opened) return true;
+    }
+    return invoke(e);
+}
+
+static bool invoke_overflow(IUIAutomation *u, const wchar_t **status)
 {
     HWND shell = FindWindowW(L"Shell_TrayWnd", NULL);
+    *status = !u ? L"UI Automation unavailable" : L"Windows taskbar not visible";
     if (!u || !shell || !IsWindowVisible(shell)) return false;
     const struct {
         PROPERTYID property;
@@ -217,6 +233,7 @@ static bool invoke_overflow(IUIAutomation *u)
     };
     RECT area;
     if (!GetWindowRect(shell, &area)) return false;
+    *status = L"Visible Windows overflow button not found";
     for (int i = 0; i < (int)ARRAYSIZE(selectors); i++) {
         bool opened = false;
         IUIAutomationElementArray *list = items(u, shell, selectors[i].property, selectors[i].name);
@@ -230,8 +247,10 @@ static bool invoke_overflow(IUIAutomation *u)
                 RECT box, clip;
                 if (SUCCEEDED(IUIAutomationElement_get_CurrentIsOffscreen(e, &off)) && !off &&
                     SUCCEEDED(IUIAutomationElement_get_CurrentBoundingRectangle(e, &box)) &&
-                    IntersectRect(&clip, &box, &area) && EqualRect(&clip, &box))
-                    opened = invoke(e);
+                    IntersectRect(&clip, &box, &area) && EqualRect(&clip, &box)) {
+                    opened = open_chevron(e);
+                    *status = opened ? L"Windows accepted the open request" : L"Windows did not accept the open request";
+                }
                 IUIAutomationElement_Release(e);
             }
         IUIAutomationElementArray_Release(list);
@@ -402,9 +421,9 @@ static DWORD WINAPI work(void *unused)
         bool clicked = false;
         TrayDiagnostics report = {0};
         if (click && right_click) report.context = CONTEXT_NO_ITEM;
+        bool opened = !overflow || invoke_overflow(u, &report.overflow);
         int n = refresh || click
             ? scan(u, view, limit, refresh, click, name, right_click, from, at, &clicked, &report) : 0;
-        bool opened = !overflow || invoke_overflow(u);
         if (overflow) trace("tray mirror: Explorer overflow invoked %d", (int)opened);
         AcquireSRWLockExclusive(&lock);
         bool same_target = T.notify == notify && T.epoch == epoch;
@@ -413,8 +432,12 @@ static DWORD WINAPI work(void *unused)
             if (refresh) {
                 report.scans = T.report.scans + 1;
                 if (!report.context) report.context = T.report.context;
+                if (!report.overflow) report.overflow = T.report.overflow;
                 T.report = report;
-            } else if (report.context) T.report.context = report.context;
+            } else {
+                if (report.context) T.report.context = report.context;
+                if (report.overflow) T.report.overflow = report.overflow;
+            }
         }
         if (refresh && same_target) for (int i = 0; i < n; i++) {
             if (view[i].has_pixels) continue;
@@ -520,10 +543,11 @@ bool tray_mirror_copy_diagnostics(HWND owner)
     int n = swprintf(report, ARRAYSIZE(report),
                      L"Dock tray diagnostics\r\nSource: %ls; scans=%u; DPI=%u\r\n"
                      L"Items: listed=%d, visible=%d, mirrored=%d\r\n"
-                     L"Artwork: %d/%d (bounds=%d, owner=%d, copy=%d, matte=%d)\r\nRight-click: %ls",
+                     L"Artwork: %d/%d (bounds=%d, owner=%d, copy=%d, matte=%d)\r\nRight-click: %ls\r\nOverflow: %ls",
                      d.source ? d.source : L"No scan yet; check Show Windows tray apps", d.scans, d.dpi,
                      d.listed, d.visible, available, d.outcomes[SHOT_OK], d.attempted, d.outcomes[SHOT_BOUNDS],
-                     d.outcomes[SHOT_OWNER], d.outcomes[SHOT_COPY], d.outcomes[SHOT_MATTE], context[d.context]);
+                     d.outcomes[SHOT_OWNER], d.outcomes[SHOT_COPY], d.outcomes[SHOT_MATTE], context[d.context],
+                     d.overflow ? d.overflow : L"Not attempted");
     if (n < 0) return false;
     SIZE_T bytes = ((SIZE_T)n + 1) * sizeof(wchar_t);
     HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, bytes);
