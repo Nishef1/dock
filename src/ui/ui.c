@@ -2,6 +2,7 @@
 #include "app/app.h"
 #include "ui/icons.h"
 #include "render/font.h"
+#include "system/sound_motion.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -231,19 +232,42 @@ bool ui_row(Ui *u, int id, float x, float y, float w, float h, const wchar_t *gl
     return enabled && clicked(u, id, inside);
 }
 
+UiMotion ui_control_motion(Ui *u, int id, bool hover, bool press)
+{
+    if (!u->animate_controls || app.cfg.popup_speed <= 0.f)
+        return (UiMotion){.hover = hover ? 1.f : 0.f, .press = press ? 1.f : 0.f};
+    ULONGLONG now = GetTickCount64();
+    UiMotion *slot = &u->motion[0];
+    for (size_t i = 0; i < ARRAYSIZE(u->motion); i++) {
+        UiMotion *item = &u->motion[i];
+        if (item->id == id && item->time) { slot = item; break; }
+        if (item->time < slot->time) slot = item;
+    }
+    if (slot->id != id || !slot->time) *slot = (UiMotion){.id = id, .time = now};
+    float dt = (float)(now - slot->time) * 0.001f;
+    slot->time = now;
+    float h = hover ? 1.f : 0.f, p = press ? 1.f : 0.f;
+    slot->hover = sound_motion(slot->hover, h, dt, false);
+    slot->press = sound_motion(slot->press, p, dt, false);
+    if (slot->hover != h || slot->press != p) u->again = true;
+    return *slot;
+}
+
 bool ui_round_button(Ui *u, int id, float cx, float cy, float r, const wchar_t *glyph, bool on, bool enabled)
 {
     bool inside = enabled && (u->mx - cx) * (u->mx - cx) + (u->my - cy) * (u->my - cy) <= r * r;
     Rgba fill = on ? u->th.accent : u->th.tile_on;
     if (!on && !u->th.dark) fill = rgba(0.f, 0.f, 0.f, 0.08f);
-    if (inside) {
-        fill.a = fminf(1.f, fill.a + 0.08f);
-        if (u->active == id) { fill.r *= 0.85f; fill.g *= 0.85f; fill.b *= 0.85f; }
-    }
-    canvas_rrect(u->c, cx - r, cy - r, 2.f * r, 2.f * r, r, fill, fill, 0.f);
-    Rgba gc = on ? u->th.on_accent : (enabled ? u->th.text : u->th.text3);
-    ui_draw_glyph(u->c, glyph, cx, cy, (int)lroundf(r * 0.95f), gc);
-    return clicked(u, id, inside);
+    bool hit = enabled && clicked(u, id, inside);
+    UiMotion motion = ui_control_motion(u, id, inside, inside && u->active == id && u->down);
+    float extent = r * (u->animate_controls ? 1.f + 0.05f*motion.hover - 0.09f*motion.press : 1.f);
+    fill.a = fminf(1.f, fill.a + (u->animate_controls ? 0.18f : 0.08f)*motion.hover);
+    float shade = 1.f - 0.15f*motion.press;
+    fill.r *= shade; fill.g *= shade; fill.b *= shade;
+    canvas_rrect(u->c, cx - extent, cy - extent, 2.f * extent, 2.f * extent, extent, fill, fill, 0.f);
+    Rgba gc = on && enabled ? u->th.on_accent : enabled ? u->th.text : u->th.text3;
+    ui_draw_glyph(u->c, glyph, cx, cy, (int)lroundf(extent * 0.95f), gc);
+    return hit;
 }
 
 int ui_toggle_tile(Ui *u, int id, float x, float y, float w, float h, const wchar_t *glyph,
@@ -252,8 +276,15 @@ int ui_toggle_tile(Ui *u, int id, float x, float y, float w, float h, const wcha
     float s = u->s, r = 14.f * s;
     bool inside = ui_inside(u, x, y, w, h);
     Rgba bg = u->th.tile;
-    if (inside && enabled) bg.a += 0.05f;
+    UiMotion motion = ui_control_motion(u, id * 4 + 2, inside && enabled,
+                                        inside && u->down && (u->active == id * 4 + 1 || u->active == id * 4 + 2));
+    bg.a = fminf(1.f, bg.a + (u->animate_controls ? 0.15f : 0.05f) * motion.hover);
     canvas_rrect(u->c, x, y, w, h, r, bg, bg, 0.f);
+    if (u->animate_controls && (motion.hover > 0.f || motion.press > 0.f)) {
+        Rgba edge = u->th.accent, clear = {0};
+        edge.a = 0.38f * motion.hover + 0.26f * motion.press;
+        canvas_rrect(u->c, x, y, w, h, r, clear, edge, fmaxf(1.f, s));
+    }
     float br = fminf(15.f * s, h * 0.36f), bx = x + 10.f * s + br, by = y + h * 0.5f;
     bool hit_button = ui_round_button(u, id * 4 + 1, bx, by, br, glyph, on, enabled);
     float tx = bx + br + 9.f * s;

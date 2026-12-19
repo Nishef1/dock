@@ -34,8 +34,8 @@ static struct {
     uint64_t   seek_token;
     float      seek_preview;
     float      vol;
-    float      sound_visual;
-    LARGE_INTEGER sound_at;
+    float      sound_visual, brightness_visual;
+    LARGE_INTEGER sound_at, brightness_at;
     bool       mute, have_audio, have_system_volume;
     float      system_volume;
     AudioDevice outs[12];
@@ -76,6 +76,7 @@ static void read_system(void)
     int view = S.view;
     if (view == PANEL_CONTROL || view == PANEL_SOUND) S.have_audio = audio_get(&S.vol, &S.mute);
     if (view == PANEL_CONTROL) {
+        battery_read(&S.bat);
         S.have_bright = display_brightness(&S.bright);
         S.dark = dark_mode();
     }
@@ -273,26 +274,57 @@ static const wchar_t *media_source_name(const wchar_t *name)
     return *name ? name : L"Media player";
 }
 
+static float animate_level(Popup *p, Ui *u, float level, bool direct, float *visual, LARGE_INTEGER *stamp);
+
+static void media_buttons(Ui *u, const MediaState *a, float center, float y)
+{
+    float s = u->s;
+    int play = a->playing ? MEDIA_PAUSE : MEDIA_PLAY;
+    if (!(a->controls & MEDIA_BIT(play))) play = MEDIA_TOGGLE;
+    bool ready = a->token != 0;
+    bool enabled = ready && (a->controls & MEDIA_BIT(play)) != 0;
+    if (ui_round_button(u, 60, center - 44.f*s, y, 13.f*s, GL_PREV, false, ready && (a->controls & MEDIA_BIT(MEDIA_PREVIOUS))))
+        media_action(a->token, MEDIA_PREVIOUS, 0);
+    if (ui_round_button(u, 61, center, y, 16.f*s, a->playing ? GL_PAUSE : GL_PLAY, enabled, enabled))
+        media_action(a->token, play, 0);
+    if (ui_round_button(u, 62, center + 44.f*s, y, 13.f*s, GL_NEXT, false, ready && (a->controls & MEDIA_BIT(MEDIA_NEXT))))
+        media_action(a->token, MEDIA_NEXT, 0);
+}
+
 static float draw_media(Popup *p, Ui *u, float y, float width)
 {
     MediaState a;
     media_state(&a);
     float s = u->s, left = p->ox + 12.f*s, top = p->oy + y*s, w = (width - 24.f)*s;
-    card(u, left, top, w, (a.token ? 126.f : 52.f)*s);
+    card(u, left, top, w, 120.f*s);
+    float icon_x = left + 12.f*s, icon_y = top + 11.f*s;
+    float title_x = left + 58.f*s;
+    if (a.have_art) {
+        Image art = { MEDIA_ART_SIDE, MEDIA_ART_SIDE, a.artwork };
+        canvas_image(u->c, &art, icon_x, icon_y, 34.f*s, 1.f, 1.f);
+    } else {
+        disc(u->c, icon_x + 17.f*s, icon_y + 17.f*s, 17.f*s, u->th.tile_on);
+        ui_draw_glyph(u->c, GL_MUSIC_NOTE, icon_x + 17.f*s, icon_y + 17.f*s, (int)lroundf(18.f*s), u->th.text2);
+    }
+    float buttons_x = left + w*0.5f, buttons_y = top + 94.f*s;
     int time_px = (int)lroundf(11.f*s), normal = (int)lroundf(13.f*s);
     if (!a.token) {
         const wchar_t *msg = !a.ready ? L"Finding media…" : a.connected ? L"No media shared with Windows" : L"Media controls unavailable";
-        ui_draw_text(u->c, msg, left + 12.f*s, top + 26.f*s, normal, FW_MEDIUM, u->th.text2, UI_LEFT, w - 24.f*s);
-        return y + 62.f;
+        ui_draw_text(u->c, L"Now Playing", title_x, top + 21.f*s, normal, FW_SEMIBOLD,
+                     u->th.text, UI_LEFT, w - 70.f*s);
+        ui_draw_text(u->c, msg, title_x, top + 39.f*s, time_px, FW_NORMAL,
+                     u->th.text2, UI_LEFT, w - 70.f*s);
+        media_buttons(u, &a, buttons_x, buttons_y);
+        return y + 130.f;
     }
     const wchar_t *source = media_source_name(a.source);
     wchar_t label[220];
     if (a.rejected) wcscpy(label, L"The player did not accept the command");
     else if (a.artist[0]) swprintf(label, ARRAYSIZE(label), L"%ls  ·  %ls", source, a.artist);
     else swprintf(label, ARRAYSIZE(label), L"%ls", source);
-    ui_draw_text(u->c, a.title[0] ? a.title : L"Untitled media", left + 12.f*s, top + 17.f*s, normal, FW_SEMIBOLD,
-                 u->th.text, UI_LEFT, w - (a.count > 1 ? 64.f : 24.f)*s);
-    ui_draw_text(u->c, label, left + 12.f*s, top + 35.f*s, time_px, FW_NORMAL, u->th.text2, UI_LEFT, w - 24.f*s);
+    ui_draw_text(u->c, a.title[0] ? a.title : L"Untitled media", title_x, top + 21.f*s, normal, FW_SEMIBOLD,
+                 u->th.text, UI_LEFT, w - (a.count > 1 ? 99.f : 70.f)*s);
+    ui_draw_text(u->c, label, title_x, top + 39.f*s, time_px, FW_NORMAL, u->th.text2, UI_LEFT, w - 70.f*s);
     if (a.count > 1 && ui_round_button(u, 63, left + w - 22.f*s, top + 17.f*s, 12.f*s, GL_UPDOWN, false, true))
         media_action(a.token, MEDIA_SOURCE, 0);
 
@@ -330,16 +362,8 @@ static float draw_media(Popup *p, Ui *u, float y, float width)
     ui_draw_text(u->c, cur, left + 12.f*s, top + 74.f*s, time_px, FW_NORMAL, u->th.text2, UI_LEFT, 0.f);
     ui_draw_text(u->c, total, left + w - 12.f*s, top + 74.f*s, time_px, FW_NORMAL, u->th.text2, UI_RIGHT, 0.f);
 
-    int play = a.playing ? MEDIA_PAUSE : MEDIA_PLAY;
-    if (!(a.controls & MEDIA_BIT(play))) play = MEDIA_TOGGLE;
-    float center = left + w*.5f, controls_y = top + 100.f*s;
-    if (ui_round_button(u, 60, center - 44.f*s, controls_y, 14.f*s, GL_PREV, false, (a.controls & MEDIA_BIT(MEDIA_PREVIOUS)) != 0))
-        media_action(a.token, MEDIA_PREVIOUS, 0);
-    if (ui_round_button(u, 61, center, controls_y, 16.f*s, a.playing ? GL_PAUSE : GL_PLAY, true, (a.controls & MEDIA_BIT(play)) != 0))
-        media_action(a.token, play, 0);
-    if (ui_round_button(u, 62, center + 44.f*s, controls_y, 14.f*s, GL_NEXT, false, (a.controls & MEDIA_BIT(MEDIA_NEXT)) != 0))
-        media_action(a.token, MEDIA_NEXT, 0);
-    return y + 136.f;
+    media_buttons(u, &a, buttons_x, buttons_y);
+    return y + 130.f;
 }
 
 static void draw_control(Popup *p, Ui *u)
@@ -425,7 +449,12 @@ static void draw_control(Popup *p, Ui *u)
     if (ntiles == 2) {
         card(u, PX(12), PY(y), (W - 24.f) * s, 44.f * s);
         bool in = ui_inside(u, PX(12), PY(y), (W - 24.f) * s, 44.f * s);
-        if (in) canvas_rrect(u->c, PX(12), PY(y), (W - 24.f) * s, 44.f * s, 14.f * s, u->th.hover, u->th.hover, 0.f);
+        UiMotion motion = ui_control_motion(u, 33, in, in && u->active == 33 && u->down);
+        if (motion.hover > 0.f || motion.press > 0.f) {
+            Rgba accent = u->th.accent, clear = {0};
+            accent.a = 0.45f*motion.hover + 0.25f*motion.press;
+            canvas_rrect(u->c, PX(12), PY(y), (W - 24.f) * s, 44.f * s, 14.f * s, clear, accent, s);
+        }
         ui_draw_glyph(u->c, GL_CHART, PX(34), PY(y + 22), (int)lroundf(16.f * s), u->th.text2);
         ui_draw_text(u->c, L"Activity", PX(52), PY(y + 22), (int)lroundf(12.5f * s), FW_SEMIBOLD, u->th.text, UI_LEFT, 0.f);
         static const wchar_t *const nm[STAT_COUNT] = { L"CPU", L"RAM", L"GPU", L"Disk" };
@@ -450,13 +479,19 @@ static void draw_control(Popup *p, Ui *u)
     ui_draw_text(u->c, L"Display", PX(26), PY(y + 18), (int)lroundf(12.5f * s), FW_SEMIBOLD, u->th.text, UI_LEFT, 0.f);
     float sy = y + 32.f;
     if (S.have_bright) {
-        if (ui_slider(u, 40, PX(24), PY(sy), (W - 88.f) * s, 22.f * s, GL_BRIGHTNESS, &S.bright))
-            display_set_brightness(S.bright);
+        float sx = PX(54.f), sw = (W - 118.f)*s, sh = 22.f*s;
+        if (ui_slider_input(u, 40, sx, PY(sy), sw, sh, &S.bright)) display_set_brightness(S.bright);
+        float shown = animate_level(p, u, S.bright, u->active == 40, &S.brightness_visual, &S.brightness_at);
+        ui_slider_draw(u, sx, PY(sy), sw, sh, NULL, shown);
+        Rgba sun = panel_load_color(shown * 100.f, u->th.text2);
+        sun.a = 0.40f + shown * 0.60f;
+        ui_draw_glyph(u->c, GL_BRIGHTNESS, PX(35.f), PY(sy + 11.f), (int)lroundf((14.f + shown*5.f)*s), sun);
         draw_level_percent(u, PX(W - 24.f), PY(sy + 11.f), S.bright);
         sy += 32.f;
     }
     if (warm_row) {
-        if (ui_slider(u, 41, PX(24), PY(sy), (W - 48.f) * s, 22.f * s, GL_MOON, &S.warm)) {
+        ui_draw_glyph(u->c, GL_MOON, PX(35.f), PY(sy + 11.f), (int)lroundf(15.f*s), u->th.text2);
+        if (ui_slider(u, 41, PX(54), PY(sy), (W - 78.f) * s, 22.f * s, NULL, &S.warm)) {
             if (S.warm < 0.05f) S.warm = 0.05f;
             night_shift_set(S.warm);
         }
@@ -475,11 +510,15 @@ static void draw_control(Popup *p, Ui *u)
             audio_set_mute(S.mute);
         }
         float v = S.mute ? 0.f : S.vol;
-        if (ui_slider(u, 52, PX(24), PY(y + 36), (W - 88.f) * s, 22.f * s, GL_VOLUME, &v)) {
+        float sx = PX(54.f), sw = (W - 118.f)*s, sh = 22.f*s;
+        if (ui_slider_input(u, 52, sx, PY(y + 36), sw, sh, &v)) {
             S.vol = v;
             S.mute = false;
             audio_set_volume(v);
         }
+        float shown = animate_level(p, u, v, u->active == 52, &S.sound_visual, &S.sound_at);
+        ui_slider_draw(u, sx, PY(y + 36), sw, sh, NULL, shown);
+        panel_volume_icon(u->c, PX(35.f), PY(y + 47.f), s, shown, u->th.text);
         draw_level_percent(u, PX(W - 24.f), PY(y + 47.f), v);
     } else {
         ui_draw_text(u->c, L"No sound output", PX(26), PY(y + 44), (int)lroundf(11.f * s), FW_NORMAL, u->th.text2, UI_LEFT, 0.f);
@@ -489,7 +528,7 @@ static void draw_control(Popup *p, Ui *u)
     y = draw_media(p, u, y, W);
 
     struct { const wchar_t *g, *label; } q[4] = {
-        { GL_CAMERA, L"Screenshot" }, { GL_LOCK, L"Lock" }, { GL_BATTERY, L"Battery" }, { GL_SETTINGS, APP_NAME } };
+        { GL_CAMERA, L"Screenshot" }, { GL_LOCK, L"Lock" }, { GL_POWER_PLUG, S.bat.ups ? L"UPS" : L"Power" }, { GL_SETTINGS, APP_NAME } };
     float qw = (W - 24.f) / 4.f;
     for (int i = 0; i < 4; i++) {
         float cx = 12.f + qw * ((float)i + 0.5f);
@@ -623,18 +662,17 @@ static void draw_wifi(Popup *p, Ui *u)
 }
 
 
-static float animate_volume(Popup *p, Ui *u, float level, bool direct)
+static float animate_level(Popup *p, Ui *u, float level, bool direct, float *visual, LARGE_INTEGER *stamp)
 {
     static LARGE_INTEGER freq;
     LARGE_INTEGER now;
     if (!freq.QuadPart) QueryPerformanceFrequency(&freq);
     QueryPerformanceCounter(&now);
-    float dt = S.sound_at.QuadPart && freq.QuadPart ? (float)((double)(now.QuadPart - S.sound_at.QuadPart) / freq.QuadPart) : 0.2f;
-    S.sound_at = now;
-    S.sound_visual = sound_motion(S.sound_visual, level, dt, direct);
-    p->vsync = S.sound_visual != level;
-    if (p->vsync) u->again = true;
-    return S.sound_visual;
+    float dt = stamp->QuadPart && freq.QuadPart ? (float)((double)(now.QuadPart - stamp->QuadPart) / freq.QuadPart) : 0.2f;
+    *stamp = now;
+    *visual = sound_motion(*visual, level, dt, direct);
+    if (*visual != level) { p->vsync = true; u->again = true; }
+    return *visual;
 }
 
 void panel_volume_icon(Canvas *c, float x, float cy, float s, float shown, Rgba ink)
@@ -676,7 +714,7 @@ static void draw_sound(Popup *p, Ui *u)
             S.read_at = GetTickCount64();
             audio_set_volume(v);
         }
-        float shown = animate_volume(p, u, v, direct || u->active == 500);
+        float shown = animate_level(p, u, v, direct || u->active == 500, &S.sound_visual, &S.sound_at);
         ui_slider_draw(u, sx, sy, sw, sh, NULL, shown);
         panel_volume_icon(u->c, ox + 26.f*s, oy + (y + 11.f)*s, s, shown, u->th.text);
         draw_level_percent(u, ox + (W - 19.f)*s, oy + (y + 11.f)*s, v);
@@ -766,19 +804,19 @@ static void draw_battery(Popup *p, Ui *u)
 {
     float s = u->s, W = 280.f, ox = p->ox, oy = p->oy;
     p->w = W;
-    if (header(u, p, L"Battery", 0, false, NULL)) { go(PANEL_CONTROL); return; }
+    if (header(u, p, S.bat.ups ? L"UPS" : L"Power", 0, false, NULL)) { go(PANEL_CONTROL); return; }
     float y = 58.f;
     wchar_t big[32], line[96];
     if (S.bat.present) {
         swprintf(big, 32, L"%d%%", S.bat.percent);
         if (S.bat.charging) wcscpy(line, L"Charging");
-        else if (S.bat.plugged) wcscpy(line, L"Plugged in");
+        else if (S.bat.plugged) wcscpy(line, S.bat.ups ? L"UPS on mains power" : L"Plugged in");
         else if (S.bat.minutes > 0) swprintf(line, 96, L"%d hr %d min left", S.bat.minutes / 60, S.bat.minutes % 60);
-        else wcscpy(line, L"On battery");
+        else wcscpy(line, S.bat.ups ? L"Running on UPS backup" : L"On battery");
         if (S.bat.saver) wcscat(line, L" \x00B7 Battery Saver");
     } else {
-        wcscpy(big, L"AC");
-        wcscpy(line, L"This PC runs on mains power");
+        wcscpy(big, S.bat.ups ? L"UPS" : L"AC");
+        wcscpy(line, S.bat.ups ? L"Windows did not report a charge level" : L"This PC runs on mains power");
     }
     ui_draw_text(u->c, big, ox + 18.f * s, oy + (y + 18.f) * s, (int)lroundf(26.f * s), FW_SEMIBOLD, u->th.text, UI_LEFT, 0.f);
     ui_draw_text(u->c, line, ox + 18.f * s, oy + (y + 44.f) * s, (int)lroundf(12.f * s), FW_NORMAL, u->th.text2, UI_LEFT, (W - 36.f) * s);
@@ -804,7 +842,7 @@ static void draw_battery(Popup *p, Ui *u)
         }
     }
     y += 6.f;
-    if (footer_link(u, p, 790, y, L"Battery Settings\x2026")) { open_uri(L"ms-settings:batterysaver"); p->done = true; }
+    if (footer_link(u, p, 790, y, L"Power Settings\x2026")) { open_uri(L"ms-settings:powersleep"); p->done = true; }
     p->h = y + 38.f;
 }
 
@@ -1442,6 +1480,8 @@ static void draw_stats(Popup *p, Ui *u)
 static void draw(Popup *p, Ui *u)
 {
     S.p = p;
+    u->animate_controls = S.view == PANEL_CONTROL;
+    p->vsync = false;
     if (!S.read_at) {
         if (S.first_read_pending || SetTimer(p->hwnd, 117, 35, panel_first_read)) {
             S.first_read_pending = true;
@@ -1486,7 +1526,7 @@ int panel_show(int which, const PanelHost *h)
     S.query[0] = 0;
     SecureZeroMemory(S.pass, sizeof S.pass);
     go(which);
-    S.sound_at.QuadPart = 0;
+    S.sound_at.QuadPart = S.brightness_at.QuadPart = 0;
     if (which == PANEL_WIFI) wifi_scan();
     if (which == PANEL_CONTROL || which == PANEL_BLUETOOTH) radio_refresh();
     if (!S.read_at) read_system();

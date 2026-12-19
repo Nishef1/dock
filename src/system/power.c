@@ -7,6 +7,7 @@ static const GUID kBalanced  = {0};
 static const GUID kBestPerf  = {0xded574b5,0x45a0,0x4f42,{0x87,0x37,0x46,0x34,0x5c,0x09,0xc2,0x38}};
 
 typedef DWORD (WINAPI *OverlayGetFn)(GUID *);
+typedef BOOLEAN (WINAPI *CapabilitiesFn)(PSYSTEM_POWER_CAPABILITIES);
 typedef DWORD (WINAPI *OverlaySetFn)(GUID);
 typedef DWORD (WINAPI *EnumFn)(HKEY, const GUID *, const GUID *, int, ULONG, UCHAR *, DWORD *);
 typedef DWORD (WINAPI *NameFn)(HKEY, const GUID *, const GUID *, const GUID *, UCHAR *, DWORD *);
@@ -15,6 +16,7 @@ typedef DWORD (WINAPI *SetSchemeFn)(HKEY, const GUID *);
 
 static struct {
     bool tried;
+    CapabilitiesFn capabilities;
     OverlayGetFn get_overlay; OverlaySetFn set_overlay;
     EnumFn enumerate; NameFn name; GetSchemeFn get_scheme; SetSchemeFn set_scheme;
 } pw;
@@ -25,6 +27,7 @@ static void load(void)
     pw.tried = true;
     HMODULE m = LoadLibraryW(L"powrprof.dll");
     if (!m) return;
+    pw.capabilities = (CapabilitiesFn)(void *)GetProcAddress(m, "GetPwrCapabilities");
     pw.get_overlay = (OverlayGetFn)(void *)GetProcAddress(m, "PowerGetEffectiveOverlayScheme");
     pw.set_overlay = (OverlaySetFn)(void *)GetProcAddress(m, "PowerSetActiveOverlayScheme");
     pw.enumerate   = (EnumFn)(void *)GetProcAddress(m, "PowerEnumerate");
@@ -38,6 +41,9 @@ void battery_read(Battery *b)
 {
     memset(b, 0, sizeof *b);
     b->minutes = -1;
+    SYSTEM_POWER_CAPABILITIES caps = {0};
+    load();
+    b->ups = pw.capabilities && pw.capabilities(&caps) && caps.BatteriesAreShortTerm;
     SYSTEM_POWER_STATUS s;
     if (!GetSystemPowerStatus(&s)) return;
     b->present  = !(s.BatteryFlag & 128) && s.BatteryFlag != 255 && s.BatteryLifePercent <= 100;

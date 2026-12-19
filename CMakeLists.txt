@@ -134,7 +134,7 @@ add_executable(dock WIN32 ${LITEDOCK_SOURCES})
 target_include_directories(dock PRIVATE src res ${nanosvg_SOURCE_DIR}/src)
 target_compile_definitions(dock PRIVATE UNICODE _UNICODE)
 target_link_libraries(dock PRIVATE inih cjson fzy winhttp iphlpapi pdh
-  user32 gdi32 shell32 ole32 oleaut32 dwmapi version advapi32 comctl32 comdlg32 uxtheme uuid winmm shlwapi)
+  user32 gdi32 shell32 ole32 oleaut32 dwmapi version advapi32 comctl32 comdlg32 uxtheme uuid winmm shlwapi windowscodecs)
 
 if(MSVC)
   target_compile_options(dock PRIVATE /W3 /utf-8 /D_CRT_SECURE_NO_WARNINGS)

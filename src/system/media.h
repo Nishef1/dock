@@ -5,13 +5,15 @@
 
 enum { MEDIA_PLAY = 1, MEDIA_PAUSE, MEDIA_TOGGLE, MEDIA_PREVIOUS, MEDIA_NEXT, MEDIA_SEEK, MEDIA_SOURCE };
 #define MEDIA_BIT(x) (1u << (x))
+#define MEDIA_ART_SIDE 48
 typedef struct {
     wchar_t title[200], artist[120], source[96];
     uint64_t token;
     int64_t position, start, end, left, right, updated;
     double rate;
     unsigned controls, count, index;
-    bool ready, connected, playing, have_time, rejected;
+    bool ready, connected, playing, have_time, rejected, have_art;
+    uint32_t artwork[MEDIA_ART_SIDE * MEDIA_ART_SIDE];
 } MediaState;
 
 void media_watch(bool visible);

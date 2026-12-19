@@ -1,4 +1,6 @@
+#include "core/common.h"
 #include "media.h"
+#include <wincodec.h>
 #include "ui/popup.h"
 #include <windows.h>
 #include <string.h>
@@ -23,7 +25,7 @@ enum {
     ABI_RELEASE = 2, ABI_FIRST = 6, ABI_RESULTS = 8, ABI_ASYNC_STATUS = 7,
     ABI_SOURCE = 6, ABI_PROPERTIES = 7, ABI_TIMELINE = 8, ABI_PLAYBACK = 9,
     ABI_PLAY = 10, ABI_PAUSE = 11, ABI_NEXT = 16, ABI_PREVIOUS = 17,
-    ABI_TOGGLE = 20, ABI_SEEK = 24, ABI_ARTIST = 9
+    ABI_TOGGLE = 20, ABI_SEEK = 24, ABI_ARTIST = 9, ABI_THUMBNAIL = 15
 };
 
 static struct {
@@ -66,13 +68,13 @@ static bool same(MediaObject *a, MediaObject *b)
     return match;
 }
 
-static bool await_result(MediaObject *operation, void *result)
+static bool await_result_for(MediaObject *operation, void *result, int attempts)
 {
     MediaObject *info = NULL;
     if (!operation || FAILED(((Query)operation->v[0])(operation, &async_info, (void **)&info)) || !info)
         return false;
     int status = 0;
-    for (int i = 0; i < 80; i++) {
+    for (int i = 0; i < attempts; i++) {
         if (FAILED(out(info, ABI_ASYNC_STATUS, &status))) { status = 3; break; }
         if (status) break;
         Sleep(15);
@@ -80,6 +82,70 @@ static bool await_result(MediaObject *operation, void *result)
     if (!status) ((HRESULT (WINAPI *)(MediaObject *))info->v[9])(info);
     bool ok = status == 1 && SUCCEEDED(out(operation, ABI_RESULTS, result));
     drop(info);
+    return ok;
+}
+
+static bool await_result(MediaObject *operation, void *result)
+{
+    return await_result_for(operation, result, 80);
+}
+
+static bool read_artwork(MediaObject *reference, uint32_t *pixels)
+{
+    typedef HRESULT (WINAPI *ToStream)(IUnknown *, REFIID, void **);
+    static ToStream to_stream;
+    static bool tried;
+    if (!tried) {
+        tried = true;
+        HMODULE lib = LoadLibraryExW(L"shcore.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        if (lib) to_stream = (ToStream)(void *)GetProcAddress(lib, "CreateStreamOverRandomAccessStream");
+    }
+    if (!to_stream || !reference) return false;
+    MediaObject *operation = NULL, *random = NULL;
+    IStream *stream = NULL;
+    IWICImagingFactory *factory = NULL;
+    IWICBitmapDecoder *decoder = NULL;
+    IWICBitmapFrameDecode *frame = NULL;
+    IWICBitmapClipper *clipper = NULL;
+    IWICBitmapScaler *scaler = NULL;
+    IWICFormatConverter *converter = NULL;
+    STATSTG stat = {0};
+    UINT w = 0, h = 0;
+    bool ok = SUCCEEDED(out(reference, ABI_FIRST, &operation)) &&
+              await_result_for(operation, &random, 12) && random &&
+              SUCCEEDED(to_stream((IUnknown *)random, &IID_IStream, (void **)&stream)) && stream &&
+              SUCCEEDED(IStream_Stat(stream, &stat, STATFLAG_NONAME)) &&
+              stat.cbSize.QuadPart > 0 && stat.cbSize.QuadPart <= 4u * 1024u * 1024u &&
+              SUCCEEDED(CoCreateInstance(&CLSID_WICImagingFactory, NULL, CLSCTX_INPROC_SERVER,
+                                         &IID_IWICImagingFactory, (void **)&factory)) &&
+              SUCCEEDED(IWICImagingFactory_CreateDecoderFromStream(factory, stream, NULL,
+                                                                  WICDecodeMetadataCacheOnDemand, &decoder)) &&
+              SUCCEEDED(IWICBitmapDecoder_GetFrame(decoder, 0, &frame)) &&
+              SUCCEEDED(IWICBitmapFrameDecode_GetSize(frame, &w, &h)) &&
+              w > 0 && h > 0 && w <= 4096 && h <= 4096 && (uint64_t)w * h <= 4u * 1024u * 1024u;
+    if (ok) {
+        UINT side = w < h ? w : h;
+        WICRect crop = { (INT)((w - side) / 2), (INT)((h - side) / 2), (INT)side, (INT)side };
+        ok = SUCCEEDED(IWICImagingFactory_CreateBitmapClipper(factory, &clipper)) &&
+             SUCCEEDED(IWICBitmapClipper_Initialize(clipper, (IWICBitmapSource *)frame, &crop)) &&
+             SUCCEEDED(IWICImagingFactory_CreateBitmapScaler(factory, &scaler)) &&
+             SUCCEEDED(IWICBitmapScaler_Initialize(scaler, (IWICBitmapSource *)clipper,
+                                                   MEDIA_ART_SIDE, MEDIA_ART_SIDE, WICBitmapInterpolationModeFant)) &&
+             SUCCEEDED(IWICImagingFactory_CreateFormatConverter(factory, &converter)) &&
+             SUCCEEDED(IWICFormatConverter_Initialize(converter, (IWICBitmapSource *)scaler,
+                       &GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, NULL, 0.0, WICBitmapPaletteTypeCustom)) &&
+             SUCCEEDED(IWICFormatConverter_CopyPixels(converter, NULL, MEDIA_ART_SIDE * 4u,
+                       MEDIA_ART_SIDE * MEDIA_ART_SIDE * 4u, (BYTE *)pixels));
+    }
+    if (converter) IWICFormatConverter_Release(converter);
+    if (scaler) IWICBitmapScaler_Release(scaler);
+    if (clipper) IWICBitmapClipper_Release(clipper);
+    if (frame) IWICBitmapFrameDecode_Release(frame);
+    if (decoder) IWICBitmapDecoder_Release(decoder);
+    if (factory) IWICImagingFactory_Release(factory);
+    if (stream) IStream_Release(stream);
+    drop(random);
+    drop(operation);
     return ok;
 }
 
@@ -105,7 +171,7 @@ static bool flag(MediaObject *p, int slot)
     return SUCCEEDED(out(p, slot, &enabled)) && enabled;
 }
 
-static void media_snapshot(MediaObject *session, MediaState *s)
+static void media_snapshot(MediaObject *session, MediaState *s, MediaObject **thumbnail)
 {
     s->title[0] = s->artist[0] = s->source[0] = 0;
     s->controls = 0;
@@ -139,6 +205,7 @@ static void media_snapshot(MediaObject *session, MediaState *s)
         read_string(props, 6, s->title, ARRAYSIZE(s->title));
         read_string(props, ABI_ARTIST, s->artist, ARRAYSIZE(s->artist));
         if (!s->artist[0]) read_string(props, 7, s->artist, ARRAYSIZE(s->artist));
+        if (thumbnail) out(props, ABI_THUMBNAIL, thumbnail);
     }
     drop(props); drop(op); drop(time); drop(controls); drop(rate); drop(playback);
 }
@@ -177,6 +244,7 @@ static bool visible_change(const MediaState *a, const MediaState *b)
 {
     return a->token != b->token || a->ready != b->ready || a->connected != b->connected ||
            a->playing != b->playing || a->controls != b->controls || a->have_time != b->have_time ||
+           a->have_art != b->have_art ||
            a->count != b->count || a->index != b->index || a->rejected != b->rejected ||
            a->start != b->start || a->end != b->end ||
            wcscmp(a->title, b->title) || wcscmp(a->artist, b->artist) || wcscmp(a->source, b->source);
@@ -196,7 +264,10 @@ static DWORD WINAPI worker(void *arg)
     MediaObject *manager = NULL, *held = NULL;
     unsigned generation = 0;
     uint64_t token = 0, retry = 0;
-    bool pinned = false, rejected = false;
+    bool pinned = false, rejected = false, art_ready = false;
+    uint64_t artwork_token = 0, art_retry = 0;
+    wchar_t art_title[200] = L"", art_artist[120] = L"";
+    uint32_t artwork[MEDIA_ART_SIDE * MEDIA_ART_SIDE];
     for (;;) {
         AcquireSRWLockExclusive(&m.lock);
         bool visible = m.visible;
@@ -256,7 +327,8 @@ static DWORD WINAPI worker(void *arg)
                 rejected = false;
             }
             next.count = n; next.index = selected; next.token = token;
-            media_snapshot(held, &next);
+            MediaObject *thumbnail = NULL;
+            media_snapshot(held, &next, &thumbnail);
             if (action && action != MEDIA_SOURCE && at == token && unchanged) {
                 AcquireSRWLockShared(&m.lock);
                 bool valid = m.visible && generation == m.generation;
@@ -264,11 +336,27 @@ static DWORD WINAPI worker(void *arg)
                 if (valid) {
                     rejected = !execute(held, &next, action, target);
                     if (!rejected) {
-                        media_snapshot(held, &next);
+                        drop(thumbnail);
+                        thumbnail = NULL;
+                        media_snapshot(held, &next, &thumbnail);
                     }
                 }
             }
             next.rejected = rejected;
+            if (artwork_token != token || wcscmp(art_title, next.title) || wcscmp(art_artist, next.artist)) {
+                artwork_token = token;
+                wcscpy(art_title, next.title);
+                wcscpy(art_artist, next.artist);
+                art_ready = false;
+                art_retry = 0;
+            }
+            if (!art_ready && thumbnail && now >= art_retry) {
+                art_ready = read_artwork(thumbnail, artwork);
+                art_retry = now + 2500;
+            }
+            drop(thumbnail);
+            next.have_art = art_ready;
+            if (art_ready) memcpy(next.artwork, artwork, sizeof artwork);
         } else {
             drop(held); held = NULL;
             pinned = rejected = false;

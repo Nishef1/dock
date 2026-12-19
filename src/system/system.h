@@ -139,7 +139,7 @@ void dark_mode_set(bool dark);
 
 
 typedef struct Battery {
-    bool present, charging, plugged, saver;
+    bool present, charging, plugged, saver, ups;
     int  percent;
     int  minutes;
 } Battery;

@@ -15,7 +15,9 @@
 #define GL_SEARCH      L"\xE721"
 #define GL_REFRESH     L"\xE72C"
 #define GL_LOCK        L"\xE72E"
-#define GL_ENVELOPE    L"ñ48"
+#define GL_ENVELOPE    L"\xF148"
+#define GL_MUSIC_NOTE  L"\xF149"
+#define GL_POWER_PLUG  L"\xF14A"
 #define GL_CHECK       L"\xE73E"
 #define GL_MUTE        L"\xE74F"
 #define GL_KEYBOARD    L"\xE765"
@@ -117,6 +119,12 @@ void ui_panel(Canvas *c, const Glass *g, int ox, int oy, float x, float y, float
               float r, float s);
 
 
+typedef struct UiMotion {
+    int id;
+    ULONGLONG time;
+    float hover, press;
+} UiMotion;
+
 typedef struct Ui {
     Canvas  *c;
     float    s;
@@ -133,7 +141,8 @@ typedef struct Ui {
     int      key;
     bool     key_control;
     bool     again;
-    bool     consumed;
+    bool     consumed, animate_controls;
+    UiMotion motion[24];
 } Ui;
 
 static inline bool ui_inside(const Ui *u, float x, float y, float w, float h)
@@ -143,6 +152,7 @@ static inline bool ui_inside(const Ui *u, float x, float y, float w, float h)
 
 bool ui_row(Ui *u, int id, float x, float y, float w, float h, const wchar_t *glyph,
             const wchar_t *text, const wchar_t *right, bool checked, bool enabled, bool selected);
+UiMotion ui_control_motion(Ui *u, int id, bool hover, bool press);
 bool ui_round_button(Ui *u, int id, float cx, float cy, float r, const wchar_t *glyph, bool on, bool enabled);
 int  ui_toggle_tile(Ui *u, int id, float x, float y, float w, float h, const wchar_t *glyph,
                     const wchar_t *title, const wchar_t *status, bool on, bool enabled);
