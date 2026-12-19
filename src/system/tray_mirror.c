@@ -207,7 +207,7 @@ static bool invoke_overflow(IUIAutomation *u)
 {
     HWND shell = FindWindowW(L"Shell_TrayWnd", NULL);
     if (!u || !shell || !IsWindowVisible(shell)) return false;
-    static const struct {
+    const struct {
         PROPERTYID property;
         const wchar_t *name;
     } selectors[] = {
