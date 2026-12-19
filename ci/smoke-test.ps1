@@ -260,6 +260,21 @@ Start-Sleep -Seconds 1
 Shot "10-menubar-notepad" (New-Object System.Drawing.Rectangle 0, 0, $screen.Width, 40)
 OpenBar "menu" "11-app-menu" 420 420
 OpenBar "system" "12-system-menu" 420 520
+$systemItem = BarItem "system"
+$trayItem = BarItem "tray-app"
+if ($systemItem -and $trayItem) {
+    [W]::Click($systemItem[0], $systemItem[1])
+    Start-Sleep -Milliseconds 450
+    $menuBeforeHover = [W]::FindWindow("LiteDockPopup", [IntPtr]::Zero)
+    if ($menuBeforeHover -eq [IntPtr]::Zero) { Diagnose "System menu did not open for the tray hover check" }
+    [W]::SetCursorPos($trayItem[0], $trayItem[1]) | Out-Null
+    Start-Sleep -Milliseconds 450
+    if ([W]::FindWindow("LiteDockPopup", [IntPtr]::Zero) -ne $menuBeforeHover) {
+        Diagnose "Hovering a tray icon switched away from the open menu"
+    }
+    [System.Windows.Forms.SendKeys]::SendWait("{ESC}")
+    Start-Sleep -Milliseconds 500
+}
 OpenBar "clock" "13-calendar" 460 520
 OpenBar "control" "14-control-center" 480 720
 OpenBar "volume" "15-sound" 480 420

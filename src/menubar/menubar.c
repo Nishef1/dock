@@ -1146,7 +1146,7 @@ static int bar_hit(POINT pt, void *ctx)
     (void)ctx;
     if (pt.y < b.y_now || pt.y >= b.y_now + b.win_h || pt.x < b.win_x || pt.x >= b.win_x + b.win_w) return -1;
     int i = hit(pt.x - b.win_x);
-    if (i >= 0 && b.el[i].kind == EL_SEARCH) return -1;
+    if (i >= 0 && (b.el[i].kind == EL_SEARCH || b.el[i].kind == EL_TRAY_APP)) return -1;
     return i;
 }
 
@@ -1220,7 +1220,6 @@ static int open_one(int i, HWND target)
     case EL_DATE_SOLAR: next = panel_show(PANEL_CALENDAR, &ph); break;
     case EL_STATS:   next = panel_show(stats_panel_for(e->index), &ph); break;
     case EL_TRAY_APP:
-        tray_mirror_invoke(&b.tray[e->index]);
         break;
     case EL_SEARCH:
         b.open = -1;
@@ -1237,7 +1236,8 @@ static void open_element(int i)
     if (i < 0 || i >= b.nel || b.el[i].w <= 0.f) return;
     HWND target = b.fg && IsWindow(b.fg) && !is_desktop(b.fg) ? b.fg : NULL;
     HWND before = GetForegroundWindow();
-    for (int guard = 0; i >= 0 && i < b.nel && guard < 64; guard++) i = open_one(i, target);
+    for (int guard = 0; i >= 0 && i < b.nel && guard < 64 && b.el[i].kind != EL_TRAY_APP; guard++)
+        i = open_one(i, target);
     b.open = -1;
     b.dirty = true;
     HWND fg = GetForegroundWindow();
@@ -1375,9 +1375,12 @@ static LRESULT CALLBACK bar_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         }
         break;
     }
-    case WM_LBUTTONDOWN:
-        open_element(hit(GET_X_LPARAM(lp)));
+    case WM_LBUTTONDOWN: {
+        int i = hit(GET_X_LPARAM(lp));
+        if (i >= 0 && b.el[i].kind == EL_TRAY_APP) tray_mirror_invoke(&b.tray[b.el[i].index]);
+        else open_element(i);
         return 0;
+    }
     case WM_RBUTTONUP: {
         int index = hit(GET_X_LPARAM(lp));
         if (index >= 0 && b.el[index].kind == EL_STATS) stats_context_menu(index);
