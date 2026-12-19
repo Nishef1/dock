@@ -32,8 +32,8 @@ static inline float menu_tail_width(float depth, float length, float half_width)
 }
 static inline float menu_bar_separation(float spacing, bool new_group, float extra, float remaining)
 {
-    float separation = new_group ? spacing * 0.5f : extra;
-    return separation <= remaining ? separation : 0.f;
+    float separation = new_group ? spacing * 0.75f : extra;
+    return menu_bound(separation, 0.f, remaining > 0.f ? remaining : 0.f);
 }
 enum { BAR_POSITION_LEFT, BAR_POSITION_CENTER, BAR_POSITION_RIGHT };
 
