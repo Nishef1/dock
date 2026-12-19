@@ -148,7 +148,8 @@ static void usage_apply(void)
     bool bar = app.cfg.mb_enabled && app.cfg.st_menubar;
     int mode = app.cfg.st_display[2];
     bool vram = app.cfg.st_gpu && (mode == 2 || mode == 3);
-    stats_want(bar || app.cfg.st_tray, app.cfg.st_gpu, bar && (app.cfg.st_gpu_temp || vram),
+    stats_want(bar || app.cfg.st_tray, app.cfg.st_gpu || (bar && app.cfg.st_gpu_temp),
+               bar && (app.cfg.st_gpu_temp || vram),
                (int)app.cfg.st_interval);
     tray_apply(m.wnd);
 }

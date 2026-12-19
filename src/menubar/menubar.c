@@ -289,14 +289,21 @@ static HMENU app_menu(void)
 /* ---------- the usage item ---------- */
 
 enum { USAGE_PCT = 1, USAGE_AMOUNT = 2, USAGE_BAR = 4, USAGE_METER = 8, USAGE_GRAPH = 16 };
-enum { ST_NETWORK = STAT_COUNT, ST_GPU_TEMP };
+enum { ST_NETWORK = STAT_COUNT };
+
+static bool gpu_temp_on(int kind) { return kind == STAT_GPU && cfg()->st_gpu_temp; }
 
 static int usage_style(int kind)
 {
     const int local[] = { 0, USAGE_PCT, USAGE_AMOUNT, USAGE_PCT | USAGE_AMOUNT, USAGE_BAR, USAGE_METER, USAGE_GRAPH };
     const int fallback[] = { USAGE_BAR, USAGE_PCT, USAGE_BAR | USAGE_PCT, USAGE_METER };
     int mode = cfg()->st_display[kind];
-    return mode > 0 && mode < (int)ARRAYSIZE(local) ? local[mode] : fallback[cfg()->st_style];
+    int style = mode > 0 && mode < (int)ARRAYSIZE(local) ? local[mode] : fallback[cfg()->st_style];
+    if (gpu_temp_on(kind)) {
+        if (!cfg()->st_gpu) return USAGE_PCT;
+        if (!(style & USAGE_METER)) style |= USAGE_PCT;
+    }
+    return style;
 }
 
 static float bar_gap(void) { return roundf(cfg()->mb_gap * b.s); }
@@ -333,20 +340,20 @@ static void metric_amount(int k, wchar_t *out, int cap)
 
 static float temp_width(void)
 {
-    return ui_text_w(L"100 °C", (int)roundf(font_px() * 0.86f), FW_SEMIBOLD);
+    return ui_text_w(L" · 100 °C", (int)roundf(font_px() * 0.86f), FW_SEMIBOLD);
 }
 
 static float stats_width(int kind)
 {
     float s = b.s, icon = roundf(font_px() * 1.05f) + 3.f * s;
     if (kind == ST_NETWORK) return stats_net_w();
-    if (kind == ST_GPU_TEMP) return icon + temp_width();
     float w = icon;
     int style = usage_style(kind);
     if (style & USAGE_BAR) w += 8.f * s;
     if (style & (USAGE_PCT | USAGE_METER)) w += stats_pct_w() + (style == USAGE_METER ? 8.f : 1.f) * s;
     if (style & USAGE_AMOUNT) w += stats_amount_w(kind) + 2.f * s;
     if (style & USAGE_GRAPH) w += 30.f * s;
+    if (gpu_temp_on(kind)) w += temp_width();
     return w;
 }
 
@@ -401,8 +408,15 @@ static void draw_stats_item(Canvas *c, const El *e, float H, Rgba text)
             ui_draw_text(c, amount, x, cy, text_px, FW_SEMIBOLD, number, UI_LEFT, w);
             x += w + 2.f * s;
         }
-        if (style & USAGE_GRAPH)
+        if (style & USAGE_GRAPH) {
             stats_sparkline(c, x, by, 30.f * s, bh, b.st.hist[kind], b.st.valid ? b.st.nhist : 0, 100.f, lc, s);
+            x += 30.f * s;
+        }
+        if (gpu_temp_on(kind)) {
+            wchar_t t[24] = L" · —";
+            if (b.st.valid && b.st.gpu_celsius >= 0) swprintf(t, ARRAYSIZE(t), L" · %d °C", b.st.gpu_celsius);
+            ui_draw_text(c, t, x, cy, text_px, FW_SEMIBOLD, metric_color(5, -1.f, text), UI_LEFT, temp_width());
+        }
     } else if (kind == ST_NETWORK) {
         wchar_t d[24] = L"\x2014", u[24] = L"\x2014", l1[32], l2[32];
         if (b.st.valid && b.st.net_valid) {
@@ -420,12 +434,7 @@ static void draw_stats_item(Canvas *c, const El *e, float H, Rgba text)
         Rgba cc = metric_color(4, -1.f, text);
         ui_draw_text(c, l1, x, cy - (float)sp * 0.52f, sp, FW_SEMIBOLD, cc, UI_LEFT, stats_net_w());
         ui_draw_text(c, l2, x, cy + (float)sp * 0.52f, sp, FW_SEMIBOLD, cc, UI_LEFT, stats_net_w());
-    } else if (kind == ST_GPU_TEMP) {
-        wchar_t t[12] = L"\x2014";
-        if (b.st.valid && b.st.gpu_celsius >= 0) swprintf(t, ARRAYSIZE(t), L"%d °C", b.st.gpu_celsius);
-        Rgba cc = metric_color(5, -1.f, text);
-        ui_draw_glyph(c, L"ñ11", x + iz * 0.5f, cy, (int)iz, cc);
-        ui_draw_text(c, t, x + iz + 3.f * s, cy, text_px, FW_SEMIBOLD, cc, UI_LEFT, temp_width());
+
     }
 }
 
@@ -534,8 +543,7 @@ static void rebuild(void)
     if (cfg()->st_menubar) {
         if (cfg()->st_net) add(EL_STATS, L"", true, ST_NETWORK, false);
         if (cfg()->st_disk) add(EL_STATS, L"", true, STAT_DISK, false);
-        if (cfg()->st_gpu_temp) add(EL_STATS, L"", true, ST_GPU_TEMP, false);
-        if (cfg()->st_gpu) add(EL_STATS, L"", true, STAT_GPU, false);
+        if (cfg()->st_gpu || cfg()->st_gpu_temp) add(EL_STATS, L"", true, STAT_GPU, false);
         if (cfg()->st_ram) add(EL_STATS, L"", true, STAT_RAM, false);
         if (cfg()->st_cpu) add(EL_STATS, L"", true, STAT_CPU, false);
     }
@@ -576,7 +584,7 @@ static void rebuild(void)
         for (int i = 0; i < b.nel; i++)
             if (b.el[i].w > 0.f) {
                 static const char *const stats_names[] = {
-                    "stats-cpu", "stats-memory", "stats-gpu", "stats-disk", "stats", "stats-temperature"
+                    "stats-cpu", "stats-memory", "stats-gpu", "stats-disk", "stats"
                 };
                 const char *name = b.el[i].kind == EL_STATS ? stats_names[b.el[i].index] : names[b.el[i].kind];
                 trace("menubar item %s %d %d", name, b.win_x + (int)(b.el[i].x + b.el[i].w * 0.5f),
@@ -1155,7 +1163,7 @@ static int open_one(int i, HWND target)
     case EL_CLOCK:
     case EL_DATE:
     case EL_DATE_SOLAR: next = panel_show(PANEL_CALENDAR, &ph); break;
-    case EL_STATS:   next = panel_show(e->index == ST_GPU_TEMP ? PANEL_GPU : stats_panel_for(e->index), &ph); break;
+    case EL_STATS:   next = panel_show(stats_panel_for(e->index), &ph); break;
     case EL_TRAY_APP:
         tray_mirror_invoke(&b.tray[e->index]);
         break;
