@@ -12,6 +12,7 @@
 #include "render/font.h"
 #include "render/icon_source.h"
 #include "shell/shell.h"
+#include "shell/workspace_policy.h"
 #include "system/system.h"
 #include "system/tray_mirror.h"
 #include "ui/menu.h"
@@ -33,15 +34,18 @@
 #define TIMER_WEATHER 2
 #define TIMER_HIDE    3
 #define TIMER_TRAY    4
-#define MAX_EL        96
+#define MAX_EL        64
+#define WORKSPACE_BUTTONS 6
 
 typedef enum {
     EL_SYSTEM, EL_APPNAME, EL_MENU, EL_INPUT, EL_WEATHER, EL_BATTERY, EL_WIFI, EL_VOLUME,
     EL_SEARCH, EL_CONTROL, EL_CLOCK, EL_STATS, EL_DATE, EL_DATE_SOLAR, EL_TRAY_APP,
-    EL_WORKSPACE, EL_WORKSPACE_ADD, EL_WORKSPACE_APP, EL_WORKSPACE_MORE
+    EL_WORKSPACE, EL_WORKSPACE_ADD
 } ElKind;
 
-typedef struct WorkspaceIcon { HWND window; int desktop; Image image; } WorkspaceIcon;
+typedef struct WorkspaceSnapshot {
+    int count, current;
+} WorkspaceSnapshot;
 
 static SRWLOCK workspace_lock = SRWLOCK_INIT;
 static struct {
@@ -66,6 +70,8 @@ enum {
     ID_ABOUT = 100, ID_SYSSETTINGS, ID_DOCKSETTINGS, ID_TASKMGR, ID_SLEEP, ID_RESTART, ID_SHUTDOWN,
     ID_LOCK, ID_SIGNOUT, ID_QUIT_LITEDOCK, ID_FORCEQUIT, ID_LAUNCHPAD,
     ID_MINIMIZE, ID_ZOOM, ID_CLOSEWIN, ID_QUITAPP, ID_HIDE, ID_HIDEOTHERS,
+    ID_CHROME_NEW, ID_CHROME_PRIVATE, ID_CHROME_DOWNLOADS,
+    ID_APP_WINDOW = 1000,
     ID_GENERIC = 2000
 };
 
@@ -95,9 +101,7 @@ static struct {
     bool   volume_ready;
     TrayMirrorEntry tray[TRAY_MIRROR_MAX];
     int    tray_n;
-    int    workspace_count, workspace_current, workspace_n;
-    uint64_t workspace_overflow;
-    WorkspaceIcon workspace[WORKSPACE_WINDOWS];
+    int    workspace_count, workspace_current;
     ULONGLONG device_poll;
     NetState net;
     Stats  st;
@@ -497,7 +501,7 @@ static ElKind bar_group(ElKind kind)
     case EL_BATTERY: case EL_WIFI: case EL_VOLUME: return EL_VOLUME;
     case EL_SEARCH: case EL_CONTROL: return EL_CONTROL;
     case EL_SYSTEM: case EL_APPNAME: return EL_APPNAME;
-    case EL_WORKSPACE: case EL_WORKSPACE_ADD: case EL_WORKSPACE_APP: case EL_WORKSPACE_MORE: return EL_WORKSPACE;
+    case EL_WORKSPACE: case EL_WORKSPACE_ADD: return EL_WORKSPACE;
     default: return kind;
     }
 }
@@ -610,16 +614,15 @@ static void rebuild(void)
             wchar_t label[12];
             swprintf(label, ARRAYSIZE(label), L"%d", i + 1);
             add(EL_WORKSPACE, label, false, i, false);
-            for (int j = 0; j < b.workspace_n; j++)
-                if (b.workspace[j].desktop == i) add(EL_WORKSPACE_APP, L"", false, j, false);
-            if (b.workspace_overflow & (UINT64_C(1) << i))
-                add(EL_WORKSPACE_MORE, L"\x22EF", false, i, false);
         }
         if (!b.workspace_count || b.workspace_count > WORKSPACE_BUTTONS)
             add(EL_WORKSPACE, L"\x22EF", false, -1, false);
         add(EL_WORKSPACE_ADD, L"+", false, 0, false);
     }
-    if (cfg()->mb_app_name && b.app_name[0]) add(EL_APPNAME, b.app_name, false, 0, false);
+    if (cfg()->mb_workspaces && cfg()->mb_app_icon && b.fg && !is_desktop(b.fg))
+        add(EL_APPNAME, L"", false, 0, false);
+    else if (cfg()->mb_app_name && b.app_name[0])
+        add(EL_APPNAME, b.app_name, false, 0, false);
 
     HMENU menu = cfg()->mb_app_menus ? app_menu() : NULL;
     int n = menu ? GetMenuItemCount(menu) : 0;
@@ -668,7 +671,8 @@ static void rebuild(void)
         if (e->kind == EL_SYSTEM) { e->w = roundf(px * 1.25f) + gap; continue; }
         if (e->kind == EL_VOLUME) { e->w = app_icon_size() + gap; continue; }
         if (e->kind == EL_CONTROL) { e->w = roundf(px * 1.3f) + gap; continue; }
-        if (e->kind == EL_TRAY_APP || e->kind == EL_WORKSPACE_APP) { e->w = app_icon_size() + gap; continue; }
+        if (e->kind == EL_TRAY_APP) { e->w = app_icon_size() + gap; continue; }
+        if (e->kind == EL_APPNAME && !e->text[0]) { e->w = app_icon_size() + gap; continue; }
         if (e->kind == EL_STATS) {
             e->w = stats_width(e->index) + gap;
             continue;
@@ -705,7 +709,7 @@ static void rebuild(void)
     if (b.log_layout) {
         static const char *names[] = { "system", "appname", "menu", "input", "weather", "battery", "wifi", "volume",
                                        "search", "control", "clock", "stats", "date", "persian-date", "tray-app",
-                                       "workspace", "workspace-add", "workspace-app", "workspace-more" };
+                                       "workspace", "workspace-add" };
         b.log_layout = false;
         trace("menubar layout begin");
         for (int i = 0; i < b.nel; i++)
@@ -781,7 +785,7 @@ static DWORD WINAPI workspace_scan(void *unused)
     if (target) {
         HRESULT co = CoInitializeEx(NULL, COINIT_MULTITHREADED);
         if (SUCCEEDED(co)) {
-            apps_workspace_snapshot(&snapshot);
+            snapshot.count = apps_workspace_state(&snapshot.current);
             CoUninitialize();
             scanned = true;
         }
@@ -816,39 +820,10 @@ static void workspace_request(HWND target, bool foreground)
 
 static bool workspace_apply(const WorkspaceSnapshot *snapshot)
 {
-    const WorkspaceWindow *windows = snapshot->windows;
-    int count = snapshot->count, current = snapshot->current, n = snapshot->n;
-    bool changed = count != b.workspace_count || current != b.workspace_current || n != b.workspace_n ||
-                   snapshot->overflow != b.workspace_overflow;
-    for (int i = 0; i < n && !changed; i++)
-        changed = windows[i].window != b.workspace[i].window || windows[i].desktop != b.workspace[i].desktop;
-    if (!changed) return false;
-
-    WorkspaceIcon next[WORKSPACE_WINDOWS] = {0};
-    for (int i = 0; i < n; i++) {
-        next[i].window = windows[i].window;
-        next[i].desktop = windows[i].desktop;
-        bool known = false;
-        for (int j = 0; j < b.workspace_n; j++) {
-            if (b.workspace[j].window != windows[i].window) continue;
-            next[i].image = b.workspace[j].image;
-            b.workspace[j].image = (Image){0};
-            known = true;
-            break;
-        }
-        if (!known) {
-            HICON icon = (HICON)GetClassLongPtrW(windows[i].window, GCLP_HICON);
-            if (!icon) icon = (HICON)GetClassLongPtrW(windows[i].window, GCLP_HICONSM);
-            if (icon) icon_render_hicon(icon, &next[i].image);
-        }
-    }
-    for (int j = 0; j < b.workspace_n; j++) image_free(&b.workspace[j].image);
-    memcpy(b.workspace, next, sizeof next);
-    b.workspace_n = n;
-    b.workspace_count = count;
-    b.workspace_overflow = snapshot->overflow;
-    b.workspace_current = current;
-    return true;
+    bool changed = b.workspace_count != snapshot->count || b.workspace_current != snapshot->current;
+    b.workspace_count = snapshot->count;
+    b.workspace_current = snapshot->current;
+    return changed;
 }
 
 static void refresh_facts(bool force)
@@ -1004,11 +979,10 @@ static void render(void)
             panel_volume_icon(c, e->x + e->w * 0.5f, cy, app_icon_size() / 20.f, b.volume_drawn, text);
             continue;
         }
-        if (e->kind == EL_WORKSPACE_APP) {
-            Image *icon = &b.workspace[e->index].image;
+        if (e->kind == EL_APPNAME && !e->text[0]) {
             float px = app_icon_size(), cx = e->x + e->w * 0.5f;
-            if (icon->px && icon->w == icon->h)
-                canvas_image(c, icon, roundf(cx - px * 0.5f), roundf(cy - px * 0.5f), px, 1.f, 1.f);
+            const Image *icon = icon_pick(&b.app_icon, px);
+            if (icon) canvas_image(c, icon, roundf(cx - px * 0.5f), roundf(cy - px * 0.5f), px, 1.f, 1.f);
             else ui_draw_glyph(c, GL_APPWINDOW, cx, cy, (int)px, text);
             continue;
         }
@@ -1251,10 +1225,31 @@ static HMENU system_menu(void)
     return m;
 }
 
-static HMENU appname_menu(HWND target)
+static bool chrome_window(HWND target)
+{
+    wchar_t path[MAX_PATH] = L"";
+    if (!target || !IsWindow(target)) return false;
+    process_path(target, path, ARRAYSIZE(path));
+    const wchar_t *file = wcsrchr(path, L'\\');
+    return _wcsicmp(file ? file + 1 : path, L"chrome.exe") == 0;
+}
+
+static HMENU appname_menu(HWND target, HWND *windows, int *count)
 {
     HMENU m = CreatePopupMenu();
     wchar_t buf[192];
+    *count = target ? apps_menu_windows(target, windows, ITEM_MAX_WINDOWS) : 0;
+    for (int i = 0; i < *count; i++) {
+        if (!GetWindowTextW(windows[i], buf, ARRAYSIZE(buf))) wcscpy(buf, b.app_name);
+        AppendMenuW(m, MF_STRING | (windows[i] == target ? MF_CHECKED : 0), ID_APP_WINDOW + i, buf);
+    }
+    if (*count) AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+    if (chrome_window(target)) {
+        AppendMenuW(m, MF_STRING, ID_CHROME_NEW, L"New Chrome Window");
+        AppendMenuW(m, MF_STRING, ID_CHROME_PRIVATE, L"New Incognito Window");
+        AppendMenuW(m, MF_STRING, ID_CHROME_DOWNLOADS, L"Chrome Downloads");
+        AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+    }
     UINT on = target ? 0 : MF_GRAYED;
     swprintf(buf, 192, L"Hide %ls", b.app_name);
     AppendMenuW(m, MF_STRING | on, ID_HIDE, buf);
@@ -1291,6 +1286,14 @@ static void do_command(int cmd, HWND target)
     case ID_MINIMIZE:     if (target) ShowWindowAsync(target, SW_MINIMIZE); break;
     case ID_ZOOM:         if (target) ShowWindowAsync(target, IsZoomed(target) ? SW_RESTORE : SW_MAXIMIZE); break;
     case ID_CLOSEWIN:     if (target) PostMessageW(target, WM_CLOSE, 0, 0); break;
+    case ID_CHROME_NEW: case ID_CHROME_PRIVATE: case ID_CHROME_DOWNLOADS:
+        if (chrome_window(target)) {
+            if (GetForegroundWindow() != target) apps_activate(target);
+            if (GetForegroundWindow() == target)
+                send_chord(VK_CONTROL, cmd == ID_CHROME_PRIVATE ? VK_SHIFT : 0,
+                           cmd == ID_CHROME_DOWNLOADS ? 'J' : 'N');
+        }
+        break;
     case ID_QUITAPP:
         if (target) {
             GetWindowThreadProcessId(target, &pid);
@@ -1317,8 +1320,7 @@ static int bar_hit(POINT pt, void *ctx)
     if (pt.y < b.y_now || pt.y >= b.y_now + b.win_h || pt.x < b.win_x || pt.x >= b.win_x + b.win_w) return -1;
     int i = hit(pt.x - b.win_x);
     if (i >= 0 && (b.el[i].kind == EL_SEARCH || b.el[i].kind == EL_TRAY_APP ||
-                   b.el[i].kind == EL_WORKSPACE || b.el[i].kind == EL_WORKSPACE_ADD ||
-                   b.el[i].kind == EL_WORKSPACE_APP || b.el[i].kind == EL_WORKSPACE_MORE)) return -1;
+                   b.el[i].kind == EL_WORKSPACE || b.el[i].kind == EL_WORKSPACE_ADD)) return -1;
     return i;
 }
 
@@ -1359,7 +1361,22 @@ static int open_one(int i, HWND target)
     HMENU m = NULL;
     switch (e->kind) {
     case EL_SYSTEM:  m = system_menu(); cmd = menu_track(m, &o, &next); DestroyMenu(m); break;
-    case EL_APPNAME: m = appname_menu(target); cmd = menu_track(m, &o, &next); DestroyMenu(m); break;
+    case EL_APPNAME: {
+        HWND windows[ITEM_MAX_WINDOWS];
+        int count = 0;
+        m = appname_menu(target, windows, &count);
+        cmd = menu_track(m, &o, &next);
+        DestroyMenu(m);
+        if (cmd >= ID_APP_WINDOW && cmd < ID_APP_WINDOW + count) {
+            HWND picked = windows[cmd - ID_APP_WINDOW];
+            DWORD intended = 0, actual = 0;
+            GetWindowThreadProcessId(target, &intended);
+            GetWindowThreadProcessId(picked, &actual);
+            if (intended && intended == actual) apps_activate(picked);
+            cmd = 0;
+        }
+        break;
+    }
     case EL_MENU:
         if (e->index >= 0) {
             HMENU bar = target ? GetMenu(target) : NULL;
@@ -1391,7 +1408,7 @@ static int open_one(int i, HWND target)
     case EL_DATE:
     case EL_DATE_SOLAR: next = panel_show(PANEL_CALENDAR, &ph); break;
     case EL_STATS:   next = panel_show(stats_panel_for(e->index), &ph); break;
-    case EL_TRAY_APP: case EL_WORKSPACE: case EL_WORKSPACE_ADD: case EL_WORKSPACE_APP: case EL_WORKSPACE_MORE:
+    case EL_TRAY_APP: case EL_WORKSPACE: case EL_WORKSPACE_ADD:
         break;
     case EL_SEARCH:
         b.open = -1;
@@ -1522,16 +1539,6 @@ static void workspace_click(const El *item)
         send_chord(VK_LWIN, VK_CONTROL, 'D');
         return;
     }
-    if (item->kind == EL_WORKSPACE_MORE) {
-        send_chord(VK_LWIN, 0, VK_TAB);
-        return;
-    }
-    if (item->kind == EL_WORKSPACE_APP) {
-        HWND window = b.workspace[item->index].window;
-        if (apps_workspace_contains(window)) apps_activate(window);
-        else send_chord(VK_LWIN, 0, VK_TAB);
-        return;
-    }
     int active = -1;
     int count = apps_workspace_state(&active);
     WorkspaceAction action = count == b.workspace_count && active == b.workspace_current
@@ -1577,8 +1584,7 @@ static LRESULT CALLBACK bar_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     case WM_LBUTTONDOWN: {
         int i = hit(GET_X_LPARAM(lp));
         if (i >= 0 && b.el[i].kind == EL_TRAY_APP) tray_mirror_invoke(&b.tray[b.el[i].index]);
-        else if (i >= 0 && (b.el[i].kind == EL_WORKSPACE || b.el[i].kind == EL_WORKSPACE_ADD ||
-                           b.el[i].kind == EL_WORKSPACE_APP || b.el[i].kind == EL_WORKSPACE_MORE)) workspace_click(&b.el[i]);
+        else if (i >= 0 && (b.el[i].kind == EL_WORKSPACE || b.el[i].kind == EL_WORKSPACE_ADD)) workspace_click(&b.el[i]);
         else open_element(i);
         return 0;
     }
@@ -1586,6 +1592,7 @@ static LRESULT CALLBACK bar_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         int index = hit(GET_X_LPARAM(lp));
         if (index >= 0 && b.el[index].kind == EL_STATS) stats_context_menu(index);
         else if (index >= 0 && b.el[index].kind == EL_TRAY_APP) tray_context_menu(index);
+        else if (index >= 0 && b.el[index].kind == EL_APPNAME) open_element(index);
         else if (index >= 0 && (b.el[index].kind == EL_CLOCK || b.el[index].kind == EL_DATE ||
                                 b.el[index].kind == EL_DATE_SOLAR)) settings_open_group(GROUP_WEATHER);
         else if (b.nel && b.el[0].kind == EL_SYSTEM) open_element(0);
@@ -1821,8 +1828,6 @@ void menubar_destroy(void)
 {
     if (!b.hwnd) return;
     tray_mirror_stop();
-    for (int i = 0; i < b.workspace_n; i++) image_free(&b.workspace[i].image);
-    b.workspace_n = 0;
     workspace_request(NULL, false);
     appbar_set(false);
     free_elements();
