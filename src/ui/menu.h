@@ -10,6 +10,7 @@
 typedef struct MenuOpts {
     RECT  anchor;            /* screen rectangle the menu opens from        */
     int   place;             /* POP_BELOW, POP_ABOVE, ...                    */
+    bool  first_glass;        /* Show glass in frame one rather than a second pass. */
     HWND  target;            /* another app's menu: it gets WM_INITMENUPOPUP */
     /* the menu bar: hovering another item, or Left/Right, switches menus */
     HWND  bar;

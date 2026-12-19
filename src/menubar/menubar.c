@@ -1170,7 +1170,8 @@ static int open_one(int i, HWND target)
     El *e = &b.el[i];
     b.open = i;
     b.hot = -1;
-    render();
+    b.dirty = true;
+    app_wake();
     MenuOpts o;
     memset(&o, 0, sizeof o);
     o.anchor = item_rect(e);
@@ -1285,7 +1286,11 @@ static void stats_context_menu(int index)
     AppendMenuW(menu, MF_STRING | (cfg()->st_gpu_temp ? MF_CHECKED : 0), 4102, L"GPU temperature (NVIDIA)");
     AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
     AppendMenuW(menu, MF_STRING, 4103, L"Usage Settings\x2026");
-    int id = menu_track_at(menu, item_rect(&b.el[index]), POP_BELOW_RIGHT);
+    MenuOpts opts = {0};
+    opts.anchor = item_rect(&b.el[index]);
+    opts.place = POP_BELOW_RIGHT;
+    opts.first_glass = true;
+    int id = menu_track(menu, &opts, NULL);
     DestroyMenu(menu);
     if (id == 4103) {
         settings_open_group(GROUP_STATS);
