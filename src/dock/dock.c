@@ -447,69 +447,58 @@ static bool make_launchpad_icon(int px, IconMips *out)
     return ok && icon_from_image(&base, out);
 }
 
-static const wchar_t *tile_glyph(const Item *it)
+static bool load_windows_art_path(const wchar_t *path, IconMips *mips)
 {
-    if (it->recycle_bin) return GL_TRASH;
-    if (_wcsicmp(it->path, L"shell:Downloads") == 0) return GL_DOWNLOAD;
-    const wchar_t *base = wcsrchr(it->match_exe, L'\\');
-    base = base ? base + 1 : it->match_exe;
-    if (_wcsicmp(base, L"explorer.exe") == 0) return GL_FOLDER;
-    if (_wcsicmp(base, L"notepad.exe") == 0 || wcsstr(it->match_aumid, L"WindowsNotepad")) return L"\xF140";
-    if (_wcsicmp(base, L"calc.exe") == 0 || wcsstr(it->match_aumid, L"WindowsCalculator")) return L"\xF141";
-    if (_wcsicmp(base, L"wt.exe") == 0 || wcsstr(it->match_aumid, L"WindowsTerminal")) return L"\xF142";
-    if (_wcsicmp(it->path, L"ms-settings:") == 0 || wcsstr(it->path, L"immersivecontrolpanel")) return L"\xE713";
-    return NULL;
+    return cfg()->icon_tiles ? icon_load_without_shadow(path, d.icon_px, mips) : icon_load(path, d.icon_px, mips);
 }
 
-static bool make_icon_tile(Item *it, bool found)
+static bool load_windows_art(Item *it)
 {
-    const wchar_t *glyph = tile_glyph(it);
-    if (!glyph && !found) glyph = GL_APPWINDOW;
+    if (it->match_aumid[0] && _wcsnicmp(it->path, L"shell:AppsFolder", 16) != 0) {
+        wchar_t app[512];
+        int n = swprintf(app, ARRAYSIZE(app), L"shell:AppsFolder\\%ls", it->match_aumid);
+        if (n > 0 && n < (int)ARRAYSIZE(app) && load_windows_art_path(app, &it->icon)) return true;
+    }
+    if (load_windows_art_path(it->path, &it->icon)) return true;
+    return it->match_exe[0] && _wcsicmp(it->path, it->match_exe) &&
+           load_windows_art_path(it->match_exe, &it->icon);
+}
+
+static void make_icon_tile(Item *it)
+{
+    const Image *src = &it->icon.lv[0];
+    if (!src->px || src->w != src->h) return;
+    int left = src->w, top = src->h, right = 0, bottom = 0;
+    for (int y = 0; y < src->h; y++) for (int x = 0; x < src->w; x++) {
+        if (!(src->px[(size_t)y * (size_t)src->w + (size_t)x] >> 24)) continue;
+        if (x < left) left = x;
+        if (y < top) top = y;
+        if (x >= right) right = x + 1;
+        if (y >= bottom) bottom = y + 1;
+    }
+    int bound = (right - left) > (bottom - top) ? (right - left) : (bottom - top);
+    if (bound < 1 || left >= right || top >= bottom) return;
     int px = 32;
     while (px < d.icon_px && px < 512) px *= 2;
     Canvas cv = {0};
-    if (!canvas_resize(&cv, px, px)) return false;
+    if (!canvas_resize(&cv, px, px)) return;
     canvas_clear(&cv);
     float side = (float)px, inset = side * 0.045f, w = side - 2.f * inset;
-    Rgba top = {0.96f, 0.97f, 0.99f, 1.f}, bottom = {0.78f, 0.83f, 0.9f, 1.f};
-    Rgba outline = {1.f, 1.f, 1.f, 0.65f}, ink = {0.10f, 0.25f, 0.49f, 1.f};
-    if (glyph && (*glyph == *GL_FOLDER || *glyph == *GL_DOWNLOAD)) {
-        top = (Rgba){0.43f, 0.77f, 1.f, 1.f};
-        bottom = (Rgba){0.12f, 0.41f, 0.86f, 1.f};
-        ink = (Rgba){1.f, 1.f, 1.f, 0.95f};
-    } else if (glyph && *glyph == 0xF142) {
-        top = (Rgba){0.27f, 0.33f, 0.41f, 1.f};
-        bottom = (Rgba){0.10f, 0.13f, 0.19f, 1.f};
-        ink = (Rgba){0.91f, 0.97f, 1.f, 1.f};
-    }
-    canvas_rrect(&cv, inset, inset, w, w, side * 0.23f, top, outline, fmaxf(1.f, side * 0.012f));
-    for (int y = 0; y < px; y++) {
-        float t = (float)y / (float)(px - 1);
-        unsigned dr = (unsigned)((top.r - bottom.r) * t * 255.f);
-        unsigned dg = (unsigned)((top.g - bottom.g) * t * 255.f);
-        unsigned db = (unsigned)((top.b - bottom.b) * t * 255.f);
-        for (int x = 0; x < px; x++) {
-            uint32_t p = cv.px[y * px + x], a = p >> 24;
-            unsigned r = (p >> 16) & 255u, g = (p >> 8) & 255u, b = p & 255u;
-            unsigned rr = dr * a / 255u, gg = dg * a / 255u, bb = db * a / 255u;
-            cv.px[y * px + x] = (a << 24) | ((r > rr ? r - rr : 0) << 16)
-                              | ((g > gg ? g - gg : 0) << 8) | (b > bb ? b - bb : 0);
-        }
-    }
-    if (glyph) {
-        ui_draw_glyph(&cv, glyph, side * 0.5f, side * 0.50f, (int)roundf(side * 0.55f), ink);
-        if (it->recycle_bin && !d.bin_empty)
-            canvas_rrect(&cv, side * 0.72f, side * 0.21f, side * 0.12f, side * 0.12f,
-                         side * 0.06f, ink, ink, 0.f);
-    } else canvas_image(&cv, &it->icon.lv[0], side * 0.13f, side * 0.12f, side * 0.74f, 1.f, 1.f);
-    GdiFlush();
+    Rgba fill = {0.94f, 0.95f, 0.97f, 1.f}, outline = {1.f, 1.f, 1.f, 0.82f};
+    canvas_rrect(&cv, inset, inset, w, w, side * 0.23f, fill, outline, fmaxf(1.f, side * 0.009f));
+    float scale = side * 0.70f / (float)bound;
+    canvas_image(&cv, src, (side - (float)(left + right) * scale) * 0.5f,
+                 (side - (float)(top + bottom) * scale) * 0.5f, (float)src->w * scale, 1.f, 1.f);
     Image image = {0};
     bool ok = image_alloc(&image, px, px);
     if (ok) memcpy(image.px, cv.px, (size_t)px * (size_t)px * sizeof *image.px);
     canvas_free(&cv);
-    if (!ok) return false;
-    icon_free(&it->icon);
-    return icon_from_image(&image, &it->icon);
+    IconMips framed = {0};
+    if (ok && icon_from_image(&image, &framed)) {
+        icon_free(&it->icon);
+        it->icon = framed;
+    }
+    image_free(&image);
 }
 
 static void load_missing_icons(void)
@@ -521,10 +510,8 @@ static void load_missing_icons(void)
         else if (it->icon_file[0] && icon_load_file(it->icon_file, d.icon_px, &it->icon))
             it->has_icon = true;
         else {
-            const wchar_t *glyph = cfg()->icon_tiles ? tile_glyph(it) : NULL;
-            it->has_icon = !glyph && icon_load(it->path, d.icon_px, &it->icon);
-            if (cfg()->icon_tiles && make_icon_tile(it, it->has_icon)) it->has_icon = true;
-            else if (glyph) it->has_icon = icon_load(it->path, d.icon_px, &it->icon);
+            it->has_icon = load_windows_art(it);
+            if (it->has_icon && cfg()->icon_tiles) make_icon_tile(it);
         }
     }
 }

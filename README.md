@@ -18,7 +18,7 @@ One small executable, no runtime, no background CPU when you are not touching it
 - Built-in **Inter** font and **Phosphor** icons, close in style to Apple's SF Pro and
   SF Symbols (which Apple licenses for its own platforms only). They look the same on
   every PC; any installed font can be chosen instead.
-- Mac-style icon tiles, with bundled glyphs for common system apps and recognizable app logos. Custom ICOs are unframed. Turn tiles off in Appearance for plain Windows icons.
+- Squircle frames around original Windows app icons, with no substituted graphics. Custom ICOs are unframed. Turn frames off in Appearance for plain Windows icons.
 
 **Dock**
 - Settings: use **Ctrl+F** to find controls by title or category, **Tab / Shift+Tab** to move between controls, and **Arrow keys** to adjust a focused slider. Narrow windows use a Categories menu. Restore Defaults asks for confirmation and does not unpin apps.

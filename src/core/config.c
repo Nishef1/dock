@@ -49,7 +49,7 @@ const Setting kSettings[] = {
     { "dock", "roundness",          NULL,            SET_FLOAT, OFF(roundness),          100,  0,    100,  1,  "%",  NULL, NULL, L"Corner roundness", GROUP_LOOK },
     { "dock", "shadow",             NULL,            SET_FLOAT, OFF(shadow),             55,   0,    100,  1,  "%",  NULL, NULL, L"Dock shadow", GROUP_LOOK },
     { "dock", "icon_shadow",        NULL,            SET_BOOL,  OFF(icon_shadow),        1,    0,    1,    1,  "",   NULL, NULL, L"Icon shadows", GROUP_LOOK },
-    { "dock", "icon_tiles", NULL, SET_BOOL, OFF(icon_tiles), 1, 0, 1, 1, "", NULL, NULL, L"Mac-style icon tiles", GROUP_LOOK },
+    { "dock", "icon_tiles", NULL, SET_BOOL, OFF(icon_tiles), 1, 0, 1, 1, "", NULL, NULL, L"Squircle frames for Windows icons", GROUP_LOOK },
     { "dock", "bin_last", NULL, SET_BOOL, OFF(bin_last), 1, 0, 1, 1, "", NULL, NULL, L"Keep Recycle Bin at the end", GROUP_LOOK },
     { "dock", "labels",             NULL,            SET_BOOL,  OFF(labels),             1,    0,    1,    1,  "",   NULL, NULL, L"App name above the hovered icon", GROUP_LOOK },
     { "dock", "indicators",         NULL,            SET_BOOL,  OFF(indicators),         1,    0,    1,    1,  "",   NULL, NULL, L"Dots under open apps", GROUP_LOOK },
