@@ -147,6 +147,7 @@ typedef struct Ui {
     wchar_t  chars[64];    /* typed this frame */
     int      nchars;
     int      key;          /* virtual key pressed this frame, or 0 */
+    bool     key_control;
     bool     again;        /* a widget wants another frame */
     bool     consumed;     /* a widget took this frame's click */
 } Ui;

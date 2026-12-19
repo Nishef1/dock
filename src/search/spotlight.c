@@ -23,10 +23,15 @@
 #define MAX_FILES 8
 #define W_DIP     680.f
 #define FIELD_DIP 58.f
-#define ROW_DIP   40.f
+#define ROW_DIP   36.f
+#define MAX_RECENT 6
+
+enum { SP_MODE_ALL, SP_MODE_APPS, SP_MODE_FILES, SP_MODE_ACTIONS };
+static wchar_t recent[MAX_RECENT][128];
+static int recent_count;
 
 typedef struct Row {
-    bool    app, dir;
+    bool    app, dir, action;
     wchar_t name[128];
     wchar_t path[MAX_PATH];
 } Row;
@@ -38,7 +43,7 @@ static struct {
     wchar_t  asked[128];        /* the query the index was last given */
     Row      rows[MAX_APPS + MAX_FILES];
     int      nrows, napps;
-    int      sel;
+    int      sel, mode;
     bool     files_current;     /* the file results belong to the query */
     float    hover_y;           /* to tell a moved pointer from a still one */
     int      max_rows;          /* what fits on this screen */
@@ -48,11 +53,30 @@ static Rgba col4(float r, float g, float b, float a) { Rgba c = { r, g, b, a }; 
 
 /* ---------- results ---------- */
 
+static void remember_search(const wchar_t *query)
+{
+    if (!*query) return;
+    int i = 0;
+    for (; i < recent_count; i++) if (!_wcsicmp(recent[i], query)) break;
+    if (i == MAX_RECENT) i--;
+    if (recent_count < MAX_RECENT && i == recent_count) recent_count++;
+    memmove(recent + 1, recent, (size_t)i * sizeof recent[0]);
+    wcscpy(recent[0], query);
+}
+
+static bool match_action(const wchar_t *name, const wchar_t *query)
+{
+    if (!*query) return true;
+    size_t n = wcslen(query);
+    for (; *name; name++) if (!_wcsnicmp(name, query, n)) return true;
+    return false;
+}
+
 static void refresh_rows(void)
 {
     S.nrows = 0;
     AppHit apps[MAX_APPS];
-    int na = launchpad_find(S.query, apps, MAX_APPS);
+    int na = S.mode == SP_MODE_FILES || S.mode == SP_MODE_ACTIONS ? 0 : launchpad_find(S.query, apps, MAX_APPS);
     for (int i = 0; i < na; i++) {
         Row *r = &S.rows[S.nrows++];
         memset(r, 0, sizeof *r);
@@ -63,8 +87,9 @@ static void refresh_rows(void)
     S.napps = S.nrows;
     static SearchHit hits[HIT_MAX];
     wchar_t for_q[128];
-    int nh = index_results(hits, HIT_MAX, for_q, 128);
-    S.files_current = !wcscmp(for_q, S.query);
+    bool files = (S.mode == SP_MODE_ALL || S.mode == SP_MODE_FILES) && app.cfg.sr_enabled;
+    int nh = files ? index_results(hits, HIT_MAX, for_q, 128) : 0;
+    S.files_current = !files || !wcscmp(for_q, S.query);
     if (!S.files_current) nh = 0;
     int cap = S.max_rows > 0 ? S.max_rows : MAX_APPS + MAX_FILES;
     if (S.nrows > cap) S.nrows = S.napps = cap;
@@ -78,6 +103,22 @@ static void refresh_rows(void)
         r->dir = hits[i].dir;
         wcsncpy(r->name, hits[i].name, 127);
         wcsncpy(r->path, hits[i].path, MAX_PATH - 1);
+    }
+    if (S.mode == SP_MODE_ACTIONS) {
+        static const struct { const wchar_t *name, *uri; } actions[] = {
+            {L"Sound settings", L"ms-settings:sound"}, {L"Display settings", L"ms-settings:display"},
+            {L"Network settings", L"ms-settings:network"}, {L"Bluetooth settings", L"ms-settings:bluetooth"},
+            {L"Keyboard settings", L"ms-settings:keyboard"}, {L"Installed apps", L"ms-settings:appsfeatures"},
+            {L"Date and time settings", L"ms-settings:dateandtime"}
+        };
+        for (int i = 0; i < (int)ARRAYSIZE(actions) && S.nrows < cap; i++) {
+            if (!match_action(actions[i].name, S.query)) continue;
+            Row *r = &S.rows[S.nrows++];
+            memset(r, 0, sizeof *r);
+            r->action = true;
+            wcscpy(r->name, actions[i].name);
+            wcscpy(r->path, actions[i].uri);
+        }
     }
     if (S.sel >= S.nrows) S.sel = S.nrows - 1;
     if (S.sel < 0) S.sel = 0;
@@ -115,13 +156,12 @@ static bool has_shell_icon(const Row *r)
 
 /* ---------- acting ---------- */
 
-static void open_row(const Row *r, bool reveal)
+static bool open_row(const Row *r, bool reveal)
 {
-    if (reveal && !r->app) {
+    if (reveal && !r->app && !r->action) {
         wchar_t args[MAX_PATH + 16];
         swprintf(args, MAX_PATH + 16, L"/select,\"%ls\"", r->path);
-        ShellExecuteW(NULL, L"open", L"explorer.exe", args, NULL, SW_SHOWNORMAL);
-        return;
+        return (INT_PTR)ShellExecuteW(NULL, L"open", L"explorer.exe", args, NULL, SW_SHOWNORMAL) > 32;
     }
     SHELLEXECUTEINFOW sei;
     memset(&sei, 0, sizeof sei);
@@ -130,7 +170,9 @@ static void open_row(const Row *r, bool reveal)
     sei.lpVerb = r->dir ? L"explore" : NULL;
     sei.lpFile = r->path;
     sei.nShow = SW_SHOWNORMAL;
-    if (!ShellExecuteExW(&sei)) trace("spotlight: could not open %ls (%lu)", r->path, GetLastError());
+    if (ShellExecuteExW(&sei)) return true;
+    trace("spotlight: could not open item (%lu)", GetLastError());
+    return false;
 }
 
 static void paste(void)
@@ -153,11 +195,19 @@ static void paste(void)
 static void draw(Popup *p, Ui *u)
 {
     Canvas *c = u->c;
-    float s = u->s, ox = p->ox, oy = p->oy, W = W_DIP;
-    p->w = W;
+    float s = u->s, ox = p->ox, oy = p->oy, W = p->w;
 
     /* typing */
     bool enter = false, reveal = false;
+    int previous_mode = S.mode;
+    bool ctrl = u->key_control || (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+    if (ctrl && u->key >= '0' && u->key <= '3') S.mode = u->key - '0';
+    if (S.mode != previous_mode) trace("spotlight: browse mode=%d", S.mode);
+    if (ctrl && u->key == 'R' && recent_count) {
+        int index = 0;
+        for (; index < recent_count; index++) if (!wcscmp(recent[index], S.query)) break;
+        wcscpy(S.query, recent[index < recent_count ? (index + 1) % recent_count : 0]);
+    }
     for (int i = 0; i < u->nchars; i++) {
         wchar_t ch = u->chars[i];
         size_t n = wcslen(S.query);
@@ -166,19 +216,21 @@ static void draw(Popup *p, Ui *u)
             while (n && S.query[n - 1] == L' ') S.query[--n] = 0;
             while (n && S.query[n - 1] != L' ') S.query[--n] = 0;
         }
-        else if (ch == 13 || ch == 10) { enter = true; reveal = (GetKeyState(VK_CONTROL) & 0x8000) != 0; }
+        else if (ch == 13 || ch == 10) { enter = true; reveal = ctrl; }
         else if (ch == 22) paste();
         else if (ch == 1) S.query[0] = 0;                       /* Ctrl+A then typing replaces */
         else if (ch >= 32 && n < 127) { S.query[n] = ch; S.query[n + 1] = 0; }
     }
     u->nchars = 0;
-    if (wcscmp(S.query, S.asked)) {
+    if (wcscmp(S.query, S.asked) || previous_mode != S.mode) {
         wcscpy(S.asked, S.query);
         S.sel = 0;
-        index_query(S.query);
+        if (app.cfg.sr_enabled && (S.mode == SP_MODE_ALL || S.mode == SP_MODE_FILES)) index_query(S.query);
     }
     refresh_rows();
-    if (S.query[0] && !S.files_current) u->again = true;       /* the index is still answering */
+    bool empty = !S.query[0] && S.mode != SP_MODE_ACTIONS;
+    if (empty) S.nrows = 0;
+    if (empty && u->key == VK_UP && recent_count) { wcscpy(S.query, recent[0]); u->again = true; }
     if (u->key == VK_DOWN && S.nrows) S.sel = (S.sel + 1) % S.nrows;
     if (u->key == VK_UP && S.nrows) S.sel = (S.sel + S.nrows - 1) % S.nrows;
 
@@ -200,15 +252,50 @@ static void draw(Popup *p, Ui *u)
         }
         tw = ui_draw_text(c, t, tx, fy + fh * 0.5f, px, FW_NORMAL, u->th.text, UI_LEFT, avail);
     } else {
-        ui_draw_text(c, L"Spotlight Search", tx, fy + fh * 0.5f, px, FW_NORMAL, u->th.text3, UI_LEFT, avail);
+        ui_draw_text(c, L"Search Dock", tx, fy + fh * 0.5f, px, FW_NORMAL, u->th.text3, UI_LEFT, avail);
     }
     if ((GetTickCount() / 530u) % 2u == 0u)
         canvas_fill_rect(c, tx + tw + 1.5f * s, fy + fh * 0.5f - 12.f * s, fmaxf(1.f, 1.5f * s), 24.f * s, u->th.accent);
 
     float y = FIELD_DIP;
-    if (!S.query[0]) {
-        p->h = y;
-        if (enter) p->done = true;
+    ui_separator(u, ox, oy + y * s, W * s);
+    static const wchar_t *const modes[] = {L"All", L"Apps", L"Files", L"Actions"};
+    float chip = fminf(120.f, (W - 28.f) * 0.25f);
+    for (int i = 0; i < (int)ARRAYSIZE(modes); i++) {
+        wchar_t key[16]; swprintf(key, ARRAYSIZE(key), L"Ctrl+%d", i);
+        if (ui_row(u, 701+i, ox + (10.f + chip*i)*s, oy + (y+4.f)*s, (chip-4.f)*s, 28.f*s,
+                   NULL, modes[i], W >= 485.f ? key : NULL, false, true, i == S.mode)) {
+            S.mode = i;
+            S.sel = 0;
+            if (app.cfg.sr_enabled && (i == SP_MODE_ALL || i == SP_MODE_FILES)) index_query(S.query);
+            u->again = true;
+        }
+    }
+    y += 38.f;
+    if (empty) {
+        if (recent_count) {
+            ui_draw_text(c, L"Recent searches", ox + 18.f*s, oy + (y+12.f)*s, (int)lroundf(12.f*s),
+                         FW_SEMIBOLD, u->th.text2, UI_LEFT, 0);
+            if (ui_row(u, 711, ox + (W-76.f)*s, oy + y*s, 66.f*s, 24.f*s, NULL, L"Clear",
+                       NULL, false, true, false)) {
+                SecureZeroMemory(recent, sizeof recent);
+                recent_count = 0;
+                u->again = true;
+            }
+            y += 24.f;
+            for (int i = 0; i < recent_count && i < S.max_rows; i++) {
+                if (ui_row(u, 720+i, ox+10.f*s, oy+y*s, (W-20.f)*s, 28.f*s, GL_SEARCH,
+                           recent[i], NULL, false, true, false)) {
+                    wcscpy(S.query, recent[i]);
+                    u->again = true;
+                }
+                y += 28.f;
+            }
+        }
+        ui_draw_text(c, L"Type to search   •   ↑ Recent searches   •   Esc Close",
+                     ox + 18.f*s, oy + (y+15.f)*s, (int)lroundf(11.f*s), FW_NORMAL, u->th.text2,
+                     UI_LEFT, (W-36.f)*s);
+        p->h = y + 30.f;
         return;
     }
     ui_separator(u, ox, oy + y * s, W * s);
@@ -221,7 +308,7 @@ static void draw(Popup *p, Ui *u)
     for (int i = 0; i < S.nrows; i++) {
         const Row *r = &S.rows[i];
         if (i == 0 || (i == S.napps && S.napps)) {
-            const wchar_t *head = r->app ? L"Applications" : L"Files and Folders";
+            const wchar_t *head = r->action ? L"Actions" : r->app ? L"Applications" : L"Files and Folders";
             ui_draw_text(c, head, ox + 18.f * s, oy + (y + 12.f) * s, (int)lroundf(11.f * s), FW_SEMIBOLD, u->th.text2, UI_LEFT, 0.f);
             y += 22.f;
         }
@@ -238,12 +325,13 @@ static void draw(Popup *p, Ui *u)
             im = launchpad_icon(r->path, isz, &budget, NULL);
         }
         if (im) canvas_image(c, im, icx - isz * 0.5f, icy - isz * 0.5f, isz, 1.f, 1.f);
-        else ui_draw_glyph(c, r->app ? GL_APPWINDOW : file_glyph(r), icx, icy, (int)lroundf(20.f * s), sel ? t1 : u->th.accent);
+        else ui_draw_glyph(c, r->action ? GL_SETTINGS : r->app ? GL_APPWINDOW : file_glyph(r), icx, icy, (int)lroundf(20.f * s), sel ? t1 : u->th.accent);
         float nx = rx + 12.f * s + isz + 12.f * s;
         float nw = ui_draw_text(c, r->name, nx, icy, (int)lroundf(13.5f * s), FW_MEDIUM, t1, UI_LEFT, rw * 0.5f);
         /* where it is: the folder, shortened from the left */
         wchar_t where[MAX_PATH];
-        if (r->app) wcscpy(where, L"Application");
+        if (r->action) wcscpy(where, L"Windows Settings");
+        else if (r->app) wcscpy(where, L"Application");
         else {
             wcsncpy(where, r->path, MAX_PATH - 1);
             where[MAX_PATH - 1] = 0;
@@ -269,8 +357,7 @@ static void draw(Popup *p, Ui *u)
         }
         if (inside && u->released && !u->consumed) {
             u->consumed = true;
-            open_row(r, (GetKeyState(VK_CONTROL) & 0x8000) != 0);
-            p->done = true;
+            if (open_row(r, ctrl)) { remember_search(S.query); p->done = true; }
         }
         y += ROW_DIP;
     }
@@ -306,8 +393,7 @@ static void draw(Popup *p, Ui *u)
     p->h = y;
 
     if (enter && S.nrows) {
-        open_row(&S.rows[S.sel], reveal);
-        p->done = true;
+        if (open_row(&S.rows[S.sel], reveal)) { remember_search(S.query); p->done = true; }
     }
 }
 
@@ -326,6 +412,7 @@ void spotlight_toggle(void)
     memset(S.query, 0, sizeof S.query);
     memset(S.asked, 0, sizeof S.asked);
     S.nrows = S.napps = S.sel = 0;
+    S.mode = SP_MODE_ALL;
     S.hover_y = -1e9f;
     index_query(L"");                         /* starts the index if it is not running */
     POINT pt;
@@ -336,12 +423,14 @@ void spotlight_toggle(void)
     mi.cbSize = sizeof mi;
     GetMonitorInfoW(hm, &mi);
     float s = (float)win_dpi(NULL) / 96.f;
-    int bw = (int)lroundf(W_DIP * s);
+    float width = fminf(W_DIP, (float)(mi.rcWork.right - mi.rcWork.left) / s - 84.f);
+    if (width < 240.f) width = 240.f;
+    int bw = (int)lroundf(width * s);
     int cx = (mi.rcMonitor.left + mi.rcMonitor.right) / 2;
     int top = mi.rcMonitor.top + (mi.rcMonitor.bottom - mi.rcMonitor.top) * 22 / 100;
     /* rows that fit between there and the bottom of the work area, so the
        window grows down and never has to move up */
-    float room = (float)(mi.rcWork.bottom - top) / s - FIELD_DIP - 6.f - 44.f - 40.f - 16.f;
+    float room = (float)(mi.rcWork.bottom - top) / s - FIELD_DIP - 38.f - 6.f - 44.f - 40.f - 16.f;
     S.max_rows = (int)(room / ROW_DIP);
     if (S.max_rows > MAX_APPS + MAX_FILES) S.max_rows = MAX_APPS + MAX_FILES;
     if (S.max_rows < 3) S.max_rows = 3;
@@ -353,8 +442,9 @@ void spotlight_toggle(void)
     p.anchor.right = p.anchor.left + 1;
     p.anchor.bottom = top - (int)lroundf(5.f * s);         /* the popup adds a 5 px gap below its anchor */
     p.anchor.top = p.anchor.bottom - 1;
-    p.w = W_DIP;
-    p.h = FIELD_DIP;
+    p.w = width;
+    int shown = recent_count < S.max_rows ? recent_count : S.max_rows;
+    p.h = FIELD_DIP + 38.f + 30.f + (shown ? 24.f + 28.f*(float)shown : 0.f);
     p.radius = 18.f;
     p.tick_ms = 530;                          /* the caret blinks; nothing else runs while idle */
     S.p = &p;

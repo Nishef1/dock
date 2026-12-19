@@ -135,6 +135,7 @@ disk activity. Network shows either transfer rate or adapter totals. See
   (`%LOCALAPPDATA%\LiteDock\index.bin`) so the next start is instant. Changes are
   followed live as files are created, renamed and deleted.
 - Up / Down to choose, Enter to open, Ctrl+Enter to show the file in File Explorer.
+- Browse with **Ctrl+0** All, **Ctrl+1** Apps, **Ctrl+2** Files, and **Ctrl+3** Windows settings actions. **Ctrl+R** cycles recent successful searches; history stays in memory and can be cleared in the search box.
 - Settings → Search: every drive or only your user folder, hidden files, folders to
   skip (Windows, `node_modules`, `.git`… by default) and the shortcut
   (Alt+Space, Ctrl+Space, Ctrl+Alt+Space or none).

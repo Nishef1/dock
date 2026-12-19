@@ -313,6 +313,11 @@ if ($pt) {
     [System.Windows.Forms.SendKeys]::SendWait("{DOWN}")
     Start-Sleep -Milliseconds 400
     Shot "29-spotlight-down" $area
+    [System.Windows.Forms.SendKeys]::SendWait("^3")
+    Start-Sleep -Milliseconds 300
+    if (-not (Select-String -Path $env:LITEDOCK_TRACE -Pattern 'spotlight: browse mode=3' -Quiet)) {
+        Diagnose "Spotlight Ctrl+3 did not switch to Actions"
+    }
     [System.Windows.Forms.SendKeys]::SendWait("{ESC}")
     Start-Sleep -Milliseconds 600
     if ($p.HasExited) { throw "dock.exe crashed in Spotlight (code $($p.ExitCode))" }

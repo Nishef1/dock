@@ -472,6 +472,7 @@ static void render(Popup *p)
     u->pressed = u->released = false;
     u->wheel = 0.f;
     u->key = 0;
+    u->key_control = false;
     u->nchars = 0;
     int x, y, a;
     pose(p, &x, &y, &a);
@@ -542,6 +543,7 @@ static void feed(Popup *p, const MSG *m)
     case WM_KEYDOWN:
     case WM_SYSKEYDOWN:
         u->key = (int)m->wParam;
+        u->key_control = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
         break;
     case WM_CHAR:
         if (m->wParam == 22) paste(u);
