@@ -20,6 +20,7 @@
 #include "launchpad/launchpad.h"
 #include "search/spotlight.h"
 #include <windowsx.h>
+#include <objbase.h>
 #include <shellapi.h>
 #include <math.h>
 #include <stdio.h>
@@ -28,6 +29,7 @@
 
 #define WM_APP_APPBAR (WM_APP + 2)
 #define WM_APP_SCALE    (WM_APP + 4)
+#define WM_APP_WORKSPACE (WM_APP + 5)
 #define TIMER_TICK    1
 #define TIMER_WEATHER 2
 #define TIMER_HIDE    3
@@ -43,6 +45,20 @@ typedef enum {
 } ElKind;
 
 typedef struct WorkspaceIcon { HWND window; Image image; } WorkspaceIcon;
+
+typedef struct WorkspaceSnapshot {
+    int count, current, n;
+    HWND windows[WORKSPACE_WINDOWS];
+} WorkspaceSnapshot;
+
+static SRWLOCK workspace_lock = SRWLOCK_INIT;
+static struct {
+    HWND target;
+    unsigned generation;
+    bool busy;
+    ULONGLONG requested;
+    WorkspaceSnapshot snapshot;
+} workspace_job;
 
 typedef struct El {
     ElKind  kind;
@@ -756,12 +772,58 @@ void menubar_volume_changed(float volume, bool mute)
     if (b.shown && cfg()->mb_volume) { b.dirty = true; app_wake(); }
 }
 
-static bool workspace_refresh(void)
+static DWORD WINAPI workspace_scan(void *unused)
 {
-    HWND windows[WORKSPACE_WINDOWS] = {0};
-    int current = -1;
-    int count = cfg()->mb_workspaces ? apps_workspace_state(&current) : 0;
-    int n = cfg()->mb_workspaces ? apps_workspace_windows(windows, ARRAYSIZE(windows)) : 0;
+    (void)unused;
+    AcquireSRWLockExclusive(&workspace_lock);
+    HWND target = workspace_job.target;
+    unsigned generation = workspace_job.generation;
+    ReleaseSRWLockExclusive(&workspace_lock);
+
+    WorkspaceSnapshot snapshot = {0};
+    snapshot.current = -1;
+    bool scanned = false;
+    if (target) {
+        HRESULT co = CoInitializeEx(NULL, COINIT_MULTITHREADED);
+        if (SUCCEEDED(co)) {
+            snapshot.n = apps_workspace_snapshot(snapshot.windows, ARRAYSIZE(snapshot.windows),
+                                                  &snapshot.count, &snapshot.current);
+            CoUninitialize();
+            scanned = true;
+        }
+    }
+
+    AcquireSRWLockExclusive(&workspace_lock);
+    if (scanned && workspace_job.target == target && workspace_job.generation == generation) {
+        workspace_job.snapshot = snapshot;
+        PostMessageW(target, WM_APP_WORKSPACE, generation, 0);
+    }
+    workspace_job.busy = false;
+    ReleaseSRWLockExclusive(&workspace_lock);
+    return 0;
+}
+
+static void workspace_request(HWND target, bool foreground)
+{
+    ULONGLONG now = GetTickCount64();
+    AcquireSRWLockExclusive(&workspace_lock);
+    if (workspace_job.target != target) {
+        workspace_job.target = target;
+        workspace_job.generation++;
+        workspace_job.requested = 0;
+    }
+    if (target && !workspace_job.busy &&
+        (!workspace_job.requested || now - workspace_job.requested >= (foreground ? 1000u : 4000u))) {
+        workspace_job.requested = now;
+        workspace_job.busy = QueueUserWorkItem(workspace_scan, NULL, WT_EXECUTEDEFAULT) != FALSE;
+    }
+    ReleaseSRWLockExclusive(&workspace_lock);
+}
+
+static bool workspace_apply(const WorkspaceSnapshot *snapshot)
+{
+    const HWND *windows = snapshot->windows;
+    int count = snapshot->count, current = snapshot->current, n = snapshot->n;
     bool changed = count != b.workspace_count || current != b.workspace_current || n != b.workspace_n;
     for (int i = 0; i < n && !changed; i++) changed = windows[i] != b.workspace[i].window;
     if (!changed) return false;
@@ -816,8 +878,8 @@ static void refresh_facts(bool force)
     b.net = net;
     menubar_usage_changed();
     read_weather(wx, 24, &code, &day);
-    bool workspaces_changed = workspace_refresh();
-    if (force || workspaces_changed || wcscmp(clock, b.clock) || wcscmp(date, b.date) || wcscmp(solar, b.solar) || wcscmp(lang, b.lang) || pct != b.battery || bat.charging != b.charging ||
+    workspace_request(b.shown && cfg()->mb_workspaces && !app.fullscreen ? b.hwnd : NULL, false);
+    if (force || wcscmp(clock, b.clock) || wcscmp(date, b.date) || wcscmp(solar, b.solar) || wcscmp(lang, b.lang) || pct != b.battery || bat.charging != b.charging ||
         wcscmp(wx, b.weather) || code != b.weather_code || day != b.weather_day || net_changed) {
         wcscpy(b.clock, clock);
         wcscpy(b.date, date);
@@ -1543,6 +1605,20 @@ static LRESULT CALLBACK bar_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         }
         if (lp) MessageBeep(MB_ICONINFORMATION);
         return 0;
+    case WM_APP_WORKSPACE: {
+        WorkspaceSnapshot snapshot;
+        AcquireSRWLockShared(&workspace_lock);
+        bool valid = workspace_job.target == h && workspace_job.generation == (unsigned)wp;
+        snapshot = workspace_job.snapshot;
+        ReleaseSRWLockShared(&workspace_lock);
+        if (valid && b.shown && cfg()->mb_workspaces && !app.fullscreen && workspace_apply(&snapshot)) {
+            b.hot = -1;
+            b.log_layout = true;
+            rebuild();
+            app_wake();
+        }
+        return 0;
+    }
     case WM_TIMER:
         if (wp == TIMER_TRAY) {
             if (!hiding() || b.reveal > 0.01f) tray_mirror_request(b.hwnd, (int)cfg()->mb_tray_limit);
@@ -1632,6 +1708,7 @@ void menubar_fullscreen_changed(void)
     if (!b.shown) return;
     tray_schedule();
     if (app.fullscreen) {
+        workspace_request(NULL, false);
         ShowWindow(b.hwnd, SW_HIDE);
         ShowWindow(b.backdrop, SW_HIDE);
     } else {
@@ -1648,6 +1725,7 @@ void menubar_foreground_changed(HWND fg)
     GetClassNameW(fg, cls, 64);
     if (!wcscmp(cls, L"Shell_TrayWnd") || !wcscmp(cls, L"Windows.UI.Core.CoreWindow")) return;
     b.fg = fg;
+    if (b.shown && cfg()->mb_workspaces && !app.fullscreen) workspace_request(b.hwnd, true);
     wchar_t exe[MAX_PATH] = L"";
     if (is_desktop(fg)) wcscpy(b.app_name, L"Desktop");
     else {
@@ -1676,6 +1754,7 @@ void menubar_apply(void)
             ShowWindow(b.backdrop, SW_HIDE);
             appbar_set(false);
             tray_schedule();
+            workspace_request(NULL, false);
             glass_free(&b.glass);
             return;
         }
@@ -1713,6 +1792,7 @@ bool menubar_create(void)
     b.hot = b.open = -1;
     b.bd_kind = -1;
     b.battery = -1;
+    b.workspace_current = -1;
     b.weather_code = -1;
     b.reveal = 1.f;
     b.reveal_want = true;
@@ -1740,7 +1820,7 @@ void menubar_destroy(void)
     tray_mirror_stop();
     for (int i = 0; i < b.workspace_n; i++) image_free(&b.workspace[i].image);
     b.workspace_n = 0;
-    apps_workspace_stop();
+    workspace_request(NULL, false);
     appbar_set(false);
     free_elements();
     icon_free(&b.app_icon);

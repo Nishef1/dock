@@ -106,32 +106,32 @@ static bool is_app_window(HWND h)
 
 static const GUID kWorkspaceManager = {0xaa509086, 0x5ca9, 0x4c25, {0x8f,0x95,0x58,0x9d,0x3c,0x07,0xb4,0x8a}};
 static const GUID kWorkspaceInterface = {0xa5cd92ff, 0x29be, 0x454c, {0x8d,0x94,0xd8,0x28,0x79,0xfb,0x3f,0x1b}};
-static IVirtualDesktopManager *workspace_manager;
 static const wchar_t workspace_key[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\VirtualDesktops";
 
 static IVirtualDesktopManager *workspace_get(void)
 {
-    if (!workspace_manager)
-        CoCreateInstance(&kWorkspaceManager, NULL, CLSCTX_ALL, &kWorkspaceInterface,
-                         (void **)&workspace_manager);
-    return workspace_manager;
+    IVirtualDesktopManager *manager = NULL;
+    CoCreateInstance(&kWorkspaceManager, NULL, CLSCTX_ALL, &kWorkspaceInterface,
+                     (void **)&manager);
+    return manager;
 }
 
-bool apps_workspace_contains(HWND window)
+static bool workspace_contains(IVirtualDesktopManager *manager, HWND window)
 {
     BOOL current = FALSE;
-    IVirtualDesktopManager *manager = workspace_get();
     return window && IsWindow(window) && manager &&
         SUCCEEDED(IVirtualDesktopManager_IsWindowOnCurrentVirtualDesktop(manager, window, &current)) && current;
 }
 
-void apps_workspace_stop(void)
+bool apps_workspace_contains(HWND window)
 {
-    if (workspace_manager) IVirtualDesktopManager_Release(workspace_manager);
-    workspace_manager = NULL;
+    IVirtualDesktopManager *manager = workspace_get();
+    bool current = workspace_contains(manager, window);
+    if (manager) IVirtualDesktopManager_Release(manager);
+    return current;
 }
 
-int apps_workspace_state(int *active)
+static int workspace_state(IVirtualDesktopManager *manager, int *active)
 {
     GUID ids[64], current = {0}, zero = {0};
     DWORD size = sizeof ids;
@@ -145,8 +145,7 @@ int apps_workspace_state(int *active)
         for (int j = 0; j < i; j++) if (memcmp(&ids[i], &ids[j], sizeof current) == 0) return 0;
     }
     HWND foreground = GetForegroundWindow();
-    IVirtualDesktopManager *manager = workspace_get();
-    bool known = manager && is_app_window(foreground) && apps_workspace_contains(foreground) &&
+    bool known = manager && is_app_window(foreground) && workspace_contains(manager, foreground) &&
                  SUCCEEDED(IVirtualDesktopManager_GetWindowDesktopId(manager, foreground, &current));
     if (!known) {
         size = sizeof current;
@@ -173,7 +172,16 @@ int apps_workspace_state(int *active)
     return 0;
 }
 
+int apps_workspace_state(int *active)
+{
+    IVirtualDesktopManager *manager = workspace_get();
+    int count = workspace_state(manager, active);
+    if (manager) IVirtualDesktopManager_Release(manager);
+    return count;
+}
+
 typedef struct WorkspaceWindows {
+    IVirtualDesktopManager *manager;
     HWND *windows;
     DWORD pids[12];
     int count, cap;
@@ -188,18 +196,21 @@ static BOOL CALLBACK workspace_window(HWND window, LPARAM data)
     HWND core = FindWindowExW(window, NULL, L"Windows.UI.Core.CoreWindow", NULL);
     if (core) GetWindowThreadProcessId(core, &pid);
     for (int i = 0; i < list->count; i++) if (list->pids[i] == pid) return TRUE;
-    if (!apps_workspace_contains(window)) return TRUE;
+    if (!workspace_contains(list->manager, window)) return TRUE;
     list->pids[list->count] = pid;
     list->windows[list->count++] = window;
     return list->count < list->cap;
 }
 
-int apps_workspace_windows(HWND *windows, int cap)
+int apps_workspace_snapshot(HWND *windows, int cap, int *count, int *active)
 {
     WorkspaceWindows list = {0};
+    list.manager = workspace_get();
     list.windows = windows;
     list.cap = cap < (int)ARRAYSIZE(list.pids) ? cap : (int)ARRAYSIZE(list.pids);
-    if (windows && list.cap > 0 && workspace_get()) EnumWindows(workspace_window, (LPARAM)&list);
+    *count = workspace_state(list.manager, active);
+    if (windows && list.cap > 0 && list.manager) EnumWindows(workspace_window, (LPARAM)&list);
+    if (list.manager) IVirtualDesktopManager_Release(list.manager);
     return list.count;
 }
 
