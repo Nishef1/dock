@@ -1,4 +1,5 @@
 #include "shell.h"
+#include "core/platform.h"
 #include <shellapi.h>
 #include <shobjidl.h>
 #include <propsys.h>
@@ -275,7 +276,19 @@ void apps_close(Item *it)
         PostMessageW(it->wins[i], WM_CLOSE, 0, 0);
 }
 
-bool launch_item(const Item *it)
+bool apps_can_run_as_admin(const Item *it)
+{
+    if (!it || it->kind != ITEM_APP || !it->path[0] || it->match_aumid[0] ||
+        is_shell_path(it->path)) return false;
+    const wchar_t *ext = wcsrchr(it->path, L'.');
+    if (!ext) return false;
+    if (!_wcsicmp(ext, L".exe")) return true;
+    if (_wcsicmp(ext, L".lnk")) return false;
+    const wchar_t *target_ext = wcsrchr(it->match_exe, L'.');
+    return target_ext && !_wcsicmp(target_ext, L".exe");
+}
+
+static bool shell_launch(const Item *it, HWND owner, const wchar_t *verb)
 {
     wchar_t dir[PATH_CAP];
     dir[0] = 0;
@@ -292,10 +305,22 @@ bool launch_item(const Item *it)
     SHELLEXECUTEINFOW sei;
     memset(&sei, 0, sizeof sei);
     sei.cbSize = sizeof sei;
-    sei.fMask = SEE_MASK_FLAG_NO_UI | SEE_MASK_ASYNCOK;
+    sei.fMask = SEE_MASK_ASYNCOK | (verb ? 0 : SEE_MASK_FLAG_NO_UI);
+    sei.hwnd = owner;
+    sei.lpVerb = verb;
     sei.lpFile = it->path;
     sei.lpParameters = it->args[0] ? it->args : NULL;
     sei.lpDirectory = dir[0] ? dir : NULL;
     sei.nShow = SW_SHOWNORMAL;
     return ShellExecuteExW(&sei) != FALSE;
+}
+
+bool launch_item(const Item *it)
+{
+    return shell_launch(it, NULL, NULL);
+}
+
+bool apps_run_as_admin(const Item *it, HWND owner)
+{
+    return apps_can_run_as_admin(it) && shell_launch(it, owner, L"runas");
 }

@@ -33,7 +33,7 @@ enum {
     ID_OPEN = 100, ID_SHOWFOLDER, ID_PIN, ID_UNPIN, ID_QUIT_APP, ID_EMPTY_BIN,
     ID_AUTOHIDE, ID_INTELLIHIDE, ID_MAGNIFY, ID_POS_LEFT, ID_POS_BOTTOM, ID_POS_RIGHT,
     ID_SETTINGS, ID_EXIT, ID_ADD_SEPARATOR, ID_REMOVE_SEPARATOR,
-    ID_PICK_APP, ID_EDIT_ICON, ID_RESET_ICON, ID_SHORTCUT0 = 200,
+    ID_PICK_APP, ID_EDIT_ICON, ID_RESET_ICON, ID_RUN_AS_ADMIN, ID_SHORTCUT0 = 200,
     ID_WINDOW0 = 300,
     ID_FILE0 = 400
 };
@@ -1331,6 +1331,7 @@ static void show_menu(int idx)
         if (windows) AppendMenuW(m, MF_SEPARATOR, 0, NULL);
         bool bin = is_recycle_bin(selected.path);
         if (selected.path[0]) AppendMenuW(m, MF_STRING, ID_OPEN, bin ? L"Open Recycle Bin" : selected.nwin ? L"Open Again" : L"Open");
+        if (apps_can_run_as_admin(&selected)) AppendMenuW(m, MF_STRING, ID_RUN_AS_ADMIN, L"Run as administrator");
         if (!is_shell_path(selected.path) && GetFileAttributesW(selected.path) != INVALID_FILE_ATTRIBUTES)
             AppendMenuW(m, MF_STRING, ID_SHOWFOLDER, L"Show in File Explorer");
         if (selected.nwin) AppendMenuW(m, MF_STRING, ID_QUIT_APP,
@@ -1423,6 +1424,9 @@ static void show_menu(int idx)
         break;
     case ID_OPEN:
         if (it && launch_item(it)) start_bounce(it);
+        break;
+    case ID_RUN_AS_ADMIN:
+        if (it && apps_run_as_admin(&selected, d.hwnd)) dock_windows_changed();
         break;
     case ID_SHOWFOLDER:
         if (it) {

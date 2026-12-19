@@ -28,6 +28,8 @@ void apps_click(Item *it);
 void apps_close(Item *it);
 void apps_activate(HWND h);
 bool launch_item(const Item *it);
+bool apps_can_run_as_admin(const Item *it);
+bool apps_run_as_admin(const Item *it, HWND owner);
 
 
 bool folder_path(const wchar_t *path, wchar_t *out, int cap);
