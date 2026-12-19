@@ -15,6 +15,7 @@
 #define GL_SEARCH      L"\xE721"
 #define GL_REFRESH     L"\xE72C"
 #define GL_LOCK        L"\xE72E"
+#define GL_ENVELOPE    L"ñ48"
 #define GL_CHECK       L"\xE73E"
 #define GL_MUTE        L"\xE74F"
 #define GL_KEYBOARD    L"\xE765"

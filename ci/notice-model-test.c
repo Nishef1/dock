@@ -5,6 +5,21 @@
 #include <assert.h>
 int main(void)
 {
+    const NoticeRect screen = {-1920, 31, 0, 1040};
+    NoticePoint top_left = notice_origin(screen, 340, 77, 12, NOTICE_TOP_LEFT);
+    NoticePoint bottom_right = notice_origin(screen, 340, 77, 12, NOTICE_BOTTOM_RIGHT);
+    NoticePoint center = notice_origin(screen, 340, 77, 12, NOTICE_TOP_CENTER);
+    assert(top_left.x == -1908 && top_left.y == 43);
+    assert(bottom_right.x == -352 && bottom_right.y == 951);
+    assert(center.x == -1130 && center.y == 43);
+    NoticePoint left = notice_offset(NOTICE_BOTTOM_RIGHT, NOTICE_FROM_LEFT);
+    NoticePoint below = notice_offset(NOTICE_BOTTOM_RIGHT, NOTICE_FROM_BOTTOM);
+    NoticePoint auto_top = notice_offset(NOTICE_TOP_CENTER, NOTICE_FROM_EDGE);
+    NoticePoint auto_right = notice_offset(NOTICE_TOP_RIGHT, NOTICE_FROM_EDGE);
+    assert(left.x == -1 && left.y == 0);
+    assert(below.x == 0 && below.y == 1);
+    assert(auto_top.x == 0 && auto_top.y == -1);
+    assert(auto_right.x == 1 && auto_right.y == 0);
     const NoticePose start = notice_pose(0.f, false);
     const NoticePose half = notice_pose(0.5f, false);
     const NoticePose final = notice_pose(1.f, false);

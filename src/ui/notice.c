@@ -21,6 +21,7 @@ static struct {
     bool animating, closing, tracking;
     float elapsed, seconds, dpi;
     int x, y, body_w, body_h, pad;
+    NoticePoint movement;
     wchar_t drive;
     RECT close, open;
     wchar_t title[96], body[144];
@@ -96,7 +97,7 @@ static void paint(void)
     ui_theme(&t, app.dark);
     canvas_clear(c);
     Glass g = {0};
-    if (app.cfg.style != 4 && !app.fullscreen) {
+    if (app.cfg.style != STYLE_SOLID && !app.fullscreen) {
         HWND exclude[10];
         int n = app_windows(exclude, ARRAYSIZE(exclude));
         RECT rc = {N.x, N.y, N.x+c->w, N.y+c->h};
@@ -110,7 +111,7 @@ static void paint(void)
     float tile = 35.f*s, x = p + 14.f*s, y = p + 14.f*s;
     canvas_rrect(c, x, y, tile, tile, 10.f*s, blue, edge, s);
     canvas_rrect(c, x+s, y+s, tile-2.f*s, tile-2.f*s, 9.f*s, purple, blue, 0.f);
-    ui_draw_glyph(c, N.drive ? GL_DISK : GL_CHECK, x+tile*.5f, y+tile*.5f, (int)roundf(19.f*s), white);
+    ui_draw_glyph(c, N.drive ? GL_DISK : GL_ENVELOPE, x+tile*.5f, y+tile*.5f, (int)roundf(19.f*s), white);
     float tx = x + tile + 11.f*s;
     ui_draw_text(c, N.title, tx, p+26.f*s, (int)roundf(14.f*s), FW_SEMIBOLD, t.text, UI_LEFT,
                  w - 101.f*s);
@@ -163,8 +164,11 @@ static void show(const wchar_t *title, const wchar_t *body, wchar_t drive)
     if (mb && IsWindowVisible(mb) && GetWindowRect(mb, &bar) &&
         bar.left < work.right && bar.right > work.left && bar.top >= mon.top-1 && bar.bottom > top)
         top = bar.bottom;
-    N.x = work.right-N.body_w-N.pad-(int)roundf(12.f*s);
-    N.y = top-N.pad+(int)roundf(12.f*s);
+    NoticeRect area = {work.left, top, work.right, work.bottom};
+    NoticePoint origin = notice_origin(area, N.body_w, N.body_h, (int)roundf(12.f*s), app.cfg.notice_position);
+    N.movement = notice_offset(app.cfg.notice_position, app.cfg.notice_direction);
+    N.x = origin.x - N.pad;
+    N.y = origin.y - N.pad;
     if (!canvas_resize(&N.c, N.body_w+2*N.pad, N.body_h+2*N.pad)) { notice_shutdown(); return; }
     set_window_plain(N.h);
     paint();
@@ -187,13 +191,15 @@ void notice_frame(float dt)
         N.animating = false;
         if (N.closing) { notice_shutdown(); return; }
     }
-    canvas_present_alpha(&N.c, N.h, N.x + (int)roundf(10.f*N.dpi*pose.shift),
-                         N.y - (int)roundf(3.f*N.dpi*pose.shift), (int)roundf(255.f*pose.opacity));
+    int travel = (int)roundf(28.f * N.dpi * pose.shift);
+    int x = N.x + N.movement.x * travel, y = N.y + N.movement.y * travel;
+    int alpha = (int)roundf(255.f * pose.opacity);
+    if (!layered_pose(&N.c, N.h, x, y, alpha)) canvas_present_alpha(&N.c, N.h, x, y, alpha);
 }
 
 void notice_preview(void)
 {
-    show(APP_NAME L" notification preview", L"This is an example banner. No apps were accessed.", 0);
+    show(L"Test email notification", L"Example from Dock. No email account was accessed.", 0);
 }
 
 void notice_device_event(WPARAM event, LPARAM detail)

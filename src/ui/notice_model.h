@@ -4,6 +4,43 @@
 #include <stdbool.h>
 
 typedef struct NoticePose { float opacity, shift; } NoticePose;
+typedef struct NoticePoint { int x, y; } NoticePoint;
+typedef struct NoticeRect { int left, top, right, bottom; } NoticeRect;
+
+enum {
+    NOTICE_TOP_RIGHT, NOTICE_TOP_LEFT, NOTICE_TOP_CENTER,
+    NOTICE_BOTTOM_RIGHT, NOTICE_BOTTOM_LEFT, NOTICE_BOTTOM_CENTER
+};
+enum { NOTICE_FROM_EDGE, NOTICE_FROM_TOP, NOTICE_FROM_BOTTOM, NOTICE_FROM_LEFT, NOTICE_FROM_RIGHT };
+
+static inline NoticePoint notice_origin(NoticeRect area, int width, int height, int margin, int position)
+{
+    bool left = position == NOTICE_TOP_LEFT || position == NOTICE_BOTTOM_LEFT;
+    bool center = position == NOTICE_TOP_CENTER || position == NOTICE_BOTTOM_CENTER;
+    bool bottom = position >= NOTICE_BOTTOM_RIGHT && position <= NOTICE_BOTTOM_CENTER;
+    int x = left ? area.left + margin : center ? area.left + (area.right - area.left - width) / 2
+                                                   : area.right - width - margin;
+    int y = bottom ? area.bottom - height - margin : area.top + margin;
+    return (NoticePoint){x, y};
+}
+
+static inline NoticePoint notice_offset(int position, int direction)
+{
+    if (direction == NOTICE_FROM_EDGE) {
+        switch (position) {
+        case NOTICE_TOP_LEFT: case NOTICE_BOTTOM_LEFT: direction = NOTICE_FROM_LEFT; break;
+        case NOTICE_TOP_CENTER: direction = NOTICE_FROM_TOP; break;
+        case NOTICE_BOTTOM_CENTER: direction = NOTICE_FROM_BOTTOM; break;
+        default: direction = NOTICE_FROM_RIGHT; break;
+        }
+    }
+    switch (direction) {
+    case NOTICE_FROM_TOP: return (NoticePoint){0, -1};
+    case NOTICE_FROM_BOTTOM: return (NoticePoint){0, 1};
+    case NOTICE_FROM_LEFT: return (NoticePoint){-1, 0};
+    default: return (NoticePoint){1, 0};
+    }
+}
 
 static inline NoticePose notice_pose(float time, bool closing)
 {

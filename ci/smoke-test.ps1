@@ -375,12 +375,18 @@ Start-Sleep -Milliseconds 500
 $smallSettings = WinRect "LiteDockSettings"
 if (-not $smallSettings) { Diagnose "Settings disappeared during resize" }
 Shot "33-settings-compact" (Pad $smallSettings 8)
+SetIni "notice_position" "bottom-right"
+SetIni "notice_direction" "left"
+Start-Sleep -Milliseconds 700
 [System.Windows.Forms.SendKeys]::SendWait("^fpreview notification")
 Start-Sleep -Milliseconds 300
 [System.Windows.Forms.SendKeys]::SendWait("{TAB}{ENTER}")
 Start-Sleep -Milliseconds 400
 $notice = WinRect "LiteDockNotice"
 if (-not $notice) { Diagnose "Notification preview did not open from Settings" }
+if ($notice.Top -lt $screen.Height / 2 -or $notice.Left -lt $screen.Width / 2) {
+    Diagnose "Notification preview did not use the saved bottom-right position"
+}
 if ([W]::GetForegroundWindow() -ne $settingsWindow) { Diagnose "Notification banner took keyboard focus" }
 Shot "34-notification-preview" (Pad $notice 10)
 [System.Windows.Forms.SendKeys]::SendWait("{ESC}")
