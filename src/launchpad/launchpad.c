@@ -168,15 +168,9 @@ static int by_name(const void *a, const void *b)
                            ((const LpApp *)a)->name, -1, ((const LpApp *)b)->name, -1, NULL, NULL, 0) - 2;
 }
 
-typedef struct { HWND notify; wchar_t *folders; } LaunchScan;
-
 static DWORD WINAPI scan_thread(void *arg)
 {
-    LaunchScan *job = arg;
-    HWND notify = job->notify;
-    wchar_t *folders = job->folders;
-    free(job);
-    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+    wchar_t *folders = arg;
     HRESULT co = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
     LpApp *list = calloc(LP_MAX, sizeof *list);
     int n = 0;
@@ -204,33 +198,25 @@ static DWORD WINAPI scan_thread(void *arg)
     free(folders);
     if (SUCCEEDED(co)) CoUninitialize();
     InterlockedExchange(&L.busy, 0);
-    if (notify) PostMessageW(notify, WM_LAUNCHPAD_WARM, 0, 0);
     popup_invalidate();
     return 0;
 }
 
-static void start_scan(HWND notify)
+void launchpad_refresh(void)
 {
     if (!L.lock_ok) {
         InitializeCriticalSection(&L.lock);
         L.lock_ok = true;
     }
     if (InterlockedCompareExchange(&L.busy, 1, 0) != 0) return;
-    LaunchScan *job = calloc(1, sizeof *job);
-    if (job) {
-        job->notify = notify;
-        job->folders = _wcsdup(app.cfg.lp_folders);
-    }
-    HANDLE t = job && job->folders ? CreateThread(NULL, 0, scan_thread, job, 0, NULL) : NULL;
+    wchar_t *folders = _wcsdup(app.cfg.lp_folders);
+    HANDLE t = folders ? CreateThread(NULL, 0, scan_thread, folders, 0, NULL) : NULL;
     if (t) CloseHandle(t);
     else {
-        if (job) { free(job->folders); free(job); }
+        free(folders);
         InterlockedExchange(&L.busy, 0);
     }
 }
-
-void launchpad_refresh(void) { start_scan(NULL); }
-void launchpad_warm_start(HWND notify) { start_scan(notify); }
 
 /* ---------- icons ---------- */
 
@@ -353,17 +339,6 @@ static IconSlot *icon_for(const wchar_t *path, int px, int *budget, bool visible
     }
     ReleaseSRWLockExclusive(&icon_lock);
     return NULL;
-}
-
-void launchpad_warm_icons(UINT dpi)
-{
-    int budget = 8;
-    int px = (int)ceilf(47.f * (float)dpi / 96.f);
-    if (!L.lock_ok) return;
-    EnterCriticalSection(&L.lock);
-    for (int i = 0; i < L.n && i < 8; i++)
-        (void)icon_for(L.list[i].path, px, &budget, false);
-    LeaveCriticalSection(&L.lock);
 }
 
 /* ---------- for Spotlight ---------- */
@@ -934,8 +909,9 @@ static void draw_floating(Popup *p, Ui *u)
     int rows = (int)fmaxf(1.f, fminf(4.f, floorf((h - 112.f*s)/(84.f*s))));
     int per = cols * rows;
     EnterCriticalSection(&L.lock);
-    L.nf = 0;
-    for (int i = 0; i < L.n; i++)
+    const bool all_apps = !L.float_category && !L.query[0];
+    L.nf = all_apps ? L.n : 0;
+    if (!all_apps) for (int i = 0; i < L.n; i++)
         if ((!L.float_category || float_category(L.list[i].path) == L.float_category) &&
             contains_i(L.list[i].name, L.query)) L.filtered[L.nf++] = i;
     if (reset) L.float_selected = L.page = 0;
@@ -967,7 +943,7 @@ static void draw_floating(Popup *p, Ui *u)
     int budget = per;
     for (int j = 0; j < per && L.page*per+j < L.nf; j++) {
         int k = L.page*per+j, ident = 100+j;
-        const LpApp *a = &L.list[L.filtered[k]];
+        const LpApp *a = &L.list[all_apps ? k : L.filtered[k]];
         float left = start + (float)(j%cols)*cell, top = y + (64.f + (float)(j/cols)*84.f)*s;
         float cx = left + cell*0.5f, sz = 47.f*s;
         if (ui_row(u, ident, left + 2.f*s, top, cell - 4.f*s, 76.f*s,
@@ -981,7 +957,7 @@ static void draw_floating(Popup *p, Ui *u)
         ui_draw_text(u->c, a->name, cx, top + 63.f*s, (int)lroundf(11.f*s),
                      FW_MEDIUM, u->th.text, UI_CENTER, cell - 9.f*s);
     }
-    if (enter && L.nf && !p->done) p->done = launch(&L.list[L.filtered[L.float_selected]]);
+    if (enter && L.nf && !p->done) p->done = launch(&L.list[all_apps ? L.float_selected : L.filtered[L.float_selected]]);
     if (!L.nf) ui_draw_text(u->c, L.n ? L"No matching apps" : L"Finding your apps…",
                             start + usable*0.5f, y + h*0.49f, (int)lroundf(14.f*s),
                             FW_NORMAL, u->th.text2, UI_CENTER, usable);

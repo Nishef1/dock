@@ -15,9 +15,6 @@
 void launchpad_show(bool search);
 /* read the app list again in the background (settings changed the folders) */
 void launchpad_refresh(void);
-#define WM_LAUNCHPAD_WARM (WM_APP + 73)
-void launchpad_warm_start(HWND notify);
-void launchpad_warm_icons(UINT dpi);
 
 /* apps whose names match a query, best first (Spotlight uses the same list) */
 typedef struct AppHit {
