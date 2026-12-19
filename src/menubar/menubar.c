@@ -318,6 +318,8 @@ static int usage_style(int kind)
     return style;
 }
 
+static float app_icon_size(void) { return roundf(font_px() * 1.22f); }
+
 static float bar_gap(void) { return roundf(cfg()->mb_gap * b.s); }
 
 static float stats_pct_w(void) { return ui_text_w(L"100%", (int)roundf(font_px() * 0.86f), FW_SEMIBOLD); }
@@ -607,7 +609,7 @@ static void rebuild(void)
         El *e = &b.el[i];
         if (e->kind == EL_SYSTEM) { e->w = roundf(px * 1.25f) + 2.f * gap; continue; }
         if (e->kind == EL_CONTROL) { e->w = roundf(px * 1.3f) + 2.f * gap; continue; }
-        if (e->kind == EL_TRAY_APP) { e->w = roundf(px * 1.23f) + gap + tg; continue; }
+        if (e->kind == EL_TRAY_APP) { e->w = app_icon_size() + gap + tg; continue; }
         if (e->kind == EL_STATS) {
             e->w = stats_width(e->index) + 2.f*gap + (stats_label(e->index) ? 4.f*s : 0.f);
             continue;
@@ -617,7 +619,7 @@ static void rebuild(void)
         else if (e->text[0])
             text_mask(e->text, ui_font(), (int)px, e->kind == EL_APPNAME ? FW_BOLD : FW_MEDIUM, &e->mask);
         e->w = (float)e->mask.w + 2.f * gap;
-        if (e->kind == EL_APPNAME && b.app_icon.levels) e->icon_w = roundf(px * 1.22f) + 5.f * s;
+        if (e->kind == EL_APPNAME && b.app_icon.levels) e->icon_w = app_icon_size() + 5.f * s;
         if (e->kind == EL_BATTERY) e->icon_w = roundf(px * 2.3f);
         if (e->kind == EL_WEATHER) e->icon_w = roundf(px * 1.5f) + (e->text[0] ? 2.f * s : 0.f);
         e->w += e->icon_w;
@@ -848,7 +850,7 @@ static void render(void)
         if (e->kind == EL_STATS) { draw_stats_item(c, e, H, text); continue; }
         if (e->kind == EL_TRAY_APP) {
             TrayMirrorEntry *item = &b.tray[e->index];
-            float px = roundf(font_px() * 1.23f), cx = e->x + e->w * 0.5f;
+            float px = app_icon_size(), cx = e->x + e->w * 0.5f;
             if (item->has_pixels && item->size >= 2) {
                 Image icon = {item->size, item->size, item->px};
                 canvas_image(c, &icon, roundf(cx - px * 0.5f), roundf(cy - px * 0.5f), px, 1.f, 1.f);
@@ -857,7 +859,7 @@ static void render(void)
         }
         float tx = e->x + gap;
         if (e->kind == EL_APPNAME && e->icon_w > 0.f) {
-            float z = roundf(font_px() * 1.22f);
+            float z = app_icon_size();
             const Image *icon = icon_pick(&b.app_icon, z);
             if (icon) canvas_image(c, icon, tx, roundf(cy - z * 0.5f), z, 1.f, 1.f);
             tx += e->icon_w;

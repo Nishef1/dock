@@ -125,7 +125,10 @@ static ShotResult grab_icon(Shot *s, HWND tray, RECT b, UINT dpi, TrayMirrorEntr
         if (!owner_at(tray, x, y) || !owner_at(tray, x+edge, y) ||
             !owner_at(tray, x, y+edge) || !owner_at(tray, x+edge, y+edge) ||
             !owner_at(tray, x+want/2, y+want/2)) return SHOT_OWNER;
-        if (tray_pixels(s->bits, n, out->px)) return SHOT_OK;
+        if (tray_pixels(s->bits, n, out->px)) {
+            out->size = tray_trim(out->px, n);
+            return SHOT_OK;
+        }
     }
     return copied_any ? SHOT_MATTE : SHOT_COPY;
 }

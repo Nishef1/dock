@@ -41,6 +41,14 @@ int main(void)
     assert(!tray_pointer_stayed(-1920, 1024, -1920, 1024, 1101));
     assert(tray_absolute_axis(-960, -1920, 3840) == 16392);
     assert(tray_absolute_axis(1600, -1920, 5760) < 65536);
+    for (int i = 0; i < TRAY_PX * TRAY_PX; i++) px[i] = 0;
+    for (int y = 11; y <= 27; y++)
+        for (int x = 12; x <= 23; x++) px[y * 40 + x] = 0xff3456abu;
+    int size = tray_trim(px, 40);
+    assert(TRAY_PX >= 40 && size >= 27 && size < 40);
+    unsigned count = 0;
+    for (int i = 0; i < size * size; i++) count += px[i] == 0xff3456abu;
+    assert(count == 12u * 17u);
     puts("Tray pixels preserve a coloured icon and omit empty background.");
     return 0;
 }
