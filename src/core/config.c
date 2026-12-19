@@ -22,8 +22,8 @@
 #define CORNERL L"Nothing|Launchpad|Show the desktop|Task View|Control Center|Lock the screen|Start the screen saver"
 
 #define METRIC_MODE(i,key,label) \
-    { "stats", key "_display", NULL, SET_ENUM, OFF(st_display[i]), 0, 0, 5, 1, "", \
-      "default|percent|amount|both|bar|meter", L"Default|Percent|Amount|Percent and amount|Bar|Percent in meter", label, GROUP_STATS }
+    { "stats", key "_display", NULL, SET_ENUM, OFF(st_display[i]), 0, 0, 6, 1, "", \
+      "default|percent|amount|both|bar|meter|graph", L"Default|Percent|Amount|Percent and amount|Bar|Percent in meter|History graph", label, GROUP_STATS }
 #define METRIC_COLOR(i,key,label) \
     { "stats", key "_color", NULL, SET_TEXT, OFF(st_color[i]), 0, 0, 8, 0, "", "", NULL, label, GROUP_STATS }
 
@@ -95,6 +95,7 @@ const Setting kSettings[] = {
     { "menubar", "contrast", NULL, SET_ENUM, OFF(mb_contrast), 0, 0, 2, 1, "",
       "auto|light|dark", L"Automatic|Light icons and text|Dark icons and text", L"Icon and text contrast", GROUP_MENUBAR },
     { "menubar", "spacing", NULL, SET_FLOAT, OFF(mb_gap), 8, 3, 16, 1, "px", NULL, NULL, L"Menu bar item spacing", GROUP_MENUBAR },
+    { "menubar", "reserve_space", NULL, SET_BOOL, OFF(mb_reserve_space), 1, 0, 1, 1, "", NULL, NULL, L"Reserve space below the menu bar", GROUP_MENUBAR },
     { "menubar", "tray_apps", NULL, SET_BOOL, OFF(mb_tray_apps), 1, 0, 1, 1, "", NULL, NULL, L"Show Windows tray apps", GROUP_MENUBAR },
     { "menubar", "tray_limit", NULL, SET_FLOAT, OFF(mb_tray_limit), 10, 1, 16, 1, "", NULL, NULL, L"Maximum Windows tray icons", GROUP_MENUBAR },
     { "menubar", "drive_notices", NULL, SET_BOOL, OFF(drive_notices), 1, 0, 1, 1, "", NULL, NULL, L"Show a banner when a drive is connected", GROUP_MENUBAR },
@@ -107,6 +108,7 @@ const Setting kSettings[] = {
     { "menubar", "show_input", NULL, SET_BOOL, OFF(mb_input), 1, 0, 1, 1, "", NULL, NULL, L"Show keyboard language", GROUP_MENUBAR },
     { "menubar", "show_wifi", NULL, SET_BOOL, OFF(mb_wifi), 1, 0, 1, 1, "", NULL, NULL, L"Show network icon", GROUP_MENUBAR },
     { "menubar", "show_volume", NULL, SET_BOOL, OFF(mb_volume), 1, 0, 1, 1, "", NULL, NULL, L"Show sound icon", GROUP_MENUBAR },
+    { "menubar", "volume_feedback", NULL, SET_BOOL, OFF(mb_volume_feedback), 1, 0, 1, 1, "", NULL, NULL, L"Feedback sound when adjusting volume", GROUP_MENUBAR },
     { "menubar", "show_search", NULL, SET_BOOL, OFF(mb_search), 1, 0, 1, 1, "", NULL, NULL, L"Show Spotlight icon", GROUP_MENUBAR },
     { "menubar", "show_control", NULL, SET_BOOL, OFF(mb_control), 1, 0, 1, 1, "", NULL, NULL, L"Show Control Center icon", GROUP_MENUBAR },
     { "menubar", "show_battery", NULL, SET_BOOL, OFF(mb_battery), 1, 0, 1, 1, "", NULL, NULL, L"Show battery", GROUP_MENUBAR },
@@ -114,8 +116,9 @@ const Setting kSettings[] = {
     { "menubar", "show_clock", NULL, SET_BOOL, OFF(mb_clock), 1, 0, 1, 1, "", NULL, NULL, L"Show time in the menu bar", GROUP_WEATHER },
     { "menubar", "show_weekday", NULL, SET_BOOL, OFF(mb_weekday), 1, 0, 1, 1, "", NULL, NULL, L"Show the weekday", GROUP_WEATHER },
     { "menubar", "show_seconds", NULL, SET_BOOL, OFF(mb_seconds), 0, 0, 1, 1, "", NULL, NULL, L"Show seconds", GROUP_WEATHER },
-    { "menubar", "date_calendar", NULL, SET_ENUM, OFF(mb_calendar), 0, 0, 2, 1, "",
+    { "menubar", "date_calendar", NULL, SET_ENUM, OFF(mb_calendar), 2, 0, 2, 1, "",
       "gregorian|persian|both", L"Gregorian|Persian (Solar Hijri)|Both calendars", L"Menu bar calendar", GROUP_WEATHER },
+    { "menubar", "persian_day_words", NULL, SET_BOOL, OFF(mb_solar_words), 1, 0, 1, 1, "", NULL, NULL, L"Write the Persian date in words", GROUP_WEATHER },
     { "menubar", "date_format", NULL, SET_ENUM, OFF(mb_date_format), 0, 0, 2, 1, "",
       "compact|numeric|long", L"Compact|Numeric|Long", L"Date format", GROUP_WEATHER },
     { "menubar", "date_digits", NULL, SET_ENUM, OFF(mb_date_digits), 0, 0, 2, 1, "",

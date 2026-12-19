@@ -6,6 +6,9 @@
  * shape since Windows 7.
  */
 #include "system.h"
+#include "app/app.h"
+#include <mmsystem.h>
+#include <math.h>
 #include <mmdeviceapi.h>
 #include <endpointvolume.h>
 #include <propsys.h>
@@ -54,14 +57,59 @@ bool audio_get(float *volume, bool *mute)
     return true;
 }
 
-void audio_set_volume(float level)
+static void volume_chime(void)
+{
+    enum { RATE = 16000, SAMPLES = 1280, BYTES = SAMPLES * 2 };
+    static BYTE wave[44 + BYTES] = {
+        'R','I','F','F', (36 + BYTES) & 255, (36 + BYTES) >> 8, 0, 0,
+        'W','A','V','E', 'f','m','t',' ', 16,0,0,0, 1,0,1,0,
+        RATE & 255,RATE >> 8,0,0, (RATE*2) & 255,(RATE*2) >> 8,0,0, 2,0,16,0,
+        'd','a','t','a', BYTES & 255,BYTES >> 8,0,0
+    };
+    static bool ready;
+    static ULONGLONG last;
+    ULONGLONG now = GetTickCount64();
+    if (!app.cfg.mb_volume_feedback || (last && now - last < 105)) return;
+    if (!ready) {
+        for (int i = 0; i < SAMPLES; i++) {
+            double t = (double)i / RATE, fade = 1.0 - (double)i / SAMPLES;
+            double gain = fade * fade * (i < 96 ? (double)i / 96.0 : 1.0);
+            short sample = (short)(4100.0 * gain * (sin(2.0 * 3.141592653589793 * 880.0 * t) +
+                                                    0.23 * sin(2.0 * 3.141592653589793 * 1320.0 * t)));
+            unsigned bits = (unsigned)(unsigned short)sample;
+            wave[44 + i*2] = (BYTE)(bits & 255u);
+            wave[45 + i*2] = (BYTE)(bits >> 8);
+        }
+        ready = true;
+    }
+    if (PlaySoundW((LPCWSTR)(const void *)wave, NULL, SND_MEMORY | SND_ASYNC | SND_NODEFAULT | SND_NOSTOP))
+        last = now;
+}
+
+static void volume_apply(float value, bool relative)
 {
     IAudioEndpointVolume *v = endpoint();
     if (!v) return;
-    IAudioEndpointVolume_SetMasterVolumeLevelScalar(v, clampf(level, 0.f, 1.f), NULL);
-    if (level > 0.001f) IAudioEndpointVolume_SetMute(v, FALSE, NULL);
+    BOOL muted = FALSE;
+    HRESULT state = IAudioEndpointVolume_GetMute(v, &muted);
+    if (relative) {
+        float current = 0.f;
+        if (FAILED(IAudioEndpointVolume_GetMasterVolumeLevelScalar(v, &current))) {
+            IAudioEndpointVolume_Release(v);
+            return;
+        }
+        value += current;
+    }
+    value = clampf(value, 0.f, 1.f);
+    HRESULT changed = IAudioEndpointVolume_SetMasterVolumeLevelScalar(v, value, NULL);
+    if (!relative && value > 0.001f && SUCCEEDED(changed) &&
+        SUCCEEDED(IAudioEndpointVolume_SetMute(v, FALSE, NULL))) { state = S_OK; muted = FALSE; }
     IAudioEndpointVolume_Release(v);
+    if (SUCCEEDED(changed) && SUCCEEDED(state) && !muted && value > 0.001f) volume_chime();
 }
+
+void audio_set_volume(float level) { volume_apply(level, false); }
+void audio_step_volume(float delta) { if (delta) volume_apply(delta, true); }
 
 void audio_set_mute(bool mute)
 {

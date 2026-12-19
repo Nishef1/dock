@@ -194,7 +194,8 @@ static void read_clock(wchar_t *time, wchar_t *date, wchar_t *solar, int cap)
     }
     if (c->mb_date && c->mb_calendar != 0) {
         CalDate d = solar_from_gregorian((CalDate){now.wYear, now.wMonth, now.wDay});
-        solar_label(d, now.wDayOfWeek, c->mb_date_format, c->mb_weekday, c->mb_date_digits != 1, solar, cap);
+        if (c->mb_solar_words) solar_words_label(d, solar, cap);
+        else solar_label(d, now.wDayOfWeek, c->mb_date_format, c->mb_weekday, c->mb_date_digits != 1, solar, cap);
     }
     if (c->mb_date_digits == 2 || (c->mb_date_digits == 0 && c->mb_calendar == 1)) solar_digits(time);
     if (c->mb_date_digits == 2) solar_digits(date);
@@ -216,11 +217,11 @@ static const wchar_t *volume_glyph(void)
 {
     float v = 0.f;
     bool mute = false;
-    if (!audio_get(&v, &mute)) return L"\xE767";
-    if (mute || v < 0.005f) return L"\xE74F";
-    if (v < 0.34f) return L"\xE993";
-    if (v < 0.67f) return L"\xE994";
-    return L"\xE995";
+    if (!audio_get(&v, &mute)) return L"\xF144";
+    if (mute || v < 0.005f) return L"\xF147";
+    if (v < 0.34f) return L"\xF146";
+    if (v < 0.67f) return L"\xF145";
+    return L"\xF144";
 }
 
 static bool have_place(void)
@@ -287,28 +288,12 @@ static HMENU app_menu(void)
 
 /* ---------- the usage item ---------- */
 
-static int stats_items(void)
-{
-    const Config *c = cfg();
-    return c->st_cpu + c->st_ram + c->st_gpu + c->st_disk + c->st_net;
-}
-
-static int stats_kinds(int *out)
-{
-    const Config *c = cfg();
-    int n = 0;
-    if (c->st_cpu) out[n++] = STAT_CPU;
-    if (c->st_ram) out[n++] = STAT_RAM;
-    if (c->st_gpu) out[n++] = STAT_GPU;
-    if (c->st_disk) out[n++] = STAT_DISK;
-    return n;
-}
-
-enum { USAGE_PCT = 1, USAGE_AMOUNT = 2, USAGE_BAR = 4, USAGE_METER = 8 };
+enum { USAGE_PCT = 1, USAGE_AMOUNT = 2, USAGE_BAR = 4, USAGE_METER = 8, USAGE_GRAPH = 16 };
+enum { ST_NETWORK = STAT_COUNT, ST_GPU_TEMP };
 
 static int usage_style(int kind)
 {
-    const int local[] = { 0, USAGE_PCT, USAGE_AMOUNT, USAGE_PCT | USAGE_AMOUNT, USAGE_BAR, USAGE_METER };
+    const int local[] = { 0, USAGE_PCT, USAGE_AMOUNT, USAGE_PCT | USAGE_AMOUNT, USAGE_BAR, USAGE_METER, USAGE_GRAPH };
     const int fallback[] = { USAGE_BAR, USAGE_PCT, USAGE_BAR | USAGE_PCT, USAGE_METER };
     int mode = cfg()->st_display[kind];
     return mode > 0 && mode < (int)ARRAYSIZE(local) ? local[mode] : fallback[cfg()->st_style];
@@ -351,32 +336,28 @@ static float temp_width(void)
     return ui_text_w(L"100 °C", (int)roundf(font_px() * 0.86f), FW_SEMIBOLD);
 }
 
-static float stats_width(void)
+static float stats_width(int kind)
 {
-    float s = b.s, px = font_px(), w = 0.f;
-    int k[STAT_COUNT], n = stats_kinds(k);
-    for (int i = 0; i < n; i++) {
-        int style = usage_style(k[i]);
-        if (i) w += 7.f * s;
-        w += roundf(px * 1.05f) + 3.f * s;
-        if (style & USAGE_BAR) w += 8.f * s;
-        if (style & (USAGE_PCT | USAGE_METER)) w += stats_pct_w() + (style == USAGE_METER ? 8.f : 1.f) * s;
-        if (style & USAGE_AMOUNT) w += stats_amount_w(k[i]) + 2.f * s;
-    }
-    if (cfg()->st_net) w += (w > 0.f ? 9.f * s : 0.f) + stats_net_w();
-    if (cfg()->st_gpu_temp) w += (w > 0.f ? 9.f * s : 0.f) + roundf(px * 1.05f) + 3.f * s + temp_width();
+    float s = b.s, icon = roundf(font_px() * 1.05f) + 3.f * s;
+    if (kind == ST_NETWORK) return stats_net_w();
+    if (kind == ST_GPU_TEMP) return icon + temp_width();
+    float w = icon;
+    int style = usage_style(kind);
+    if (style & USAGE_BAR) w += 8.f * s;
+    if (style & (USAGE_PCT | USAGE_METER)) w += stats_pct_w() + (style == USAGE_METER ? 8.f : 1.f) * s;
+    if (style & USAGE_AMOUNT) w += stats_amount_w(kind) + 2.f * s;
+    if (style & USAGE_GRAPH) w += 30.f * s;
     return w;
 }
 
 static void draw_stats_item(Canvas *c, const El *e, float H, Rgba text)
 {
     float s = b.s, px = font_px(), gap = bar_gap(), x = e->x + gap, cy = H * 0.5f;
-    int k[STAT_COUNT], n = stats_kinds(k), text_px = (int)roundf(px * 0.86f);
+    int kind = e->index, text_px = (int)roundf(px * 0.86f);
     const wchar_t *glyphs[STAT_COUNT] = { GL_CPU, GL_MEMORY, GL_GPU, GL_DISK };
     float bh = roundf(px * 1.02f), by = cy - bh * 0.5f, iz = roundf(px * 1.05f);
-    for (int i = 0; i < n; i++) {
-        int kind = k[i], style = usage_style(kind);
-        if (i) x += 7.f * s;
+    if (kind < STAT_COUNT) {
+        int style = usage_style(kind);
         float measured = b.st.valid ? b.st.pct[kind] : -1.f;
         bool known = isfinite(measured) && measured >= 0.f;
         float v = known ? fminf(measured, 100.f) : 0.f;
@@ -420,9 +401,9 @@ static void draw_stats_item(Canvas *c, const El *e, float H, Rgba text)
             ui_draw_text(c, amount, x, cy, text_px, FW_SEMIBOLD, number, UI_LEFT, w);
             x += w + 2.f * s;
         }
-    }
-    if (cfg()->st_net) {
-        if (n) x += 9.f * s;
+        if (style & USAGE_GRAPH)
+            stats_sparkline(c, x, by, 30.f * s, bh, b.st.hist[kind], b.st.valid ? b.st.nhist : 0, 100.f, lc, s);
+    } else if (kind == ST_NETWORK) {
         wchar_t d[24] = L"\x2014", u[24] = L"\x2014", l1[32], l2[32];
         if (b.st.valid && b.st.net_valid) {
             if (cfg()->st_net_mode == 1) {
@@ -439,10 +420,7 @@ static void draw_stats_item(Canvas *c, const El *e, float H, Rgba text)
         Rgba cc = metric_color(4, -1.f, text);
         ui_draw_text(c, l1, x, cy - (float)sp * 0.52f, sp, FW_SEMIBOLD, cc, UI_LEFT, stats_net_w());
         ui_draw_text(c, l2, x, cy + (float)sp * 0.52f, sp, FW_SEMIBOLD, cc, UI_LEFT, stats_net_w());
-        x += stats_net_w();
-    }
-    if (cfg()->st_gpu_temp) {
-        if (n || cfg()->st_net) x += 9.f * s;
+    } else if (kind == ST_GPU_TEMP) {
         wchar_t t[12] = L"\x2014";
         if (b.st.valid && b.st.gpu_celsius >= 0) swprintf(t, ARRAYSIZE(t), L"%d °C", b.st.gpu_celsius);
         Rgba cc = metric_color(5, -1.f, text);
@@ -541,8 +519,8 @@ static void rebuild(void)
     if (b.date[0]) add(EL_DATE, b.date, true, 0, false);
     if (icons) {
         if (cfg()->mb_control) add(EL_CONTROL, L"", true, 0, false);
-        if (cfg()->mb_search) add(EL_SEARCH, L"\xE721", true, 0, true);
-        if (cfg()->mb_volume) add(EL_VOLUME, b.vol_glyph ? b.vol_glyph : L"\xE767", true, 0, true);
+        if (cfg()->mb_search) add(EL_SEARCH, L"\xF143", true, 0, true);
+        if (cfg()->mb_volume) add(EL_VOLUME, b.vol_glyph ? b.vol_glyph : L"\xF144", true, 0, true);
         const wchar_t *ng = b.net.kind == NET_ETHERNET ? GL_ETHERNET : b.net.kind == NET_WIFI ? GL_WIFI
                           : b.net.has_ethernet ? GL_NET_OFF : GL_WIFI_OFF;
         if (cfg()->mb_wifi) add(EL_WIFI, ng, true, 0, true);
@@ -553,7 +531,14 @@ static void rebuild(void)
         add(EL_BATTERY, t, true, 0, false);
     }
     if (cfg()->weather) add(EL_WEATHER, b.weather[0] ? b.weather : L"", true, 0, false);
-    if (cfg()->st_menubar && (stats_items() > 0 || cfg()->st_gpu_temp)) add(EL_STATS, L"", true, 0, false);
+    if (cfg()->st_menubar) {
+        if (cfg()->st_net) add(EL_STATS, L"", true, ST_NETWORK, false);
+        if (cfg()->st_disk) add(EL_STATS, L"", true, STAT_DISK, false);
+        if (cfg()->st_gpu_temp) add(EL_STATS, L"", true, ST_GPU_TEMP, false);
+        if (cfg()->st_gpu) add(EL_STATS, L"", true, STAT_GPU, false);
+        if (cfg()->st_ram) add(EL_STATS, L"", true, STAT_RAM, false);
+        if (cfg()->st_cpu) add(EL_STATS, L"", true, STAT_CPU, false);
+    }
     if (cfg()->mb_input) add(EL_INPUT, b.lang, true, 0, false);
     if (cfg()->mb_tray_apps)
         for (int i = b.tray_n - 1; i >= 0; i--) add(EL_TRAY_APP, L"", true, i, false);
@@ -565,7 +550,7 @@ static void rebuild(void)
         if (e->kind == EL_SYSTEM) { e->w = roundf(px * 1.25f) + 2.f * gap; continue; }
         if (e->kind == EL_CONTROL) { e->w = roundf(px * 1.3f) + 2.f * gap; continue; }
         if (e->kind == EL_TRAY_APP) { e->w = roundf(px * 1.23f) + gap + tg; continue; }
-        if (e->kind == EL_STATS) { e->w = stats_width() + 2.f * gap; continue; }
+        if (e->kind == EL_STATS) { e->w = stats_width(e->index) + 2.f * gap; continue; }
         if (e->text[0] && e->glyph)
             icon_mask((unsigned)e->text[0], (int)roundf(px * 1.2f), &e->mask);
         else if (e->text[0])
@@ -589,9 +574,14 @@ static void rebuild(void)
                                        "search", "control", "clock", "stats", "date", "persian-date", "tray-app" };
         b.log_layout = false;
         for (int i = 0; i < b.nel; i++)
-            if (b.el[i].w > 0.f)
-                trace("menubar item %s %d %d", names[b.el[i].kind], b.win_x + (int)(b.el[i].x + b.el[i].w * 0.5f),
+            if (b.el[i].w > 0.f) {
+                static const char *const stats_names[] = {
+                    "stats-cpu", "stats-memory", "stats-gpu", "stats-disk", "stats", "stats-temperature"
+                };
+                const char *name = b.el[i].kind == EL_STATS ? stats_names[b.el[i].index] : names[b.el[i].kind];
+                trace("menubar item %s %d %d", name, b.win_x + (int)(b.el[i].x + b.el[i].w * 0.5f),
                       b.win_y + b.win_h / 2);
+            }
     }
     b.dirty = true;
 }
@@ -602,7 +592,14 @@ void menubar_usage_changed(void)
     stats_get(&b.st);
     uint64_t sig = b.st.valid ? 1u : 0u;
     if (b.st.valid) {
-        for (int k = 0; k < STAT_COUNT; k++) sig = sig * 31u + (uint64_t)(lroundf(b.st.pct[k]) + 1);
+        for (int k = 0; k < STAT_COUNT; k++) {
+            sig = sig * 31u + (uint64_t)(lroundf(b.st.pct[k]) + 1);
+            if (cfg()->st_display[k] == 6) {
+                sig = sig * 31u + (unsigned)b.st.nhist;
+                for (int j = STAT_HISTORY - b.st.nhist; j < STAT_HISTORY; j++)
+                    sig = sig * 31u + (uint64_t)(lroundf(b.st.hist[k][j]) + 1);
+            }
+        }
         sig = sig * 31u + b.st.ram_used / 107374182u;
         sig = sig * 31u + b.st.vram_used / 107374182u + (b.st.vram_total ? 1u : 0u);
         sig = sig * 31u + (b.st.disk_total - b.st.disk_free) / 107374182u;
@@ -861,7 +858,7 @@ static void place(void)
     float h = fmaxf(cfg()->mb_height, cfg()->mb_text * 1.75f);
     b.win_h = (int)roundf(h * b.s);
     canvas_resize(&b.cv, b.win_w, b.win_h);
-    appbar_set(b.shown && !hiding());
+    appbar_set(b.shown && !hiding() && cfg()->mb_reserve_space);
     if (!hiding()) { b.reveal = 1.f; b.reveal_want = true; }
     b.y_now = current_y();
     int st = style();
@@ -1158,7 +1155,7 @@ static int open_one(int i, HWND target)
     case EL_CLOCK:
     case EL_DATE:
     case EL_DATE_SOLAR: next = panel_show(PANEL_CALENDAR, &ph); break;
-    case EL_STATS:   next = panel_show(PANEL_STATS, &ph); break;
+    case EL_STATS:   next = panel_show(e->index == ST_GPU_TEMP ? PANEL_GPU : stats_panel_for(e->index), &ph); break;
     case EL_TRAY_APP:
         tray_mirror_invoke(&b.tray[e->index]);
         break;
@@ -1203,7 +1200,7 @@ static void stats_context_menu(int index)
     HMENU menu = CreatePopupMenu();
     if (!menu) return;
     const wchar_t *names[] = {L"CPU", L"Memory", L"Graphics", L"Disk"};
-    const wchar_t *formats[] = {L"Default", L"Percent", L"Amount", L"Percent and amount", L"Bar", L"Percent in meter"};
+    const wchar_t *formats[] = {L"Default", L"Percent", L"Amount", L"Percent and amount", L"Bar", L"Percent in meter", L"History graph"};
     for (int k = 0; k < STAT_COUNT; k++) {
         HMENU sub = CreatePopupMenu();
         if (!sub) continue;
@@ -1228,7 +1225,7 @@ static void stats_context_menu(int index)
         return;
     }
     Config cfg_new = app.cfg;
-    if (id >= 4000 && id < 4040 && (id - 4000) % 10 <= 5)
+    if (id >= 4000 && id < 4040 && (id - 4000) % 10 <= 6)
         cfg_new.st_display[(id - 4000) / 10] = (id - 4000) % 10;
     else if (id == 4100 || id == 4101) cfg_new.st_net_mode = id - 4100;
     else if (id == 4102) cfg_new.st_gpu_temp = !cfg_new.st_gpu_temp;
@@ -1303,6 +1300,23 @@ static LRESULT CALLBACK bar_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         b.dirty = true;
         app_wake();
         return 0;
+    case WM_MOUSEWHEEL: {
+        POINT pt = { GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
+        if (ScreenToClient(h, &pt) && pt.y >= 0 && pt.y < b.win_h) {
+            int i = hit(pt.x);
+            if (i >= 0 && b.el[i].kind == EL_VOLUME) {
+                audio_step_volume(0.02f * (float)GET_WHEEL_DELTA_WPARAM(wp) / WHEEL_DELTA);
+                const wchar_t *glyph = volume_glyph();
+                if (glyph != b.vol_glyph) {
+                    b.vol_glyph = glyph;
+                    rebuild();
+                    app_wake();
+                }
+                return 0;
+            }
+        }
+        break;
+    }
     case WM_LBUTTONDOWN:
         open_element(hit(GET_X_LPARAM(lp)));
         return 0;

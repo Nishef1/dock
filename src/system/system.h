@@ -33,6 +33,7 @@ typedef struct AudioDevice {
 
 bool audio_get(float *volume, bool *mute);       /* default output, volume 0..1 */
 void audio_set_volume(float v);
+void audio_step_volume(float delta);
 void audio_set_mute(bool mute);
 int  audio_outputs(AudioDevice *out, int cap);
 bool audio_set_default(const wchar_t *id);

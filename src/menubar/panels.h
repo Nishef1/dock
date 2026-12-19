@@ -11,7 +11,7 @@
 enum {
     PANEL_CONTROL, PANEL_WIFI, PANEL_SOUND, PANEL_BLUETOOTH,
     PANEL_BATTERY, PANEL_KEYBOARD, PANEL_CALENDAR, PANEL_WEATHER, PANEL_STATS,
-    PANEL_MEMORY, PANEL_THERMALS
+    PANEL_MEMORY, PANEL_THERMALS, PANEL_CPU, PANEL_GPU, PANEL_DISK
 };
 
 typedef struct PanelHost {
@@ -26,6 +26,9 @@ typedef struct PanelHost {
 /* show a panel and wait until it closes; returns the menu bar item to open
    next (the pointer moved to another item), or -1 */
 int  panel_show(int which, const PanelHost *h);
+int  stats_panel_for(int kind);
+void stats_sparkline(Canvas *c, float x, float y, float w, float h,
+                     const float *v, int n, float max, Rgba col, float s);
 
 /* green, orange or red for a load in percent (or the accent colour when the
    user turned the colours off) */

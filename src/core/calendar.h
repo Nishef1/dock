@@ -13,6 +13,7 @@ int solar_month_days(int year, int month);
 int gregorian_days(int year, int month);
 int gregorian_weekday(CalDate date);
 const wchar_t *solar_month_name(int month);
+void solar_words_label(CalDate date, wchar_t *out, int cap);
 void solar_digits(wchar_t *text);
 void solar_label(CalDate date, int weekday, int form, bool show_weekday, bool eastern, wchar_t *out, int cap);
 

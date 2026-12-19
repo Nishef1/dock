@@ -275,7 +275,8 @@ if (Test-Path $ini) {
 }
 
 # the usage monitor: its menu bar item, the Activity panel and the tray icon
-OpenBar "stats" "25-activity" 480 760
+OpenBar "stats-cpu" "25-activity-cpu" 480 500
+OpenBar "stats-gpu" "27-activity-gpu" 480 500
 Shot "26-tray" (New-Object System.Drawing.Rectangle ($screen.Width - 520), ($screen.Height - 70), 520, 70)
 
 # Launchpad (a second start with --launchpad opens it), then a search in it

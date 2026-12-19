@@ -41,6 +41,7 @@ typedef struct Config {
     float mb_height;
     int   mb_style, mb_calendar, mb_date_format, mb_clock_mode, mb_date_digits, mb_contrast, calendar_grid;
     bool  mb_clock, mb_weekday, mb_system, mb_app_name, mb_input, mb_wifi, mb_volume, mb_search, mb_control;
+    bool  mb_volume_feedback, mb_solar_words, mb_reserve_space;
     bool  mb_tray_apps;
     float mb_gap, mb_tray_limit, mb_tray_gap;
     wchar_t mb_order[192];

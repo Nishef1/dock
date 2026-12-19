@@ -195,7 +195,14 @@ static bool native_context(HWND tray, const Candidate *a, POINT from, ULONGLONG 
     if (!GetCursorPos(&now) || !tray_pointer_stayed(now.x, now.y, from.x, from.y, GetTickCount64()-at) ||
         (GetAsyncKeyState(VK_LBUTTON) & 0x8000) || (GetAsyncKeyState(VK_RBUTTON) & 0x8000)) return false;
     POINT p = {a->rect.left + (a->rect.right-a->rect.left)/2, a->rect.top + (a->rect.bottom-a->rect.top)/2};
-    if (!owner_at(tray, p.x, p.y)) return false;
+    if (!owner_at(tray, p.x, p.y)) {
+        BOOL available = FALSE;
+        if (FAILED(IUIAutomationElement_GetClickablePoint(a->element, &p, &available)) || !available ||
+            !PtInRect(&a->rect, p) || !owner_at(tray, p.x, p.y)) {
+            trace("tray mirror: native context point not on the original tray");
+            return false;
+        }
+    }
     int x = GetSystemMetrics(SM_XVIRTUALSCREEN), y = GetSystemMetrics(SM_YVIRTUALSCREEN);
     int w = GetSystemMetrics(SM_CXVIRTUALSCREEN), h = GetSystemMetrics(SM_CYVIRTUALSCREEN);
     if (w <= 0 || h <= 0 || p.x < x || p.y < y || p.x >= x+w || p.y >= y+h) return false;
@@ -206,7 +213,9 @@ static bool native_context(HWND tray, const Candidate *a, POINT from, ULONGLONG 
     in[0].mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
     in[1].mi.dwFlags = MOUSEEVENTF_RIGHTDOWN;
     in[2].mi.dwFlags = MOUSEEVENTF_RIGHTUP;
-    return SendInput(ARRAYSIZE(in), in, sizeof in[0]) == ARRAYSIZE(in);
+    UINT sent = SendInput(ARRAYSIZE(in), in, sizeof in[0]);
+    trace("tray mirror: native context input %u/%u", sent, (unsigned)ARRAYSIZE(in));
+    return sent == ARRAYSIZE(in);
 }
 
 static int scan(IUIAutomation *u, TrayMirrorEntry *out, int limit, bool refresh, uint64_t click, const wchar_t *name, bool right_click, POINT from, ULONGLONG at, bool *clicked)

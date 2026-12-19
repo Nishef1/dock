@@ -93,3 +93,25 @@ void solar_label(CalDate d, int wd, int form, bool show_weekday, bool eastern, w
     if (n < 0) out[0] = 0;
     if (eastern) solar_digits(out);
 }
+
+void solar_words_label(CalDate date, wchar_t *out, int cap)
+{
+    static const wchar_t *const days[] = {
+        L"\x06CC\x06A9", L"\x062F\x0648", L"\x0633\x0647",
+        L"\x0686\x0647\x0627\x0631", L"\x067E\x0646\x062C", L"\x0634\x0634",
+        L"\x0647\x0641\x062A", L"\x0647\x0634\x062A", L"\x0646\x0647",
+        L"\x062F\x0647", L"\x06CC\x0627\x0632\x062F\x0647", L"\x062F\x0648\x0627\x0632\x062F\x0647",
+        L"\x0633\x06CC\x0632\x062F\x0647", L"\x0686\x0647\x0627\x0631\x062F\x0647", L"\x067E\x0627\x0646\x0632\x062F\x0647",
+        L"\x0634\x0627\x0646\x0632\x062F\x0647", L"\x0647\x0641\x062F\x0647", L"\x0647\x062C\x062F\x0647",
+        L"\x0646\x0648\x0632\x062F\x0647", L"\x0628\x06CC\x0633\x062A", L"\x0628\x06CC\x0633\x062A \x0648 \x06CC\x06A9",
+        L"\x0628\x06CC\x0633\x062A \x0648 \x062F\x0648", L"\x0628\x06CC\x0633\x062A \x0648 \x0633\x0647", L"\x0628\x06CC\x0633\x062A \x0648 \x0686\x0647\x0627\x0631",
+        L"\x0628\x06CC\x0633\x062A \x0648 \x067E\x0646\x062C", L"\x0628\x06CC\x0633\x062A \x0648 \x0634\x0634", L"\x0628\x06CC\x0633\x062A \x0648 \x0647\x0641\x062A",
+        L"\x0628\x06CC\x0633\x062A \x0648 \x0647\x0634\x062A", L"\x0628\x06CC\x0633\x062A \x0648 \x0646\x0647", L"\x0633\x06CC",
+        L"\x0633\x06CC \x0648 \x06CC\x06A9"
+    };
+    if (!out || cap <= 0) return;
+    out[0] = 0;
+    if (!date.year || date.day < 1 || date.day > 31 || date.month < 1 || date.month > 12) return;
+    if (swprintf(out, (size_t)cap, L"%ls %ls", days[date.day - 1], solar_month_name(date.month)) < 0)
+        out[0] = 0;
+}

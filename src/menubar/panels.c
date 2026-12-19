@@ -172,7 +172,7 @@ static bool header(Ui *u, Popup *p, const wchar_t *title, int sw, bool on, bool 
 {
     float s = u->s, x = p->ox + 14.f * s, cy = p->oy + 26.f * s;
     bool back = false;
-    if (S.root == PANEL_CONTROL || S.view == PANEL_MEMORY || S.view == PANEL_THERMALS) {
+    if (S.root == PANEL_CONTROL || S.view == PANEL_MEMORY || S.view == PANEL_THERMALS || (S.view != S.root && S.view >= PANEL_CPU)) {
         if (ui_round_button(u, 9001, x + 11.f * s, cy, 12.f * s, GL_BACK, false, true)) back = true;
         x += 30.f * s;
     }
@@ -210,7 +210,7 @@ Rgba panel_load_color(float pct, Rgba accent)
 }
 
 /* a history graph: one soft bar per reading with a brighter cap */
-static void sparkline(Canvas *c, float x, float y, float w, float h, const float *v, int n, float max, Rgba col, float s)
+void stats_sparkline(Canvas *c, float x, float y, float w, float h, const float *v, int n, float max, Rgba col, float s)
 {
     Rgba bg = col;
     bg.a = 0.07f;
@@ -1007,7 +1007,7 @@ static void draw_memory(Popup *p, Ui *u)
     int px = (int)lroundf(13.f * s);
     card(u, x, oy + 59.f * s, w, 112.f * s);
     ui_draw_text(u->c, L"Physical memory", x + 14.f * s, oy + 76.f * s, px, FW_SEMIBOLD, u->th.text, UI_LEFT, 0);
-    if (t->valid) sparkline(u->c, x + 14.f * s, oy + 90.f * s, w - 28.f * s, 30.f * s,
+    if (t->valid) stats_sparkline(u->c, x + 14.f * s, oy + 90.f * s, w - 28.f * s, 30.f * s,
                             t->hist[STAT_RAM], t->nhist, 100.f, u->th.accent, s);
     meter(u, x + 14.f * s, oy + 128.f * s, w - 28.f * s, t->valid ? t->pct[STAT_RAM] / 100.f : 0.f);
     ui_draw_text(u->c, used, x + 14.f * s, oy + 150.f * s, px, FW_SEMIBOLD, u->th.text, UI_LEFT, 0);
@@ -1055,7 +1055,7 @@ static void draw_thermals(Popup *p, Ui *u)
     int px = (int)lroundf(13.f * s);
     card(u, x, oy + 59.f * s, w, 92.f * s);
     ui_draw_text(u->c, L"Processor", x + 14.f * s, oy + 76.f * s, px, FW_SEMIBOLD, u->th.text, UI_LEFT, 0);
-    if (t->valid) sparkline(u->c, x + 14.f * s, oy + 89.f * s, w - 28.f * s, 24.f * s,
+    if (t->valid) stats_sparkline(u->c, x + 14.f * s, oy + 89.f * s, w - 28.f * s, 24.f * s,
                             t->hist[STAT_CPU], t->nhist, 100.f, u->th.accent, s);
     ui_draw_text(u->c, L"CPU temperature sensor unavailable", x + 14.f * s, oy + 132.f * s,
                  (int)lroundf(11.f * s), FW_NORMAL, u->th.text2, UI_LEFT, w - 28.f * s);
@@ -1066,6 +1066,67 @@ static void draw_thermals(Popup *p, Ui *u)
     ui_draw_text(u->c, L"GPU Core", x + 14.f * s, oy + 188.f * s, px, FW_SEMIBOLD, u->th.text, UI_LEFT, 0);
     ui_draw_text(u->c, temp, x + w - 14.f * s, oy + 188.f * s, px, FW_SEMIBOLD, u->th.text, UI_RIGHT, 0);
     p->h = 226.f;
+}
+
+int stats_panel_for(int kind)
+{
+    switch (kind) {
+    case STAT_CPU: return PANEL_CPU;
+    case STAT_RAM: return PANEL_MEMORY;
+    case STAT_GPU: return PANEL_GPU;
+    case STAT_DISK: return PANEL_DISK;
+    default: return PANEL_STATS;
+    }
+}
+
+static void draw_metric(Popup *p, Ui *u, int kind)
+{
+    float s = u->s, x = p->ox, y = p->oy;
+    p->w = 310.f;
+    const wchar_t *title = kind == STAT_CPU ? L"Processor" : kind == STAT_GPU ? L"Graphics" : L"Storage";
+    if (header(u, p, title, 0, false, NULL)) { go(PANEL_STATS); return; }
+    const Stats *st = &S.st;
+    float v = st->valid ? st->pct[kind] : -1.f;
+    wchar_t value[24] = L"\x2014";
+    if (v >= 0.f) swprintf(value, ARRAYSIZE(value), L"%.0f%%", v);
+    card(u, x + 12.f*s, y + 58.f*s, 286.f*s, 84.f*s);
+    ui_draw_text(u->c, value, x + 24.f*s, y + 79.f*s, (int)lroundf(19.f*s),
+                 FW_SEMIBOLD, u->th.text, UI_LEFT, 0);
+    stats_sparkline(u->c, x + 24.f*s, y + 100.f*s, 262.f*s, 28.f*s,
+                    st->hist[kind], st->valid ? st->nhist : 0, 100.f, panel_load_color(v, u->th.accent), s);
+    Config c = app.cfg;
+    bool changed = false;
+    static const wchar_t *const modes[] = { L"Default", L"Percent", L"Amount", L"Percent and amount",
+                                            L"Bar", L"Percent in meter", L"History graph" };
+    ui_draw_text(u->c, L"Menu bar display", x + 16.f*s, y + 158.f*s, (int)lroundf(11.f*s),
+                 FW_SEMIBOLD, u->th.text2, UI_LEFT, 0);
+    for (int i = 0; i < (int)ARRAYSIZE(modes); i++) {
+        if (ui_row(u, 1750 + i, x + 9.f*s, y + (171.f + 25.f*i)*s, 292.f*s, 25.f*s,
+                   NULL, modes[i], c.st_display[kind] == i ? L"Selected" : NULL, false, true, false)) {
+            c.st_display[kind] = i;
+            changed = true;
+        }
+    }
+    p->h = 354.f;
+    if (kind == STAT_GPU) {
+        wchar_t temp[24] = L"Unavailable";
+        if (st->valid && st->gpu_celsius >= 0)
+            swprintf(temp, ARRAYSIZE(temp), L"%d °C", st->gpu_celsius);
+        ui_draw_text(u->c, L"Show GPU temperature", x + 16.f*s, y + 365.f*s,
+                     (int)lroundf(12.f*s), FW_SEMIBOLD, u->th.text, UI_LEFT, 0);
+        ui_draw_text(u->c, temp, x + 16.f*s, y + 386.f*s,
+                     (int)lroundf(11.f*s), FW_NORMAL, u->th.text2, UI_LEFT, 0);
+        if (pswitch(u, 1760, x + 255.f*s, y + 364.f*s, c.st_gpu_temp, true)) {
+            c.st_gpu_temp = !c.st_gpu_temp;
+            changed = true;
+        }
+        p->h = 406.f;
+    } else {
+        ui_draw_text(u->c, L"Temperature sensor not available", x + 16.f*s, y + 369.f*s,
+                     (int)lroundf(11.f*s), FW_NORMAL, u->th.text2, UI_LEFT, 0);
+        p->h = 390.f;
+    }
+    if (changed) { app_set_config(&c); settings_sync(); u->again = true; }
 }
 
 static void draw_stats(Popup *p, Ui *u)
@@ -1100,11 +1161,13 @@ static void draw_stats(Popup *p, Ui *u)
         if (v >= 0.f) swprintf(pct, 16, L"%.0f%%", v); else wcscpy(pct, L"\x2013");
         Rgba lc = panel_load_color(v, u->th.accent);
         card(u, ox + 12.f * s, oy + y * s, (W - 24.f) * s, 74.f * s);
+        if (ui_row(u, 1770 + k, ox + 12.f*s, oy + y*s, (W - 24.f)*s, 74.f*s,
+                   NULL, L"", NULL, false, true, false)) { go(stats_panel_for(k)); return; }
         ui_draw_glyph(u->c, glyphs[k], ox + 32.f * s, oy + (y + 20.f) * s, (int)lroundf(17.f * s), u->th.text2);
         ui_draw_text(u->c, names[k], ox + 50.f * s, oy + (y + 20.f) * s, (int)lroundf(12.5f * s), FW_SEMIBOLD, u->th.text, UI_LEFT, 0.f);
         ui_draw_text(u->c, pct, ox + (W - 24.f) * s, oy + (y + 21.f) * s, (int)lroundf(16.f * s), FW_SEMIBOLD, lc, UI_RIGHT, 0.f);
         ui_draw_text(u->c, detail, ox + 24.f * s, oy + (y + 40.f) * s, (int)lroundf(10.5f * s), FW_NORMAL, u->th.text2, UI_LEFT, (W - 48.f) * s);
-        sparkline(u->c, ox + 24.f * s, oy + (y + 50.f) * s, (W - 48.f) * s, 16.f * s, t->hist[k], t->nhist, 100.f, lc, s);
+        stats_sparkline(u->c, ox + 24.f * s, oy + (y + 50.f) * s, (W - 48.f) * s, 16.f * s, t->hist[k], t->nhist, 100.f, lc, s);
         y += 82.f;
     }
     /* network */
@@ -1128,7 +1191,7 @@ static void draw_stats(Popup *p, Ui *u)
         ui_draw_text(u->c, S.net.name[0] ? S.net.name : L"Not connected", ox + 24.f * s, oy + (y + 40.f) * s, (int)lroundf(10.5f * s),
                      FW_NORMAL, u->th.text2, UI_LEFT, (W - 48.f) * s);
         Rgba blue = u->th.accent, purple = col4(0.69f, 0.32f, 0.87f, 1.f);
-        sparkline(u->c, ox + 24.f * s, oy + (y + 50.f) * s, (W - 48.f) * s, 16.f * s, down, t->nhist, maxv, blue, s);
+        stats_sparkline(u->c, ox + 24.f * s, oy + (y + 50.f) * s, (W - 48.f) * s, 16.f * s, down, t->nhist, maxv, blue, s);
         Rgba none = { 0, 0, 0, 0 };
         (void)none;
         for (int i = STAT_HISTORY - t->nhist; i < STAT_HISTORY; i++) {   /* upload as a thin line over it */
@@ -1174,6 +1237,9 @@ static void draw(Popup *p, Ui *u)
     case PANEL_STATS:     draw_stats(p, u); break;
     case PANEL_MEMORY:    draw_memory(p, u); break;
     case PANEL_THERMALS:  draw_thermals(p, u); break;
+    case PANEL_CPU:       draw_metric(p, u, STAT_CPU); break;
+    case PANEL_GPU:       draw_metric(p, u, STAT_GPU); break;
+    case PANEL_DISK:      draw_metric(p, u, STAT_DISK); break;
     }
 }
 

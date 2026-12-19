@@ -27,6 +27,10 @@ int main(void)
     assert(wcscmp(date, L"1405/09/27") == 0);
     solar_label((CalDate){1405,9,27}, 5, CAL_NUMERIC, false, true, date, 80);
     assert(wcscmp(date, L"\x06F1\x06F4\x06F0\x06F5/\x06F0\x06F9/\x06F2\x06F7") == 0);
+    solar_words_label((CalDate){1405,9,27}, date, 80);
+    assert(wcscmp(date, L"\x0628\x06CC\x0633\x062A \x0648 \x0647\x0641\x062A \x0622\x0630\x0631") == 0);
+    solar_words_label((CalDate){1405,9,28}, date, 80);
+    assert(wcscmp(date, L"\x0628\x06CC\x0633\x062A \x0648 \x0647\x0634\x062A \x0622\x0630\x0631") == 0);
     puts("Calendar boundaries, grid and date labels passed.");
     return 0;
 }
