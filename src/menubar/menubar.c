@@ -28,6 +28,7 @@
 #include "system/system.h"
 #include "system/tray_mirror.h"
 #include "ui/menu.h"
+#include "ui/menu_geometry.h"
 #include "launchpad/launchpad.h"
 #include "search/spotlight.h"
 #include <windowsx.h>
@@ -378,7 +379,7 @@ static float stats_width(int kind)
 
 static void draw_stats_item(Canvas *c, const El *e, float H, Rgba text)
 {
-    float s = b.s, px = font_px(), gap = bar_gap(), x = e->x + gap, cy = H * 0.5f;
+    float s = b.s, px = font_px(), x = e->x + bar_gap() * 0.5f, cy = H * 0.5f;
     int kind = e->index, text_px = (int)roundf(px * 0.86f);
     const wchar_t *glyphs[STAT_COUNT] = { GL_CPU, GL_MEMORY, GL_GPU, GL_DISK };
     float bh = roundf(px * 1.02f), by = cy - bh * 0.5f, iz = roundf(px * 1.05f);
@@ -492,7 +493,18 @@ static int order_key(ElKind kind)
     }
 }
 
-static void layout_status_items(float *right)
+static ElKind bar_group(ElKind kind)
+{
+    switch (kind) {
+    case EL_DATE: case EL_DATE_SOLAR: case EL_CLOCK: return EL_CLOCK;
+    case EL_BATTERY: case EL_WIFI: case EL_VOLUME: return EL_VOLUME;
+    case EL_SEARCH: case EL_CONTROL: return EL_CONTROL;
+    case EL_SYSTEM: case EL_APPNAME: return EL_APPNAME;
+    default: return kind;
+    }
+}
+
+static void layout_status_items(float *right, float gap)
 {
     static const wchar_t *names[] = {
         L"input", L"stats", L"weather", L"battery", L"wifi", L"volume", L"search", L"control", L"date", L"clock", L"tray"
@@ -522,6 +534,8 @@ static void layout_status_items(float *right)
     }
     for (int j = 0; j < (int)ARRAYSIZE(names); j++)
         if (!seen[j]) order[count++] = j;  /* a typo or new icon never silently hides an item */
+    float tray_extra = roundf(cfg()->mb_tray_gap * b.s);
+    const El *previous = NULL;
     for (int j = count - 1; j >= 0; j--) {
         for (int i = 0; i < b.nel; i++) {
             El *e = &b.el[i];
@@ -530,8 +544,14 @@ static void layout_status_items(float *right)
                 mask_free(&e->mask);
                 e->w = 0.f;
             } else {
+                if (previous) {
+                    bool different = bar_group(previous->kind) != bar_group(e->kind);
+                    float extra = e->kind == EL_TRAY_APP ? tray_extra : 0.f;
+                    *right -= menu_bar_separation(gap, different, extra, *right - e->w);
+                }
                 *right -= e->w;
                 e->x = *right;
+                previous = e;
             }
         }
     }
@@ -588,35 +608,45 @@ static void rebuild(void)
         for (int i = b.tray_n - 1; i >= 0; i--) add(EL_TRAY_APP, L"", true, i, false);
 
     /* text masks and widths */
-    float s = b.s, gap = bar_gap(), tg = roundf(cfg()->mb_tray_gap * s);
+    float s = b.s, gap = bar_gap();
     for (int i = 0; i < b.nel; i++) {
         El *e = &b.el[i];
-        if (e->kind == EL_SYSTEM) { e->w = roundf(px * 1.25f) + 2.f * gap; continue; }
-        if (e->kind == EL_VOLUME) { e->w = app_icon_size() + 2.f * gap; continue; }
-        if (e->kind == EL_CONTROL) { e->w = roundf(px * 1.3f) + 2.f * gap; continue; }
-        if (e->kind == EL_TRAY_APP) { e->w = app_icon_size() + gap + tg; continue; }
+        if (e->kind == EL_SYSTEM) { e->w = roundf(px * 1.25f) + gap; continue; }
+        if (e->kind == EL_VOLUME) { e->w = app_icon_size() + gap; continue; }
+        if (e->kind == EL_CONTROL) { e->w = roundf(px * 1.3f) + gap; continue; }
+        if (e->kind == EL_TRAY_APP) { e->w = app_icon_size() + gap; continue; }
         if (e->kind == EL_STATS) {
-            e->w = stats_width(e->index) + 2.f*gap + (stats_label(e->index) ? 4.f*s : 0.f);
+            e->w = stats_width(e->index) + gap;
             continue;
         }
         if (e->text[0] && e->glyph)
             icon_mask((unsigned)e->text[0], (int)roundf(px * 1.2f), &e->mask);
         else if (e->text[0])
             text_mask(e->text, ui_font(), (int)px, e->kind == EL_APPNAME ? FW_BOLD : FW_MEDIUM, &e->mask);
-        e->w = (float)e->mask.w + 2.f * gap;
+        e->w = (float)e->mask.w + gap;
         if (e->kind == EL_APPNAME && b.app_icon.levels) e->icon_w = app_icon_size() + 5.f * s;
         if (e->kind == EL_BATTERY) e->icon_w = roundf(px * 2.3f);
-        if (e->kind == EL_WEATHER) e->icon_w = roundf(px * 1.5f) + (e->text[0] ? 2.f * s : 0.f);
+        if (e->kind == EL_WEATHER) e->icon_w = roundf(px * 1.35f) + (e->text[0] ? 2.f * s : 0.f);
         e->w += e->icon_w;
     }
-    float x = 8.f * s;
-    for (int i = 0; i < b.nel; i++)
-        if (!b.el[i].right) { b.el[i].x = x; x += b.el[i].w; }
-    float rx = (float)b.win_w - 8.f * s;
-    layout_status_items(&rx);
-    /* app menus that would run into the right side are dropped */
-    for (int i = 0; i < b.nel; i++)
-        if (!b.el[i].right && b.el[i].x + b.el[i].w > rx - 12.f * s) { mask_free(&b.el[i].mask); b.el[i].w = 0; }
+    float x = gap, rx = (float)b.win_w - gap;
+    layout_status_items(&rx, gap);
+    float left_limit = rx - gap;
+    const El *previous = NULL;
+    for (int i = 0; i < b.nel; i++) {
+        El *e = &b.el[i];
+        if (e->right) continue;
+        if (x + e->w > left_limit) {
+            mask_free(&e->mask);
+            e->w = 0.f;
+            continue;
+        }
+        if (previous)
+            x += menu_bar_separation(gap, bar_group(previous->kind) != bar_group(e->kind), 0.f, left_limit - x - e->w);
+        e->x = x;
+        x += e->w;
+        previous = e;
+    }
     if (b.log_layout) {
         static const char *names[] = { "system", "appname", "menu", "input", "weather", "battery", "wifi", "volume",
                                        "search", "control", "clock", "stats", "date", "persian-date", "tray-app" };
@@ -814,11 +844,11 @@ static void render(void)
     Rgba text = light_text ? (Rgba){ 1.f, 1.f, 1.f, 0.96f } : (Rgba){ 0.06f, 0.06f, 0.07f, 0.92f };
     Rgba hl = light_text ? (Rgba){ 1.f, 1.f, 1.f, 0.18f } : (Rgba){ 0.f, 0.f, 0.f, 0.10f };
     float pill_h = H - 6.f * s;
-    float gap = bar_gap();
+    float padding = bar_gap() * 0.5f;
     for (int i = 0; i < b.nel; i++) {
         El *e = &b.el[i];
         if (e->w <= 0.f) continue;
-        if (i == b.open || i == b.hot) {
+        if ((i == b.open || i == b.hot) && e->w > 4.f * s) {
             Rgba col = hl;
             if (i == b.open) col.a *= 1.6f;
             canvas_rrect(c, e->x + 2.f * s, (H - pill_h) * 0.5f, e->w - 4.f * s, pill_h, 6.f * s, col, col, 0.f);
@@ -847,7 +877,7 @@ static void render(void)
             } else ui_draw_glyph(c, GL_APPWINDOW, cx, cy, (int)px, text);
             continue;
         }
-        float tx = e->x + gap;
+        float tx = e->x + padding;
         if (e->kind == EL_APPNAME && e->icon_w > 0.f) {
             float z = app_icon_size();
             const Image *icon = icon_pick(&b.app_icon, z);

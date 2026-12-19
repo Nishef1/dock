@@ -2,6 +2,7 @@
 #include "system/memory_devices.h"
 #include "system/cpu_model.h"
 #include <string.h>
+#include <stdbool.h>
 #ifdef NDEBUG
 #undef NDEBUG
 #endif
@@ -23,6 +24,11 @@ int main(void)
     assert(menu_tail_center(15, 30, 26) == 15);
     assert(menu_tail_width(8, 8, 7) == 0);
     assert(menu_tail_width(4, 8, 8) == 4);
+    assert(menu_bar_separation(8.f, true, 0.f, 40.f) == 4.f);
+    assert(menu_bar_separation(12.f, true, 0.f, 40.f) == 6.f);
+    assert(menu_bar_separation(8.f, false, 0.f, 40.f) == 0.f);
+    assert(menu_bar_separation(8.f, false, 3.f, 40.f) == 3.f);
+    assert(menu_bar_separation(8.f, true, 3.f, 3.f) == 0.f);
     uint8_t firmware[48] = {0};
     firmware[4] = 40;
     firmware[8] = 17; firmware[9] = 34;
