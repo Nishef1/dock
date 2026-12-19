@@ -123,8 +123,8 @@ void solar_words_label(CalDate date, wchar_t *out, int cap)
         out[0] = 0;
 }
 
-bool calendar_template(const wchar_t *pattern, CalDate d, int weekday, bool persian,
-                       bool eastern, wchar_t *out, int cap)
+static bool format_template(const wchar_t *pattern, CalDate d, int weekday, bool persian,
+                            bool eastern, bool words, wchar_t *out, int cap)
 {
     if (!out || cap <= 0) return false;
     out[0] = 0;
@@ -145,7 +145,7 @@ bool calendar_template(const wchar_t *pattern, CalDate d, int weekday, bool pers
         {L"{year}", year}, {L"{month}", month}, {L"{day}", day},
         {L"{month_name}", persian ? solar_month_name(d.month) : months[d.month - 1]},
         {L"{weekday}", weekday >= 0 && weekday < 7 ? (persian ? solar_week[weekday] : weekdays[weekday]) : L""},
-        {L"{day_words}", persian ? solar_day_name(d.day) : day}
+        {L"{day_words}", persian && words ? solar_day_name(d.day) : day}
     };
     size_t used = 0;
     for (const wchar_t *p = pattern; *p;) {
@@ -167,4 +167,17 @@ bool calendar_template(const wchar_t *pattern, CalDate d, int weekday, bool pers
     out[used] = 0;
     if (eastern) solar_digits(out);
     return used != 0;
+}
+
+bool calendar_template(const wchar_t *pattern, CalDate d, int weekday, bool persian,
+                       bool eastern, wchar_t *out, int cap)
+{
+    return format_template(pattern, d, weekday, persian, eastern, true, out, cap);
+}
+
+void solar_bar_label(const wchar_t *pattern, CalDate d, int weekday, int form,
+                     bool show_weekday, bool eastern, wchar_t *out, int cap)
+{
+    if (!format_template(pattern, d, weekday, true, eastern, false, out, cap))
+        solar_label(d, weekday, form, show_weekday, eastern, out, cap);
 }

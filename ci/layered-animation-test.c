@@ -3,6 +3,7 @@
 #include <wchar.h>
 #include <limits.h>
 #include <stdio.h>
+#include <string.h>
 
 static bool text_edges(void)
 {
@@ -34,6 +35,59 @@ static bool text_edges(void)
     return true;
 }
 
+typedef struct ScaleCheck {
+    HANDLE start;
+    Image source;
+    uint32_t expected[32 * 32];
+    float size, x;
+} ScaleCheck;
+
+static DWORD WINAPI scale_check_thread(void *data)
+{
+    const ScaleCheck *check = data;
+    if (WaitForSingleObject(check->start, 5000) != WAIT_OBJECT_0) return 1;
+    uint32_t out[32 * 32];
+    for (int i = 0; i < 80; i++) {
+        memset(out, 0, sizeof out);
+        blit_scaled(out, 32, 32, &check->source, check->x, 0.25f, check->size, 1.f, 1.f);
+        if (memcmp(out, check->expected, sizeof out)) return 1;
+    }
+    return 0;
+}
+
+static bool concurrent_scale(void)
+{
+    uint32_t colors[64 * 64];
+    for (unsigned i = 0; i < ARRAYSIZE(colors); i++)
+        colors[i] = 0xff000000u | ((i * 98317u) & 0xffffffu);
+    HANDLE start = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (!start) return false;
+    ScaleCheck checks[3] = {0};
+    HANDLE workers[ARRAYSIZE(checks)] = {0};
+    bool ok = true;
+    for (unsigned i = 0; i < ARRAYSIZE(checks); i++) {
+        ScaleCheck *c = &checks[i];
+        c->start = start;
+        int native = 64 - 8 * (int)i;
+        c->source = (Image){native, native, colors};
+        c->size = 28.f - 3.5f * (float)i;
+        c->x = 0.25f + 0.375f * (float)i;
+        blit_scaled(c->expected, 32, 32, &c->source, c->x, 0.25f, c->size, 1.f, 1.f);
+        if (!c->expected[16 * 32 + 16]) ok = false;
+        workers[i] = CreateThread(NULL, 0, scale_check_thread, c, 0, NULL);
+        if (!workers[i]) ok = false;
+    }
+    SetEvent(start);
+    for (unsigned i = 0; i < ARRAYSIZE(workers); i++) if (workers[i]) {
+        DWORD status = 1;
+        WaitForSingleObject(workers[i], INFINITE);
+        if (!GetExitCodeThread(workers[i], &status) || status) ok = false;
+        CloseHandle(workers[i]);
+    }
+    CloseHandle(start);
+    return ok;
+}
+
 int main(void)
 {
     HWND hwnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
@@ -56,5 +110,7 @@ int main(void)
     if (!fonts) fputs("Bundled font or grayscale edges unavailable\n", stderr);
     canvas_free(&c);
     if (hwnd) DestroyWindow(hwnd);
-    return ok && fonts ? 0 : 1;
+    bool scale = concurrent_scale();
+    if (!scale) fputs("Concurrent icon scaling changed pixel output\n", stderr);
+    return ok && fonts && scale ? 0 : 1;
 }

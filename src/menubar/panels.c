@@ -891,7 +891,10 @@ static void draw_calendar(Popup *p, Ui *u)
     if (!S.cal_y) { S.cal_y = today.year; S.cal_m = today.month; }
 
     wchar_t header_text[96] = L"";
-    if (persian) solar_label(today, now.wDayOfWeek, CAL_LONG, c->mb_weekday, east, header_text, 96);
+    if (persian) {
+        if (c->mb_solar_words) solar_words_label(today, header_text, 96);
+        else solar_label(today, now.wDayOfWeek, CAL_LONG, c->mb_weekday, east, header_text, 96);
+    }
     else {
         GetDateFormatEx(L"en-US", 0, &now, c->mb_weekday ? L"dddd, MMMM d, yyyy" : L"MMMM d, yyyy",
                         header_text, 96, NULL);

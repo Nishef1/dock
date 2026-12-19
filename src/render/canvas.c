@@ -202,11 +202,47 @@ void canvas_rrect_shadow(Canvas *c, float x, float y, float w, float h, float r,
 }
 
 
-static float *g_tmp;
-static size_t g_tmp_cap;
-static int   *g_span_start, *g_span_count;
-static float *g_span_w;
-static size_t g_span_cap, g_spanw_cap;
+typedef struct BlitScratch {
+    float *tmp, *span_w;
+    int *span_start, *span_count;
+    size_t tmp_cap, span_cap, spanw_cap;
+} BlitScratch;
+
+static INIT_ONCE scratch_once = INIT_ONCE_STATIC_INIT;
+static DWORD scratch_key = FLS_OUT_OF_INDEXES;
+
+static void CALLBACK scratch_free(void *value)
+{
+    BlitScratch *s = value;
+    if (!s) return;
+    free(s->tmp);
+    free(s->span_w);
+    free(s->span_start);
+    free(s->span_count);
+    free(s);
+}
+
+static BOOL CALLBACK scratch_init(PINIT_ONCE once, PVOID param, PVOID *context)
+{
+    (void)once;
+    (void)param;
+    (void)context;
+    scratch_key = FlsAlloc(scratch_free);
+    return scratch_key != FLS_OUT_OF_INDEXES;
+}
+
+static BlitScratch *scratch_for_blit(void)
+{
+    if (!InitOnceExecuteOnce(&scratch_once, scratch_init, NULL, NULL)) return NULL;
+    BlitScratch *s = FlsGetValue(scratch_key);
+    if (s) return s;
+    s = calloc(1, sizeof *s);
+    if (s && !FlsSetValue(scratch_key, s)) {
+        free(s);
+        return NULL;
+    }
+    return s;
+}
 
 static bool reserve_f(float **p, size_t *cap, size_t need)
 {
@@ -219,19 +255,19 @@ static bool reserve_f(float **p, size_t *cap, size_t need)
     return true;
 }
 
-static bool reserve_spans(size_t n, size_t wn)
+static bool reserve_spans(BlitScratch *scratch, size_t n, size_t wn)
 {
-    if (g_span_cap < n) {
+    if (scratch->span_cap < n) {
         size_t m = n + n / 2 + 16;
-        int *a = (int *)realloc(g_span_start, m * sizeof(int));
+        int *a = (int *)realloc(scratch->span_start, m * sizeof(int));
         if (!a) return false;
-        g_span_start = a;
-        int *b = (int *)realloc(g_span_count, m * sizeof(int));
+        scratch->span_start = a;
+        int *b = (int *)realloc(scratch->span_count, m * sizeof(int));
         if (!b) return false;
-        g_span_count = b;
-        g_span_cap = m;
+        scratch->span_count = b;
+        scratch->span_cap = m;
     }
-    return reserve_f(&g_span_w, &g_spanw_cap, wn);
+    return reserve_f(&scratch->span_w, &scratch->spanw_cap, wn);
 }
 
 static int make_spans(int o0, int n, float start, float k, int srcn,
@@ -276,11 +312,13 @@ void blit_scaled(uint32_t *dst, int dw, int dh, const Image *src,
     if (ow <= 0 || oh <= 0) return;
 
     int stride = (int)ceilf(k) + 2;
-    if (!reserve_spans((size_t)(ow + oh), (size_t)(ow + oh) * (size_t)stride)) return;
-    int *cs = g_span_start, *cc = g_span_count;
-    int *rs = g_span_start + ow, *rc = g_span_count + ow;
-    float *cw = g_span_w;
-    float *rw = g_span_w + (size_t)ow * (size_t)stride;
+    BlitScratch *scratch = scratch_for_blit();
+    if (!scratch || !reserve_spans(scratch, (size_t)(ow + oh), (size_t)(ow + oh) * (size_t)stride))
+        return;
+    int *cs = scratch->span_start, *cc = scratch->span_count;
+    int *rs = scratch->span_start + ow, *rc = scratch->span_count + ow;
+    float *cw = scratch->span_w;
+    float *rw = scratch->span_w + (size_t)ow * (size_t)stride;
 
     make_spans(ox0, ow, x0, k, src->w, cs, cc, cw, stride);
     make_spans(oy0, oh, y0, k, src->h, rs, rc, rw, stride);
@@ -294,8 +332,8 @@ void blit_scaled(uint32_t *dst, int dw, int dh, const Image *src,
     if (smax <= smin) return;
     int srows = smax - smin;
 
-    if (!reserve_f(&g_tmp, &g_tmp_cap, (size_t)srows * (size_t)ow * 4u)) return;
-    float *tmp = g_tmp;
+    if (!reserve_f(&scratch->tmp, &scratch->tmp_cap, (size_t)srows * (size_t)ow * 4u)) return;
+    float *tmp = scratch->tmp;
 
     for (int sy = 0; sy < srows; sy++) {
         const uint32_t *srow = src->px + (size_t)(smin + sy) * (size_t)src->w;

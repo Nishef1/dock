@@ -38,6 +38,14 @@ int main(void)
     assert(calendar_template(L"{month}/{day}", (CalDate){1405,9,28}, 6, true, true, date, 80));
     assert(wcscmp(date, L"\x06F0\x06F9/\x06F2\x06F8") == 0);
     assert(!calendar_template(L"{year}/{month}/{day}", (CalDate){2026,12,19}, 6, false, false, date, 5));
+    solar_bar_label(L"{day_words} {month_name}", (CalDate){1405,9,28}, 6,
+                    CAL_COMPACT, false, false, date, 80);
+    assert(wcscmp(date, L"28 \x0622\x0630\x0631") == 0);
+    solar_bar_label(L"{day} {month_name}", (CalDate){1405,9,28}, 6,
+                    CAL_COMPACT, false, true, date, 80);
+    assert(wcscmp(date, L"\x06F2\x06F8 \x0622\x0630\x0631") == 0);
+    solar_bar_label(NULL, (CalDate){1405,9,28}, 6, CAL_COMPACT, false, false, date, 80);
+    assert(wcscmp(date, L"28 \x0622\x0630\x0631") == 0);
     puts("Calendar boundaries, grid and date labels passed.");
     return 0;
 }

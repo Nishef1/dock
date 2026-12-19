@@ -182,10 +182,8 @@ static void read_clock(wchar_t *time, wchar_t *date, wchar_t *solar, int cap)
     }
     if (c->mb_date && c->mb_calendar != 0) {
         CalDate d = solar_from_gregorian((CalDate){now.wYear, now.wMonth, now.wDay});
-        if (!calendar_template(c->mb_solar_template, d, now.wDayOfWeek, true, c->mb_date_digits != 1, solar, cap)) {
-            if (c->mb_solar_words) solar_words_label(d, solar, cap);
-            else solar_label(d, now.wDayOfWeek, c->mb_date_format, c->mb_weekday, c->mb_date_digits != 1, solar, cap);
-        }
+        solar_bar_label(c->mb_solar_template, d, now.wDayOfWeek, c->mb_date_format,
+                        c->mb_weekday, c->mb_date_digits != 1, solar, cap);
     }
     if (c->mb_date_digits == 2 || (c->mb_date_digits == 0 && c->mb_calendar == 1)) solar_digits(time);
     if (c->mb_date_digits == 2) solar_digits(date);

@@ -70,7 +70,7 @@ static struct {
 
     float B, M, gap, pad, shelf_h, radius, sep_w, margin, label_h, bounce_h, shadow;
 
-    bool  hovering, tracking, menu_open, animating, dirty;
+    bool  hovering, tracking, menu_open, animating, dirty, edge_hover;
     bool  settings_listed;
     float mouse_u, mouse_v;
     float hover_amt, hover_vel, hide_amt, hide_vel, hide_target;
@@ -911,7 +911,7 @@ static bool wants_hide(void)
 
 static bool dock_interacting(void)
 {
-    return d.hovering || d.dragging || d.drag_armed || d.pressed >= 0 || d.menu_open || preview_visible();
+    return d.hovering || d.edge_hover || d.dragging || d.drag_armed || d.pressed >= 0 || d.menu_open || preview_visible();
 }
 
 static void set_hide_target(float fraction)
@@ -924,6 +924,33 @@ static void set_hide_target(float fraction)
     d.slide_draw_max = d.slide_present_max = 0;
     d.animating = true;
     app_wake();
+}
+
+bool dock_edge_hit(POINT point)
+{
+    if (!d.hwnd || app.fullscreen || !wants_hide() || d.rest_w <= 0.f) return false;
+    RECT r = dock_bounds();
+    HideRect bounds = {r.left, r.top, r.right, r.bottom};
+    HideRect screen = {d.mon.left, d.mon.top, d.mon.right, d.mon.bottom};
+    HideEdge edge = d.pos == POS_LEFT ? HIDE_EDGE_LEFT :
+                    d.pos == POS_RIGHT ? HIDE_EDGE_RIGHT : HIDE_EDGE_BOTTOM;
+    return hide_edge_hit(bounds, screen, edge, point.x, point.y, (long)ceilf(3.f * d.scale));
+}
+
+static void dock_edge_update(void)
+{
+    POINT point;
+    bool active = GetCursorPos(&point) && dock_edge_hit(point);
+    if (active == d.edge_hover) return;
+    d.edge_hover = active;
+    if (active) {
+        KillTimer(d.hwnd, TIMER_HIDE);
+        KillTimer(d.hwnd, TIMER_AUTOHIDE0);
+        set_hide_target(0.f);
+        trace("dock: edge reveal");
+    } else if (wants_hide() && !dock_interacting()) {
+        SetTimer(d.hwnd, TIMER_HIDE, (UINT)cfg()->hide_delay, NULL);
+    }
 }
 
 static bool foreground_overlaps(HWND fg)
@@ -1936,6 +1963,10 @@ static LRESULT CALLBACK dock_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         }
         return 0;
 
+    case WM_DOCK_EDGE:
+        dock_edge_update();
+        return 0;
+
     case WM_APP_APPBAR:
         if (wp == ABN_POSCHANGED) { update_geometry(); app_wake(); }
         return 0;
@@ -2005,12 +2036,14 @@ void dock_theme_changed(void)
 void dock_fullscreen_changed(void)
 {
     if (app.fullscreen) {
+        d.edge_hover = false;
         ShowWindow(d.hwnd, SW_HIDE);
         place_backdrop(0, 0, 0, 0, false);
     } else {
         ShowWindow(d.hwnd, SW_SHOWNOACTIVATE);
         d.need_capture = true;
         d.dirty = true;
+        dock_edge_update();
     }
 }
 
@@ -2034,6 +2067,7 @@ void dock_apply(bool apps_changed)
     scan_apps(!apps_changed || d.count > 0);
     update_theme();
     update_geometry();
+    dock_edge_update();
     if (cfg()->autohide) {
         if (!d.hovering) SetTimer(d.hwnd, TIMER_AUTOHIDE0, 1200, NULL);
     } else {

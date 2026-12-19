@@ -60,7 +60,10 @@ static bool test_settings(const wchar_t *path)
     CHECK(config_set(path, "menubar", "date_digits", L"persian"));
     CHECK(config_load(path, &cfg, apps, &n, 4) && cfg.mb_solar_words && cfg.mb_date_digits == 2);
     CHECK(cfg.mb_volume_feedback && cfg.mb_reserve_space);
-    CHECK((int)cfg.preview_delay == 1000);
+    CHECK((int)cfg.preview_delay == 1500);
+    CHECK((int)cfg.icon_size == 25 && (int)cfg.max_size == 43);
+    CHECK(config_set(path, "dock", "preview_delay", L"1000"));
+    CHECK(config_load(path, &cfg, apps, &n, 4) && (int)cfg.preview_delay == 1000);
     CHECK(cfg.launchpad_floating);
     CHECK(config_set(path, "menubar", "gregorian_template", L"{year}/{month}/{day}"));
     CHECK(config_set(path, "menubar", "date_color", L"#E2731A"));

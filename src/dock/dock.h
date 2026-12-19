@@ -3,6 +3,8 @@
 
 #include "app/app.h"
 
+#define WM_DOCK_EDGE (WM_APP + 4)
+
 bool dock_create(void);
 void dock_destroy(void);
 void dock_apply(bool apps_changed);
@@ -15,6 +17,7 @@ void dock_background_changed(void);
 bool dock_frame(float dt);
 bool dock_busy(void);
 bool dock_sliding(void);
+bool dock_edge_hit(POINT point);
 HWND dock_hwnd(void);
 
 #endif

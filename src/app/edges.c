@@ -1,6 +1,7 @@
 #include "edges.h"
 #include "app.h"
 #include "core/platform.h"
+#include "dock/dock.h"
 #include "menubar/menubar.h"
 #include "menubar/panels.h"
 #include "launchpad/launchpad.h"
@@ -9,7 +10,7 @@ static struct {
     HHOOK    hook;
     RECT     mon;
     int      corner;
-    bool     fired, at_top;
+    bool     fired, at_top, at_dock;
     UINT_PTR timer;
 } E;
 
@@ -80,6 +81,12 @@ static LRESULT CALLBACK hook_proc(int code, WPARAM wp, LPARAM lp)
         bool top = PtInRect(&E.mon, pt) && pt.y <= E.mon.top + 1 && !c;
         if (top && !E.at_top && app.cfg.mb_enabled && app.cfg.mb_autohide && !app.fullscreen) menubar_reveal();
         E.at_top = top;
+        bool dock_edge = dock_edge_hit(pt);
+        if (dock_edge != E.at_dock) {
+            E.at_dock = dock_edge;
+            HWND dock = dock_hwnd();
+            if (dock) PostMessageW(dock, WM_DOCK_EDGE, 0, 0);
+        }
     }
     return CallNextHookEx(NULL, code, wp, lp);
 }
@@ -88,6 +95,7 @@ void edges_stop(void)
 {
     if (E.hook) UnhookWindowsHookEx(E.hook);
     E.hook = NULL;
+    E.at_dock = false;
     if (E.timer) KillTimer(NULL, E.timer);
     E.timer = 0;
 }
@@ -95,13 +103,15 @@ void edges_stop(void)
 void edges_apply(void)
 {
     const Config *c = &app.cfg;
-    bool need = (c->mb_enabled && c->mb_autohide) || c->corner_tl || c->corner_tr || c->corner_bl || c->corner_br;
+    bool need = c->autohide || (c->intellihide && !c->reserve_space) ||
+                (c->mb_enabled && c->mb_autohide) || c->corner_tl || c->corner_tr ||
+                c->corner_bl || c->corner_br;
     RECT area;
     display_area(&area, NULL);
     if (!EqualRect(&area, &E.mon)) {
         E.mon = area;
         E.corner = 0;
-        E.fired = E.at_top = false;
+        E.fired = E.at_top = E.at_dock = false;
         if (E.timer) KillTimer(NULL, E.timer);
         E.timer = 0;
     }

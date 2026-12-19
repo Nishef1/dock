@@ -40,4 +40,19 @@ static inline uint64_t hover_preview_delay_left(uint64_t deadline, uint64_t now)
     return deadline > now ? deadline - now : 0;
 }
 
+typedef enum HideEdge { HIDE_EDGE_BOTTOM, HIDE_EDGE_LEFT, HIDE_EDGE_RIGHT } HideEdge;
+
+static inline bool hide_edge_hit(HideRect dock, HideRect screen, HideEdge edge, long x, long y, long depth)
+{
+    if (depth <= 0 || x < screen.left || x >= screen.right || y < screen.top || y >= screen.bottom)
+        return false;
+    if (edge == HIDE_EDGE_BOTTOM)
+        return x >= dock.left && x < dock.right &&
+               (y >= screen.bottom - depth || (y >= dock.bottom - depth && y < dock.bottom));
+    if (y < dock.top || y >= dock.bottom) return false;
+    if (edge == HIDE_EDGE_LEFT)
+        return x < screen.left + depth || (x >= dock.left && x < dock.left + depth);
+    return x >= screen.right - depth || (x >= dock.right - depth && x < dock.right);
+}
+
 #endif

@@ -35,5 +35,14 @@ int main(void)
     assert(hover_preview_delay_left(2500, 2499) == 1);
     assert(hover_preview_delay_left(2500, 2500) == 0);
     assert(hover_preview_delay_left(2500, 2550) == 0);
+    HideRect monitor = {-1920, 0, 0, 1080};
+    HideRect shelf = {-1250, 960, -670, 1040};
+    assert(hide_edge_hit(shelf, monitor, HIDE_EDGE_BOTTOM, -950, 1079, 4));
+    assert(hide_edge_hit(shelf, monitor, HIDE_EDGE_BOTTOM, -950, 1039, 4));
+    assert(!hide_edge_hit(shelf, monitor, HIDE_EDGE_BOTTOM, -950, 1060, 4));
+    assert(!hide_edge_hit(shelf, monitor, HIDE_EDGE_BOTTOM, -650, 1079, 4));
+    assert(!hide_edge_hit(shelf, monitor, HIDE_EDGE_BOTTOM, 50, 1079, 4));
+    assert(hide_edge_hit((HideRect){-1900,300,-1810,700}, monitor, HIDE_EDGE_LEFT, -1920,500,4));
+    assert(hide_edge_hit((HideRect){-120,300,-40,700}, monitor, HIDE_EDGE_RIGHT, -41,500,4));
     return 0;
 }
