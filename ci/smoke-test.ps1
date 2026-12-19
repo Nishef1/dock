@@ -128,6 +128,15 @@ function SetIni($key, $value) {
     Set-Content -Path $ini -Value $lines -Encoding utf8
 }
 
+function WaitTaskbarVisibility([bool]$visible) {
+    for ($i = 0; $i -lt 64; $i++) {
+        $shell = [W]::FindWindow("Shell_TrayWnd", [IntPtr]::Zero)
+        if ($shell -ne [IntPtr]::Zero -and [W]::IsWindowVisible($shell) -eq $visible) { return $true }
+        Start-Sleep -Milliseconds 125
+    }
+    return $false
+}
+
 function Diagnose($why) {
     "---- $why"
     if (Test-Path $env:LITEDOCK_TRACE) { "trace:"; Get-Content $env:LITEDOCK_TRACE }
@@ -143,9 +152,19 @@ $env:LITEDOCK_TRACE = Join-Path $env:RUNNER_TEMP "litedock-trace.txt"
 [W]::SetCursorPos(400, 300) | Out-Null
 $taskbarPresent = [W]::FindWindow("Shell_TrayWnd", [IntPtr]::Zero) -ne [IntPtr]::Zero
 $taskbarWasAutoHidden = $taskbarPresent -and [W]::TaskbarAutoHide()
+$taskbarWasVisible = $taskbarPresent -and [W]::IsWindowVisible([W]::FindWindow("Shell_TrayWnd", [IntPtr]::Zero))
 $p = Start-Process -FilePath $exe -PassThru
 Start-Sleep -Seconds 4
 if ($p.HasExited) { Diagnose "dock.exe exited right after start (code $($p.ExitCode))" }
+if ($taskbarWasVisible -and -not (WaitTaskbarVisibility $false)) {
+    Diagnose "LiteDock did not completely hide the Windows taskbar by default"
+}
+if ($taskbarWasVisible) { "LiteDock hid the taskbar by default on a fresh configuration." }
+SetIni "windows_taskbar_hide" "0"
+if ($taskbarWasVisible -and -not (WaitTaskbarVisibility $true)) {
+    Diagnose "LiteDock did not restore the taskbar after disabling complete hide"
+}
+Start-Sleep -Seconds 2
 if ($taskbarPresent -and -not [W]::TaskbarAutoHide()) { Diagnose "LiteDock did not enable Windows taskbar auto-hide" }
 if (-not $taskbarPresent) { "Windows taskbar unavailable; native taskbar check skipped" }
 
@@ -536,14 +555,6 @@ if ($taskbarPresent -and [W]::IsWindowVisible([W]::FindWindow("Shell_TrayWnd", [
     $guardBaseline = [W]::TaskbarAutoHide()
     SetIni "monitor" "primary"
     SetIni "windows_taskbar_hide" "1"
-    function WaitTaskbarVisibility([bool]$visible) {
-        for ($i = 0; $i -lt 64; $i++) {
-            $shell = [W]::FindWindow("Shell_TrayWnd", [IntPtr]::Zero)
-            if ($shell -ne [IntPtr]::Zero -and [W]::IsWindowVisible($shell) -eq $visible) { return $true }
-            Start-Sleep -Milliseconds 125
-        }
-        return $false
-    }
     try {
         foreach ($force in @($false, $true)) {
             $p = Start-Process -FilePath $exe -PassThru
