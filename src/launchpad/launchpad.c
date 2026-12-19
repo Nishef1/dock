@@ -168,9 +168,15 @@ static int by_name(const void *a, const void *b)
                            ((const LpApp *)a)->name, -1, ((const LpApp *)b)->name, -1, NULL, NULL, 0) - 2;
 }
 
+typedef struct { HWND notify; wchar_t *folders; } LaunchScan;
+
 static DWORD WINAPI scan_thread(void *arg)
 {
-    wchar_t *folders = arg;
+    LaunchScan *job = arg;
+    HWND notify = job->notify;
+    wchar_t *folders = job->folders;
+    free(job);
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
     HRESULT co = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
     LpApp *list = calloc(LP_MAX, sizeof *list);
     int n = 0;
@@ -198,25 +204,33 @@ static DWORD WINAPI scan_thread(void *arg)
     free(folders);
     if (SUCCEEDED(co)) CoUninitialize();
     InterlockedExchange(&L.busy, 0);
+    if (notify) PostMessageW(notify, WM_LAUNCHPAD_WARM, 0, 0);
     popup_invalidate();
     return 0;
 }
 
-void launchpad_refresh(void)
+static void start_scan(HWND notify)
 {
     if (!L.lock_ok) {
         InitializeCriticalSection(&L.lock);
         L.lock_ok = true;
     }
     if (InterlockedCompareExchange(&L.busy, 1, 0) != 0) return;
-    wchar_t *folders = _wcsdup(app.cfg.lp_folders);
-    HANDLE t = folders ? CreateThread(NULL, 0, scan_thread, folders, 0, NULL) : NULL;
+    LaunchScan *job = calloc(1, sizeof *job);
+    if (job) {
+        job->notify = notify;
+        job->folders = _wcsdup(app.cfg.lp_folders);
+    }
+    HANDLE t = job && job->folders ? CreateThread(NULL, 0, scan_thread, job, 0, NULL) : NULL;
     if (t) CloseHandle(t);
     else {
-        free(folders);
+        if (job) { free(job->folders); free(job); }
         InterlockedExchange(&L.busy, 0);
     }
 }
+
+void launchpad_refresh(void) { start_scan(NULL); }
+void launchpad_warm_start(HWND notify) { start_scan(notify); }
 
 /* ---------- icons ---------- */
 
@@ -240,6 +254,7 @@ static DWORD WINAPI icon_worker(void *arg)
     HRESULT co = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
     int batch = 0, loaded = 0;
+    unsigned announced_demand = 0;
     ULONGLONG ping = GetTickCount64(), start = ping;
     for (;;) {
         wchar_t path[300];
@@ -274,9 +289,13 @@ static DWORD WINAPI icon_worker(void *arg)
         item->ok = ok;
         item->state = ICON_READY;
         icon_revision++;
+        unsigned demand = item->demand;
+        bool first_visible = demand == icon_demand && demand != announced_demand;
+        if (first_visible) announced_demand = demand;
         ReleaseSRWLockExclusive(&icon_lock);
 
-        if (++batch >= 8 || GetTickCount64() - ping >= 80) {
+        ++batch;
+        if (first_visible || batch >= 8 || GetTickCount64() - ping >= 80) {
             popup_invalidate();
             ping = GetTickCount64();
             batch = 0;
@@ -334,6 +353,17 @@ static IconSlot *icon_for(const wchar_t *path, int px, int *budget, bool visible
     }
     ReleaseSRWLockExclusive(&icon_lock);
     return NULL;
+}
+
+void launchpad_warm_icons(UINT dpi)
+{
+    int budget = 8;
+    int px = (int)ceilf(47.f * (float)dpi / 96.f);
+    if (!L.lock_ok) return;
+    EnterCriticalSection(&L.lock);
+    for (int i = 0; i < L.n && i < 8; i++)
+        (void)icon_for(L.list[i].path, px, &budget, false);
+    LeaveCriticalSection(&L.lock);
 }
 
 /* ---------- for Spotlight ---------- */
@@ -986,6 +1016,7 @@ void launchpad_show(bool search)
     p.on_alpha = floating ? NULL : on_alpha;
     p.place = floating ? POP_CENTER : POP_FULLSCREEN;
     p.plain = !floating;
+    p.first_glass = floating;
     p.radius = floating ? 20.f : 0.f;
     POINT pt;
     GetCursorPos(&pt);

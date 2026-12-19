@@ -28,7 +28,7 @@
 
 App app;
 
-enum { T_SAVE = 1, T_RELOAD, T_BACKGROUND, T_GLASS, T_FULLSCREEN };
+enum { T_SAVE = 1, T_RELOAD, T_BACKGROUND, T_GLASS, T_FULLSCREEN, T_LAUNCHPAD_WARM };
 #define HOTKEY_AUTOHIDE 1
 #define HOTKEY_SEARCH   2
 #define WM_OPEN_SEARCH  (WM_APP + 52)
@@ -354,10 +354,14 @@ static LRESULT CALLBACK app_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         settings_system_changed();
         popup_invalidate();
         return 0;
+    case WM_LAUNCHPAD_WARM:
+        if (app.cfg.launchpad_floating) launchpad_warm_icons(win_dpi(dock_hwnd()));
+        return 0;
     case WM_TIMER:
         if (wp != T_GLASS) KillTimer(h, wp);
         if (wp == T_SAVE) save_now();
         else if (wp == T_RELOAD) app_reload();
+        else if (wp == T_LAUNCHPAD_WARM && app.cfg.launchpad_floating && !popup_any_open()) launchpad_warm_start(h);
         else if (wp == T_FULLSCREEN) {
             m.overlap_pending = false;
             check_fullscreen();
@@ -513,6 +517,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
     trace("menu bar created: %d", (int)mb);
     if (!dock_create()) { trace("dock_create failed"); return 1; }
     trace("dock created");
+    SetTimer(m.wnd, T_LAUNCHPAD_WARM, 750, NULL);
     edges_apply();
     usage_apply();
     search_apply();
