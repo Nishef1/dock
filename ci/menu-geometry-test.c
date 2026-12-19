@@ -1,5 +1,6 @@
 #include "ui/menu_geometry.h"
 #include "system/memory_devices.h"
+#include "system/cpu_model.h"
 #include <string.h>
 #ifdef NDEBUG
 #undef NDEBUG
@@ -9,6 +10,10 @@
 
 int main(void)
 {
+    float usage = cpu_process_pct(5000000, 10000000, 1000, 16);
+    assert(usage > 3.12f && usage < 3.13f);
+    assert(cpu_process_pct(20, 10, 1000, 16) < 0.f);
+    assert(cpu_process_pct(10, 15, 0, 16) < 0.f);
     assert(menu_visible_offset(100, 26, 0, 80, 200) == 46);
     assert(menu_visible_offset(15, 26, 46, 80, 200) == 15);
     assert(menu_visible_offset(190, 26, 0, 80, 200) == 120);

@@ -91,10 +91,24 @@ void net_speed_text(unsigned long long bps, wchar_t *out, int cap);
 enum { STAT_CPU = 0, STAT_RAM, STAT_GPU, STAT_DISK, STAT_COUNT };
 #define STAT_HISTORY 60
 #define STAT_PROCESS_MAX 5
+#define STAT_CPU_THREADS_MAX 128
 typedef struct ProcessMemory {
-    wchar_t name[96];
+    wchar_t name[96], path[MAX_PATH];
     unsigned long long bytes;
+    DWORD pid;
 } ProcessMemory;
+
+typedef struct ProcessCpu {
+    wchar_t name[96], path[MAX_PATH];
+    float pct;
+    DWORD pid;
+    unsigned long long born;
+} ProcessCpu;
+
+typedef struct CpuThreadSample {
+    unsigned group, index;
+    float pct;
+} CpuThreadSample;
 
 #include "memory_devices.h"
 #define STAT_DIMM_MAX 4
@@ -114,11 +128,16 @@ typedef struct Stats {
     MemoryDevice dimms[STAT_DIMM_MAX];
     ProcessMemory processes[STAT_PROCESS_MAX];  /* working set, sampled only for Activity */
     int    cores;
+    int    cpu_process_count, cpu_thread_count;
+    bool   cpu_process_ready;
+    ProcessCpu cpu_processes[STAT_PROCESS_MAX];
+    CpuThreadSample cpu_threads[STAT_CPU_THREADS_MAX];
     wchar_t cpu_name[96], gpu_name[96];
 } Stats;
 
 /* readings run on a background thread while anything shows them */
 void stats_want(bool on, bool gpu, bool nv_telemetry, int interval_ms);                        /* menu bar or tray shows them */
+void stats_cpu_details(bool on);
 void stats_hold(bool on);                        /* a panel is open (counted) */
 void stats_get(Stats *out);
 bool stats_held(void);                          /* the Activity panel is open */

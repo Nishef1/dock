@@ -9,6 +9,7 @@
  * runs at all.
  */
 #include "system.h"
+#include "cpu_model.h"
 #include "app/app.h"
 #include <winsock2.h>
 #include <ws2ipdef.h>
@@ -27,7 +28,7 @@
 static CRITICAL_SECTION lock;
 static INIT_ONCE once = INIT_ONCE_STATIC_INIT;
 static Stats cur;
-static volatile LONG want, holds, running, use_gpu, use_nv, interval = 1000;
+static volatile LONG want, holds, running, use_gpu, use_nv, cpu_details, interval = 1000;
 static HANDLE wake_ev;
 
 static void read_dimms(Stats *s)
@@ -64,10 +65,20 @@ static void read_process_memory(Stats *s)
         if (n < STAT_PROCESS_MAX) s->process_count = ++n;
         for (int i = n - 1; i > at; i--) s->processes[i] = s->processes[i - 1];
         s->processes[at].bytes = pm.WorkingSetSize;
+        s->processes[at].pid = row.th32ProcessID;
+        s->processes[at].path[0] = 0;
         wcsncpy(s->processes[at].name, row.szExeFile, ARRAYSIZE(s->processes[at].name) - 1);
         s->processes[at].name[ARRAYSIZE(s->processes[at].name) - 1] = 0;
     } while (Process32NextW(list, &row));
     CloseHandle(list);
+    for (int i = 0; i < s->process_count; i++) {
+        ProcessMemory *p = &s->processes[i];
+        HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, p->pid);
+        if (!process) continue;
+        DWORD size = ARRAYSIZE(p->path);
+        if (!QueryFullProcessImageNameW(process, 0, p->path, &size)) p->path[0] = 0;
+        CloseHandle(process);
+    }
 }
 
 static BOOL CALLBACK init_lock(PINIT_ONCE o, PVOID p, PVOID *c)
@@ -133,6 +144,131 @@ static void nv_read(NvReader *nv, Stats *s)
     }
 }
 
+typedef struct CpuSample { DWORD pid; uint64_t born, time; } CpuSample;
+#define CPU_SCAN_CAP 4096
+typedef struct CpuDetailReader {
+    CpuSample *prior, *next;
+    size_t count;
+    ULONGLONG at;
+    PDH_HQUERY query;
+    PDH_HCOUNTER threads;
+    bool queried;
+} CpuDetailReader;
+
+static int compare_cpu_sample(const void *a, const void *b)
+{
+    DWORD x = ((const CpuSample *)a)->pid, y = ((const CpuSample *)b)->pid;
+    return x < y ? -1 : x > y;
+}
+
+static void cpu_detail_close(CpuDetailReader *d)
+{
+    if (d->query) PdhCloseQuery(d->query);
+    free(d->prior);
+    free(d->next);
+    memset(d, 0, sizeof(*d));
+}
+
+static void cpu_process_sample(CpuDetailReader *d, Stats *s, ULONGLONG now)
+{
+    HANDLE list = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (list == INVALID_HANDLE_VALUE) return;
+    if (!d->prior) d->prior = malloc(CPU_SCAN_CAP * sizeof(*d->prior));
+    if (!d->next) d->next = malloc(CPU_SCAN_CAP * sizeof(*d->next));
+    if (!d->prior || !d->next) { CloseHandle(list); return; }
+    PROCESSENTRY32W row = {0};
+    row.dwSize = sizeof(row);
+    size_t n = 0;
+    unsigned threads = GetActiveProcessorCount(ALL_PROCESSOR_GROUPS);
+    s->cpu_process_count = 0;
+    if (Process32FirstW(list, &row)) do {
+        if (!row.th32ProcessID) continue;
+        HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, row.th32ProcessID);
+        if (!process) continue;
+        FILETIME born, exit_time, kernel, user;
+        BOOL ok = GetProcessTimes(process, &born, &exit_time, &kernel, &user);
+        CloseHandle(process);
+        if (!ok) continue;
+        CpuSample next = { row.th32ProcessID, ft64(born), ft64(kernel) + ft64(user) };
+        d->next[n++] = next;
+        if (!d->at || !d->count) continue;
+        const CpuSample *prior = bsearch(&next, d->prior, d->count, sizeof(next), compare_cpu_sample);
+        if (!prior || prior->born != next.born) continue;
+        float pct = cpu_process_pct(prior->time, next.time, now - d->at, threads);
+        if (pct <= 0.f) continue;
+        int at = 0, count = s->cpu_process_count;
+        while (at < count && s->cpu_processes[at].pct >= pct) at++;
+        if (at >= STAT_PROCESS_MAX) continue;
+        if (count < STAT_PROCESS_MAX) s->cpu_process_count = ++count;
+        for (int j = count - 1; j > at; j--) s->cpu_processes[j] = s->cpu_processes[j - 1];
+        ProcessCpu *entry = &s->cpu_processes[at];
+        *entry = (ProcessCpu){0};
+        entry->pct = pct;
+        entry->pid = next.pid;
+        entry->born = next.born;
+        wcsncpy(entry->name, row.szExeFile, ARRAYSIZE(entry->name) - 1);
+    } while (n < CPU_SCAN_CAP && Process32NextW(list, &row));
+    CloseHandle(list);
+    for (int j = 0; j < s->cpu_process_count; j++) {
+        ProcessCpu *entry = &s->cpu_processes[j];
+        HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, entry->pid);
+        if (!process) continue;
+        FILETIME born, exit_time, kernel, user;
+        DWORD size = ARRAYSIZE(entry->path);
+        if (GetProcessTimes(process, &born, &exit_time, &kernel, &user) && ft64(born) == entry->born)
+            if (!QueryFullProcessImageNameW(process, 0, entry->path, &size)) entry->path[0] = 0;
+        CloseHandle(process);
+    }
+    qsort(d->next, n, sizeof(*d->next), compare_cpu_sample);
+    CpuSample *tmp = d->prior;
+    d->prior = d->next;
+    d->next = tmp;
+    s->cpu_process_ready = d->at != 0 && n > 0;
+    d->at = now;
+    d->count = n;
+}
+
+static int compare_cpu_thread(const void *a, const void *b)
+{
+    const CpuThreadSample *x = a, *y = b;
+    if (x->group != y->group) return x->group < y->group ? -1 : 1;
+    return x->index < y->index ? -1 : x->index > y->index;
+}
+
+static void cpu_thread_sample(CpuDetailReader *d, Stats *s)
+{
+    if (!d->queried) {
+        d->queried = true;
+        if (PdhOpenQueryW(NULL, 0, &d->query) == ERROR_SUCCESS &&
+            PdhAddEnglishCounterW(d->query, L"\\Processor Information(*)\\% Processor Time", 0,
+                                  &d->threads) != ERROR_SUCCESS)
+            d->threads = NULL;
+    }
+    if (!d->threads || PdhCollectQueryData(d->query) != ERROR_SUCCESS) return;
+    DWORD bytes = 0, count = 0;
+    PDH_STATUS status = PdhGetFormattedCounterArrayW(d->threads, PDH_FMT_DOUBLE, &bytes, &count, NULL);
+    if (status != (PDH_STATUS)PDH_MORE_DATA || !bytes || bytes > (1u << 20)) return;
+    PDH_FMT_COUNTERVALUE_ITEM_W *items = malloc(bytes);
+    if (!items) return;
+    if (PdhGetFormattedCounterArrayW(d->threads, PDH_FMT_DOUBLE, &bytes, &count, items) == ERROR_SUCCESS) {
+        int n = 0;
+        for (DWORD i = 0; i < count && n < STAT_CPU_THREADS_MAX; i++) {
+            const PDH_FMT_COUNTERVALUE *v = &items[i].FmtValue;
+            unsigned group, index;
+            wchar_t extra;
+            if ((v->CStatus != PDH_CSTATUS_VALID_DATA && v->CStatus != PDH_CSTATUS_NEW_DATA) ||
+                !isfinite(v->doubleValue) || !items[i].szName ||
+                swscanf(items[i].szName, L"%u,%u%lc", &group, &index, &extra) != 2) continue;
+            s->cpu_threads[n++] = (CpuThreadSample){group, index, clampf((float)v->doubleValue, 0.f, 100.f)};
+        }
+        if (n) {
+            qsort(s->cpu_threads, (size_t)n, sizeof(s->cpu_threads[0]), compare_cpu_thread);
+            s->cpu_thread_count = n;
+        }
+    }
+    free(items);
+}
+
 typedef struct Reader {
     unsigned long long idle, kernel, user;
     PDH_HQUERY q, qg;                 /* the GPU has its own query: it is the costly one */
@@ -142,6 +278,7 @@ typedef struct Reader {
     int tick;
     unsigned long long in, out;
     NvReader nv;
+    CpuDetailReader cpu_detail;
     ULONGLONG net_at;
 } Reader;
 
@@ -190,6 +327,7 @@ static void reader_open(Reader *r)
 
 static void reader_close(Reader *r)
 {
+    cpu_detail_close(&r->cpu_detail);
     if (r->pdh) PdhCloseQuery(r->q);
     if (r->pdhg) PdhCloseQuery(r->qg);
     if (r->nv.shutdown) r->nv.shutdown();
@@ -337,6 +475,16 @@ static DWORD WINAPI thread(void *arg)
         bool held = InterlockedCompareExchange(&holds, 0, 0) > 0;
         bool gpu_shown = held || InterlockedCompareExchange(&use_gpu, 0, 0);
         ULONGLONG now = GetTickCount64();
+        if (InterlockedCompareExchange(&cpu_details, 0, 0)) {
+            if (!r.cpu_detail.at || now - r.cpu_detail.at >= 950) {
+                cpu_process_sample(&r.cpu_detail, &s, now);
+                cpu_thread_sample(&r.cpu_detail, &s);
+            }
+        } else if (r.cpu_detail.queried || r.cpu_detail.prior || r.cpu_detail.next) {
+            cpu_detail_close(&r.cpu_detail);
+            s.cpu_process_ready = false;
+            s.cpu_process_count = s.cpu_thread_count = 0;
+        }
         if (held && !dimms_read) { read_dimms(&s); dimms_read = true; }
         if (held && (!process_at || now - process_at >= 5000)) {
             read_process_memory(&s);
@@ -400,6 +548,11 @@ void stats_want(bool on, bool gpu, bool nv_telemetry, int interval_ms)
 }
 
 bool stats_held(void) { return holds > 0; }
+
+void stats_cpu_details(bool on)
+{
+    if (InterlockedExchange(&cpu_details, on ? 1 : 0) != (on ? 1 : 0) && wake_ev) SetEvent(wake_ev);
+}
 
 void stats_hold(bool on)
 {

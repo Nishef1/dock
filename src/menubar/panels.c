@@ -13,6 +13,7 @@
 #include "system/system.h"
 #include "core/platform.h"
 #include "settings/settings.h"
+#include "launchpad/launchpad.h"
 #include <shellapi.h>
 #include <math.h>
 #include <stdio.h>
@@ -35,7 +36,7 @@ static Rgba col4(float r, float g, float b, float a) { Rgba c = { r, g, b, a }; 
 /* ---------- state ---------- */
 
 static struct {
-    int        view, root;
+    int        view, root, cpu_thread_page;
     Popup     *p;
     ULONGLONG  read_at;
     /* sound */
@@ -133,6 +134,7 @@ static void go(int view)
         S.stats_on = hold;
         if (hold) net_read(&S.net);
     }
+    stats_cpu_details(view == PANEL_CPU);
     S.view = view;
     S.pass_for = -1;
     S.first_read_pending = false;
@@ -1051,6 +1053,14 @@ static void meter(Ui *u, float x, float y, float w, float fraction)
         canvas_rrect(u->c, x, y, fminf(fraction, 1.f) * w, 5.f * s, 2.5f * s, u->th.accent, u->th.accent, 0.f);
 }
 
+static void process_icon(Ui *u, const wchar_t *path, float cx, float cy, int *budget)
+{
+    float size = 16.f * u->s;
+    const Image *icon = path[0] ? launchpad_icon(path, size, budget, NULL) : NULL;
+    if (icon) canvas_image(u->c, icon, cx - size*0.5f, cy - size*0.5f, size, 1.f, 1.f);
+    else ui_draw_glyph(u->c, GL_APPWINDOW, cx, cy, (int)lroundf(size), u->th.text2);
+}
+
 static void draw_memory(Popup *p, Ui *u)
 {
     float s = u->s, x = p->ox + 12.f * s, xr = p->ox + 304.f * s, oy = p->oy, w = 306.f * s;
@@ -1062,6 +1072,8 @@ static void draw_memory(Popup *p, Ui *u)
     swprintf(total, ARRAYSIZE(total), L"\x2013");
     if (t->valid && t->ram_total) { stats_size_text(t->ram_used, used, 24); stats_size_text(t->ram_total, total, 24); }
     int px = (int)lroundf(13.f * s);
+    if (ui_row(u, 1881, xr - 92.f*s, oy + 12.f*s, 98.f*s, 28.f*s, NULL, L"Display", L">",
+               false, true, false)) { go(PANEL_RAM_PREFS); return; }
     card(u, x, oy + 59.f * s, w, 112.f * s);
     ui_draw_text(u->c, L"Physical memory", x + 14.f * s, oy + 76.f * s, px, FW_SEMIBOLD, u->th.text, UI_LEFT, 0);
     if (t->valid) stats_sparkline(u->c, x + 14.f * s, oy + 90.f * s, w - 28.f * s, 30.f * s,
@@ -1072,10 +1084,12 @@ static void draw_memory(Popup *p, Ui *u)
     card(u, x, oy + 181.f * s, w, 158.f * s);
     ui_draw_text(u->c, L"Top processes", x + 14.f * s, oy + 201.f * s, px, FW_SEMIBOLD, u->th.text, UI_LEFT, 0);
     ui_draw_text(u->c, L"Working set", xr, oy + 201.f * s, (int)lroundf(11.f * s), FW_MEDIUM, u->th.text2, UI_RIGHT, 0);
+    int budget = STAT_PROCESS_MAX;
     for (int i = 0; i < t->process_count && i < STAT_PROCESS_MAX; i++) {
         float y = oy + (225.f + 22.f * (float)i) * s;
         stats_size_text(t->processes[i].bytes, used, 24);
-        ui_draw_text(u->c, t->processes[i].name, x + 14.f * s, y, px, FW_NORMAL, u->th.text, UI_LEFT, 194.f * s);
+        process_icon(u, t->processes[i].path, x + 21.f*s, y, &budget);
+        ui_draw_text(u->c, t->processes[i].name, x + 36.f * s, y, px, FW_NORMAL, u->th.text, UI_LEFT, 172.f * s);
         ui_draw_text(u->c, used, xr, y, px, FW_SEMIBOLD, u->th.text, UI_RIGHT, 0);
     }
     if (!t->process_count)
@@ -1086,7 +1100,7 @@ static void draw_memory(Popup *p, Ui *u)
         ui_draw_text(u->c, L"Memory modules", x + 14.f*s, oy + (last+18.f)*s, px, FW_SEMIBOLD, u->th.text, UI_LEFT, 0);
         for (int i = 0; i < t->dimm_count && i < STAT_DIMM_MAX; i++) {
             const MemoryDevice *d = &t->dimms[i];
-            float y = oy + (last+40.f+23.f*(float)i)*s;
+            float y = oy + (last+36.f+23.f*(float)i)*s;
             wchar_t label[76], info[50];
             if (d->locator[0] || d->vendor[0])
                 swprintf(label, ARRAYSIZE(label), L"%hs%ls%hs", d->locator,
@@ -1101,6 +1115,73 @@ static void draw_memory(Popup *p, Ui *u)
         last += 46.f + 23.f*(float)t->dimm_count;
     }
     p->h = last;
+}
+
+static void draw_cpu(Popup *p, Ui *u)
+{
+    float s = u->s, x = p->ox + 12.f*s, y = p->oy, w = 306.f*s, end = x+w-14.f*s;
+    p->w = 330.f;
+    if (header(u, p, L"Processor", 0, false, NULL)) { go(PANEL_STATS); return; }
+    if (ui_row(u, 1880, end - 92.f*s, y + 12.f*s, 98.f*s, 28.f*s, NULL, L"Display", L">",
+               false, true, false)) { go(PANEL_CPU_PREFS); return; }
+    const Stats *t = &S.st;
+    float total = t->valid ? t->pct[STAT_CPU] : -1.f;
+    wchar_t usage[20] = L"\x2014";
+    if (total >= 0.f) swprintf(usage, ARRAYSIZE(usage), L"%.0f%%", total);
+    int px = (int)lroundf(12.f*s);
+    card(u, x, y + 59.f*s, w, 104.f*s);
+    ui_draw_text(u->c, t->cpu_name[0] ? t->cpu_name : L"CPU usage", x + 14.f*s, y + 78.f*s, px,
+                 FW_SEMIBOLD, u->th.text, UI_LEFT, w - 28.f*s);
+    stats_sparkline(u->c, x + 14.f*s, y + 93.f*s, w - 28.f*s, 35.f*s, t->hist[STAT_CPU],
+                    t->valid ? t->nhist : 0, 100.f, panel_load_color(total, u->th.accent), s);
+    ui_draw_text(u->c, L"Total usage", x + 14.f*s, y + 145.f*s, px, FW_NORMAL, u->th.text2, UI_LEFT, 0);
+    ui_draw_text(u->c, usage, end, y + 145.f*s, px, FW_SEMIBOLD, u->th.text, UI_RIGHT, 0);
+    card(u, x, y + 172.f*s, w, 140.f*s);
+    ui_draw_text(u->c, L"Top processes", x + 14.f*s, y + 190.f*s, px, FW_SEMIBOLD, u->th.text, UI_LEFT, 0);
+    ui_draw_text(u->c, L"CPU usage", end, y + 190.f*s, px, FW_NORMAL, u->th.text2, UI_RIGHT, 0);
+    int budget = STAT_PROCESS_MAX;
+    for (int i = 0; i < t->cpu_process_count; i++) {
+        const ProcessCpu *p = &t->cpu_processes[i];
+        float cy = y + (211.f + 21.f*(float)i)*s;
+        process_icon(u, p->path, x + 22.f*s, cy, &budget);
+        ui_draw_text(u->c, p->name, x + 36.f*s, cy, px, FW_NORMAL, u->th.text, UI_LEFT, 184.f*s);
+        swprintf(usage, ARRAYSIZE(usage), L"%.1f%%", p->pct);
+        ui_draw_text(u->c, usage, end, cy, px, FW_SEMIBOLD, u->th.text, UI_RIGHT, 0);
+    }
+    if (!t->cpu_process_count)
+        ui_draw_text(u->c, t->cpu_process_ready ? L"No active process readings" : L"Sampling processes…",
+                     x + 14.f*s, y + 221.f*s, px, FW_NORMAL, u->th.text2, UI_LEFT, 0);
+    int pages = (t->cpu_thread_count + 15)/16;
+    if (S.cpu_thread_page >= pages) S.cpu_thread_page = 0;
+    int first = S.cpu_thread_page*16, n = t->cpu_thread_count - first;
+    if (n > 16) n = 16;
+    int expected = (int)GetActiveProcessorCount(ALL_PROCESSOR_GROUPS);
+    if (expected > 16) expected = 16;
+    int rows = n ? (n + 1)/2 : expected > 0 ? (expected + 1)/2 : 1;
+    float block = 51.f + (float)rows*21.f + (pages > 1 ? 28.f : 0.f);
+    card(u, x, y + 321.f*s, w, block*s);
+    ui_draw_text(u->c, L"Logical processors", x + 14.f*s, y + 340.f*s,
+                 px, FW_SEMIBOLD, u->th.text, UI_LEFT, 0);
+    if (!n) ui_draw_text(u->c, L"Waiting for Windows counters", x + 14.f*s, y + 367.f*s,
+                         px, FW_NORMAL, u->th.text2, UI_LEFT, 0);
+    for (int i = 0; i < n; i++) {
+        float bx = x + (14.f + (i%2)*143.f)*s, cy = y + (363.f + (i/2)*21.f)*s;
+        wchar_t label[22];
+        const CpuThreadSample *thread = &t->cpu_threads[first+i];
+        swprintf(label, ARRAYSIZE(label), L"%u:%u", thread->group, thread->index);
+        ui_draw_text(u->c, label, bx, cy, (int)lroundf(10.f*s), FW_NORMAL, u->th.text2, UI_LEFT, 29.f*s);
+        meter(u, bx + 31.f*s, cy - 2.5f*s, 57.f*s, thread->pct/100.f);
+        swprintf(usage, ARRAYSIZE(usage), L"%.0f%%", thread->pct);
+        ui_draw_text(u->c, usage, bx + 130.f*s, cy, px, FW_SEMIBOLD, u->th.text, UI_RIGHT, 0);
+    }
+    if (pages > 1) {
+        float cy = y + (321.f + block - 31.f)*s;
+        if (ui_row(u, 1882, x + 10.f*s, cy, 103.f*s, 27.f*s, NULL, L"Previous", NULL,
+                   false, S.cpu_thread_page > 0, false)) { S.cpu_thread_page--; u->again = true; }
+        if (ui_row(u, 1883, end - 78.f*s, cy, 87.f*s, 27.f*s, NULL, L"Next", NULL,
+                   false, S.cpu_thread_page + 1 < pages, false)) { S.cpu_thread_page++; u->again = true; }
+    }
+    p->h = 330.f + block;
 }
 
 static void draw_thermals(Popup *p, Ui *u)
@@ -1140,8 +1221,11 @@ static void draw_metric(Popup *p, Ui *u, int kind)
 {
     float s = u->s, x = p->ox, y = p->oy;
     p->w = 310.f;
-    const wchar_t *title = kind == STAT_CPU ? L"Processor" : kind == STAT_GPU ? L"Graphics" : L"Storage";
-    if (header(u, p, title, 0, false, NULL)) { go(PANEL_STATS); return; }
+    const wchar_t *title = kind == STAT_CPU ? L"Processor" : kind == STAT_GPU ? L"Graphics" : kind == STAT_RAM ? L"Memory" : L"Storage";
+    if (header(u, p, title, 0, false, NULL)) {
+        go(S.view == PANEL_CPU_PREFS ? PANEL_CPU : S.view == PANEL_RAM_PREFS ? PANEL_MEMORY : PANEL_STATS);
+        return;
+    }
     const Stats *st = &S.st;
     float v = st->valid ? st->pct[kind] : -1.f;
     wchar_t value[24] = L"\x2014";
@@ -1178,7 +1262,7 @@ static void draw_metric(Popup *p, Ui *u, int kind)
             changed = true;
         }
         p->h = 406.f;
-    } else {
+    } else if (kind == STAT_CPU || kind == STAT_DISK) {
         ui_draw_text(u->c, L"Temperature sensor not available", x + 16.f*s, y + 369.f*s,
                      (int)lroundf(11.f*s), FW_NORMAL, u->th.text2, UI_LEFT, 0);
         p->h = 390.f;
@@ -1294,7 +1378,9 @@ static void draw(Popup *p, Ui *u)
     case PANEL_STATS:     draw_stats(p, u); break;
     case PANEL_MEMORY:    draw_memory(p, u); break;
     case PANEL_THERMALS:  draw_thermals(p, u); break;
-    case PANEL_CPU:       draw_metric(p, u, STAT_CPU); break;
+    case PANEL_CPU:       draw_cpu(p, u); break;
+    case PANEL_CPU_PREFS: draw_metric(p, u, STAT_CPU); break;
+    case PANEL_RAM_PREFS: draw_metric(p, u, STAT_RAM); break;
     case PANEL_GPU:       draw_metric(p, u, STAT_GPU); break;
     case PANEL_DISK:      draw_metric(p, u, STAT_DISK); break;
     }
@@ -1304,7 +1390,7 @@ int panel_show(int which, const PanelHost *h)
 {
     S.root = which;
     S.target = h->target;
-    S.cal_y = S.cal_m = 0;
+    S.cal_y = S.cal_m = S.cpu_thread_page = 0;
     S.searched = S.show_coords = false;
     S.query[0] = 0;
     SecureZeroMemory(S.pass, sizeof S.pass);
@@ -1324,7 +1410,7 @@ int panel_show(int which, const PanelHost *h)
     p.anchor = h->anchor;
     p.place = POP_BELOW_RIGHT;
     if (which == PANEL_KEYBOARD) p.place = POP_BELOW;
-    p.w = which == PANEL_KEYBOARD ? 260.f : 300.f;
+    p.w = which == PANEL_KEYBOARD ? 260.f : which == PANEL_CPU || which == PANEL_MEMORY ? 330.f : 300.f;
     p.h = which == PANEL_KEYBOARD ? 48.f + 27.f * (float)S.nkb : which == PANEL_SOUND
         ? 124.f + (S.have_audio ? 34.f : 0.f) + (S.nouts ? 29.f * (float)S.nouts : 28.f) : 200.f;
     p.radius = 16.f;
@@ -1334,6 +1420,7 @@ int panel_show(int which, const PanelHost *h)
     p.bar_ctx = h->bar_ctx;
     p.bar_current = h->bar_current;
     popup_run(&p);
+    stats_cpu_details(false);
     if (S.stats_on) { stats_hold(false); S.stats_on = false; }
     S.p = NULL;
     SecureZeroMemory(S.pass, sizeof S.pass);
