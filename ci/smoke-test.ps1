@@ -13,6 +13,7 @@ public struct APPBARDATA {
   public IntPtr Param;
 }
 public static class W {
+  [DllImport("user32.dll")] public static extern uint GetGuiResources(IntPtr process, uint flags);
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, IntPtr title);
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
@@ -157,6 +158,9 @@ function MeasureDockMemory($phase) {
     $p.Refresh()
     $resident = if ($null -ne $private) { "{0:N2} MiB" -f ($private / 1MB) } else { "unavailable" }
     "Memory budget ${phase}: family private working set ${resident}; dock total working set {0:N2} MiB; dock private commit {1:N2} MiB; helpers {2}" -f ($p.WorkingSet64 / 1MB), ($p.PrivateMemorySize64 / 1MB), $helpers.Count
+    $gdi = [W]::GetGuiResources($p.Handle, 0)
+    $userObjects = [W]::GetGuiResources($p.Handle, 1)
+    "Memory resources ${phase}: GDI {0}, USER {1}, threads {2}, handles {3}" -f $gdi, $userObjects, $p.Threads.Count, $p.HandleCount
     $modules = @((Get-Process -Id $p.Id -ErrorAction SilentlyContinue).Modules |
         ForEach-Object ModuleName | Sort-Object -Unique)
     if ($null -ne $script:dockMemoryModules) {
@@ -733,6 +737,7 @@ foreach ($name in "LiteDockArrowA", "LiteDockArrowB") {
 }
 SetIni "launchpad_game_folders" $gameDir
 Start-Sleep -Seconds 2
+MeasureDockMemory "before-launcher-home"
 
 Start-Process -FilePath $exe -ArgumentList "--launchpad" | Out-Null
     if (-not (WaitNoticeTrace "launcher: opened mode=1")) { Diagnose "The Launcher shortcut did not open the app home" }
@@ -746,6 +751,7 @@ if (-not (WaitNoticeTrace "spotlight: opened LiteDockArrowB")) {
     Diagnose "Arrow Down and Enter did not launch the second application"
 }
 Start-Sleep -Milliseconds 500
+MeasureDockMemory "after-launcher-home"
 Start-Process -FilePath $exe -ArgumentList "--launchpad" | Out-Null
 Start-Sleep -Milliseconds 650
 [System.Windows.Forms.SendKeys]::SendWait("^g")
@@ -837,7 +843,9 @@ if ($afterDrag) {
 }
 
 
-MeasureDockMemory "after-launcher"
+MeasureDockMemory "after-launcher-grid"
+Start-Sleep -Seconds 9
+MeasureDockMemory "after-launcher-grid-idle"
 $pt = BarItem "search"
 if ($pt) {
     [W]::Click($pt[0], $pt[1])

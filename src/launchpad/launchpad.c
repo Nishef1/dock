@@ -1120,7 +1120,7 @@ static void body(Popup *p, Canvas *c)
     const Image *g = &p->glass.src;
     if (g->px) {
         size_t n = (size_t)g->w * (size_t)g->h;
-        uint32_t *backdrop_pixels = image_pixels_alloc(n, false);
+        uint32_t *backdrop_pixels = malloc(n * sizeof *backdrop_pixels);
         if (backdrop_pixels) {
             unsigned dim = app.dark ? 128u : 158u;
             for (size_t i = 0; i < n; i++) {
@@ -1141,7 +1141,7 @@ static void body(Popup *p, Canvas *c)
             SetBrushOrgEx(c->dc, 0, 0, NULL);
             int drawn = StretchDIBits(c->dc, 0, 0, c->w, c->h, 0, 0, g->w, g->h, backdrop_pixels, &bi, DIB_RGB_COLORS, SRCCOPY);
             GdiFlush();
-            image_pixels_free(backdrop_pixels, n);
+            free(backdrop_pixels);
             if (drawn > 0) {
                 size_t total = (size_t)c->w * (size_t)c->h;
                 for (size_t i = 0; i < total; i++) c->px[i] |= 0xFF000000u;
