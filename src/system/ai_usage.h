@@ -41,7 +41,8 @@ bool ai_usage_path(const wchar_t *name, wchar_t out[PATH_CAP]);
 int64_t ai_usage_now(void);
 void ai_usage_watch(HWND window);
 void ai_usage_request(bool force);
-int ai_usage_remaining(const AiUsageProvider *provider, int64_t now);
+double ai_usage_remaining(const AiUsageProvider *provider, int64_t now);
+void ai_usage_percent(double remaining, wchar_t *label, size_t cap);
 void ai_usage_snapshot(AiUsage *out);
 int ai_usage_claude_status(void);
 

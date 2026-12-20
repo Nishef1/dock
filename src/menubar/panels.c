@@ -1854,15 +1854,14 @@ static void draw_usage_window(Ui *u, const AiUsageWindow *window, int64_t observ
     float s = u->s, right = x + width;
     int caption_px = (int)lroundf(10.5f*s), body = (int)lroundf(12.f*s);
     bool expired = !ai_quota_fresh(observed, window->reset_at, now);
-    wchar_t title[32], usage[24], reset[48];
+    wchar_t title[32], percent[12], usage[24], reset[48];
     usage_window_title(window, title);
     double remaining = 100.0 - window->used;
+    ai_usage_percent(expired ? -1.0 : remaining, percent, ARRAYSIZE(percent));
+    swprintf(usage, ARRAYSIZE(usage), expired ? L"%ls" : L"%ls left", percent);
     if (expired) {
-        wcscpy(usage, L"—");
         wcscpy(reset, L"Waiting for a new reading");
     } else {
-        if (remaining > 0.0 && remaining < 1.0) wcscpy(usage, L"<1% left");
-        else swprintf(usage, ARRAYSIZE(usage), L"%ld%% left", lround(remaining));
         if (window->reset_at) usage_reset_text(window->reset_at - now, reset);
         else wcscpy(reset, L"Reset time unavailable");
     }
@@ -1889,9 +1888,12 @@ void panel_ai_icon(Canvas *c, const AiUsageProvider *provider, int kind, float c
 static float draw_usage_provider(Popup *p, Ui *u, const AiUsage *usage, int index, int64_t now, float y)
 {
     const AiUsageProvider *provider = &usage->provider[index];
-    const wchar_t *source = L"Imported";
-    if (index == 0) source = usage->codex == AI_CODEX_READY ? L"Live account" : L"Last reading";
-    if (index == 1) source = now - provider->observed_at >= 1800 ? L"Last reading" : L"Status line";
+    const wchar_t *source = L"Last reading";
+    if (ai_usage_remaining(provider, now) >= 0.0) {
+        if (index == 0 && usage->codex == AI_CODEX_READY) source = L"Live account";
+        if (index == 1) source = L"Status line";
+        if (index > 1) source = L"Imported";
+    }
     float s = u->s, x = p->ox + 12.f*s, top = p->oy + y*s, width = (p->w-24.f)*s;
     float height = provider->windows ? 43.f + 40.f*(float)provider->windows : 63.f;
     if (index == 1) height += 25.f;
@@ -1906,7 +1908,7 @@ static float draw_usage_provider(Popup *p, Ui *u, const AiUsage *usage, int inde
             draw_usage_window(u, &provider->window[i], provider->observed_at, now, left, top+(41.f+40.f*(float)i)*s, right-left);
     } else {
         const wchar_t *message;
-        if (index == 1) message = L"No account reading from Claude Code yet";
+        if (index == 1) message = L"Waiting for a Claude Code account reading";
         else if (usage->codex == AI_CODEX_MANUAL) message = L"Press refresh to connect the installed CLI";
         else if (usage->codex == AI_CODEX_MISSING) message = L"Codex CLI unavailable";
         else if (usage->busy) message = L"Reading account limits…";
@@ -1917,7 +1919,7 @@ static float draw_usage_provider(Popup *p, Ui *u, const AiUsage *usage, int inde
         float link_y = top + (height-16.f)*s;
         if (ui_link(u, 4402, left, link_y, L"Set up status line", caption_px, UI_LEFT))
             open_uri(L"https://code.claude.com/docs/en/statusline");
-        if (ui_link(u, 4403, right, link_y, L"Claude Usage", caption_px, UI_RIGHT))
+        if (ui_link(u, 4403, right, link_y, L"Open Claude Usage", caption_px, UI_RIGHT))
             open_uri(L"https://claude.ai/settings/usage");
     }
     return y + height + 8.f;

@@ -106,12 +106,13 @@ bool icon_mask(unsigned code, int px, Mask *out)
     if (!g_rast) g_rast = nsvgCreateRasterizer();
     if (!g_rast) return false;
     NSVGimage *img = g_img[i];
-    float vw = img->width > 0.f ? img->width : 256.f;
-    float scale = (float)px / vw;
+    float scale = (float)px / fmaxf(img->width, img->height);
+    float x = ((float)px - img->width * scale) * 0.5f;
+    float y = ((float)px - img->height * scale) * 0.5f;
     unsigned char *rgba = (unsigned char *)calloc((size_t)px * (size_t)px, 4);
     out->a = (uint8_t *)malloc((size_t)px * (size_t)px);
     if (!rgba || !out->a) { free(rgba); free(out->a); out->a = NULL; return false; }
-    nsvgRasterize(g_rast, img, 0.f, 0.f, scale, rgba, px, px, px * 4);
+    nsvgRasterize(g_rast, img, x, y, scale, rgba, px, px, px * 4);
     for (int k = 0; k < px * px; k++) out->a[k] = rgba[k * 4 + 3];
     free(rgba);
     out->w = out->h = px;

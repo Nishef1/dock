@@ -318,9 +318,23 @@ static void open_notification_setup(void)
                   NULL, NULL, SW_SHOWNORMAL);
 }
 
-bool notice_center(RECT anchor)
+static void open_windows_notifications(void)
 {
-    if (center_open) return false;
+    typedef LONG (WINAPI *VersionQuery)(OSVERSIONINFOW *);
+    VersionQuery query = (VersionQuery)(void *)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlGetVersion");
+    OSVERSIONINFOW version = { .dwOSVersionInfoSize = sizeof version };
+    WORD key = query && query(&version) == 0 && version.dwBuildNumber < 22000 ? 'A' : 'N';
+    trace("notice: opening Windows notification center");
+    send_chord(VK_LWIN, 0, key);
+}
+
+void notice_center(RECT anchor, bool open_native_if_disconnected)
+{
+    if (center_open) return;
+    if (open_native_if_disconnected && !windows.connected && !local_count) {
+        open_windows_notifications();
+        return;
+    }
     RECT area;
     popup_work_area(&anchor, &area);
     HWND bar = menubar_hwnd();
@@ -332,12 +346,18 @@ bool notice_center(RECT anchor)
     p.anchor = anchor;
     p.place = POP_BELOW_RIGHT;
     p.w = fminf(380.f, (area.right-area.left)/scale-20.f);
-    p.h = fminf(460.f, (area.bottom-anchor.bottom)/scale-20.f);
-    if (p.w < 180.f || p.h < 178.f) return true;
+    p.h = fminf(windows.connected || local_count ? 460.f : 185.f, (area.bottom-anchor.bottom)/scale-20.f);
+    if (p.w < 180.f || p.h < 178.f) {
+        open_windows_notifications();
+        return;
+    }
     p.radius = 18.f;
     p.first_glass = true;
     p.menubar_surface = true;
-    if (!popup_open(&p)) return true;
+    if (!popup_open(&p)) {
+        open_windows_notifications();
+        return;
+    }
     center_open = true;
     trace("notice: center opened local=%u windows=%u connected=%u", local_count, windows.count, windows.connected);
     unread_local = unread_windows = false;
@@ -345,9 +365,9 @@ bool notice_center(RECT anchor)
     while (popup_step(&p)) {}
     popup_close(&p);
     center_open = false;
+    if (p.result == 1) open_windows_notifications();
     if (p.result == 2) ShellExecuteW(NULL, L"open", L"ms-settings:notifications", NULL, NULL, SW_SHOWNORMAL);
     if (p.result == 3) open_notification_setup();
-    return p.result == 1;
 }
 
 static void add_history(const wchar_t *source, const wchar_t *title, const wchar_t *body)

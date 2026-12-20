@@ -470,6 +470,12 @@ function WaitNoticeTrace($pattern) {
 $pt = BarItem "notifications"
 if (-not $pt) { Diagnose "The top-right bell is missing" }
 [W]::Click($pt[0], $pt[1])
+if (-not (WaitNoticeTrace "notice: opening Windows notification center")) {
+    Diagnose "The disconnected bell did not open Windows notifications"
+}
+[System.Windows.Forms.SendKeys]::SendWait("{ESC}")
+Start-Sleep -Milliseconds 450
+[W]::RightClick($pt[0], $pt[1])
 if (-not (WaitNoticeTrace "notice: center opened local=\d+ windows=0 connected=0")) {
     Diagnose "The bell did not distinguish disconnected Windows history from an empty connected list"
 }

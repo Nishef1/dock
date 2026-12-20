@@ -41,6 +41,8 @@ static void test_overrides(void)
     put_svg(L"sfChevronDown.svg", square);
     put_svg(L"E70E.svg", square);
     put_svg(L"sfPlus.svg", "not an svg");
+    put_svg(L"sfMagnifyingglass.svg",
+            "<svg width='8' height='16' xmlns='http://www.w3.org/2000/svg'><rect width='8' height='16'/></svg>");
     Mask m = {0};
     assert(icon_mask(0xE70D, 16, &m) && m.a[17] > 220);
     free(m.a);
@@ -48,7 +50,9 @@ static void test_overrides(void)
     free(m.a);
     assert(icon_mask(0xE710, 16, &m) && m.a[17] < 12 && m.a[8*16+8] > 20);
     free(m.a);
-    const wchar_t *names[] = {L"sfChevronDown.svg", L"E70E.svg", L"sfPlus.svg"};
+    assert(icon_mask(0xE721, 16, &m) && m.a[2*16] == 0 && m.a[2*16+8] > 220 && m.a[14*16+8] > 220);
+    free(m.a);
+    const wchar_t *names[] = {L"sfChevronDown.svg", L"E70E.svg", L"sfPlus.svg", L"sfMagnifyingglass.svg"};
     for (unsigned i = 0; i < ARRAYSIZE(names); i++) {
         wchar_t path[PATH_CAP];
         swprintf(path, ARRAYSIZE(path), L"%ls\\%ls", overrides, names[i]);

@@ -259,6 +259,7 @@ static void read_weather(wchar_t *out, int cap, int *code, bool *day)
 
 
 static float font_px(void) { return roundf(cfg()->mb_text * b.s); }
+static int ai_text_px(void) { return (int)lroundf(fmaxf(11.f*b.s, font_px()*.88f)); }
 
 static void add(ElKind kind, const wchar_t *text, bool right, int index, bool glyph)
 {
@@ -849,7 +850,10 @@ static void rebuild(void)
         El *e = &b.el[i];
         e->pad = gap;
         if (e->kind == EL_MEDIA) { e->w = fminf(216.f*s, b.win_w*0.24f); continue; }
-        if (e->kind == EL_AI_USAGE) { e->w = fmaxf(57.f*s, font_px()*4.7f); continue; }
+        if (e->kind == EL_AI_USAGE) {
+            e->w = 49.f*s + ui_text_w(L"100%", ai_text_px(), FW_SEMIBOLD);
+            continue;
+        }
         if (e->kind == EL_SYSTEM) { e->w = roundf(px * 1.25f) + gap; continue; }
         if (status_control(e->kind)) {
             e->w = menu_bar_control_width(status_icon_size(), gap, s);
@@ -1246,10 +1250,9 @@ static void render(void)
         float cy = H * 0.5f;
         if (e->kind == EL_AI_USAGE) {
             const AiUsageProvider *provider = &b.ai.provider[e->index];
-            int remaining = ai_usage_remaining(provider, ai_usage_now());
+            double remaining = ai_usage_remaining(provider, ai_usage_now());
             wchar_t label[12];
-            if (remaining < 0) wcscpy(label, L"—");
-            else swprintf(label, ARRAYSIZE(label), L"%d%%", remaining);
+            ai_usage_percent(remaining, label, ARRAYSIZE(label));
             Rgba tint = e->index == 1 ? (Rgba){.88f,.49f,.34f,1.f} :
                         e->index == 0 ? (Rgba){.26f,.60f,.90f,1.f} : (Rgba){.49f,.56f,.87f,1.f};
             Rgba tile = text, track = text;
@@ -1257,14 +1260,13 @@ static void render(void)
             track.a *= .24f;
             float ph = fminf(21.f*s, H-4.f*s), left = e->x+3.f*s;
             canvas_rrect(c, left, cy-ph*.5f, e->w-6.f*s, ph, ph*.5f, tile, tile, 0.f);
-            panel_ai_icon(c, provider, e->index, left+10.f*s, cy, fminf(14.f*s, ph-3.f*s), tint);
+            panel_ai_icon(c, provider, e->index, e->x+15.f*s, cy, fminf(16.f*s, ph-3.f*s), tint);
             float radius = fminf(6.f*s, (ph-4.f*s)*.5f);
-            float ring_x = e->x+e->w-12.f*s;
+            float ring_x = e->x+e->w-13.f*s;
             if (remaining >= 0 && remaining <= 15) tint = (Rgba){.98f,.35f,.31f,1.f};
             canvas_ring(c, ring_x, cy, radius, fmaxf(1.35f, 1.8f*s),
-                        remaining < 0 ? 0.f : remaining*.01f, track, tint);
-            ui_draw_text(c, label, ring_x-radius-3.f*s, cy, (int)lroundf(fmaxf(10.f*s, font_px()*.83f)),
-                         FW_SEMIBOLD, text, UI_RIGHT, e->w-35.f*s);
+                        remaining < 0 ? 0.f : (float)(remaining*.01), track, tint);
+            ui_draw_text(c, label, ring_x-radius-5.f*s, cy, ai_text_px(), FW_SEMIBOLD, text, UI_RIGHT, 0.f);
             continue;
         }
         if (e->kind == EL_SYSTEM) {
@@ -1790,7 +1792,7 @@ static int open_one(int i, HWND target)
     case EL_VOLUME:  next = panel_show(PANEL_SOUND, &ph); break;
     case EL_CONTROL: next = panel_show(PANEL_CONTROL, &ph); break;
     case EL_NOTICE:
-        if (notice_center(o.anchor)) send_chord(VK_LWIN, 0, 'N');
+        notice_center(o.anchor, true);
         break;
     case EL_MEDIA:   if (b.media_want) next = panel_show(PANEL_MEDIA, &ph); break;
     case EL_AI_USAGE: next = panel_show(PANEL_AI_USAGE, &ph); break;
@@ -2112,6 +2114,7 @@ static LRESULT CALLBACK bar_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         else if (index >= 0 && b.el[index].kind == EL_TRAY_APP) tray_context_menu(index);
         else if (index >= 0 && b.el[index].kind == EL_TRAY_OVERFLOW) return 0;
         else if (index >= 0 && b.el[index].kind == EL_WORKSPACE) workspace_context(b.el[index].index);
+        else if (index >= 0 && b.el[index].kind == EL_NOTICE) notice_center(item_rect(&b.el[index]), false);
         else if (index >= 0 && b.el[index].kind == EL_APPNAME) open_element(index);
         else if (index >= 0 && (b.el[index].kind == EL_CLOCK || b.el[index].kind == EL_DATE ||
                                 b.el[index].kind == EL_DATE_SOLAR)) settings_open_group(GROUP_WEATHER);

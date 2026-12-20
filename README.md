@@ -67,6 +67,7 @@ One small executable, no runtime, no background CPU when you are not touching it
 
 **Menu bar** (same process, same exe)
 - **Drive connection banners** show a small notification when a local volume becomes available. Open the drive from its banner, or turn the feature off in Menu bar settings. **Menu bar → Notifications → Preview Notification** shows a sample email without reading an inbox. Up to three banners stack from the selected screen edge. The position, slide direction and optional chime settings apply to each banner. No network volumes are announced and no drive is opened automatically.
+- The **notification bell** opens the Windows notification center when there is no connected Dock Notifications companion and no local Dock history. Right-click the bell for Dock's history and setup. With [Dock Notifications](extras/notification-companion/README.md) connected, the bell opens the mirrored list.
 - Across the top of the selected screen; maximised windows stop below it. Height and
   text size are adjustable, and it can hide itself until the pointer reaches the top.
 - Every item opens Dock's own menu or glass panel, not a Windows flyout:

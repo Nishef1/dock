@@ -420,15 +420,21 @@ void ai_usage_request(bool force)
     ReleaseSRWLockExclusive(&usage_lock);
 }
 
-int ai_usage_remaining(const AiUsageProvider *provider, int64_t now)
+double ai_usage_remaining(const AiUsageProvider *provider, int64_t now)
 {
     double lowest = 101.0;
     for (int i = 0; i < provider->windows; i++) {
         const AiUsageWindow *w = &provider->window[i];
         if (ai_quota_fresh(provider->observed_at, w->reset_at, now)) lowest = fmin(lowest, 100.0-w->used);
     }
-    if (lowest > 100.0) return -1;
-    return lowest > 0.0 && lowest < 1.0 ? 1 : (int)lround(lowest);
+    return lowest <= 100.0 ? lowest : -1.0;
+}
+
+void ai_usage_percent(double remaining, wchar_t *label, size_t cap)
+{
+    if (remaining < 0.0) swprintf(label, cap, L"—");
+    else if (remaining > 0.0 && remaining < 1.0) swprintf(label, cap, L"<1%%");
+    else swprintf(label, cap, L"%ld%%", lround(remaining));
 }
 
 void ai_usage_snapshot(AiUsage *out)
