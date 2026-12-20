@@ -29,5 +29,16 @@ int main(void)
     assert(fast == 1.f && vf == 0.f);
     assert(motion_panel_progress(0.f) == 0.f && motion_panel_progress(1.f) == 1.f);
     assert(motion_panel_progress(0.5f) > 0.85f && motion_panel_progress(0.9f) < 1.f);
+    assert(motion_panel_close_step(0.f, 0.016f, 0.f) == 1.f);
+    float close = motion_panel_close_step(0.f, 0.3f, 0.2f);
+    assert(fabsf(close - 0.125f) < 0.0001f);
+    assert(motion_panel_close_alpha(0.f) == 1.f && motion_panel_close_alpha(1.f) == 0.f);
+    assert(motion_panel_close_travel(0.f) == 0.f && motion_panel_close_travel(1.f) == 1.f);
+    assert(motion_panel_close_travel(0.5f) < 0.15f);
+    for (int i = 1; i <= 100; i++) {
+        float t = i / 100.f, prior = (i - 1) / 100.f;
+        assert(motion_panel_close_travel(t) >= motion_panel_close_travel(prior));
+        assert(motion_panel_close_alpha(t) <= motion_panel_close_alpha(prior));
+    }
     return 0;
 }

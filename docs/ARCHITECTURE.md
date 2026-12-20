@@ -200,3 +200,10 @@ submissions, failed submissions, median and 95th-percentile frame gaps,
 and the compositor's reported refresh rate. The temporary probe is
 allocated only during a measurement. Submission FPS is not a measurement
 of frames actually displayed on physical hardware or of pointer latency.
+
+Popup closing uses the current presented opacity and window position.
+Its travel follows the opening movement in reverse, while opacity fades
+independently. A delayed render tick advances at most 25 ms, and a final
+transparent submission is made before the surface is destroyed on the
+next frame. Opening, glass parameters and the configured duration are
+unchanged.

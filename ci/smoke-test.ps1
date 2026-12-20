@@ -511,7 +511,9 @@ function OpenBar($kind, $name, $w, $h) {
     if ($pt[0] + $w / 2 -gt $screen.Width) { $x = $screen.Width - $w }
     if ($pt[0] -lt $w / 2) { $x = 0 }
     Shot $name (New-Object System.Drawing.Rectangle ([int]$x), 0, ([int]$w), ([int]$h))
+    $closeHandle = [IntPtr]::Zero
     if ($name -eq "14-control-center") {
+        $closeHandle = [W]::FindWindow("LiteDockPopup", [IntPtr]::Zero)
         $bounds = WinRect "LiteDockPopup"
         if ($bounds) {
             $centerX = [int](($bounds.Left + $bounds.Right) / 2)
@@ -521,6 +523,11 @@ function OpenBar($kind, $name, $w, $h) {
     [System.Windows.Forms.SendKeys]::SendWait("{ESC}")
     Start-Sleep -Milliseconds 500
     if ($p.HasExited) { throw "dock.exe crashed after opening $kind (code $($p.ExitCode))" }
+    if ($closeHandle -ne [IntPtr]::Zero) {
+        $closePattern = "popup fade: closed hwnd=$($closeHandle.ToInt64()) frames=(?:[2-9]|[1-9][0-9]+) final-alpha=0"
+        if (-not (WaitNoticeTrace $closePattern)) { Diagnose "Control Center did not submit a fully transparent final fade frame" }
+        "Control Center fade finished with a fully transparent frame."
+    }
 }
 function SendNoticeSnapshot($writer, [uint32]$id, [uint32]$banner, [uint32]$count = 1) {
     $writer.Write([uint32]0x4c444e02)

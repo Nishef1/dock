@@ -298,7 +298,7 @@ void popup_close(Popup *p)
             case POP_FULLSCREEN: break;
             default: dy = -travel; break;
             }
-            popup_fade_out(p->hwnd, &p->cv, p->shown_alpha, popup_anim_seconds() * 0.85f, dx, dy);
+            popup_fade_out(p->hwnd, &p->cv, p->shown_alpha, popup_anim_seconds(), dx, dy);
         }
         else DestroyWindow(p->hwnd);
     }
@@ -389,7 +389,17 @@ static void animate_frame(Popup *p)
 
 
 #define MAX_FADE 12
-static struct { HWND h; Canvas canvas; int from, last_alpha, x, y, drift_x, drift_y, last_x, last_y; float secs; LARGE_INTEGER t0; } g_fade[MAX_FADE];
+typedef struct PopupFade {
+    HWND h;
+    Canvas canvas;
+    int from, last_alpha, x, y, drift_x, drift_y, last_x, last_y;
+    float seconds, progress;
+    LARGE_INTEGER last_tick;
+    unsigned frames;
+    bool finished;
+} PopupFade;
+
+static PopupFade g_fade[MAX_FADE];
 static int g_nfade;
 
 void popup_crossfade_from_current(Popup *p)
@@ -410,19 +420,18 @@ void popup_fade_out(HWND h, Canvas *canvas, int from_alpha, float seconds, int d
         DestroyWindow(h);
         return;
     }
-    g_fade[g_nfade].h = h;
-    g_fade[g_nfade].canvas = *canvas;
+    RECT at;
+    LARGE_INTEGER now;
+    if (!GetWindowRect(h, &at) || !QueryPerformanceCounter(&now)) {
+        DestroyWindow(h);
+        return;
+    }
+    g_fade[g_nfade++] = (PopupFade){
+        .h = h, .canvas = *canvas, .from = from_alpha, .last_alpha = from_alpha,
+        .x = at.left, .y = at.top, .last_x = at.left, .last_y = at.top,
+        .drift_x = drift_x, .drift_y = drift_y, .seconds = seconds, .last_tick = now,
+    };
     memset(canvas, 0, sizeof *canvas);
-    RECT at = {0};
-    GetWindowRect(h, &at);
-    g_fade[g_nfade].x = g_fade[g_nfade].last_x = at.left;
-    g_fade[g_nfade].y = g_fade[g_nfade].last_y = at.top;
-    g_fade[g_nfade].drift_x = drift_x;
-    g_fade[g_nfade].drift_y = drift_y;
-    g_fade[g_nfade].from = g_fade[g_nfade].last_alpha = from_alpha;
-    g_fade[g_nfade].secs = seconds;
-    QueryPerformanceCounter(&g_fade[g_nfade].t0);
-    g_nfade++;
     app_wake();
 }
 
@@ -433,26 +442,37 @@ void popup_fade_tick(void)
     if (!g_nfade) return;
     static LARGE_INTEGER f;
     LARGE_INTEGER now;
-    if (!f.QuadPart) QueryPerformanceFrequency(&f);
-    QueryPerformanceCounter(&now);
+    if ((!f.QuadPart && !QueryPerformanceFrequency(&f)) || !QueryPerformanceCounter(&now)) return;
     for (int i = 0; i < g_nfade;) {
-        float t = (float)((double)(now.QuadPart - g_fade[i].t0.QuadPart) / (double)f.QuadPart) / g_fade[i].secs;
-        if (t >= 1.f) {
-            DestroyWindow(g_fade[i].h);
-            canvas_free(&g_fade[i].canvas);
-            g_fade[i] = g_fade[--g_nfade];
+        PopupFade *fade = &g_fade[i];
+        if (fade->finished || !IsWindow(fade->h)) {
+            if (trace_time_us())
+                trace("popup fade: closed hwnd=%llu frames=%u final-alpha=%d",
+                      (unsigned long long)(uintptr_t)fade->h, fade->frames, fade->last_alpha);
+            DestroyWindow(fade->h);
+            canvas_free(&fade->canvas);
+            *fade = g_fade[--g_nfade];
             continue;
         }
-        float eased = smooth_step(t);
-        int alpha = (int)lroundf((float)g_fade[i].from * (1.f - eased));
-        int x = g_fade[i].x + (int)lroundf((float)g_fade[i].drift_x * eased);
-        int y = g_fade[i].y + (int)lroundf((float)g_fade[i].drift_y * eased);
-        if ((alpha != g_fade[i].last_alpha || x != g_fade[i].last_x || y != g_fade[i].last_y) &&
-            layered_pose(&g_fade[i].canvas, g_fade[i].h, x, y, alpha)) {
-            g_fade[i].last_alpha = alpha;
-            g_fade[i].last_x = x;
-            g_fade[i].last_y = y;
+        float dt = (float)((double)(now.QuadPart - fade->last_tick.QuadPart) / (double)f.QuadPart);
+        fade->last_tick = now;
+        fade->progress = motion_panel_close_step(fade->progress, dt, fade->seconds);
+        float travel = motion_panel_close_travel(fade->progress);
+        int alpha = (int)lroundf((float)fade->from * motion_panel_close_alpha(fade->progress));
+        int x = fade->x + (int)lroundf((float)fade->drift_x * travel);
+        int y = fade->y + (int)lroundf((float)fade->drift_y * travel);
+        bool final = fade->progress >= 1.f;
+        if (final || alpha != fade->last_alpha || x != fade->last_x || y != fade->last_y) {
+            bool submitted = layered_pose(&fade->canvas, fade->h, x, y, alpha);
+            app_frame_submission(fade->h, submitted);
+            if (submitted) {
+                fade->last_alpha = alpha;
+                fade->last_x = x;
+                fade->last_y = y;
+                fade->frames++;
+            }
         }
+        fade->finished = final;
         i++;
     }
 }
