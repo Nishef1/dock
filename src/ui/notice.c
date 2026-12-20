@@ -5,6 +5,7 @@
 #include "app/app.h"
 #include "menubar/menubar.h"
 #include "core/platform.h"
+#include "shell/shell.h"
 #include <shellapi.h>
 #include <dbt.h>
 #include <windowsx.h>
@@ -255,9 +256,9 @@ static void center_draw(Popup *p, Ui *u)
     if (ui_round_button(u, 1, ox+width-29.f*s, oy+28.f*s, 13.f*s, GL_CLOSE, false, true))
         p->done = true;
     if (!total) {
-        ui_draw_text(u->c, L"No notifications", ox+width*.5f, oy+90.f*s, (int)lroundf(15.f*s),
+        ui_draw_text(u->c, windows.connected ? L"No notifications" : L"Windows history not connected", ox+width*.5f, oy+90.f*s, (int)lroundf(15.f*s),
                      FW_SEMIBOLD, u->th.text, UI_CENTER, width-24.f*s);
-        ui_draw_text(u->c, windows.connected ? L"You're all caught up." : L"Enable access in Dock Notifications to mirror Windows.",
+        ui_draw_text(u->c, windows.connected ? L"You're all caught up." : L"Set up Windows access to show existing notifications.",
                      ox+width*.5f, oy+120.f*s, (int)lroundf(11.f*s), FW_NORMAL,
                      u->th.text2, UI_CENTER, width-24.f*s);
     }
@@ -286,11 +287,35 @@ static void center_draw(Popup *p, Ui *u)
         p->result = 1;
         p->done = true;
     }
-    if (p->w >= 300.f && ui_link(u, 3, ox+width-12.f*s, footer_y, L"Banner settings",
+    if (p->w >= 300.f && ui_link(u, 3, ox+width-12.f*s, footer_y,
+                                windows.connected ? L"Banner settings" : L"Set up access",
                                 (int)lroundf(12.f*s), UI_RIGHT)) {
-        p->result = 2;
+        p->result = windows.connected ? 2 : 3;
         p->done = true;
     }
+}
+
+static bool companion_path(const wchar_t *name, const wchar_t *path, void *output)
+{
+    (void)name;
+    static const wchar_t prefix[] = L"shell:AppsFolder\\LiteDock.NotificationCompanion_";
+    size_t length = ARRAYSIZE(prefix) - 1;
+    if (wcsncmp(path, prefix, length)) return true;
+    const wchar_t *publisher = path + length;
+    size_t n = wcsspn(publisher, L"abcdefghijklmnopqrstuvwxyz0123456789");
+    if (n != 13 || wcscmp(publisher + n, L"!Notifications")) return true;
+    wcsncpy((wchar_t *)output, path, PATH_CAP - 1);
+    return false;
+}
+
+static void open_notification_setup(void)
+{
+    wchar_t path[PATH_CAP] = L"";
+    apps_visit_start(companion_path, path);
+    if (path[0] && (INT_PTR)ShellExecuteW(NULL, L"open", path, NULL, NULL, SW_SHOWNORMAL) > 32) return;
+    ShellExecuteW(NULL, L"open",
+                  L"https://github.com/Nishef1/dock/blob/main/extras/notification-companion/README.md#install-and-test",
+                  NULL, NULL, SW_SHOWNORMAL);
 }
 
 bool notice_center(RECT anchor)
@@ -314,13 +339,14 @@ bool notice_center(RECT anchor)
     p.menubar_surface = true;
     if (!popup_open(&p)) return true;
     center_open = true;
-    trace("notice: center opened local=%u windows=%u", local_count, windows.count);
+    trace("notice: center opened local=%u windows=%u connected=%u", local_count, windows.count, windows.connected);
     unread_local = unread_windows = false;
     badge_time = 0.f;
     while (popup_step(&p)) {}
     popup_close(&p);
     center_open = false;
     if (p.result == 2) ShellExecuteW(NULL, L"open", L"ms-settings:notifications", NULL, NULL, SW_SHOWNORMAL);
+    if (p.result == 3) open_notification_setup();
     return p.result == 1;
 }
 

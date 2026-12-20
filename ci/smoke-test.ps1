@@ -439,11 +439,12 @@ function OpenBar($kind, $name, $w, $h) {
     Start-Sleep -Milliseconds 500
     if ($p.HasExited) { throw "dock.exe crashed after opening $kind (code $($p.ExitCode))" }
 }
-function SendNoticeSnapshot($writer, [uint32]$id, [uint32]$banner) {
+function SendNoticeSnapshot($writer, [uint32]$id, [uint32]$banner, [uint32]$count = 1) {
     $writer.Write([uint32]0x4c444e02)
     $writer.Write([uint32]1)
-    $writer.Write([uint32]1)
-    $writer.Write($id)
+    $writer.Write($count)
+    for ($entry = 0; $entry -lt $count; $entry++) {
+        $writer.Write([uint32]($id + $entry))
     $values = @("LiteDock CI", "New message", "Synthetic notification for the center")
     $sizes = @(64, 96, 192)
     for ($i = 0; $i -lt $values.Length; $i++) {
@@ -453,7 +454,8 @@ function SendNoticeSnapshot($writer, [uint32]$id, [uint32]$banner) {
             $writer.Write($v)
         }
     }
-    $writer.Write($banner)
+        $writer.Write($banner)
+    }
     $writer.Flush()
 }
 
@@ -467,6 +469,12 @@ function WaitNoticeTrace($pattern) {
 
 $pt = BarItem "notifications"
 if (-not $pt) { Diagnose "The top-right bell is missing" }
+[W]::Click($pt[0], $pt[1])
+if (-not (WaitNoticeTrace "notice: center opened local=\d+ windows=0 connected=0")) {
+    Diagnose "The bell did not distinguish disconnected Windows history from an empty connected list"
+}
+[System.Windows.Forms.SendKeys]::SendWait("{ESC}")
+Start-Sleep -Milliseconds 450
 $pipe = [System.IO.Pipes.NamedPipeServerStream]::new(
     "LiteDock.NotificationCenter.$((Get-Process -Id $PID).SessionId)",
     [System.IO.Pipes.PipeDirection]::Out, 1, [System.IO.Pipes.PipeTransmissionMode]::Byte,
@@ -475,13 +483,21 @@ try {
     $accept = $pipe.WaitForConnectionAsync()
     if (-not $accept.Wait(8000)) { Diagnose "The dock did not connect to the notification source" }
     $writer = [System.IO.BinaryWriter]::new($pipe)
-    SendNoticeSnapshot $writer 101 1
-    if (-not (WaitNoticeTrace "notice: Windows snapshot connected=1 count=1")) {
+    SendNoticeSnapshot $writer 99 1 2
+    if (-not (WaitNoticeTrace "notice: Windows snapshot connected=1 count=2")) {
         Diagnose "The notification center did not receive the initial list"
     }
     if (Select-String -Path $env:LITEDOCK_TRACE -SimpleMatch "notice: new Windows notification marked unread" -Quiet) {
         Diagnose "The first snapshot incorrectly marked existing notifications as new"
     }
+    [W]::Click($pt[0], $pt[1])
+    if (-not (WaitNoticeTrace "notice: center opened local=\d+ windows=2 connected=1")) {
+        Diagnose "The bell did not show the pre-existing Windows notification history"
+    }
+    if (WinRect "LiteDockNotice") { Diagnose "Existing Windows notifications replayed a banner" }
+    [System.Windows.Forms.SendKeys]::SendWait("{ESC}")
+    Start-Sleep -Milliseconds 450
+    "The bell displayed two pre-existing Windows notices without replaying a banner."
     SendNoticeSnapshot $writer 102 0
     if (-not (WaitNoticeTrace "notice: new Windows notification marked unread")) {
         Diagnose "A new notification did not start the top-right badge"
