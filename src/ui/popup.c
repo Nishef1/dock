@@ -451,7 +451,7 @@ static void menu_marker(Popup *p, Canvas *c)
     if (p->parent || (!above && p->place != POP_BELOW && p->place != POP_BELOW_RIGHT)) return;
     float s = p->s, w = p->w * s;
     float anchor = (float)(p->anchor.left + (p->anchor.right - p->anchor.left) / 2 - p->x) - p->ox;
-    float center = p->ox + menu_tail_center(anchor, w, (p->radius + 12.f) * s);
+    float center = p->ox + menu_tail_center(anchor, w, (p->radius - 1.f) * s);
     int edge = above ? (int)roundf(p->oy + p->h * s) : (int)p->oy;
     int from = above ? edge - 2 : edge + 1;
     int len = (int)roundf(6.f * s);

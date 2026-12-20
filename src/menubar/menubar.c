@@ -694,12 +694,18 @@ static int workspace_app_count(int index)
     return index >= 0 && index < WORKSPACE_MAX && index < b.workspace_apps.count ? b.workspace_apps.apps[index] : 0;
 }
 
+static float workspace_icon_step(int count)
+{
+    float s = (float)win_dpi(NULL) / 96.f, z = workspace_icon_size(), roomy = z + roundf(3.f * s);
+    if (count <= 4) return roomy;
+    return (4.f * roomy - z) / (float)(count - 1);
+}
+
 static float workspace_cluster_width(int index)
 {
-    float s = (float)win_dpi(NULL) / 96.f;
     int n = workspace_app_count(index);
     if (n < 1) n = 1;
-    return (float)n * workspace_icon_size() + (float)(n - 1) * roundf(3.f * s);
+    return workspace_icon_size() + (float)(n - 1) * workspace_icon_step(n);
 }
 
 static void workspace_badge(const El *e, float h, float *cx, float *cy, float *r)
@@ -712,11 +718,11 @@ static void workspace_badge(const El *e, float h, float *cx, float *cy, float *r
 
 static void draw_workspace(Canvas *c, const El *e, float h, Rgba ink, bool hot)
 {
-    float s = (float)win_dpi(NULL) / 96.f, z = workspace_icon_size(), cy = h * 0.5f;
+    float z = workspace_icon_size(), cy = h * 0.5f;
     bool current = e->index == b.workspace_current;
     float alpha = current ? 1.f : hot ? 0.75f : 0.42f;
-    float x = e->x + (e->w - e->icon_w) * 0.5f, step = z + roundf(3.f * s);
     int n = workspace_app_count(e->index);
+    float x = e->x + (e->w - e->icon_w) * 0.5f, step = workspace_icon_step(n);
     if (!n) {
         ink.a *= alpha;
         ui_draw_glyph(c, GL_DESKTOP, x + z * 0.5f, cy, (int)z, ink);
@@ -1166,9 +1172,11 @@ static void render(void)
         if (e->w <= 0.f) continue;
         bool light_text = bands_dark[e->band];
         Rgba text = light_text ? (Rgba){1.f, 1.f, 1.f, 0.98f} : (Rgba){0.055f, 0.065f, 0.09f, 0.96f};
-        if ((i == b.open || i == b.hot) && e->w > 4.f * s && e->kind != EL_WORKSPACE) {
+        bool current_workspace = e->kind == EL_WORKSPACE && e->index >= 0 && e->index == b.workspace_current;
+        if ((i == b.open || i == b.hot || current_workspace) && e->w > 4.f * s) {
             Rgba col = light_text ? (Rgba){1.f, 1.f, 1.f, 0.14f} : (Rgba){0.055f, 0.065f, 0.09f, 0.09f};
             if (i == b.open) col.a *= 1.6f;
+            if (current_workspace) col.a *= 2.6f;
             canvas_rrect(c, e->x + 2.f * s, (H - pill_h) * 0.5f, e->w - 4.f * s, pill_h,
                          pill_h * 0.5f, col, col, 0.f);
         }
