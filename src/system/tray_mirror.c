@@ -10,6 +10,7 @@
 static const CLSID kAutomation = {0xff48dba4,0x60ef,0x4201,{0xaa,0x87,0x54,0x10,0x3e,0xef,0x59,0x4e}};
 static const IID kAutomationIID = {0x30cbe57d,0xd9d0,0x452a,{0xab,0x13,0x7a,0xc5,0xac,0x48,0x25,0xee}};
 static const IID kAutomation2IID = {0x34723aff,0x0c9d,0x49d0,{0x98,0x96,0x7a,0xb5,0x2d,0xf8,0xcd,0x8a}};
+static const IID kElement3IID = {0x8471df34,0xaee0,0x4a01,{0xa7,0xde,0x7d,0xb9,0xaf,0x12,0xc2,0x96}};
 static const IID kInvokeIID = {0xfb377fbe,0x8ea6,0x46d5,{0x9c,0x73,0x64,0x99,0x64,0x2d,0x30,0x59}};
 static const IID kExpandIID = {0x619be086,0x1f4e,0x4ee4,{0xba,0xfa,0x21,0x01,0x28,0x73,0x87,0x30}};
 static const IID kLegacyIID = {0x828055ad,0x355b,0x4435,{0x86,0xd5,0x3b,0x51,0xc1,0x4a,0x9b,0x1b}};
@@ -20,7 +21,7 @@ typedef enum ShotResult {
 
 typedef enum ContextResult {
     CONTEXT_NONE, CONTEXT_NO_ITEM, CONTEXT_POINTER, CONTEXT_OWNER,
-    CONTEXT_SCREEN, CONTEXT_INPUT, CONTEXT_SENT
+    CONTEXT_SCREEN, CONTEXT_INPUT, CONTEXT_SENT, CONTEXT_UIA, CONTEXT_NATIVE_HIDDEN
 } ContextResult;
 
 typedef struct TrayDiagnostics {
@@ -261,11 +262,33 @@ static bool invoke_overflow(IUIAutomation *u, const wchar_t **status)
     return false;
 }
 
-static ContextResult native_context(HWND tray, const Candidate *a, POINT from, ULONGLONG at)
+static bool context_input_current(POINT from, ULONGLONG at)
 {
     POINT now;
-    if (!GetCursorPos(&now) || !tray_pointer_stayed(now.x, now.y, from.x, from.y, GetTickCount64()-at) ||
-        (GetAsyncKeyState(VK_LBUTTON) & 0x8000) || (GetAsyncKeyState(VK_RBUTTON) & 0x8000)) return CONTEXT_POINTER;
+    return GetCursorPos(&now) && tray_pointer_stayed(now.x, now.y, from.x, from.y, GetTickCount64()-at) &&
+           !(GetAsyncKeyState(VK_LBUTTON) & 0x8000) && !(GetAsyncKeyState(VK_RBUTTON) & 0x8000);
+}
+
+static bool element_context(IUIAutomationElement *e)
+{
+    BOOL enabled = FALSE;
+    IUIAutomationElement3 *element = NULL;
+    if (FAILED(IUIAutomationElement_get_CurrentIsEnabled(e, &enabled)) || !enabled ||
+        FAILED(IUIAutomationElement_QueryInterface(e, &kElement3IID, (void **)&element)) || !element) return false;
+    HRESULT hr = IUIAutomationElement3_ShowContextMenu(element);
+    IUIAutomationElement3_Release(element);
+    trace("tray mirror: native context UIA result 0x%08lx", (unsigned long)hr);
+    return hr == S_OK;
+}
+
+static ContextResult native_context(HWND tray, const Candidate *a, POINT from, ULONGLONG at, bool onscreen)
+{
+    if (!context_input_current(from, at)) return CONTEXT_POINTER;
+    bool accepted = element_context(a->element);
+    TrayContextRoute route = tray_native_route(accepted, accepted || context_input_current(from, at),
+                                               onscreen && IsWindowVisible(tray));
+    if (route == TRAY_CONTEXT_UIA) return CONTEXT_UIA;
+    if (route != TRAY_CONTEXT_POINTER) return onscreen ? CONTEXT_POINTER : CONTEXT_NATIVE_HIDDEN;
     POINT p = {a->rect.left + (a->rect.right-a->rect.left)/2, a->rect.top + (a->rect.bottom-a->rect.top)/2};
     if (!owner_at(tray, p.x, p.y)) {
         BOOL available = FALSE;
@@ -293,17 +316,19 @@ static ContextResult native_context(HWND tray, const Candidate *a, POINT from, U
 static int scan(IUIAutomation *u, TrayMirrorEntry *out, int limit, bool refresh, uint64_t click, const wchar_t *name, bool right_click, POINT from, ULONGLONG at, bool *clicked, TrayDiagnostics *report)
 {
     HWND shell = FindWindowW(L"Shell_TrayWnd", NULL);
-    RECT area;
+    RECT area = {0};
     report->source = !u ? L"UI Automation unavailable" : L"Windows taskbar not found or not visible";
-    if (!u || !shell || !IsWindowVisible(shell) || !GetWindowRect(shell, &area)) return 0;
+    if (!u || !shell) return 0;
     MONITORINFO monitor = {sizeof monitor};
     HMONITOR output = MonitorFromWindow(shell, MONITOR_DEFAULTTONEAREST);
+    bool visible = IsWindowVisible(shell) && GetWindowRect(shell, &area);
     POINT center = {area.left + (area.right - area.left) / 2, area.top + (area.bottom - area.top) / 2};
-    if (!output || !GetMonitorInfoW(output, &monitor) || !PtInRect(&monitor.rcMonitor, center)) {
-        report->source = L"Windows taskbar temporarily off screen";
-        return 0;
-    }
-    report->source = L"No tray elements";
+    visible = visible && output && GetMonitorInfoW(output, &monitor) && PtInRect(&monitor.rcMonitor, center);
+    if (!visible) {
+        report->source = L"Windows taskbar hidden or off screen";
+        if (!click || !right_click) return 0;
+        report->context = CONTEXT_NATIVE_HIDDEN;
+    } else report->source = L"No tray elements";
     report->dpi = win_dpi(shell);
     IUIAutomationElementArray *list = items(u, shell, UIA_AutomationIdPropertyId, L"NotifyItemIcon");
     int total = 0;
@@ -322,39 +347,49 @@ static int scan(IUIAutomation *u, TrayMirrorEntry *out, int limit, bool refresh,
         if (toolbar) list = items(u, toolbar, UIA_ControlTypePropertyId, NULL);
         queried = list && SUCCEEDED(IUIAutomationElementArray_get_Length(list, &total));
     }
-    report->authoritative = queried;
+    report->authoritative = visible && queried;
     if (!list) return 0;
     report->listed = total;
-    report->source = L"Scanned Windows tray";
-    Candidate found[32] = {0};
+    if (visible) report->source = L"Scanned Windows tray";
+    Candidate found[32] = {0}, context_target = {0};
+    bool context_onscreen = false;
     int n = 0;
-    for (int i = 0; i < total && n < (int)ARRAYSIZE(found); i++) {
+    for (int i = 0; i < total && (n < (int)ARRAYSIZE(found) || (right_click && !context_target.element)); i++) {
         IUIAutomationElement *e = NULL;
         if (FAILED(IUIAutomationElementArray_GetElement(list, i, &e)) || !e) continue;
         BOOL off = TRUE;
-        RECT b, clip;
-        uint64_t id;
-        if (FAILED(IUIAutomationElement_get_CurrentIsOffscreen(e, &off)) || off ||
-            FAILED(IUIAutomationElement_get_CurrentBoundingRectangle(e, &b)) ||
-            !IntersectRect(&clip, &area, &b) || !EqualRect(&clip, &b) || !(id = runtime_id(e))) {
+        RECT b = {0}, clip;
+        bool on_screen = visible && SUCCEEDED(IUIAutomationElement_get_CurrentIsOffscreen(e, &off)) && !off &&
+                         SUCCEEDED(IUIAutomationElement_get_CurrentBoundingRectangle(e, &b)) &&
+                         IntersectRect(&clip, &area, &b) && EqualRect(&clip, &b);
+        uint64_t id = (on_screen || (right_click && click)) ? runtime_id(e) : 0;
+        bool possible_context = right_click && click && click == id && !context_target.element;
+        if (!id || ((!on_screen || n == (int)ARRAYSIZE(found)) && !possible_context)) {
             IUIAutomationElement_Release(e);
             continue;
         }
         BSTR caption = NULL;
         IUIAutomationElement_get_CurrentName(e, &caption);
-        Candidate *c = &found[n++];
-        c->element = e;
-        c->id = id;
-        c->rect = b;
-        wcsncpy(c->name, caption && *caption ? caption : L"Windows tray app", ARRAYSIZE(c->name) - 1);
+        Candidate c = {0};
+        c.element = e;
+        c.id = id;
+        c.rect = b;
+        wcsncpy(c.name, caption && *caption ? caption : L"Windows tray app", ARRAYSIZE(c.name) - 1);
         SysFreeString(caption);
+        if (possible_context && !wcscmp(name, c.name)) {
+            IUIAutomationElement_AddRef(e);
+            context_target = c;
+            context_onscreen = on_screen;
+        }
+        if (on_screen && n < (int)ARRAYSIZE(found)) found[n++] = c;
+        else IUIAutomationElement_Release(e);
     }
     IUIAutomationElementArray_Release(list);
     qsort(found, (size_t)n, sizeof found[0], by_position);
     Shot shot = {0};
     bool use_shot = refresh && n > 0 && begin_shot(&shot);
     UINT dpi = report->dpi;
-    int result = refresh ? (n < limit ? n : limit) : 0;
+    int result = refresh && visible ? (n < limit ? n : limit) : 0;
     if (total > 0 && n == 0) report->authoritative = false;
     report->visible = n;
     report->attempted = result;
@@ -370,15 +405,16 @@ static int scan(IUIAutomation *u, TrayMirrorEntry *out, int limit, bool refresh,
             x->has_pixels = shot_result == SHOT_OK;
             if (!x->has_pixels) memset(x->px, 0, sizeof x->px);
         }
-        if (click && click == a->id && wcscmp(name, a->name) == 0 && !*clicked) {
-            if (right_click) {
-                report->context = native_context(shell, a, from, at);
-                *clicked = report->context == CONTEXT_SENT;
-            } else *clicked = invoke(a->element);
-        }
+        if (click && !right_click && click == a->id && wcscmp(name, a->name) == 0 && !*clicked)
+            *clicked = invoke(a->element);
         IUIAutomationElement_Release(a->element);
     }
     end_shot(&shot);
+    if (context_target.element) {
+        report->context = native_context(shell, &context_target, from, at, context_onscreen);
+        *clicked = report->context == CONTEXT_SENT || report->context == CONTEXT_UIA;
+        IUIAutomationElement_Release(context_target.element);
+    }
     if (refresh && result)
         trace("tray mirror: artwork captured %d/%d (bounds=%d owner=%d copy=%d matte=%d dpi=%u)",
               shot_results[SHOT_OK], result, shot_results[SHOT_BOUNDS], shot_results[SHOT_OWNER],
@@ -544,7 +580,8 @@ bool tray_mirror_copy_diagnostics(HWND owner)
     static const wchar_t *const context[] = {
         L"Not attempted", L"Original tray item no longer matched", L"Pointer moved or request expired",
         L"Original tray point was obscured", L"Point is outside the virtual screen",
-        L"Windows rejected some or all input", L"Input sent (menu not verified)"
+        L"Windows rejected some or all input", L"Input sent (menu not verified)",
+        L"Windows accepted native context request", L"Original item unavailable while taskbar is hidden"
     };
     wchar_t report[736];
     int n = swprintf(report, ARRAYSIZE(report),
