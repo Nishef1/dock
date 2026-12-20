@@ -10,7 +10,7 @@ typedef enum AppearanceSurface { SURFACE_DOCK, SURFACE_MENUBAR, SURFACE_POPUP } 
 
 typedef struct GlassParams {
     bool dark;
-    float tint, refraction, highlight, saturation, scale;
+    float tint, refraction, highlight, saturation, scale, background_limit;
 } GlassParams;
 
 static inline bool appearance_dark(int theme, bool system_dark)
@@ -48,7 +48,7 @@ static inline GlassParams appearance_glass(AppearanceSurface surface, int style,
     float milk = appearance_fraction(tint), bend = appearance_fraction(refraction);
     float shine = appearance_fraction(highlight);
     bool frosted = style == STYLE_FROSTED;
-    GlassParams p = {dark, 0.f, 0.f, 0.f, 1.f, scale};
+    GlassParams p = {dark, 0.f, 0.f, 0.f, 1.f, scale, 0.f};
     if (surface == SURFACE_DOCK) {
         p.tint = milk * (frosted ? 1.6f : 0.75f) + (frosted ? 0.18f : 0.f);
         p.refraction = bend * 10.f * scale * (frosted ? 0.3f : 1.f);
@@ -64,7 +64,11 @@ static inline GlassParams appearance_glass(AppearanceSurface surface, int style,
         p.refraction = bend * 7.f * scale;
         p.highlight = shine * 0.55f;
         p.saturation = 1.28f;
-        if (frosted) {
+        if (style == STYLE_GLASS) {
+            p.tint = (dark ? 0.16f : 0.20f) + milk * 0.52f;
+            p.saturation = 1.12f;
+            p.background_limit = dark ? 0.40f : 0.60f;
+        } else if (frosted) {
             p.tint += 0.12f;
             p.refraction *= 0.3f;
         } else if (style == STYLE_BLUR || style == STYLE_ACRYLIC) {
@@ -74,6 +78,16 @@ static inline GlassParams appearance_glass(AppearanceSurface surface, int style,
         }
     }
     return p;
+}
+
+static inline float appearance_readable_tint(const GlassParams *p, float tint, float backdrop, float fill)
+{
+    if (!(p->background_limit > 0.f)) return tint;
+    float limit = p->background_limit;
+    float blended = backdrop + (fill - backdrop) * tint;
+    if (p->dark ? blended > limit && fill < limit : blended < limit && fill > limit)
+        return (limit - backdrop) / (fill - backdrop);
+    return tint;
 }
 
 #endif

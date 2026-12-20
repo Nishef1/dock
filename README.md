@@ -161,7 +161,7 @@ disk activity. Network shows either transfer rate or adapter totals. See
   written as ⌃ ⌥ ⇧ ⌘ symbols, and typing a letter jumps to the matching item.
 
 
-Theme selection (Follow Windows, Light or Dark) is shared. The Dock and menu bar retain independent material selections; a menu bar popup uses the menu bar material, while Clear affects only the bar itself. Glass controls use one profile for the selected surface and material. Popups use captured blur/acrylic variants; the shelf and menu bar can use the native Windows backdrop.
+Theme selection (Follow Windows, Light or Dark) is shared. The Dock and menu bar retain independent material selections; a menu bar popup uses the menu bar material, while Clear affects only the bar itself. Glass controls use one profile for the selected surface and material. Liquid Glass defaults to 14% tint. Its popups retain more of the blurred wallpaper on moderate backgrounds and adjust the tint on very bright or dark backgrounds to keep text readable. Popups use captured blur/acrylic variants; the shelf and menu bar can use the native Windows backdrop. The system and Launchpad power menus share the same capabilities check. MinGW headers that do not name Windows’ Modern Standby byte still use the documented [power-capability structure layout](https://learn.microsoft.com/windows/win32/api/winnt/ns-winnt-system_power_capabilities).
 
 ## Download
 

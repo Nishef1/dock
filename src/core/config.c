@@ -46,7 +46,7 @@ const Setting kSettings[] = {
     { "dock", "labels",             NULL,            SET_BOOL,  OFF(labels),             1,    0,    1,    1,  "",   NULL, NULL, L"App name above the hovered icon", GROUP_LOOK },
     { "dock", "indicators",         NULL,            SET_BOOL,  OFF(indicators),         1,    0,    1,    1,  "",   NULL, NULL, L"Dots under open apps", GROUP_LOOK },
 
-    { "dock", "tint",               NULL,            SET_FLOAT, OFF(tint),               22,   0,    100,  1,  "%",  NULL, NULL, L"Tint (how milky)", GROUP_GLASS },
+    { "dock", "tint",               NULL,            SET_FLOAT, OFF(tint),               14,   0,    100,  1,  "%",  NULL, NULL, L"Tint (how milky)", GROUP_GLASS },
     { "dock", "blur",               NULL,            SET_FLOAT, OFF(blur),               6,    0,    40,   1,  "px", NULL, NULL, L"Blur", GROUP_GLASS },
     { "dock", "refraction",         NULL,            SET_FLOAT, OFF(refraction),         80,   0,    100,  1,  "%",  NULL, NULL, L"Refraction at the edges", GROUP_GLASS },
     { "dock", "highlight",          NULL,            SET_FLOAT, OFF(highlight),          85,   0,    100,  1,  "%",  NULL, NULL, L"Specular highlights", GROUP_GLASS },

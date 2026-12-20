@@ -25,7 +25,16 @@ int main(void)
     GlassParams liquid = appearance_glass(SURFACE_POPUP, STYLE_GLASS, false, 1.f, 40.f, 80.f, 75.f);
     GlassParams frosted = appearance_glass(SURFACE_POPUP, STYLE_FROSTED, false, 1.f, 40.f, 80.f, 75.f);
     GlassParams doubled = appearance_glass(SURFACE_POPUP, STYLE_GLASS, false, 2.f, 40.f, 80.f, 75.f);
-    assert(liquid.tint < frosted.tint && liquid.refraction > frosted.refraction);
+    assert(liquid.tint < 0.42f && liquid.tint < frosted.tint && liquid.refraction > frosted.refraction);
+    assert(liquid.saturation < frosted.saturation);
+    GlassParams dark = appearance_glass(SURFACE_POPUP, STYLE_GLASS, true, 1.f, 14.f, 80.f, 85.f);
+    float dark_tint = appearance_readable_tint(&dark, dark.tint, 1.f, 0.09f);
+    float light_tint = appearance_readable_tint(&liquid, liquid.tint, 0.f, 1.f);
+    assert(1.f + (0.09f - 1.f) * dark_tint <= 0.401f);
+    assert(light_tint >= 0.60f);
+    assert(appearance_readable_tint(&dark, dark.tint, 0.35f, 0.09f) == dark.tint);
+    assert(appearance_readable_tint(&liquid, liquid.tint, 0.72f, 1.f) == liquid.tint);
+    assert(appearance_readable_tint(&frosted, frosted.tint, 0.f, 1.f) == frosted.tint);
     assert(doubled.refraction == 2.f * liquid.refraction && doubled.tint == liquid.tint);
     assert(appearance_glass(SURFACE_POPUP, STYLE_ACRYLIC, true, 1.f, 40.f, 80.f, 75.f).refraction == 0.f);
     assert(appearance_glass(SURFACE_POPUP, STYLE_BLUR, false, 1.f, 40.f, 80.f, 75.f).refraction == 0.f);

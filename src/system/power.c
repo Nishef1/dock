@@ -1,4 +1,5 @@
 #include "system.h"
+#include <stddef.h>
 #include <string.h>
 #include <wchar.h>
 
@@ -43,13 +44,18 @@ static void load(void)
     if (!pw.set_overlay) pw.get_overlay = NULL;
 }
 
+enum { POWER_CAPS_MODERN_STANDBY_OFFSET = 20 };
+_Static_assert(offsetof(SYSTEM_POWER_CAPABILITIES, SystemBatteriesPresent) ==
+               POWER_CAPS_MODERN_STANDBY_OFFSET + 10, "Unexpected Windows power-capability layout");
+
 unsigned power_suspend_modes(void)
 {
     load();
     SYSTEM_POWER_CAPABILITIES caps = {0};
     if (!pw.capabilities || !pw.suspend || !pw.capabilities(&caps)) return 0;
     unsigned modes = 0;
-    if (caps.SystemS1 || caps.SystemS2 || caps.SystemS3 || caps.AoAc) modes |= POWER_SLEEP;
+    bool modern_standby = ((const unsigned char *)&caps)[POWER_CAPS_MODERN_STANDBY_OFFSET] != 0;
+    if (caps.SystemS1 || caps.SystemS2 || caps.SystemS3 || modern_standby) modes |= POWER_SLEEP;
     if (caps.SystemS4 && caps.HiberFilePresent && pw.hibernate_allowed && pw.hibernate_allowed())
         modes |= POWER_HIBERNATE;
     return modes;

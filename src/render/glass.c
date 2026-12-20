@@ -186,6 +186,7 @@ void glass_rrect(Canvas *c, const Glass *g, int ox, int oy,
     if (p->dark) { tr = 0.09f; tg = 0.09f; tb = 0.11f; }
     else         { tr = 1.f;   tg = 1.f;   tb = 1.f; }
     float tint = clampf(p->tint, 0.f, 1.f);
+    float fill_luma = 0.2126f * tr + 0.7152f * tg + 0.0722f * tb;
 
     for (int py = y0; py < y1; py++) {
         uint32_t *row = c->px + (size_t)py * (size_t)c->w;
@@ -232,6 +233,7 @@ void glass_rrect(Canvas *c, const Glass *g, int ox, int oy,
             cb = clampf(l + (cb - l) * p->saturation, 0.f, 1.f);
 
             float tt = clampf(tint + k * k * 0.10f * (p->dark ? 0.5f : 1.f), 0.f, 1.f);
+            tt = appearance_readable_tint(p, tt, l, fill_luma);
             cr += (tr - cr) * tt;
             cg += (tg - cg) * tt;
             cb += (tb - cb) * tt;
