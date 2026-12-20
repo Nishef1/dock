@@ -4,6 +4,7 @@
 #include "panels.h"
 #include "system/sound_motion.h"
 #include "system/media.h"
+#include "system/ai_usage.h"
 #include "app/app.h"
 #include "settings/settings.h"
 #include "core/platform.h"
@@ -40,6 +41,7 @@
 #define TIMER_TRAY    4
 #define TIMER_WORKSPACE_MOVE 5
 #define TIMER_TRAY_CHANGE 6
+#define TIMER_AI_USAGE 7
 #define MAX_EL        64
 #define WORKSPACE_BUTTONS 6
 #ifndef DWM_CLOAKED_SHELL
@@ -49,7 +51,7 @@
 typedef enum {
     EL_SYSTEM, EL_APPNAME, EL_MENU, EL_INPUT, EL_WEATHER, EL_BATTERY, EL_WIFI, EL_VOLUME,
     EL_SEARCH, EL_CONTROL, EL_CLOCK, EL_STATS, EL_DATE, EL_DATE_SOLAR, EL_TRAY_APP, EL_TRAY_OVERFLOW,
-    EL_WORKSPACE, EL_WORKSPACE_ADD, EL_MEDIA, EL_AI_USAGE, EL_NOTICE
+    EL_WORKSPACE, EL_WORKSPACE_ADD, EL_MEDIA, EL_AI_USAGE, EL_NOTICE, EL_ACCESSORY
 } ElKind;
 
 typedef WorkspaceApps WorkspaceSnapshot;
@@ -102,10 +104,12 @@ static struct {
     IconMips app_icon;
     wchar_t clock[96], date[96], solar[96];
     wchar_t lang[96];
-    int    battery;
+    int    battery, accessories[3], accessory_count;
+    unsigned accessory_class[3];
     bool   charging;
     float  volume, volume_drawn;
     bool   volume_ready;
+    AiUsage ai;
     MediaState media;
     bool   media_want;
     float  media_amount, media_velocity;
@@ -528,7 +532,7 @@ static int order_key(ElKind kind)
     case EL_INPUT: return 0;
     case EL_STATS: return 1;
     case EL_WEATHER: return 2;
-    case EL_BATTERY: return 3;
+    case EL_BATTERY: case EL_ACCESSORY: return 3;
     case EL_WIFI: return 4;
     case EL_VOLUME: return 5;
     case EL_SEARCH: return 6;
@@ -545,7 +549,7 @@ static ElKind bar_group(ElKind kind)
 {
     switch (kind) {
     case EL_DATE: case EL_DATE_SOLAR: case EL_CLOCK: return EL_CLOCK;
-    case EL_BATTERY: case EL_WIFI: case EL_VOLUME: return EL_VOLUME;
+    case EL_BATTERY: case EL_ACCESSORY: case EL_WIFI: case EL_VOLUME: return EL_VOLUME;
     case EL_SEARCH: case EL_CONTROL: case EL_AI_USAGE: case EL_NOTICE: return EL_CONTROL;
     case EL_SYSTEM: case EL_APPNAME: return EL_APPNAME;
     case EL_TRAY_OVERFLOW: return EL_TRAY_APP;
@@ -559,7 +563,7 @@ static BarFamily bar_family(ElKind kind)
     switch (kind) {
     case EL_TRAY_APP: case EL_TRAY_OVERFLOW: return BAR_FAMILY_TRAY;
     case EL_STATS: return BAR_FAMILY_STATS;
-    case EL_BATTERY: case EL_WIFI: case EL_VOLUME: case EL_SEARCH: case EL_CONTROL: case EL_AI_USAGE: case EL_NOTICE: return BAR_FAMILY_ICONS;
+    case EL_BATTERY: case EL_ACCESSORY: case EL_WIFI: case EL_VOLUME: case EL_SEARCH: case EL_CONTROL: case EL_AI_USAGE: case EL_NOTICE: return BAR_FAMILY_ICONS;
     default: return BAR_FAMILY_NONE;
     }
 }
@@ -815,6 +819,12 @@ static void rebuild(void)
         swprintf(t, 16, L"%d%%", b.battery);
         add(EL_BATTERY, t, true, 0, false);
     }
+    if (cfg()->mb_accessory_battery)
+        for (int i = b.accessory_count-1; i >= 0; i--) {
+            wchar_t percentage[12];
+            swprintf(percentage, ARRAYSIZE(percentage), L"%d%%", b.accessories[i]);
+            add(EL_ACCESSORY, percentage, true, i, false);
+        }
     if (cfg()->weather) add(EL_WEATHER, b.weather[0] ? b.weather : L"", true, 0, false);
     if (cfg()->st_menubar) {
         if (cfg()->st_net) add(EL_STATS, L"", true, ST_NETWORK, false);
@@ -830,14 +840,16 @@ static void rebuild(void)
     }
     if (cfg()->mb_now_playing && (b.media_want || b.media_amount > 0.f))
         add(EL_MEDIA, L"", true, 0, false);
-    if (cfg()->mb_ai_usage) add(EL_AI_USAGE, L"AI", true, 0, false);
+    if (cfg()->mb_ai_usage)
+        for (int i = b.ai.count-1; i >= 0; i--)
+            if (b.ai.provider[i].installed || b.ai.provider[i].windows) add(EL_AI_USAGE, L"", true, i, false);
 
     float s = b.s, gap = bar_gap();
     for (int i = 0; i < b.nel; i++) {
         El *e = &b.el[i];
         e->pad = gap;
         if (e->kind == EL_MEDIA) { e->w = fminf(216.f*s, b.win_w*0.24f); continue; }
-        if (e->kind == EL_AI_USAGE) { e->w = 43.f*s; continue; }
+        if (e->kind == EL_AI_USAGE) { e->w = fmaxf(57.f*s, font_px()*4.7f); continue; }
         if (e->kind == EL_SYSTEM) { e->w = roundf(px * 1.25f) + gap; continue; }
         if (status_control(e->kind)) {
             e->w = menu_bar_control_width(status_icon_size(), gap, s);
@@ -866,6 +878,7 @@ static void rebuild(void)
         e->w = (float)e->mask.w + gap;
         if (e->kind == EL_APPNAME && b.app_icon.levels) e->icon_w = app_icon_size() + 5.f * s;
         if (e->kind == EL_BATTERY) e->icon_w = roundf(px * 2.3f);
+        if (e->kind == EL_ACCESSORY) e->icon_w = roundf(px * 1.5f);
         if (e->kind == EL_WEATHER) e->icon_w = roundf(px * 2.1f) + (e->text[0] ? 2.f * s : 0.f);
         e->w += e->icon_w;
         if ((e->kind == EL_DATE_SOLAR && b.clock[0]) ||
@@ -897,7 +910,7 @@ static void rebuild(void)
     if (b.log_layout) {
         static const char *names[] = { "system", "appname", "menu", "input", "weather", "battery", "wifi", "volume",
                                        "search", "control", "clock", "stats", "date", "persian-date", "tray-app", "tray-overflow",
-                                       "workspace", "workspace-add", "now-playing", "ai-usage", "notifications" };
+                                       "workspace", "workspace-add", "now-playing", "ai-usage", "notifications", "accessory-battery" };
         b.log_layout = false;
         trace("menubar layout begin");
         for (int i = 0; i < b.nel; i++)
@@ -1014,6 +1027,28 @@ static bool workspace_apply(const WorkspaceSnapshot *snapshot)
     return changed;
 }
 
+static bool refresh_accessories(void)
+{
+    int levels[3] = {0}, n = 0;
+    unsigned classes[3] = {0};
+    if (cfg()->mb_accessory_battery && radio_state(RADIO_BLUETOOTH) == 1) {
+        bt_battery_request();
+        BtDevice devices[BT_DEVICE_LIMIT];
+        int count = bt_devices(devices, ARRAYSIZE(devices));
+        for (int i = 0; i < count && n < (int)ARRAYSIZE(levels); i++) {
+            if (!devices[i].connected || devices[i].battery < 0) continue;
+            levels[n] = devices[i].battery;
+            classes[n++] = devices[i].cls;
+        }
+    }
+    if (n == b.accessory_count && !memcmp(levels, b.accessories, sizeof levels) &&
+        !memcmp(classes, b.accessory_class, sizeof classes)) return false;
+    b.accessory_count = n;
+    memcpy(b.accessories, levels, sizeof levels);
+    memcpy(b.accessory_class, classes, sizeof classes);
+    return true;
+}
+
 static void refresh_facts(bool force)
 {
     wchar_t clock[96], date[96], solar[96], lang[96], wx[24];
@@ -1023,7 +1058,8 @@ static void refresh_facts(bool force)
     read_clock(clock, date, solar, 96);
     read_lang(lang, ARRAYSIZE(lang));
     battery_read(&bat);
-    int pct = cfg()->mb_battery && bat.present ? bat.percent : -1;
+    bool accessories_changed = refresh_accessories();
+    int pct = cfg()->mb_battery && bat.present && !bat.ups ? bat.percent : -1;
     NetState net = b.net;
     ULONGLONG now = GetTickCount64();
     if (force || now - b.device_poll >= 5000) {
@@ -1041,7 +1077,7 @@ static void refresh_facts(bool force)
     read_weather(wx, 24, &code, &day);
     workspace_request(b.shown && cfg()->mb_workspaces && !app.fullscreen ? b.hwnd : NULL, false);
     if (force || wcscmp(clock, b.clock) || wcscmp(date, b.date) || wcscmp(solar, b.solar) || wcscmp(lang, b.lang) || pct != b.battery || bat.charging != b.charging ||
-        wcscmp(wx, b.weather) || code != b.weather_code || day != b.weather_day || net_changed) {
+        wcscmp(wx, b.weather) || code != b.weather_code || day != b.weather_day || net_changed || accessories_changed) {
         wcscpy(b.clock, clock);
         wcscpy(b.date, date);
         wcscpy(b.solar, solar);
@@ -1209,12 +1245,27 @@ static void render(void)
         }
         float cy = H * 0.5f;
         if (e->kind == EL_AI_USAGE) {
-            Rgba tile = text;
-            tile.a *= 0.12f;
-            float ph = fminf(22.f*s, H-4.f*s);
-            canvas_rrect(c, e->x+2.f*s, cy-ph*.5f, e->w-4.f*s, ph, ph*.5f, tile, tile, 0.f);
-            ui_draw_glyph(c, GL_SPARKLE, e->x+12.f*s, cy, (int)lroundf(13.f*s), text);
-            ui_draw_text(c, L"AI", e->x+22.f*s, cy, (int)lroundf(11.f*s), FW_SEMIBOLD, text, UI_LEFT, 16.f*s);
+            const AiUsageProvider *provider = &b.ai.provider[e->index];
+            int remaining = ai_usage_remaining(provider, ai_usage_now());
+            wchar_t label[12];
+            if (remaining < 0) wcscpy(label, L"—");
+            else swprintf(label, ARRAYSIZE(label), L"%d%%", remaining);
+            Rgba tint = e->index == 1 ? (Rgba){.88f,.49f,.34f,1.f} :
+                        e->index == 0 ? (Rgba){.26f,.60f,.90f,1.f} : (Rgba){.49f,.56f,.87f,1.f};
+            Rgba tile = text, track = text;
+            tile.a *= .08f;
+            track.a *= .24f;
+            float ph = fminf(21.f*s, H-4.f*s), left = e->x+3.f*s;
+            canvas_rrect(c, left, cy-ph*.5f, e->w-6.f*s, ph, ph*.5f, tile, tile, 0.f);
+            ui_draw_glyph(c, e->index == 0 ? L"\xF11D" : GL_SPARKLE,
+                          left+10.f*s, cy, (int)lroundf(11.f*s), tint);
+            float radius = fminf(6.f*s, (ph-4.f*s)*.5f);
+            float ring_x = e->x+e->w-12.f*s;
+            if (remaining >= 0 && remaining <= 15) tint = (Rgba){.98f,.35f,.31f,1.f};
+            canvas_ring(c, ring_x, cy, radius, fmaxf(1.35f, 1.8f*s),
+                        remaining < 0 ? 0.f : remaining*.01f, track, tint);
+            ui_draw_text(c, label, ring_x-radius-3.f*s, cy, (int)lroundf(fmaxf(10.f*s, font_px()*.83f)),
+                         FW_SEMIBOLD, text, UI_RIGHT, e->w-35.f*s);
             continue;
         }
         if (e->kind == EL_SYSTEM) {
@@ -1247,6 +1298,16 @@ static void render(void)
                 ui_draw_text(c, b.media.title[0] ? b.media.title : L"Now Playing", x, cy,
                              bar_text_size(EL_MENU), FW_SEMIBOLD, text, UI_LEFT, room);
             ui_draw_glyph(c, b.open == i ? GL_UPDOWN : GL_DOWN, hint, cy, (int)lroundf(9.f*s), text);
+            continue;
+        }
+        if (e->kind == EL_ACCESSORY) {
+            float left = e->x+(e->w-e->icon_w-e->mask.w)*.5f;
+            unsigned cls = b.accessory_class[e->index];
+            const wchar_t *icon = (cls>>8 & 31u) == 4 ? GL_HEADPHONE :
+                                  ((cls>>8 & 31u) == 5 && (cls & 64u)) ? GL_KEYBOARD : GL_BLUETOOTH;
+            Rgba ink = b.accessories[e->index] <= 15 ? (Rgba){.97f,.36f,.31f,1.f} : text;
+            ui_draw_glyph(c, icon, left+e->icon_w*.35f, cy, (int)lroundf(font_px()), ink);
+            canvas_mask(c, &e->mask, (int)lroundf(left+e->icon_w), (int)lroundf(cy-e->mask.h*.5f), ink);
             continue;
         }
         if (e->kind == EL_NOTICE && notice_unread()) {
@@ -1736,6 +1797,7 @@ static int open_one(int i, HWND target)
         break;
     case EL_MEDIA:   if (b.media_want) next = panel_show(PANEL_MEDIA, &ph); break;
     case EL_AI_USAGE: next = panel_show(PANEL_AI_USAGE, &ph); break;
+    case EL_ACCESSORY: next = panel_show(PANEL_BLUETOOTH, &ph); break;
     case EL_CLOCK:
     case EL_DATE:
     case EL_DATE_SOLAR: next = panel_show(PANEL_CALENDAR, &ph); break;
@@ -2059,6 +2121,16 @@ static LRESULT CALLBACK bar_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         else if (b.nel && b.el[0].kind == EL_SYSTEM) open_element(0);
         return 0;
     }
+    case WM_AI_USAGE_CHANGED:
+        if (b.shown && cfg()->mb_ai_usage) {
+            ai_usage_snapshot(&b.ai);
+            b.log_layout = true;
+            rebuild();
+            if (wp && cfg()->mb_ai_sound)
+                MessageBeep((wp & AI_QUOTA_LOW) ? MB_ICONEXCLAMATION : MB_ICONINFORMATION);
+            app_wake();
+        }
+        return 0;
     case WM_NOTICE_SNAPSHOT:
         notice_snapshot_changed();
         if (b.shown) { b.dirty = true; app_wake(); }
@@ -2111,7 +2183,11 @@ static LRESULT CALLBACK bar_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     }
     case WM_TIMER:
-        if (wp == TIMER_WORKSPACE_MOVE) {
+        if (wp == TIMER_AI_USAGE) {
+            ai_usage_request(false);
+            b.dirty = true;
+            app_wake();
+        } else if (wp == TIMER_WORKSPACE_MOVE) {
             if (!b.shown || !cfg()->mb_workspaces || app.fullscreen ||
                 GetTickCount64() >= b.workspace_move_deadline) workspace_move_stop();
             else workspace_request(b.hwnd, true);
@@ -2262,6 +2338,13 @@ void menubar_apply(void)
 {
     if (!b.hwnd) return;
     bool want = cfg()->mb_enabled;
+    bool usage = want && cfg()->mb_ai_usage;
+    ai_usage_watch(usage ? b.hwnd : NULL);
+    if (usage) {
+        ai_usage_snapshot(&b.ai);
+        ai_usage_request(false);
+        SetTimer(b.hwnd, TIMER_AI_USAGE, 60000, NULL);
+    } else KillTimer(b.hwnd, TIMER_AI_USAGE);
     media_watch_menubar(want && cfg()->mb_now_playing && !app.fullscreen ? b.hwnd : NULL);
     if (!want || !cfg()->mb_now_playing) {
         b.media_want = false;
@@ -2355,6 +2438,7 @@ bool menubar_create(void)
 void menubar_destroy(void)
 {
     if (!b.hwnd) return;
+    ai_usage_watch(NULL);
     media_watch_menubar(NULL);
     tray_watch_stop();
     tray_mirror_stop(true);

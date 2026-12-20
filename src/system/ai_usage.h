@@ -2,6 +2,9 @@
 #define LITEDOCK_AI_USAGE_H
 
 #include "core/common.h"
+#include "ai_usage_model.h"
+
+#define WM_AI_USAGE_CHANGED (WM_APP + 64)
 
 #define AI_USAGE_PROVIDERS 4
 #define AI_USAGE_WINDOWS 3
@@ -15,12 +18,14 @@ typedef struct AiUsageWindow {
 typedef struct AiUsageProvider {
     wchar_t name[40];
     int windows;
+    bool installed;
     int64_t observed_at;
     AiUsageWindow window[AI_USAGE_WINDOWS];
+    AiQuota quota[AI_USAGE_WINDOWS];
 } AiUsageProvider;
 
 typedef enum AiCodexState {
-    AI_CODEX_IDLE, AI_CODEX_READY, AI_CODEX_MISSING, AI_CODEX_UNAVAILABLE
+    AI_CODEX_IDLE, AI_CODEX_READY, AI_CODEX_MISSING, AI_CODEX_UNAVAILABLE, AI_CODEX_MANUAL
 } AiCodexState;
 
 typedef struct AiUsage {
@@ -32,7 +37,9 @@ typedef struct AiUsage {
 
 bool ai_usage_path(const wchar_t *name, wchar_t out[PATH_CAP]);
 int64_t ai_usage_now(void);
+void ai_usage_watch(HWND window);
 void ai_usage_request(bool force);
+int ai_usage_remaining(const AiUsageProvider *provider, int64_t now);
 void ai_usage_snapshot(AiUsage *out);
 int ai_usage_claude_status(void);
 

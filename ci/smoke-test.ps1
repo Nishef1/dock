@@ -153,6 +153,18 @@ $env:LITEDOCK_TRACE = Join-Path $env:RUNNER_TEMP "litedock-trace.txt"
 $taskbarPresent = [W]::FindWindow("Shell_TrayWnd", [IntPtr]::Zero) -ne [IntPtr]::Zero
 $taskbarWasAutoHidden = $taskbarPresent -and [W]::TaskbarAutoHide()
 $taskbarWasVisible = $taskbarPresent -and [W]::IsWindowVisible([W]::FindWindow("Shell_TrayWnd", [IntPtr]::Zero))
+$testQuota = $false
+if ($env:GITHUB_ACTIONS -eq "true") {
+    $usageDirectory = Join-Path ([Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)) "LiteDock"
+    $usagePath = Join-Path $usageDirectory "ai-usage.json"
+    if (-not (Test-Path $usagePath)) {
+        New-Item -ItemType Directory -Force -Path $usageDirectory | Out-Null
+        $nowQuota = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+        @{providers=@(@{name="CI AI"; observedAt=$nowQuota; windows=@(@{usedPercent=42; windowDurationMins=300; resetsAt=$nowQuota+18000})})} |
+            ConvertTo-Json -Depth 6 | Set-Content -Encoding utf8NoBOM -Path $usagePath
+        $testQuota = $true
+    }
+}
 $p = Start-Process -FilePath $exe -PassThru
 Start-Sleep -Seconds 4
 if ($p.HasExited) { Diagnose "dock.exe exited right after start (code $($p.ExitCode))" }
@@ -453,6 +465,21 @@ try {
 }
 "The right-hand bell opened the center and marked new notifications from a test source."
 
+if ($testQuota) {
+    $quotaPoint = BarItem "ai-usage"
+    if (-not $quotaPoint) { Diagnose "A supported quota was available but its ring was missing" }
+    [W]::Click($quotaPoint[0], $quotaPoint[1])
+    Start-Sleep -Milliseconds 650
+    $quotaWindow = WinRect "LiteDockPopup"
+    if (-not $quotaWindow -or -not (WaitNoticeTrace "ai usage: detail opened")) {
+        Diagnose "The AI quota ring did not open its detail panel"
+    }
+    Shot "09e-ai-quota" (Pad $quotaWindow 8)
+    [System.Windows.Forms.SendKeys]::SendWait("{ESC}")
+    Start-Sleep -Milliseconds 500
+    Remove-Item -LiteralPath $usagePath
+    "The quota ring opened details using a local test reading."
+}
 Add-Type -AssemblyName Microsoft.VisualBasic
 [Microsoft.VisualBasic.Interaction]::AppActivate($np2.Id) | Out-Null
 Start-Sleep -Seconds 1

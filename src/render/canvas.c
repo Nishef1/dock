@@ -139,6 +139,29 @@ float sd_rrect(float px, float py, float cx, float cy,
     return outside + inside - r;
 }
 
+void canvas_ring(Canvas *c, float cx, float cy, float radius, float stroke, float progress, Rgba track, Rgba fill)
+{
+    if (!c->px || radius <= 0.f || stroke <= 0.f) return;
+    float half = stroke*.5f, edge = radius+half+1.f;
+    int x0 = (int)fmaxf(0.f, floorf(cx-edge)), x1 = (int)fminf((float)c->w, ceilf(cx+edge));
+    int y0 = (int)fmaxf(0.f, floorf(cy-edge)), y1 = (int)fminf((float)c->h, ceilf(cy+edge));
+    const float tau = 6.2831853f;
+    float end = clampf(progress, 0.f, 1.f)*tau;
+    for (int y = y0; y < y1; y++)
+        for (int x = x0; x < x1; x++) {
+            float dx = (float)x+.5f-cx, dy = (float)y+.5f-cy;
+            float coverage = clampf(half+.5f-fabsf(sqrtf(dx*dx+dy*dy)-radius), 0.f, 1.f);
+            if (coverage <= 0.f) continue;
+            bool filled = end >= tau;
+            if (end > 0.f && !filled) {
+                float theta = atan2f(dx, -dy);
+                if (theta < 0.f) theta += tau;
+                filled = theta <= end;
+            }
+            blend_col(&c->px[(size_t)y*c->w+x], filled ? fill : track, coverage);
+        }
+}
+
 void canvas_rrect(Canvas *c, float x, float y, float w, float h, float r,
                   Rgba fill, Rgba border, float bw)
 {

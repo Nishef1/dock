@@ -285,11 +285,13 @@ app = shell:RecycleBinFolder
   later); temperatures are not shown, because Windows has no standard way to read them
   without a driver.
 
+**Batteries:** The menu bar shows the computer battery when Windows reports one and it is not a UPS. Bluetooth shows a battery level only when Windows supplies it through the standard Battery Service; some device makers do not expose it. **Menu bar items → Show Bluetooth accessory batteries** can also show the levels of up to three connected accessories.
+
 **Now Playing** shows the current Windows media session in the center of the menu bar. Click the artwork and title to open its player beneath the bar. The player and Control Center share the same artwork, track controls and timeline. **Menu bar items → Show Now Playing in the center** controls the shortcut.
 
-**AI subscriptions** opens from **AI** in the menu bar. Each available limit shows the percentage left and the time until it resets. The refresh button checks again, and **Menu bar items → Show AI subscription usage** controls the shortcut.
+**AI subscriptions** shows a ring and the tightest fresh quota for each supported provider detected on this PC. Click a ring to see all available windows and reset times. Undetected sources are hidden, and unavailable or expired readings are shown without a percentage. A short sound marks a drop to 15% remaining or below, or a refill confirmed by a fresh provider reading. **Menu bar items** controls visibility and lets you turn off **Play AI quota alerts**.
 
-- **Codex** reads the signed-in CLI's account limits through [Codex App Server](https://learn.chatgpt.com/docs/app-server). Dock checks while the panel is in use.
+- **Codex** reads the signed-in CLI's account limits through [Codex App Server](https://learn.chatgpt.com/docs/app-server). The background check uses the known per-user installation at most once every five minutes. A standalone executable found only on PATH must be connected by pressing Refresh first; this permission lasts for the current Dock session.
 - **Claude Code** can send its [status line](https://code.claude.com/docs/en/statusline) JSON to `dock.exe --claude-usage-status`. Set that executable and argument as the status line command, with an absolute path and forward slashes on Windows. If you already use a status line, pipe a copy of its input to the Dock command and keep the original output. Claude Code supplies the limits after an API response on an eligible plan. The Dock command saves only the time and quota numbers.
 - **Other services** can be added with a UTF-8 `ai-usage.json` in the folder opened by **Open usage folder**. Include up to two providers and up to three windows per provider. `observedAt` and `resetsAt` are Unix seconds. Replace the example timestamps with the time of your reading and its next reset.
 

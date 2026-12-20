@@ -136,12 +136,17 @@ void stats_rate_text(double bytes_per_s, wchar_t *out, int cap);
 void stats_size_text(unsigned long long bytes, wchar_t *out, int cap);
 
 
+#define BT_DEVICE_LIMIT 32
+
 typedef struct BtDevice {
     wchar_t name[128];
     bool    connected;
     unsigned cls;
+    uint64_t address;
+    int battery;
 } BtDevice;
 int  bt_devices(BtDevice *out, int cap);
+void bt_battery_request(void);
 
 
 bool display_brightness(float *v);

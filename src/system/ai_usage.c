@@ -11,6 +11,7 @@
 #include <wchar.h>
 
 #define AI_REFRESH_MS 120000
+#define AI_CODEX_REFRESH_MS 300000
 #define AI_INPUT_LIMIT (64 * 1024)
 #define AI_EPOCH_OFFSET INT64_C(11644473600)
 #define AI_CLAUDE_FILE L"claude-usage.json"
@@ -18,7 +19,11 @@
 
 static SRWLOCK usage_lock = SRWLOCK_INIT;
 static AiUsage snapshot = { .provider = {{ .name = L"Codex" }, { .name = L"Claude Code" }}, .count = 2 };
-static ULONGLONG last_request;
+static ULONGLONG last_request, last_codex;
+static HWND watch;
+static bool allow_path_cli;
+
+typedef struct AiRefresh { bool codex, use_path; } AiRefresh;
 
 int64_t ai_usage_now(void)
 {
@@ -117,27 +122,43 @@ static void read_imports(AiUsage *out)
     cJSON_Delete(imports);
 }
 
-static bool codex_executable(wchar_t exe[PATH_CAP])
+static bool executable_at(wchar_t exe[PATH_CAP], const wchar_t *base, const wchar_t *name)
 {
-    PWSTR local = NULL;
-    if (SUCCEEDED(SHGetKnownFolderPath(&FOLDERID_LocalAppData, KF_FLAG_DEFAULT, NULL, &local)) && local) {
-        int n = swprintf(exe, PATH_CAP, L"%ls\\Programs\\OpenAI\\Codex\\bin\\codex.exe", local);
-        CoTaskMemFree(local);
-        DWORD attrs = n > 0 && n < PATH_CAP ? GetFileAttributesW(exe) : INVALID_FILE_ATTRIBUTES;
-        if (attrs != INVALID_FILE_ATTRIBUTES && !(attrs & FILE_ATTRIBUTE_DIRECTORY)) return true;
-    }
+    int n = swprintf(exe, PATH_CAP, L"%ls\\%ls", base, name);
+    DWORD attrs = n > 0 && n < PATH_CAP ? GetFileAttributesW(exe) : INVALID_FILE_ATTRIBUTES;
+    return attrs != INVALID_FILE_ATTRIBUTES && !(attrs & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+static bool tool_at(REFKNOWNFOLDERID folder, const wchar_t *relative, wchar_t exe[PATH_CAP])
+{
+    PWSTR base = NULL;
+    bool found = SUCCEEDED(SHGetKnownFolderPath(folder, KF_FLAG_DEFAULT, NULL, &base)) && base &&
+                 executable_at(exe, base, relative);
+    CoTaskMemFree(base);
+    return found;
+}
+
+static bool tool_on_path(const wchar_t *name, wchar_t exe[PATH_CAP])
+{
     wchar_t path[32768];
     DWORD size = GetEnvironmentVariableW(L"PATH", path, ARRAYSIZE(path));
     if (!size || size >= ARRAYSIZE(path)) return false;
     wchar_t *context = NULL;
-    for (wchar_t *entry = wcstok_s(path, L";", &context); entry; entry = wcstok_s(NULL, L";", &context)) {
-        if (!PathIsRelativeW(entry) && entry[0] != L'"') {
-            int n = swprintf(exe, PATH_CAP, L"%ls\\codex.exe", entry);
-            DWORD attrs = n > 0 && n < PATH_CAP ? GetFileAttributesW(exe) : INVALID_FILE_ATTRIBUTES;
-            if (attrs != INVALID_FILE_ATTRIBUTES && !(attrs & FILE_ATTRIBUTE_DIRECTORY)) return true;
-        }
-    }
+    for (wchar_t *entry = wcstok_s(path, L";", &context); entry; entry = wcstok_s(NULL, L";", &context))
+        if (!PathIsRelativeW(entry) && entry[0] != L'"' && executable_at(exe, entry, name)) return true;
     return false;
+}
+
+static bool claude_installed(void)
+{
+    wchar_t exe[PATH_CAP];
+    return tool_at(&FOLDERID_Profile, L".local\\bin\\claude.exe", exe) ||
+           tool_on_path(L"claude.exe", exe) || tool_on_path(L"claude.cmd", exe);
+}
+
+static bool codex_executable(wchar_t exe[PATH_CAP])
+{
+    return tool_at(&FOLDERID_LocalAppData, L"Programs\\OpenAI\\Codex\\bin\\codex.exe", exe);
 }
 
 static bool codex_response(const char *line, AiUsageProvider *out)
@@ -195,10 +216,18 @@ static void codex_exchange(HANDLE input, HANDLE output, HANDLE process, AiUsageP
     free(line);
 }
 
-static AiCodexState read_codex(AiUsageProvider *provider)
+static AiCodexState read_codex(AiUsageProvider *provider, bool use_path)
 {
     wchar_t exe[PATH_CAP], command[PATH_CAP + 48];
-    if (!codex_executable(exe)) return AI_CODEX_MISSING;
+    if (!codex_executable(exe)) {
+        if (!tool_on_path(L"codex.exe", exe)) {
+            provider->installed = tool_on_path(L"codex.cmd", exe);
+            return provider->installed ? AI_CODEX_UNAVAILABLE : AI_CODEX_MISSING;
+        }
+        provider->installed = true;
+        if (!use_path) return AI_CODEX_MANUAL;
+    }
+    provider->installed = true;
     swprintf(command, ARRAYSIZE(command), L"\"%ls\" app-server --listen stdio://", exe);
     SECURITY_ATTRIBUTES security = {sizeof security, NULL, TRUE};
     HANDLE child_in = NULL, input = NULL, output = NULL, child_out = NULL;
@@ -243,16 +272,47 @@ static AiCodexState read_codex(AiUsageProvider *provider)
     return provider->windows ? AI_CODEX_READY : AI_CODEX_UNAVAILABLE;
 }
 
-static DWORD WINAPI refresh_usage(void *unused)
+static unsigned usage_alerts(AiUsage *next)
 {
-    (void)unused;
+    unsigned alerts = 0;
+    for (int i = 0; i < next->count; i++) {
+        AiUsageProvider *p = &next->provider[i];
+        const AiUsageProvider *prior = NULL;
+        for (int j = 0; j < snapshot.count; j++)
+            if (!_wcsicmp(p->name, snapshot.provider[j].name)) {
+                prior = &snapshot.provider[j];
+                break;
+            }
+        for (int j = 0; j < p->windows; j++) {
+            const AiUsageWindow *w = &p->window[j];
+            if (prior)
+                for (int k = 0; k < prior->windows; k++)
+                    if (w->minutes == prior->window[k].minutes) {
+                        p->quota[j] = prior->quota[k];
+                        break;
+                    }
+            if (ai_quota_fresh(p->observed_at, w->reset_at, ai_usage_now()))
+                alerts |= ai_quota_step(&p->quota[j], w->used, w->reset_at, p->observed_at);
+        }
+    }
+    return alerts;
+}
+
+static DWORD WINAPI refresh_usage(void *context)
+{
+    AiRefresh job = *(AiRefresh *)context;
+    free(context);
     AiUsage next = { .provider = {{ .name = L"Codex" }, { .name = L"Claude Code" }}, .count = 2 };
     read_imports(&next);
-    next.codex = read_codex(&next.provider[0]);
+    next.provider[1].installed = next.provider[1].windows > 0 || claude_installed();
+    if (job.codex) next.codex = read_codex(&next.provider[0], job.use_path);
     AcquireSRWLockExclusive(&usage_lock);
-    if (next.codex == AI_CODEX_UNAVAILABLE && snapshot.provider[0].windows)
+    if (!job.codex) next.codex = snapshot.codex;
+    if (!job.codex || (next.codex == AI_CODEX_UNAVAILABLE && snapshot.provider[0].windows))
         next.provider[0] = snapshot.provider[0];
+    unsigned alerts = usage_alerts(&next);
     snapshot = next;
+    if (watch) PostMessageW(watch, WM_AI_USAGE_CHANGED, (WPARAM)alerts, 0);
     ReleaseSRWLockExclusive(&usage_lock);
     trace("ai usage: Codex state=%d windows=%d, Claude windows=%d, imported=%d",
           next.codex, next.provider[0].windows, next.provider[1].windows, next.count - 2);
@@ -260,19 +320,46 @@ static DWORD WINAPI refresh_usage(void *unused)
     return 0;
 }
 
+void ai_usage_watch(HWND window)
+{
+    AcquireSRWLockExclusive(&usage_lock);
+    watch = window;
+    ReleaseSRWLockExclusive(&usage_lock);
+}
+
 void ai_usage_request(bool force)
 {
     ULONGLONG now = GetTickCount64();
     AcquireSRWLockExclusive(&usage_lock);
     if (!snapshot.busy && (!last_request || force || now - last_request >= AI_REFRESH_MS)) {
-        HANDLE thread = CreateThread(NULL, 0, refresh_usage, NULL, 0, NULL);
-        last_request = now;
-        if (thread) {
+        AiRefresh *job = malloc(sizeof *job);
+        if (job) {
+            job->codex = !last_codex || force || now-last_codex >= AI_CODEX_REFRESH_MS;
+            if (force) allow_path_cli = true;
+            job->use_path = allow_path_cli;
+            bool codex = job->codex;
             snapshot.busy = true;
-            CloseHandle(thread);
-        } else snapshot.codex = AI_CODEX_UNAVAILABLE;
+            if (QueueUserWorkItem(refresh_usage, job, WT_EXECUTELONGFUNCTION)) {
+                last_request = now;
+                if (codex) last_codex = now;
+            } else {
+                snapshot.busy = false;
+                free(job);
+            }
+        }
     }
     ReleaseSRWLockExclusive(&usage_lock);
+}
+
+int ai_usage_remaining(const AiUsageProvider *provider, int64_t now)
+{
+    double lowest = 101.0;
+    for (int i = 0; i < provider->windows; i++) {
+        const AiUsageWindow *w = &provider->window[i];
+        if (ai_quota_fresh(provider->observed_at, w->reset_at, now)) lowest = fmin(lowest, 100.0-w->used);
+    }
+    if (lowest > 100.0) return -1;
+    return lowest > 0.0 && lowest < 1.0 ? 1 : (int)lround(lowest);
 }
 
 void ai_usage_snapshot(AiUsage *out)

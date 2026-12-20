@@ -1,4 +1,7 @@
 #include "system.h"
+#include <setupapi.h>
+#include <bluetoothleapis.h>
+#include <cfgmgr32.h>
 #include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
@@ -117,7 +120,7 @@ static CRITICAL_SECTION lock;
 static INIT_ONCE once = INIT_ONCE_STATIC_INIT;
 static int  state[4] = {-1, -1, -1, -1};
 static LONG busy;
-static BtDevice bt[16];
+static BtDevice bt[BT_DEVICE_LIMIT];
 static int      nbt;
 
 static BOOL CALLBACK init_lock(PINIT_ONCE o, PVOID p, PVOID *c)
@@ -148,12 +151,116 @@ typedef HANDLE (WINAPI *BtFirstFn)(const BtSearch *, BtInfo *);
 typedef BOOL   (WINAPI *BtNextFn)(HANDLE, BtInfo *);
 typedef BOOL   (WINAPI *BtCloseFn)(HANDLE);
 
-static void read_bt_devices(void)
+static const GUID battery_service = {0x0000180f,0,0x1000,{0x80,0,0,0x80,0x5f,0x9b,0x34,0xfb}};
+static const GUID battery_level = {0x00002a19,0,0x1000,{0x80,0,0,0x80,0x5f,0x9b,0x34,0xfb}};
+typedef HRESULT (WINAPI *BtChars)(HANDLE, PBTH_LE_GATT_SERVICE, USHORT,
+                                     PBTH_LE_GATT_CHARACTERISTIC, USHORT *, ULONG);
+typedef HRESULT (WINAPI *BtValue)(HANDLE, PBTH_LE_GATT_CHARACTERISTIC, ULONG,
+                                    PBTH_LE_GATT_CHARACTERISTIC_VALUE, USHORT *, ULONG);
+
+static uint64_t instance_bt_address(const wchar_t *id)
+{
+    for (const wchar_t *p = id; *p; p++) {
+        if (_wcsnicmp(p, L"DEV_", 4)) continue;
+        uint64_t address = 0;
+        int i = 0;
+        for (; i < 12; i++) {
+            wchar_t digit = p[4+i];
+            unsigned n = digit >= L'0' && digit <= L'9' ? (unsigned)(digit-L'0') :
+                         digit >= L'a' && digit <= L'f' ? (unsigned)(digit-L'a'+10) :
+                         digit >= L'A' && digit <= L'F' ? (unsigned)(digit-L'A'+10) : 16u;
+            if (n >= 16) break;
+            address = address*16u+n;
+        }
+        if (i == 12 && (!p[16] || p[16] == L'\\' || p[16] == L'&' || p[16] == L'_')) return address;
+    }
+    return 0;
+}
+
+static int get_battery_characteristic(HANDLE h, BtChars chars, BtValue value)
+{
+    BTH_LE_GATT_CHARACTERISTIC list[16];
+    USHORT count = 0;
+    if (FAILED(chars(h, NULL, ARRAYSIZE(list), list, &count, BLUETOOTH_GATT_FLAG_NONE))) return -1;
+    for (USHORT i = 0; i < count && i < ARRAYSIZE(list); i++) {
+        const BTH_LE_UUID *id = &list[i].CharacteristicUuid;
+        bool matched = id->IsShortUuid ? id->Value.ShortUuid == 0x2a19 :
+                                         IsEqualGUID(&id->Value.LongUuid, &battery_level);
+        if (!matched || !list[i].IsReadable) continue;
+        union { BTH_LE_GATT_CHARACTERISTIC_VALUE value; BYTE space[32]; } battery = {0};
+        USHORT size = 0;
+        if (SUCCEEDED(value(h, &list[i], sizeof battery, &battery.value, &size,
+                            BLUETOOTH_GATT_FLAG_FORCE_READ_FROM_CACHE)) &&
+            size >= 5 && battery.value.DataSize == 1 && battery.value.Data[0] <= 100)
+            return battery.value.Data[0];
+    }
+    return -1;
+}
+
+static int read_bt_batteries(BtDevice *out, int n, int cap)
+{
+    HMODULE lib = LoadLibraryExW(L"BluetoothApis.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!lib) return n;
+    BtChars chars = (BtChars)(void *)GetProcAddress(lib, "BluetoothGATTGetCharacteristics");
+    BtValue value = (BtValue)(void *)GetProcAddress(lib, "BluetoothGATTGetCharacteristicValue");
+    if (chars && value) {
+        HDEVINFO set = SetupDiGetClassDevsW(&battery_service, NULL, NULL, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
+        if (set != INVALID_HANDLE_VALUE) {
+            for (DWORD i = 0; i < 96; i++) {
+                SP_DEVICE_INTERFACE_DATA it = {0};
+                it.cbSize = sizeof it;
+                if (!SetupDiEnumDeviceInterfaces(set, NULL, &battery_service, i, &it)) break;
+                DWORD bytes = 0;
+                SetupDiGetDeviceInterfaceDetailW(set, &it, NULL, 0, &bytes, NULL);
+                if (bytes < sizeof(SP_DEVICE_INTERFACE_DETAIL_DATA_W) || bytes > 8192) continue;
+                SP_DEVICE_INTERFACE_DETAIL_DATA_W *detail = malloc(bytes);
+                if (!detail) break;
+                detail->cbSize = sizeof *detail;
+                SP_DEVINFO_DATA dev = {0};
+                dev.cbSize = sizeof dev;
+                wchar_t instance[512];
+                if (SetupDiGetDeviceInterfaceDetailW(set, &it, detail, bytes, NULL, &dev) &&
+                    SetupDiGetDeviceInstanceIdW(set, &dev, instance, ARRAYSIZE(instance), NULL)) {
+                    uint64_t address = instance_bt_address(instance);
+                    if (address) {
+                        int j = 0;
+                        while (j < n && out[j].address != address) j++;
+                        if (j < n || n < cap) {
+                            HANDLE h = CreateFileW(detail->DevicePath, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                                   NULL, OPEN_EXISTING, 0, NULL);
+                            int level = h != INVALID_HANDLE_VALUE ? get_battery_characteristic(h, chars, value) : -1;
+                            if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+                            if (level >= 0 && j < n && (out[j].battery < 0 || level < out[j].battery))
+                                out[j].battery = level;
+                            else if (level >= 0 && j == n) {
+                                DEVINST parent;
+                                BtDevice device = {.address = address, .battery = level};
+                                ULONG length = sizeof device.name;
+                                if (CM_Get_Parent(&parent, dev.DevInst, 0) == CR_SUCCESS &&
+                                    CM_Get_DevNode_Registry_PropertyW(parent, CM_DRP_FRIENDLYNAME, NULL, device.name,
+                                                                    &length, 0) == CR_SUCCESS && device.name[0]) {
+                                    device.name[ARRAYSIZE(device.name)-1] = 0;
+                                    out[n++] = device;
+                                }
+                            }
+                        }
+                    }
+                }
+                free(detail);
+            }
+            SetupDiDestroyDeviceInfoList(set);
+        }
+    }
+    FreeLibrary(lib);
+    return n;
+}
+
+static void read_bt_devices(bool batteries)
 {
     static HMODULE m;
     static bool tried;
     if (!tried) { tried = true; m = LoadLibraryW(L"bluetoothapis.dll"); }
-    BtDevice found[16];
+    BtDevice found[BT_DEVICE_LIMIT];
     int n = 0;
     if (m) {
         BtFirstFn first = (BtFirstFn)(void *)GetProcAddress(m, "BluetoothFindFirstDevice");
@@ -169,11 +276,13 @@ static void read_bt_devices(void)
             HANDLE h = first(&s, &info);
             if (h) {
                 do {
-                    if (n < 16 && info.szName[0]) {
+                    if (n < (int)ARRAYSIZE(found) && info.szName[0]) {
                         wcsncpy(found[n].name, info.szName, 127);
                         found[n].name[127] = 0;
                         found[n].connected = info.fConnected != FALSE;
                         found[n].cls = info.ulClassofDevice;
+                        found[n].address = info.Address;
+                        found[n].battery = -1;
                         n++;
                     }
                     memset(&info, 0, sizeof info);
@@ -183,7 +292,12 @@ static void read_bt_devices(void)
             }
         }
     }
+    if (batteries) n = read_bt_batteries(found, n, ARRAYSIZE(found));
     EnterCriticalSection(&lock);
+    if (!batteries)
+        for (int i = 0; i < n; i++)
+            for (int j = 0; j < nbt; j++)
+                if (bt[j].address == found[i].address) { found[i].battery = bt[j].battery; break; }
     memcpy(bt, found, sizeof(BtDevice) * (size_t)n);
     nbt = n;
     LeaveCriticalSection(&lock);
@@ -197,6 +311,29 @@ int bt_devices(BtDevice *out, int cap)
     memcpy(out, bt, sizeof(BtDevice) * (size_t)n);
     LeaveCriticalSection(&lock);
     return n;
+}
+
+static LONG battery_busy;
+static ULONGLONG battery_requested;
+
+static DWORD WINAPI bt_battery_worker(void *unused)
+{
+    (void)unused;
+    read_bt_devices(true);
+    InterlockedExchange(&battery_busy, 0);
+    system_changed();
+    return 0;
+}
+
+void bt_battery_request(void)
+{
+    ULONGLONG now = GetTickCount64();
+    if (battery_requested && now-battery_requested < 30000) return;
+    if (InterlockedCompareExchange(&battery_busy, 1, 0) != 0) return;
+    InitOnceExecuteOnce(&once, init_lock, NULL, NULL);
+    battery_requested = now;
+    if (!QueueUserWorkItem(bt_battery_worker, NULL, WT_EXECUTELONGFUNCTION))
+        InterlockedExchange(&battery_busy, 0);
 }
 
 typedef struct { DWORD dwSize; } BtRadioParams;
@@ -293,7 +430,7 @@ static DWORD WINAPI worker(void *arg)
 
 done:
     bt_fallback();
-    read_bt_devices();
+    read_bt_devices(false);
     InterlockedExchange(&busy, 0);
     system_changed();
     return 0;

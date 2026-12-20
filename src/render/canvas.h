@@ -15,6 +15,7 @@ bool canvas_resize(Canvas *c, int w, int h);
 void canvas_free(Canvas *c);
 void canvas_clear(Canvas *c);
 void canvas_fill_rect(Canvas *c, float x, float y, float w, float h, Rgba col);
+void canvas_ring(Canvas *c, float cx, float cy, float radius, float stroke, float progress, Rgba track, Rgba fill);
 void canvas_rrect(Canvas *c, float x, float y, float w, float h, float r,
                   Rgba fill, Rgba border, float border_w);
 void canvas_rrect_shadow(Canvas *c, float x, float y, float w, float h, float r,

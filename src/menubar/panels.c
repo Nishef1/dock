@@ -32,7 +32,7 @@ static Rgba col4(float r, float g, float b, float a) { Rgba c = { r, g, b, a }; 
 
 
 static struct {
-    int        view, root, cpu_thread_page, sound_parent, power_parent;
+    int        view, root, cpu_thread_page, sound_parent, power_parent, bt_page;
     Popup     *p;
     ULONGLONG  read_at;
     uint64_t   seek_token;
@@ -56,7 +56,7 @@ static struct {
     bool       wifi_on_now, wifi_ok;
     NetState   net;
     Stats      st;
-    BtDevice   bts[16];
+    BtDevice   bts[BT_DEVICE_LIMIT];
     int        nbt;
     Battery    bat;
     PowerPlan  plans[6];
@@ -142,6 +142,7 @@ static void go(int view)
     S.seek_token = 0;
     media_watch(view == PANEL_CONTROL || view == PANEL_MEDIA);
     S.pass_for = -1;
+    if (view == PANEL_BLUETOOTH) S.bt_page = 0;
     S.first_read_pending = false;
     S.read_at = view == PANEL_CALENDAR || view == PANEL_WEATHER || view == PANEL_MEDIA || view == PANEL_AI_USAGE ||
                 view >= PANEL_STATS ? GetTickCount64() : 0;
@@ -901,13 +902,41 @@ static void draw_bluetooth(Popup *p, Ui *u)
     } else if (st == 1) {
         ui_section(u, ox + 18.f * s, oy + (y + 10.f) * s, L"My Devices");
         y += 20.f;
-        for (int i = 0; i < S.nbt; i++) {
-            if (ui_row(u, 610 + i, ox + 6.f * s, oy + y * s, (W - 12.f) * s, 28.f * s, GL_DEVICE, S.bts[i].name,
-                       S.bts[i].connected ? L"Connected" : L"", false, true, false)) {
+        bt_battery_request();
+        S.nbt = bt_devices(S.bts, (int)ARRAYSIZE(S.bts));
+        const int page_size = 10;
+        int pages = (S.nbt + page_size - 1) / page_size;
+        if (u->wheel > 0.f && S.bt_page > 0) S.bt_page--;
+        if (u->wheel < 0.f && S.bt_page+1 < pages) S.bt_page++;
+        if (pages && S.bt_page >= pages) S.bt_page = pages-1;
+        int first = S.bt_page*page_size;
+        for (int i = first; i < S.nbt && i < first+page_size; i++) {
+            const BtDevice *dev = &S.bts[i];
+            wchar_t state[40] = L"";
+            if (dev->battery >= 0)
+                swprintf(state, ARRAYSIZE(state), dev->connected ? L"Battery %d%%" : L"Last reported %d%%", dev->battery);
+            else if (dev->connected) wcscpy(state, L"Connected");
+            if (ui_row(u, 610 + i, ox + 6.f*s, oy + y*s, (W - 12.f)*s, 28.f*s, GL_DEVICE,
+                       dev->name, state, false, true, false)) {
                 open_uri(L"ms-settings:bluetooth");
                 p->done = true;
             }
             y += 29.f;
+        }
+        if (pages > 1) {
+            wchar_t page[28];
+            swprintf(page, ARRAYSIZE(page), L"%d / %d", S.bt_page+1, pages);
+            ui_draw_text(u->c, page, ox+W*.5f*s, oy+(y+13.f)*s, (int)lroundf(11.f*s),
+                         FW_MEDIUM, u->th.text2, UI_CENTER, 0.f);
+            if (ui_round_button(u, 663, ox+45.f*s, oy+(y+13.f)*s, 11.f*s, GL_LEFT, false, S.bt_page>0)) {
+                S.bt_page--;
+                u->again = true;
+            }
+            if (ui_round_button(u, 664, ox+(W-45.f)*s, oy+(y+13.f)*s, 11.f*s, GL_RIGHT, false, S.bt_page+1<pages)) {
+                S.bt_page++;
+                u->again = true;
+            }
+            y += 28.f;
         }
         if (!S.nbt) {
             ui_draw_text(u->c, L"No paired devices", ox + 18.f * s, oy + (y + 14.f) * s, (int)lroundf(12.f * s), FW_NORMAL, u->th.text2, UI_LEFT, 0.f);
@@ -1775,11 +1804,11 @@ static void usage_reset_text(int64_t seconds, wchar_t out[48])
     else swprintf(out, 48, L"Resets in %lldm", minutes);
 }
 
-static void draw_usage_window(Ui *u, const AiUsageWindow *window, int64_t now, float x, float y, float width)
+static void draw_usage_window(Ui *u, const AiUsageWindow *window, int64_t observed, int64_t now, float x, float y, float width)
 {
     float s = u->s, right = x + width;
     int caption_px = (int)lroundf(10.5f*s), body = (int)lroundf(12.f*s);
-    bool expired = window->reset_at && window->reset_at <= now;
+    bool expired = !ai_quota_fresh(observed, window->reset_at, now);
     wchar_t title[32], usage[24], reset[48];
     usage_window_title(window, title);
     double remaining = 100.0 - window->used;
@@ -1817,10 +1846,11 @@ static float draw_usage_provider(Popup *p, Ui *u, const AiUsage *usage, int inde
     if (provider->windows) {
         ui_draw_text(u->c, source, right, top+19.f*s, caption_px, FW_MEDIUM, u->th.text2, UI_RIGHT, 0.f);
         for (int i = 0; i < provider->windows; i++)
-            draw_usage_window(u, &provider->window[i], now, left, top+(41.f+40.f*(float)i)*s, right-left);
+            draw_usage_window(u, &provider->window[i], provider->observed_at, now, left, top+(41.f+40.f*(float)i)*s, right-left);
     } else {
         const wchar_t *message;
         if (index == 1) message = L"Waiting for Claude Code’s next response";
+        else if (usage->codex == AI_CODEX_MANUAL) message = L"Press refresh to connect the installed CLI";
         else if (usage->codex == AI_CODEX_MISSING) message = L"Codex CLI unavailable";
         else if (usage->busy) message = L"Reading account limits…";
         else message = L"Account limits unavailable";
@@ -1833,7 +1863,10 @@ static float draw_usage_provider(Popup *p, Ui *u, const AiUsage *usage, int inde
 
 static void draw_ai_usage(Popup *p, Ui *u)
 {
-    if (!p->painted) SetWindowTextW(p->hwnd, L"AI subscriptions");
+    if (!p->painted) {
+        SetWindowTextW(p->hwnd, L"AI subscriptions");
+        trace("ai usage: detail opened");
+    }
     ai_usage_request(false);
     AiUsage usage;
     ai_usage_snapshot(&usage);
@@ -1845,7 +1878,9 @@ static void draw_ai_usage(Popup *p, Ui *u)
     if (ui_round_button(u, 4400, x+(p->w-26.f)*s, y+24.f*s, 13.f*s, GL_REFRESH, false, !usage.busy))
         ai_usage_request(true);
     float bottom = 48.f;
-    for (int i = 0; i < usage.count; i++) bottom = draw_usage_provider(p, u, &usage, i, now, bottom);
+    for (int i = 0; i < usage.count; i++)
+        if (usage.provider[i].installed || usage.provider[i].windows)
+            bottom = draw_usage_provider(p, u, &usage, i, now, bottom);
     if (footer_link(u, p, 4401, bottom-2.f, L"Open usage folder…")) {
         wchar_t path[PATH_CAP];
         if (ai_usage_path(NULL, path) && (CreateDirectoryW(path, NULL) || GetLastError() == ERROR_ALREADY_EXISTS))
