@@ -845,6 +845,12 @@ if ($afterDrag) {
 
 MeasureDockMemory "after-launcher-grid"
 Start-Sleep -Seconds 9
+if (-not (WaitNoticeTrace 'launchpad: isolated icon worker delivered [1-9][0-9]* icons and exited')) {
+    Diagnose "Launcher did not receive icons from the isolated Windows decoder"
+}
+$iconChildren = @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $($p.Id) AND Name = 'dock.exe'" |
+    Where-Object { $_.CommandLine -like '*--launcher-icon-worker*' })
+if ($iconChildren.Count) { Diagnose "An icon decoder stayed running after the launcher closed" }
 MeasureDockMemory "after-launcher-grid-idle"
 $pt = BarItem "search"
 if ($pt) {

@@ -113,6 +113,7 @@ set(LITEDOCK_SOURCES
   src/shell/apps.c
   src/shell/folders.c
   src/shell/icons.c
+  src/shell/icon_worker.c
   src/dock/dock.c
   src/dock/preview.c
   src/app/edges.c

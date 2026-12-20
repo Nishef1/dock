@@ -15,6 +15,7 @@
 #include "search/index.h"
 #include "search/spotlight.h"
 #include "launchpad/launchpad.h"
+#include "shell/icon_worker.h"
 #include <shellapi.h>
 #include <shlobj.h>
 #include <dwmapi.h>
@@ -747,6 +748,7 @@ static bool pump(void)
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
 {
     (void)prev; (void)show;
+    if (cmd && !wcscmp(cmd, L"--launcher-icon-worker")) return icon_worker_run();
     if (cmd && !wcscmp(cmd, L"--claude-usage-status")) return ai_usage_claude_status();
     if (cmd && !wcsncmp(cmd, L"--taskbar-guard ", 16)) return taskbar_guard_run(inst, cmd + 16);
     bool want_settings = cmd && wcsstr(cmd, L"--settings");

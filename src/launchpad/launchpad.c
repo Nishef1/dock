@@ -7,6 +7,7 @@
 #include "menubar/menubar.h"
 #include "core/platform.h"
 #include "shell/shell.h"
+#include "shell/icon_worker.h"
 #include "ui/popup.h"
 #include <shlobj.h>
 #include <shellapi.h>
@@ -499,7 +500,10 @@ static unsigned icons_version(void)
 static DWORD WINAPI icon_worker(void *arg)
 {
     (void)arg;
-    HRESULT co = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    HRESULT co = E_FAIL;
+    bool fallback_tried = false;
+    unsigned isolated = 0;
+    IconWorker worker = {0};
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
     bool profiling = GetEnvironmentVariableW(L"LITEDOCK_TRACE", NULL, 0) != 0;
     LARGE_INTEGER freq;
@@ -542,7 +546,16 @@ static DWORD WINAPI icon_worker(void *arg)
 
         IconMips data = {0};
         IconLoadTiming timing = {0};
-        bool ok = SUCCEEDED(co) && icon_load_timed(path, px, &data, profiling ? &timing : NULL);
+        IconWorkerResult result = icon_worker_load(&worker, path, (unsigned)px, &data, profiling ? &timing : NULL);
+        bool ok = result == ICON_WORKER_READY;
+        if (ok) isolated++;
+        else if (result == ICON_WORKER_ERROR) {
+            if (!fallback_tried) {
+                fallback_tried = true;
+                co = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+            }
+            ok = SUCCEEDED(co) && icon_load_timed(path, px, &data, profiling ? &timing : NULL);
+        }
         AcquireSRWLockExclusive(&icon_lock);
         icon_batch_loaded++;
         if (profiling) {
@@ -567,6 +580,8 @@ static DWORD WINAPI icon_worker(void *arg)
             batch = 0;
         }
     }
+    icon_worker_stop(&worker);
+    if (isolated) trace("launchpad: isolated icon worker delivered %u icons and exited", isolated);
     if (SUCCEEDED(co)) CoUninitialize();
     return 0;
 }

@@ -162,3 +162,13 @@ workload. A trial with dedicated virtual allocations for large pixel buffers
 did not improve warm private resident memory, so it was removed. The smoke
 test isolates the compact launcher from the grid and checks both memory
 and GUI resource counts after the existing icon-cache grace period.
+
+The isolated launcher measurements found a large increase after the
+grid, although GDI object counts returned to their starting level and the
+dock released its old decoded icons. The grid asks Windows for the
+256-pixel system icon list, which Windows maintains per process.
+Launcher workers read the same icon pixels in short-lived child processes
+so that Windows can release their system image lists when a batch ends.
+The dock still owns and bounds its display icon cache. Child startup or
+pipe failure falls back to the existing in-process decoder. The smoke
+test checks child use, process exit, icon rendering and resident memory.

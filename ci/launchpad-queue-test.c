@@ -1,4 +1,5 @@
 #include "launchpad/icon_queue.h"
+#include "shell/icon_worker_policy.h"
 #include "launchpad/catalog.h"
 #include "ui/menu_geometry.h"
 #include <string.h>
@@ -7,6 +8,13 @@
 
 int main(void)
 {
+    assert(icon_worker_expected_levels(32) == 2);
+    assert(icon_worker_expected_levels(64) == 3);
+    assert(icon_worker_expected_levels(128) == 4);
+    assert(icon_worker_expected_levels(256) == 5);
+    assert(icon_worker_expected_levels(0) == 0);
+    assert(icon_worker_expected_levels(512) == 0);
+    assert(icon_worker_expected_levels(33) == 0);
     assert(lp_icon_keep_idle(200, 200));
     assert(lp_icon_keep_idle(200, 177));
     assert(!lp_icon_keep_idle(200, 176));
