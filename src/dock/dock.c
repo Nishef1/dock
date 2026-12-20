@@ -983,7 +983,7 @@ static void render(void)
     }
 
     uint64_t rendered = render_started ? trace_time_us() : 0;
-    canvas_present(c, d.hwnd, d.win_x, d.win_y);
+    app_frame_submission(d.hwnd, canvas_present_alpha(c, d.hwnd, d.win_x, d.win_y, 255));
     place_backdrop(shx, shy, shw, shh, !hidden && d.nslots > 0 && off < d.shelf_h);
     if (rendered) {
         uint64_t finished = trace_time_us();

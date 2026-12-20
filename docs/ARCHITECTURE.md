@@ -191,3 +191,12 @@ shared Windows hosts, critical processes and the Dock itself are excluded.
 The process identity is checked against the window, PID and creation time,
 and the same process handle is kept through the default-Cancel dialog. The
 action does not request elevated privileges or kill descendant processes.
+
+### Animation measurements
+
+The Windows smoke test sweeps the pointer through Dock magnification and
+a Control Center panel. The opt-in trace counts successful layered-window
+submissions, failed submissions, median and 95th-percentile frame gaps,
+and the compositor's reported refresh rate. The temporary probe is
+allocated only during a measurement. Submission FPS is not a measurement
+of frames actually displayed on physical hardware or of pointer latency.

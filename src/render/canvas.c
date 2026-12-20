@@ -421,9 +421,9 @@ bool canvas_present_alpha(Canvas *c, HWND hwnd, int x, int y, int alpha)
     return UpdateLayeredWindow(hwnd, NULL, &dst, &sz, c->dc, &src, 0, &bf, ULW_ALPHA);
 }
 
-void canvas_present_rect(Canvas *c, HWND hwnd, int x, int y, int alpha, const RECT *dirty)
+bool canvas_present_rect(Canvas *c, HWND hwnd, int x, int y, int alpha, const RECT *dirty)
 {
-    if (!c->px) return;
+    if (!c->px) return false;
     GdiFlush();
     POINT dst = { x, y }, src = { 0, 0 };
     SIZE sz = { c->w, c->h };
@@ -438,8 +438,8 @@ void canvas_present_rect(Canvas *c, HWND hwnd, int x, int y, int alpha, const RE
     info.pblend = &bf;
     info.dwFlags = ULW_ALPHA;
     info.prcDirty = dirty;
-    if (!UpdateLayeredWindowIndirect(hwnd, &info))
-        UpdateLayeredWindow(hwnd, NULL, &dst, &sz, c->dc, &src, 0, &bf, ULW_ALPHA);
+    return UpdateLayeredWindowIndirect(hwnd, &info) ||
+           UpdateLayeredWindow(hwnd, NULL, &dst, &sz, c->dc, &src, 0, &bf, ULW_ALPHA);
 }
 
 bool layered_pose(const Canvas *c, HWND hwnd, int x, int y, int alpha)

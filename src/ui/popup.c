@@ -608,9 +608,13 @@ static void render(Popup *p)
     int x, y, a;
     pose(p, &x, &y, &a);
     if (partial && x == p->shown_at.x && y == p->shown_at.y) {
-        for (int i = 0; i < p->nclip && i < 4; i++) canvas_present_rect(&p->cv, p->hwnd, x, y, a, &p->clip[i]);
+        bool ok = true;
+        for (int i = 0; i < p->nclip && i < 4; i++) ok &= canvas_present_rect(&p->cv, p->hwnd, x, y, a, &p->clip[i]);
+        app_frame_submission(p->hwnd, ok);
     } else {
-        if (!canvas_present_alpha(&p->cv, p->hwnd, x, y, a)) {
+        bool ok = canvas_present_alpha(&p->cv, p->hwnd, x, y, a);
+        app_frame_submission(p->hwnd, ok);
+        if (!ok) {
             p->dirty = true;
             return;
         }
@@ -832,7 +836,7 @@ static bool redraw_tick(Popup *p)
     GdiFlush();
     restore_rect(&p->cv, &p->body, &r);
     if (!p->tick_draw(p, &p->ui)) return false;
-    canvas_present_rect(&p->cv, p->hwnd, p->shown_at.x, p->shown_at.y, p->shown_alpha, &r);
+    app_frame_submission(p->hwnd, canvas_present_rect(&p->cv, p->hwnd, p->shown_at.x, p->shown_at.y, p->shown_alpha, &r));
     return true;
 }
 

@@ -15,6 +15,16 @@ public struct APPBARDATA {
 public static class W {
   [DllImport("user32.dll")] public static extern uint GetGuiResources(IntPtr process, uint flags);
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern uint RegisterWindowMessage(string name);
+  public static void Sweep(int x0, int y0, int x1, int y1, int ms) {
+    var clock = System.Diagnostics.Stopwatch.StartNew();
+    do {
+      double t = (clock.Elapsed.TotalMilliseconds % 770) / 385.0;
+      if (t > 1.0) t = 2.0 - t;
+      SetCursorPos(x0 + (int)Math.Round((x1 - x0) * t), y0 + (int)Math.Round((y1 - y0) * t));
+      System.Threading.Thread.Sleep(4);
+    } while (clock.ElapsedMilliseconds < ms);
+  }
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, IntPtr title);
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
   [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint message, IntPtr w, IntPtr l);
@@ -168,6 +178,40 @@ function MeasureDockMemory($phase) {
         if ($added.Count) { "Memory modules ${phase}: $($added -join ', ')" }
     }
     if ($modules.Count) { $script:dockMemoryModules = $modules }
+}
+
+function MeasureFrames($cls, $label, [int]$x0, [int]$y0, [int]$x1, [int]$y1) {
+    $appProbe = [W]::FindWindow("LiteDockApp", [IntPtr]::Zero)
+    $targetProbe = [W]::FindWindow($cls, [IntPtr]::Zero)
+    $probeMessage = [W]::RegisterWindowMessage("LiteDock.FrameProbe")
+    if ($appProbe -eq [IntPtr]::Zero -or $targetProbe -eq [IntPtr]::Zero -or -not $probeMessage) {
+        Diagnose "Could not find the frame probe window for $label"
+    }
+    $traceStart = @(Get-Content $env:LITEDOCK_TRACE).Count
+    [W]::SetCursorPos($x0, $y0) | Out-Null
+    Start-Sleep -Milliseconds 150
+    [W]::PostMessage($appProbe, $probeMessage, [IntPtr]1, $targetProbe) | Out-Null
+    $started = $false
+    for ($i = 0; $i -lt 24 -and -not $started; $i++) {
+        $started = [bool](Get-Content $env:LITEDOCK_TRACE | Select-Object -Skip $traceStart |
+            Where-Object { $_ -match "frame probe: started $cls$" } | Select-Object -First 1)
+        if (-not $started) { Start-Sleep -Milliseconds 80 }
+    }
+    if (-not $started) { Diagnose "Frame probe did not start for $label" }
+    [W]::Sweep($x0, $y0, $x1, $y1, 3000)
+    [W]::PostMessage($appProbe, $probeMessage, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
+    $sample = $null
+    for ($i = 0; $i -lt 24 -and -not $sample; $i++) {
+        $sample = Get-Content $env:LITEDOCK_TRACE | Select-Object -Skip $traceStart |
+            Where-Object { $_ -match "frame probe: $cls refresh=" } | Select-Object -First 1
+        if (-not $sample) { Start-Sleep -Milliseconds 80 }
+    }
+    if (-not $sample) { Diagnose "Frame probe did not finish for $label" }
+    $frames = [regex]::Match($sample, 'submissions=(\d+)')
+    if ($cls -eq "LiteDock" -and (-not $frames.Success -or [int]$frames.Groups[1].Value -lt 10)) {
+        Diagnose "Dock pointer sweep did not produce enough magnification frames to measure"
+    }
+    "Frame measurement ${label}: $sample"
 }
 
 function Diagnose($why) {
@@ -335,6 +379,8 @@ Shot "3-hover" $bottom
 [W]::SetCursorPos($cx + 70, $cy) | Out-Null
 Start-Sleep -Milliseconds 700
 Shot "4-hover-moved" $bottom
+$halfSweep = [Math]::Min(115, [Math]::Max(32, [int](($dock.Right - $dock.Left) / 4)))
+MeasureFrames "LiteDock" "dock-magnification" ($cx - $halfSweep) $cy ($cx + $halfSweep) $cy
 if ($p.HasExited) { throw "dock.exe crashed while hovering (code $($p.ExitCode))" }
 
 [W]::SetCursorPos(400, 300) | Out-Null
@@ -465,6 +511,13 @@ function OpenBar($kind, $name, $w, $h) {
     if ($pt[0] + $w / 2 -gt $screen.Width) { $x = $screen.Width - $w }
     if ($pt[0] -lt $w / 2) { $x = 0 }
     Shot $name (New-Object System.Drawing.Rectangle ([int]$x), 0, ([int]$w), ([int]$h))
+    if ($name -eq "14-control-center") {
+        $bounds = WinRect "LiteDockPopup"
+        if ($bounds) {
+            $centerX = [int](($bounds.Left + $bounds.Right) / 2)
+            MeasureFrames "LiteDockPopup" "control-center-hover" $centerX ($bounds.Top + 65) $centerX ($bounds.Bottom - 55)
+        }
+    }
     [System.Windows.Forms.SendKeys]::SendWait("{ESC}")
     Start-Sleep -Milliseconds 500
     if ($p.HasExited) { throw "dock.exe crashed after opening $kind (code $($p.ExitCode))" }

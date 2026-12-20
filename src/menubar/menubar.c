@@ -1427,7 +1427,7 @@ static void render(void)
         if (e->mask.a)
             canvas_mask(c, &e->mask, (int)lroundf(tx), (int)lroundf((H - (float)e->mask.h) * 0.5f), tc);
     }
-    canvas_present(c, b.hwnd, b.win_x, b.y_now);
+    app_frame_submission(b.hwnd, canvas_present_alpha(c, b.hwnd, b.win_x, b.y_now, 255));
     if (media_delay && !b.media_title_timer)
         b.media_title_timer = SetTimer(b.hwnd, TIMER_MEDIA_TITLE, media_delay, NULL) != 0;
     else if (!media_delay && b.media_title_timer) {

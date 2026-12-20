@@ -27,7 +27,7 @@ void canvas_mask_hclip(Canvas *c, const Mask *m, int x, int y, int left, int rig
 bool text_reads_rtl(const wchar_t *text);
 void canvas_present(Canvas *c, HWND hwnd, int x, int y);
 bool canvas_present_alpha(Canvas *c, HWND hwnd, int x, int y, int alpha);
-void canvas_present_rect(Canvas *c, HWND hwnd, int x, int y, int alpha, const RECT *dirty);
+bool canvas_present_rect(Canvas *c, HWND hwnd, int x, int y, int alpha, const RECT *dirty);
 bool layered_pose(const Canvas *c, HWND hwnd, int x, int y, int alpha);
 
 float sd_rrect(float px, float py, float cx, float cy, float hw, float hh, float r);

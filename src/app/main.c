@@ -3,6 +3,7 @@
 #include "ui/ui.h"
 #include "render/font.h"
 #include "app.h"
+#include "frame_probe_model.h"
 #include "core/platform.h"
 #include "dock/dock.h"
 #include "dock/hide_policy.h"
@@ -22,6 +23,7 @@
 #include <mmsystem.h>
 #include <wchar.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 App app;
@@ -34,7 +36,7 @@ enum { T_SAVE = 1, T_RELOAD, T_BACKGROUND, T_GLASS, T_FULLSCREEN, T_LAUNCHER_IDL
 static struct {
     HWND          wnd;
     bool          wake;
-    UINT          msg_open_settings, msg_taskbar_created;
+    UINT          msg_open_settings, msg_taskbar_created, msg_frame_probe;
     bool          taskbar_owns_autohide, taskbar_restored;
     HANDLE        taskbar_guard, taskbar_stop;
     bool          background_pending, overlap_pending;
@@ -45,6 +47,50 @@ static struct {
     LARGE_INTEGER freq, last;
     bool          quitting;
 } m;
+
+static FrameProbeSample *frame_probe;
+static HWND frame_probe_window;
+static char frame_probe_name[48];
+
+void app_frame_submission(HWND window, bool submitted)
+{
+    if (frame_probe && frame_probe_window == window)
+        frame_probe_sample(frame_probe, trace_time_us(), submitted);
+}
+
+static void frame_probe_finish(void)
+{
+    if (!frame_probe) return;
+    FrameProbeSample *sample = frame_probe;
+    frame_probe = NULL;
+    frame_probe_window = NULL;
+    uint64_t end = trace_time_us();
+    double seconds = end > sample->started ? (end - sample->started) / 1000000.0 : 0;
+    qsort(sample->slots, sample->gaps, sizeof *sample->slots, frame_probe_compare);
+    DWM_TIMING_INFO info = {.cbSize = sizeof info};
+    double hz = SUCCEEDED(DwmGetCompositionTimingInfo(NULL, &info)) && info.rateRefresh.uiDenominator
+        ? (double)info.rateRefresh.uiNumerator / info.rateRefresh.uiDenominator : 0;
+    trace("frame probe: %s refresh=%.2fHz submissions=%u failures=%u seconds=%.3f fps=%.2f p50=%.3fms p95=%.3fms max=%.3fms gaps=%u",
+          frame_probe_name, hz, sample->frames, sample->failures, seconds,
+          seconds > 0 ? sample->frames / seconds : 0,
+          frame_probe_percentile(sample, 50) / 1000.0, frame_probe_percentile(sample, 95) / 1000.0,
+          frame_probe_percentile(sample, 100) / 1000.0, sample->gaps);
+    free(sample);
+}
+
+static void frame_probe_begin(HWND window)
+{
+    DWORD pid = 0;
+    if (!trace_time_us() || !GetWindowThreadProcessId(window, &pid) || pid != GetCurrentProcessId()) return;
+    frame_probe_finish();
+    frame_probe = calloc(1, sizeof *frame_probe);
+    if (!frame_probe) return;
+    if (!GetClassNameA(window, frame_probe_name, ARRAYSIZE(frame_probe_name)))
+        frame_probe_name[0] = 0;
+    frame_probe_window = window;
+    frame_probe->started = trace_time_us();
+    trace("frame probe: started %s", frame_probe_name);
+}
 
 void app_wake(void) { m.wake = true; }
 
@@ -606,6 +652,11 @@ static void CALLBACK on_win_event(HWINEVENTHOOK hook, DWORD ev, HWND h, LONG obj
 
 static LRESULT CALLBACK app_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 {
+    if (msg == m.msg_frame_probe && msg) {
+        if (wp == 1) frame_probe_begin((HWND)lp);
+        else if (wp == 0) frame_probe_finish();
+        return 0;
+    }
     if (msg == m.msg_open_settings && msg) {
         if (wp == 0) settings_open();
         else if (popup_any_open()) { popup_cancel_all(); PostMessageW(h, msg, wp, lp); }
@@ -754,6 +805,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
     bool want_settings = cmd && wcsstr(cmd, L"--settings");
     m.msg_open_settings = RegisterWindowMessageW(L"LiteDock.OpenSettings");
     m.msg_taskbar_created = RegisterWindowMessageW(L"TaskbarCreated");
+    if (trace_time_us()) m.msg_frame_probe = RegisterWindowMessageW(L"LiteDock.FrameProbe");
 
     HANDLE single = CreateMutexW(NULL, TRUE, L"LiteDock.SingleInstance");
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
@@ -848,6 +900,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
     taskbar_guard_stop();
     taskbar_autohide(false);
     save_now();
+    frame_probe_finish();
     edges_stop();
     preview_hide();
     notice_shutdown();

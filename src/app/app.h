@@ -36,6 +36,7 @@ void app_set_startup(bool on);
 
 bool app_owns(HWND h);
 void app_frame_now(void);
+void app_frame_submission(HWND window, bool submitted);
 bool app_busy(void);
 int  app_windows(HWND *out, int cap);
 
