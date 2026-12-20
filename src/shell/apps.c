@@ -5,6 +5,7 @@
 #include <shlobj.h>
 #include <propsys.h>
 #include <dwmapi.h>
+#include <commctrl.h>
 #include <string.h>
 #include <wchar.h>
 
@@ -467,22 +468,43 @@ static bool packaged_target(const Item *it)
     return it->match_aumid[0] || _wcsnicmp(it->path, L"shell:AppsFolder\\", 17) == 0;
 }
 
-static bool packaged_runas(const Item *it, HWND owner, bool launch)
+static IContextMenu *app_shell_menu(const Item *it, HWND owner)
 {
     wchar_t target[PATH_CAP];
     const wchar_t *path = it->path;
     if (it->match_aumid[0]) {
         int n = swprintf(target, ARRAYSIZE(target), L"shell:AppsFolder\\%ls", it->match_aumid);
-        if (n < 0 || (size_t)n >= ARRAYSIZE(target)) return false;
+        if (n < 0 || (size_t)n >= ARRAYSIZE(target)) return NULL;
         path = target;
     }
     PIDLIST_ABSOLUTE pidl = NULL;
-    if (FAILED(SHParseDisplayName(path, NULL, &pidl, 0, NULL)) || !pidl) return false;
+    if (FAILED(SHParseDisplayName(path, NULL, &pidl, 0, NULL)) || !pidl) return NULL;
     IShellFolder *folder = NULL;
     PCUITEMID_CHILD child = NULL;
     IContextMenu *verbs = NULL;
     if (SUCCEEDED(SHBindToParent(pidl, &IID_IShellFolder, (void **)&folder, &child)) && folder && child)
         IShellFolder_GetUIObjectOf(folder, owner, 1, &child, &IID_IContextMenu, NULL, (void **)&verbs);
+    if (folder) IShellFolder_Release(folder);
+    CoTaskMemFree(pidl);
+    return verbs;
+}
+
+static HRESULT invoke_shell_verb(IContextMenu *verbs, UINT offset, HWND owner, const wchar_t *args)
+{
+    CMINVOKECOMMANDINFOEX command = {0};
+    command.cbSize = sizeof command;
+    command.fMask = CMIC_MASK_UNICODE;
+    command.hwnd = owner;
+    command.lpVerb = MAKEINTRESOURCEA(offset);
+    command.lpVerbW = MAKEINTRESOURCEW(offset);
+    command.lpParametersW = args && *args ? args : NULL;
+    command.nShow = SW_SHOWNORMAL;
+    return IContextMenu_InvokeCommand(verbs, (LPCMINVOKECOMMANDINFO)&command);
+}
+
+static bool packaged_runas(const Item *it, HWND owner, bool launch)
+{
+    IContextMenu *verbs = app_shell_menu(it, owner);
     bool supported = false;
     HMENU menu = verbs ? CreatePopupMenu() : NULL;
     if (menu) {
@@ -494,26 +516,60 @@ static bool packaged_runas(const Item *it, HWND owner, bool launch)
                                                          (LPSTR)verb, ARRAYSIZE(verb))) ||
                     _wcsicmp(verb, L"runas") != 0) continue;
                 supported = true;
-                if (launch) {
-                    CMINVOKECOMMANDINFOEX command = {0};
-                    command.cbSize = sizeof command;
-                    command.fMask = CMIC_MASK_UNICODE;
-                    command.hwnd = owner;
-                    command.lpVerb = MAKEINTRESOURCEA(i);
-                    command.lpVerbW = MAKEINTRESOURCEW(i);
-                    command.lpParametersW = it->args[0] ? it->args : NULL;
-                    command.nShow = SW_SHOWNORMAL;
-                    supported = SUCCEEDED(IContextMenu_InvokeCommand(verbs, (LPCMINVOKECOMMANDINFO)&command));
-                }
+                if (launch) supported = SUCCEEDED(invoke_shell_verb(verbs, i, owner, it->args));
                 break;
             }
         }
         DestroyMenu(menu);
     }
     if (verbs) IContextMenu_Release(verbs);
-    if (folder) IShellFolder_Release(folder);
-    CoTaskMemFree(pidl);
     return supported;
+}
+
+typedef struct ShellMenuMessages {
+    IContextMenu2 *base;
+    IContextMenu3 *extended;
+} ShellMenuMessages;
+
+static LRESULT CALLBACK shell_menu_messages(HWND w, UINT msg, WPARAM wp, LPARAM lp,
+                                            UINT_PTR id, DWORD_PTR data)
+{
+    (void)id;
+    ShellMenuMessages *handler = (ShellMenuMessages *)data;
+    if (msg == WM_INITMENUPOPUP || msg == WM_DRAWITEM || msg == WM_MEASUREITEM || msg == WM_MENUCHAR) {
+        LRESULT result = 0;
+        if (handler->extended &&
+            IContextMenu3_HandleMenuMsg2(handler->extended, msg, wp, lp, &result) == S_OK) return result;
+        if (handler->base && msg != WM_MENUCHAR &&
+            IContextMenu2_HandleMenuMsg(handler->base, msg, wp, lp) == S_OK) return 0;
+    }
+    return DefSubclassProc(w, msg, wp, lp);
+}
+
+bool apps_windows_menu(const Item *it, HWND owner, POINT pt)
+{
+    if (!it || !owner || !it->path[0]) return false;
+    IContextMenu *verbs = app_shell_menu(it, owner);
+    if (!verbs) return false;
+    HMENU menu = CreatePopupMenu();
+    HRESULT queried = menu ? IContextMenu_QueryContextMenu(verbs, menu, 0, 1, 0x7fff, CMF_NORMAL) : E_FAIL;
+    bool any = SUCCEEDED(queried) && GetMenuItemCount(menu) > 0;
+    if (any) {
+        ShellMenuMessages handler = {0};
+        IContextMenu_QueryInterface(verbs, &IID_IContextMenu3, (void **)&handler.extended);
+        if (!handler.extended) IContextMenu_QueryInterface(verbs, &IID_IContextMenu2, (void **)&handler.base);
+        bool subclassed = (handler.extended || handler.base) &&
+                          SetWindowSubclass(owner, shell_menu_messages, 1, (DWORD_PTR)&handler);
+        SetForegroundWindow(owner);
+        UINT cmd = (UINT)TrackPopupMenuEx(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, owner, NULL);
+        if (subclassed) RemoveWindowSubclass(owner, shell_menu_messages, 1);
+        if (cmd > 0 && cmd <= (UINT)HRESULT_CODE(queried)) invoke_shell_verb(verbs, cmd - 1, owner, NULL);
+        if (handler.extended) IContextMenu3_Release(handler.extended);
+        if (handler.base) IContextMenu2_Release(handler.base);
+    }
+    if (menu) DestroyMenu(menu);
+    IContextMenu_Release(verbs);
+    return any;
 }
 
 bool apps_can_run_as_admin(const Item *it)

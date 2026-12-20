@@ -500,6 +500,7 @@ Start-Sleep -Milliseconds 450
 $beforeDrag = WinRect "LiteDockPopup"
 if (-not $beforeDrag) { Diagnose "The launcher closed when its app menu was dismissed" }
 $oldSpan = $beforeDrag.Right - $beforeDrag.Left
+$afterDrag = $null
 if ($oldSpan -gt 660 * $launchScale) {
     $edgeX = [int]($beforeDrag.Right - 34 * $launchScale)
     $edgeY = [int](($beforeDrag.Top + $beforeDrag.Bottom) / 2)
@@ -534,6 +535,19 @@ Start-Sleep -Milliseconds 350
 [System.Windows.Forms.SendKeys]::SendWait("{ESC}")
 Start-Sleep -Milliseconds 600
 if ($p.HasExited) { throw "dock.exe crashed in Launchpad (code $($p.ExitCode))" }
+if ($afterDrag) {
+    Start-Process -FilePath $exe -ArgumentList "--launchpad" | Out-Null
+    Start-Sleep -Seconds 2
+    $reopenedLaunchpad = WinRect "LiteDockPopup"
+    if (-not $reopenedLaunchpad -or [Math]::Abs(($reopenedLaunchpad.Right - $reopenedLaunchpad.Left) -
+                                               ($afterDrag.Right - $afterDrag.Left)) -gt 3 * $launchScale) {
+        Diagnose "Launchpad did not retain its manually resized width"
+    }
+    "Launcher retained its resized width after closing and reopening."
+    [System.Windows.Forms.SendKeys]::SendWait("{ESC}")
+    Start-Sleep -Milliseconds 500
+}
+
 
 $pt = BarItem "search"
 if ($pt) {

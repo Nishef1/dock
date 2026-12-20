@@ -865,8 +865,14 @@ static const wchar_t *empty_message(void)
 static void power_button(Popup *p, Ui *u, float x, float y)
 {
     float s = u->s;
-    float w = 84.f*s, h = 28.f*s;
-    if (!ui_row(u, 63, x, y, w, h, GL_POWER, L"Power", NULL, false, true, false)) return;
+    float w = 84.f*s, h = 30.f*s, cy = y + h*0.5f;
+    canvas_rrect(u->c, x, y, w, h, 8.f*s, u->th.tile, u->th.tile, 0.f);
+    bool pressed = ui_row(u, 63, x, y, w, h, NULL, L"", NULL, false, true, false);
+    ui_draw_glyph(u->c, GL_POWER, x + 14.f*s, cy, (int)lroundf(14.f*s), u->th.text);
+    ui_draw_text(u->c, L"Power", x + 25.f*s, cy, (int)lroundf(12.f*s),
+                 FW_SEMIBOLD, u->th.text, UI_LEFT, 44.f*s);
+    ui_draw_glyph(u->c, GL_DOWN, x + 73.f*s, cy, (int)lroundf(9.f*s), u->th.text2);
+    if (!pressed) return;
     L.power_at = (RECT){(LONG)x, (LONG)y, (LONG)(x+w), (LONG)(y+h)};
     MapWindowPoints(p->hwnd, NULL, (POINT *)&L.power_at, 2);
     L.power_pending = u->again = true;
@@ -913,7 +919,7 @@ static bool launch(const LpApp *a)
 }
 
 enum { LP_OPEN = 1, LP_PIN, LP_REVEAL, LP_REFRESH, LP_ADD_GAMES, LP_ADD_APPS, LP_PIN_LAUNCHER,
-       LP_SET_CATEGORY = 100, LP_SHOW_CATEGORY = 200 };
+       LP_ADMIN, LP_WINDOWS, LP_SET_CATEGORY = 100, LP_SHOW_CATEGORY = 200 };
 
 static void context_menu(Popup *p)
 {
@@ -921,8 +927,16 @@ static void context_menu(Popup *p)
     LpApp a = L.context_app;
     HMENU m = CreatePopupMenu();
     if (!m) return;
+    Item target = {0};
     if (a.path[0]) {
+        target.kind = ITEM_APP;
+        wcsncpy(target.path, a.path, ARRAYSIZE(target.path) - 1);
+        wcsncpy(target.label, a.name, ARRAYSIZE(target.label) - 1);
+        item_resolve(&target);
         AppendMenuW(m, MF_STRING, LP_OPEN, L"Open");
+        if (apps_can_run_as_admin(&target)) AppendMenuW(m, MF_STRING, LP_ADMIN, L"Run as administrator");
+        if (!contains_i(a.path, L"://")) AppendMenuW(m, MF_STRING, LP_WINDOWS, L"Windows options…");
+        AppendMenuW(m, MF_SEPARATOR, 0, NULL);
         AppendMenuW(m, MF_STRING, LP_PIN_LAUNCHER,
                     launchpad_result_policy(a.path) & LP_RESULT_PIN ? L"Unpin from Launcher and Search" : L"Pin in Launcher and Search");
         bool can_pin = app.napps < APP_MAX_ITEMS && !contains_i(a.path, L"://");
@@ -956,7 +970,12 @@ static void context_menu(Popup *p)
     int choice = menu_track_child(m, p, anchor);
     DestroyMenu(m);
     if (choice == LP_OPEN) p->done = launch(&a);
-    else if (choice == LP_PIN_LAUNCHER) {
+    else if (choice == LP_ADMIN) {
+        if (apps_run_as_admin(&target, p->hwnd)) { record_launch(a.path); p->done = true; }
+    } else if (choice == LP_WINDOWS) {
+        if (!apps_windows_menu(&target, p->hwnd, pt))
+            MessageBoxW(p->hwnd, L"Windows does not provide a shortcut menu for this item.", L"Launchpad", MB_OK | MB_ICONINFORMATION);
+    } else if (choice == LP_PIN_LAUNCHER) {
         if (launchpad_result_option(a.path, LP_RESULT_PIN)) { L.page = L.float_selected = 0; L.slide = 0.f; }
         else MessageBoxW(p->hwnd, L"Launchpad could not save the pin.", L"Launchpad", MB_OK | MB_ICONERROR);
     } else if (choice == LP_PIN && config_pin(app.cfg_path, a.path)) app_reload();
@@ -1464,15 +1483,20 @@ static void draw_floating(Popup *p, Ui *u)
                GL_FOLDER, L"Add game folder…", NULL, false, true, false)) {
         L.context_pending = L.pick_game_folder = u->again = true;
     }
-    int cols = (int)fmaxf(1.f, fminf(6.f, floorf(usable/(91.f*s))));
-    int rows = (int)fmaxf(1.f, fminf(4.f, floorf((h - 112.f*s)/(84.f*s))));
+    int cols = lp_grid_fit(usable/s, 91.f);
+    int rows = lp_grid_fit(h/s - 112.f, 84.f);
     int per = cols * rows;
+    bool grid_changed = G.per != per || G.cols != cols;
+    G.per = per;
+    G.cols = cols;
+    if (grid_changed && float_profile) trace("launchpad: floating grid %dx%d", cols, rows);
     EnterCriticalSection(&L.lock);
     static const LpApp *seen_list;
     if (reset || L.filter_dirty || seen_list != L.list) filter();
     seen_list = L.list;
     L.filter_dirty = false;
     if (reset) L.float_selected = L.page = 0;
+    else if (grid_changed) L.page = L.float_selected / per;
     int pages = L.nf ? (L.nf + per - 1) / per : 1;
     int delta_page = (u->wheel < 0.f || u->key == VK_NEXT) - (u->wheel > 0.f || u->key == VK_PRIOR);
     if (ui_row(u, 61, start, y + h - 42.f*s, 85.f*s, 25.f*s, NULL, L"Previous", NULL, false, L.page > 0, false))
@@ -1490,7 +1514,7 @@ static void draw_floating(Popup *p, Ui *u)
     }
     if (L.page >= pages) L.page = pages - 1;
     if (L.float_selected >= L.nf) L.float_selected = L.page * per;
-    if (G.demand_page != L.page || G.demand_stamp != (unsigned)L.float_category + 1u || reset) {
+    if (grid_changed || G.demand_page != L.page || G.demand_stamp != (unsigned)L.float_category + 1u || reset) {
         G.demand_page = L.page;
         G.demand_stamp = (unsigned)L.float_category + 1u;
         AcquireSRWLockExclusive(&icon_lock);
@@ -1582,7 +1606,14 @@ void launchpad_show(bool search)
     p.h = floating ? app.cfg.lp_height : 100.f;
     if (floating) { p.min_w = 540.f; p.min_h = 360.f; p.max_w = 1160.f; p.max_h = 780.f; }
     if (popup_open(&p)) {
+        unsigned unsaved_size = 0;
         while (popup_step(&p)) {
+            if (p.size_axes && !p.resizing) {
+                unsaved_size |= p.size_axes;
+                p.size_axes = 0;
+                if (config_set_launchpad_size(app.cfg_path, &app.cfg, p.w, p.h, unsaved_size))
+                    unsaved_size = 0;
+            }
             if (L.power_pending) {
                 L.power_pending = false;
                 menubar_power_menu(&p, L.power_at);
@@ -1596,14 +1627,9 @@ void launchpad_show(bool search)
             } else context_menu(&p);
         }
         popup_close(&p);
-        if (p.size_axes) {
-            wchar_t w[16], h[16];
-            float width = fmaxf(p.min_w, p.w), height = fmaxf(p.min_h, p.h);
-            swprintf(w, ARRAYSIZE(w), L"%d", (int)lroundf(width));
-            swprintf(h, ARRAYSIZE(h), L"%d", (int)lroundf(height));
-            if ((p.size_axes & 1u) && config_set(app.cfg_path, "dock", "launchpad_width", w)) app.cfg.lp_width = width;
-            if ((p.size_axes & 2u) && config_set(app.cfg_path, "dock", "launchpad_height", h)) app.cfg.lp_height = height;
-        }
+        unsaved_size |= p.size_axes;
+        if (unsaved_size && !config_set_launchpad_size(app.cfg_path, &app.cfg, p.w, p.h, unsaved_size))
+            trace("launchpad: could not save floating bounds");
     }
     if (float_profile && float_render_count) {
         LARGE_INTEGER freq;

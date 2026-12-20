@@ -32,6 +32,7 @@ int apps_menu_windows(HWND target, HWND *windows, int cap);
 bool launch_item(const Item *it);
 bool apps_can_run_as_admin(const Item *it);
 bool apps_run_as_admin(const Item *it, HWND owner);
+bool apps_windows_menu(const Item *it, HWND owner, POINT pt);
 
 
 typedef struct ProjectPath {

@@ -8,6 +8,11 @@
 enum { LP_ALL, LP_GAMES, LP_WORK, LP_WEB, LP_MEDIA, LP_SYSTEM, LP_OTHER,
        LP_CUSTOM_1, LP_CUSTOM_2, LP_GROUPS, LP_RECENT = LP_GROUPS, LP_FREQUENT, LP_VIEWS };
 
+static inline int lp_grid_fit(float space, float cell)
+{
+    return space >= cell && cell > 0.f ? (int)(space / cell) : 1;
+}
+
 static inline wchar_t lp_fold(wchar_t c)
 {
     return c >= L'A' && c <= L'Z' ? c + (L'a' - L'A') : c;

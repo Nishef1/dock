@@ -89,6 +89,11 @@ static bool test_settings(const wchar_t *path)
     CHECK(config_set(path, "dock", "preview_hover_delay", L"1000"));
     CHECK(config_load(path, &cfg, apps, &n, 4) && (int)cfg.preview_delay == 1000);
     CHECK(cfg.launchpad_floating);
+    CHECK(config_set_launchpad_size(path, &cfg, 946.f, 623.f, 3u));
+    CHECK(config_load(path, &cfg, apps, &n, 4) && cfg.lp_width == 946.f && cfg.lp_height == 623.f);
+    CHECK(config_set_launchpad_size(path, &cfg, 960.f, 455.f, 1u));
+    CHECK(config_load(path, &cfg, apps, &n, 4) && cfg.lp_width == 960.f && cfg.lp_height == 623.f);
+    CHECK(cfg.icon_size == 40.f && cfg.preview_delay == 1000.f);
     CHECK(config_set(path, "dock", "launchpad_game_folders", L"D:\\Games"));
     CHECK(config_set(path, "dock", "launchpad_group_1", L"Local projects"));
     CHECK(config_set(path, "launchpad-categories", "0123456789abcdef", L"7"));

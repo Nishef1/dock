@@ -71,7 +71,7 @@ typedef struct El {
 
 enum {
     ID_ABOUT = 100, ID_SYSSETTINGS, ID_DOCKSETTINGS, ID_TASKMGR, ID_SLEEP, ID_RESTART, ID_SHUTDOWN,
-    ID_LOCK, ID_SIGNOUT, ID_QUIT_LITEDOCK, ID_RESTORE_TASKBAR, ID_FORCEQUIT, ID_LAUNCHPAD,
+    ID_LOCK, ID_SIGNOUT, ID_QUIT_LITEDOCK, ID_RESTORE_TASKBAR, ID_FORCEQUIT, ID_LAUNCHPAD, ID_HIBERNATE,
     ID_MINIMIZE, ID_ZOOM, ID_CLOSEWIN, ID_QUITAPP, ID_HIDE, ID_HIDEOTHERS,
     ID_CHROME_NEW, ID_CHROME_PRIVATE, ID_CHROME_DOWNLOADS,
     ID_APP_WINDOW = 1000,
@@ -1213,20 +1213,49 @@ static void capture_background(void)
 }
 
 
+static const struct {
+    int id;
+    unsigned available;
+    const wchar_t *label, *title;
+} kPowerActions[] = {
+    {ID_LOCK, 0, L"Lock Screen", NULL},
+    {ID_SIGNOUT, 0, L"Sign Out", L"Sign out of Windows?"},
+    {0, 0, NULL, NULL},
+    {ID_SLEEP, POWER_SLEEP, L"Sleep", NULL},
+    {ID_HIBERNATE, POWER_HIBERNATE, L"Hibernate", NULL},
+    {ID_RESTART, 0, L"Restart", L"Restart this computer?"},
+    {ID_SHUTDOWN, 0, L"Shut Down", L"Shut down this computer?"}
+};
+
+static void append_power(HMENU menu)
+{
+    unsigned modes = power_suspend_modes();
+    for (int i = 0; i < (int)ARRAYSIZE(kPowerActions); ++i) {
+        if (!kPowerActions[i].id) AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
+        else if (!kPowerActions[i].available || (modes & kPowerActions[i].available)) {
+            wchar_t label[32];
+            swprintf(label, ARRAYSIZE(label), L"%ls%ls", kPowerActions[i].label,
+                     kPowerActions[i].title ? L"…" : L"");
+            AppendMenuW(menu, MF_STRING, kPowerActions[i].id, label);
+        }
+    }
+}
+
 static void power(int what, Popup *parent)
 {
-    if (what == ID_SLEEP) {
-        typedef BOOLEAN (WINAPI *Fn)(BOOLEAN, BOOLEAN, BOOLEAN);
-        HMODULE m = LoadLibraryW(L"powrprof.dll");
-        Fn fn = m ? (Fn)(void *)GetProcAddress(m, "SetSuspendState") : NULL;
-        if (fn) fn(FALSE, FALSE, FALSE);
+    int i = 0;
+    while (i < (int)ARRAYSIZE(kPowerActions) && what != kPowerActions[i].id) ++i;
+    if (i == (int)ARRAYSIZE(kPowerActions) || !what) return;
+    HWND owner = parent ? parent->hwnd : b.hwnd;
+    if (kPowerActions[i].title &&
+        !menu_confirm(owner, parent, GL_POWER, kPowerActions[i].title,
+                      L"Save any open work before continuing.", kPowerActions[i].label)) return;
+    if (what == ID_LOCK) { LockWorkStation(); return; }
+    if (what == ID_SLEEP || what == ID_HIBERNATE) {
+        if (!power_suspend(what == ID_HIBERNATE))
+            MessageBoxW(owner, L"Windows did not allow this power state.", L"Power", MB_OK | MB_ICONINFORMATION);
         return;
     }
-    if (what == ID_LOCK) { LockWorkStation(); return; }
-    const wchar_t *label = what == ID_RESTART ? L"Restart" : what == ID_SHUTDOWN ? L"Shut Down" : L"Sign Out";
-    const wchar_t *title = what == ID_RESTART ? L"Restart this computer?"
-                         : what == ID_SHUTDOWN ? L"Shut down this computer?" : L"Sign out of Windows?";
-    if (!menu_confirm(b.hwnd, parent, GL_POWER, title, L"Save any open work before continuing.", label)) return;
     if (what == ID_SIGNOUT) { ExitWindowsEx(EWX_LOGOFF, 0); return; }
     ShellExecuteW(NULL, L"open", L"shutdown.exe", what == ID_RESTART ? L"/r /t 0" : L"/s /t 0", NULL, SW_HIDE);
 }
@@ -1235,13 +1264,10 @@ void menubar_power_menu(Popup *parent, RECT anchor)
 {
     HMENU menu = CreatePopupMenu();
     if (!menu) return;
-    AppendMenuW(menu, MF_STRING, ID_LOCK, L"Lock");
-    AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
-    AppendMenuW(menu, MF_STRING, ID_RESTART, L"Restart\x2026");
-    AppendMenuW(menu, MF_STRING, ID_SHUTDOWN, L"Shut Down\x2026");
+    append_power(menu);
     int cmd = menu_track_child(menu, parent, anchor);
     DestroyMenu(menu);
-    if (cmd == ID_LOCK || cmd == ID_RESTART || cmd == ID_SHUTDOWN) power(cmd, parent);
+    power(cmd, parent);
 }
 
 static BOOL CALLBACK close_process_windows(HWND h, LPARAM lp)
@@ -1320,12 +1346,7 @@ static HMENU system_menu(void)
     AppendMenuW(m, MF_SEPARATOR, 0, NULL);
     AppendMenuW(m, MF_STRING, ID_FORCEQUIT, L"Force Quit\x2026\tCtrl+Shift+Esc");
     AppendMenuW(m, MF_SEPARATOR, 0, NULL);
-    AppendMenuW(m, MF_STRING, ID_SLEEP, L"Sleep");
-    AppendMenuW(m, MF_STRING, ID_RESTART, L"Restart\x2026");
-    AppendMenuW(m, MF_STRING, ID_SHUTDOWN, L"Shut Down\x2026");
-    AppendMenuW(m, MF_SEPARATOR, 0, NULL);
-    AppendMenuW(m, MF_STRING, ID_LOCK, L"Lock Screen\tWin+L");
-    AppendMenuW(m, MF_STRING, ID_SIGNOUT, L"Sign Out\x2026");
+    append_power(m);
     AppendMenuW(m, MF_SEPARATOR, 0, NULL);
     if (app_taskbar_can_restore()) AppendMenuW(m, MF_STRING, ID_RESTORE_TASKBAR, L"Show Windows taskbar");
     AppendMenuW(m, MF_STRING, ID_QUIT_LITEDOCK, L"Quit " APP_NAME);
@@ -1381,7 +1402,7 @@ static void do_command(int cmd, HWND target)
     case ID_LAUNCHPAD:    launchpad_show(false); break;
     case ID_FORCEQUIT:
     case ID_TASKMGR:      ShellExecuteW(NULL, L"open", L"taskmgr.exe", NULL, NULL, SW_SHOWNORMAL); break;
-    case ID_SLEEP: case ID_RESTART: case ID_SHUTDOWN: case ID_LOCK: case ID_SIGNOUT: power(cmd, NULL); break;
+    case ID_SLEEP: case ID_HIBERNATE: case ID_RESTART: case ID_SHUTDOWN: case ID_LOCK: case ID_SIGNOUT: power(cmd, NULL); break;
     case ID_RESTORE_TASKBAR: app_restore_taskbar(); break;
     case ID_QUIT_LITEDOCK: app_quit(); break;
     case ID_HIDE:         if (target) ShowWindowAsync(target, SW_MINIMIZE); break;

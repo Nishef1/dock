@@ -992,6 +992,40 @@ bool config_set(const wchar_t *file, const char *section, const char *key, const
     return ok;
 }
 
+bool config_set_launchpad_size(const wchar_t *file, Config *cfg, float w, float h, unsigned axes)
+{
+    if (!(axes & 3u)) return true;
+    const char *keys[2];
+    wchar_t buf[2][48], *values[2];
+    Config next = *cfg;
+    int n = 0;
+    for (int i = 0; i < kSettingCount; ++i) {
+        const Setting *s = &kSettings[i];
+        bool width = s->offset == OFF(lp_width);
+        unsigned axis = width ? 1u : s->offset == OFF(lp_height) ? 2u : 0;
+        if (!(axes & axis)) continue;
+        float value = width ? w : h;
+        if (value < s->lo) value = (float)s->lo;
+        if (value > s->hi) value = (float)s->hi;
+        value = roundf(value);
+        if (width) next.lp_width = value;
+        else next.lp_height = value;
+        keys[n] = s->key;
+        setting_format(&next, s, buf[n], ARRAYSIZE(buf[n]));
+        wchar_t formatted[48];
+        wcscpy(formatted, buf[n]);
+        swprintf(buf[n], ARRAYSIZE(buf[n]), L"%hs = %ls", s->key, formatted);
+        values[n] = buf[n];
+        ++n;
+    }
+    Lines l;
+    if (!n || !lines_read(file, &l)) return false;
+    bool ok = set_keys(&l, "dock", keys, NULL, values, n) && lines_write(file, &l);
+    lines_free(&l);
+    if (ok) { cfg->lp_width = next.lp_width; cfg->lp_height = next.lp_height; }
+    return ok;
+}
+
 bool config_save(const wchar_t *file, const Config *c)
 {
     Lines L;

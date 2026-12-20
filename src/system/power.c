@@ -8,6 +8,8 @@ static const GUID kBestPerf  = {0xded574b5,0x45a0,0x4f42,{0x87,0x37,0x46,0x34,0x
 
 typedef DWORD (WINAPI *OverlayGetFn)(GUID *);
 typedef BOOLEAN (WINAPI *CapabilitiesFn)(PSYSTEM_POWER_CAPABILITIES);
+typedef BOOLEAN (WINAPI *HibernateAllowedFn)(void);
+typedef BOOLEAN (WINAPI *SuspendFn)(BOOLEAN, BOOLEAN, BOOLEAN);
 typedef DWORD (WINAPI *OverlaySetFn)(GUID);
 typedef DWORD (WINAPI *EnumFn)(HKEY, const GUID *, const GUID *, int, ULONG, UCHAR *, DWORD *);
 typedef DWORD (WINAPI *NameFn)(HKEY, const GUID *, const GUID *, const GUID *, UCHAR *, DWORD *);
@@ -17,6 +19,8 @@ typedef DWORD (WINAPI *SetSchemeFn)(HKEY, const GUID *);
 static struct {
     bool tried;
     CapabilitiesFn capabilities;
+    HibernateAllowedFn hibernate_allowed;
+    SuspendFn suspend;
     OverlayGetFn get_overlay; OverlaySetFn set_overlay;
     EnumFn enumerate; NameFn name; GetSchemeFn get_scheme; SetSchemeFn set_scheme;
 } pw;
@@ -28,6 +32,8 @@ static void load(void)
     HMODULE m = LoadLibraryW(L"powrprof.dll");
     if (!m) return;
     pw.capabilities = (CapabilitiesFn)(void *)GetProcAddress(m, "GetPwrCapabilities");
+    pw.hibernate_allowed = (HibernateAllowedFn)(void *)GetProcAddress(m, "IsPwrHibernateAllowed");
+    pw.suspend = (SuspendFn)(void *)GetProcAddress(m, "SetSuspendState");
     pw.get_overlay = (OverlayGetFn)(void *)GetProcAddress(m, "PowerGetEffectiveOverlayScheme");
     pw.set_overlay = (OverlaySetFn)(void *)GetProcAddress(m, "PowerSetActiveOverlayScheme");
     pw.enumerate   = (EnumFn)(void *)GetProcAddress(m, "PowerEnumerate");
@@ -35,6 +41,36 @@ static void load(void)
     pw.get_scheme  = (GetSchemeFn)(void *)GetProcAddress(m, "PowerGetActiveScheme");
     pw.set_scheme  = (SetSchemeFn)(void *)GetProcAddress(m, "PowerSetActiveScheme");
     if (!pw.set_overlay) pw.get_overlay = NULL;
+}
+
+unsigned power_suspend_modes(void)
+{
+    load();
+    SYSTEM_POWER_CAPABILITIES caps = {0};
+    if (!pw.capabilities || !pw.suspend || !pw.capabilities(&caps)) return 0;
+    unsigned modes = 0;
+    if (caps.SystemS1 || caps.SystemS2 || caps.SystemS3 || caps.AoAc) modes |= POWER_SLEEP;
+    if (caps.SystemS4 && caps.HiberFilePresent && pw.hibernate_allowed && pw.hibernate_allowed())
+        modes |= POWER_HIBERNATE;
+    return modes;
+}
+
+bool power_suspend(bool hibernate)
+{
+    if (!(power_suspend_modes() & (hibernate ? POWER_HIBERNATE : POWER_SLEEP))) return false;
+    LUID privilege;
+    HANDLE token = NULL;
+    if (!LookupPrivilegeValueW(NULL, L"SeShutdownPrivilege", &privilege) ||
+        !OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_ADJUST_PRIVILEGES, &token)) return false;
+    TOKEN_PRIVILEGES enable = {1, {{privilege, SE_PRIVILEGE_ENABLED}}}, previous = {0};
+    DWORD bytes = sizeof previous;
+    SetLastError(ERROR_SUCCESS);
+    BOOL adjusted = AdjustTokenPrivileges(token, FALSE, &enable, bytes, &previous, &bytes);
+    bool allowed = adjusted && GetLastError() == ERROR_SUCCESS;
+    bool ok = allowed && pw.suspend(hibernate ? TRUE : FALSE, FALSE, FALSE);
+    if (adjusted && previous.PrivilegeCount) AdjustTokenPrivileges(token, FALSE, &previous, 0, NULL, NULL);
+    CloseHandle(token);
+    return ok;
 }
 
 void battery_read(Battery *b)

@@ -153,6 +153,9 @@ typedef struct PowerPlan {
 
 void battery_read(Battery *b);
 int  power_plans(PowerPlan *out, int cap);
+enum { POWER_SLEEP = 1u, POWER_HIBERNATE = 2u };
+unsigned power_suspend_modes(void);
+bool power_suspend(bool hibernate);
 void power_plan_set(const GUID *g);
 
 

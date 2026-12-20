@@ -43,6 +43,10 @@ int main(void)
     assert(!lp_rank_match(LP_RECENT, never));
     assert(lp_rank_match(LP_FREQUENT, older));
     assert(!lp_rank_match(LP_FREQUENT, never));
+    assert(lp_grid_fit(590, 91) == 6);
+    assert(lp_grid_fit(800, 91) == 8);
+    assert(lp_grid_fit(560, 84) == 6);
+    assert(lp_grid_fit(12, 84) == 1);
     assert(menu_drag_span(790, 100, 1, 540, 1160) == 990);
     assert(menu_drag_span(790, -100, -1, 540, 1160) == 990);
     assert(menu_drag_span(790, -900, 1, 540, 1160) == 540);
