@@ -146,6 +146,8 @@ function WaitTaskbarVisibility([bool]$visible) {
     return $false
 }
 
+$script:dockMemoryModules = $null
+
 function MeasureDockMemory($phase) {
     $helpers = @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $($p.Id) AND Name = 'dock.exe'" -ErrorAction SilentlyContinue)
     $ids = @($p.Id) + @($helpers | ForEach-Object ProcessId)
@@ -155,6 +157,13 @@ function MeasureDockMemory($phase) {
     $p.Refresh()
     $resident = if ($null -ne $private) { "{0:N2} MiB" -f ($private / 1MB) } else { "unavailable" }
     "Memory budget ${phase}: family private working set ${resident}; dock total working set {0:N2} MiB; dock private commit {1:N2} MiB; helpers {2}" -f ($p.WorkingSet64 / 1MB), ($p.PrivateMemorySize64 / 1MB), $helpers.Count
+    $modules = @((Get-Process -Id $p.Id -ErrorAction SilentlyContinue).Modules |
+        ForEach-Object ModuleName | Sort-Object -Unique)
+    if ($null -ne $script:dockMemoryModules) {
+        $added = @($modules | Where-Object { $_ -notin $script:dockMemoryModules })
+        if ($added.Count) { "Memory modules ${phase}: $($added -join ', ')" }
+    }
+    if ($modules.Count) { $script:dockMemoryModules = $modules }
 }
 
 function Diagnose($why) {
@@ -434,6 +443,7 @@ if ($p.HasExited) { throw "dock.exe crashed while showing previews (code $($p.Ex
 [W]::SetCursorPos(400, 300) | Out-Null
 Start-Sleep -Seconds 1
 
+MeasureDockMemory "after-preview"
 function BarItem($kind) {
     $layout = Select-String -Path $env:LITEDOCK_TRACE -SimpleMatch "menubar layout begin" | Select-Object -Last 1
     if (-not $layout) { return $null }
@@ -710,6 +720,7 @@ OpenBar "stats-cpu" "25-activity-cpu" 480 500
 OpenBar "stats-gpu" "27-activity-gpu" 480 500
 Shot "26-tray" (New-Object System.Drawing.Rectangle ($screen.Width - 520), ($screen.Height - 70), 520, 70)
 
+MeasureDockMemory "after-menubar-panels"
 $gameDir = Join-Path $env:RUNNER_TEMP "litedock-games"
 New-Item -ItemType Directory -Force -Path $gameDir | Out-Null
 $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $gameDir "LiteDockFixtureGame.lnk"))
@@ -826,6 +837,7 @@ if ($afterDrag) {
 }
 
 
+MeasureDockMemory "after-launcher"
 $pt = BarItem "search"
 if ($pt) {
     [W]::Click($pt[0], $pt[1])
@@ -857,6 +869,7 @@ if ($pt) {
     if (-not ($rightClickTrace -match 'spotlight: action menu for LiteDockFixtureGame')) {
         Diagnose "Spotlight right-click did not open contextual actions for the selected app"
     }
+    MeasureDockMemory "before-native-menu"
     [System.Windows.Forms.SendKeys]::SendWait("w")
     Start-Sleep -Milliseconds 200
     [System.Windows.Forms.SendKeys]::SendWait("{ENTER}")
@@ -875,6 +888,7 @@ if ($pt) {
     Shot "27c-spotlight-windows-options" $area
     [System.Windows.Forms.SendKeys]::SendWait("{ESC}")
     Start-Sleep -Milliseconds 500
+    MeasureDockMemory "after-native-menu"
     "Spotlight right-click opened the real Windows shell menu without selecting a native action."
     [System.Windows.Forms.SendKeys]::SendWait("{ENTER}")
     Start-Sleep -Milliseconds 600
@@ -919,6 +933,7 @@ Start-Sleep -Milliseconds 600
 Get-Content $env:LITEDOCK_TRACE | Where-Object { $_ -match "launchpad|preview|weather|edges|index|search|spotlight|stats|tray" }
 Stop-Process -Id $np1.Id, $np2.Id -Force -ErrorAction SilentlyContinue
 
+MeasureDockMemory "after-search"
 SetIni "show_unpinned_windows" "0"
 Start-Sleep -Milliseconds 800
 Start-Process -FilePath $exe -ArgumentList "--settings" | Out-Null
@@ -928,6 +943,7 @@ if (-not $set) { Diagnose "Settings window did not open" }
 if (-not (Select-String -Path $env:LITEDOCK_TRACE -Pattern "dock: settings listed=1" -Quiet)) {
     Diagnose "Settings window was not shown in Dock with unpinned apps disabled"
 }
+MeasureDockMemory "settings-open"
 Shot "05-settings" (Pad $set 8)
 $settingsWindow = [W]::FindWindow("LiteDockSettings", [IntPtr]::Zero)
 [W]::SetForegroundWindow($settingsWindow) | Out-Null
