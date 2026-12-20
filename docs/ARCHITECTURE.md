@@ -156,3 +156,10 @@ The preview releases its off-screen canvas and native Peek windows on close.
 Once the launcher or search has closed, the shared icon cache keeps the
 recently used entries for quick reopening and frees old decoded images.
 Neither cleanup changes the pixels, layout, or animation settings.
+
+The Windows phase measurements placed the largest observed private resident
+increase after the launcher workload, before the native context menu. Large
+pixel buffers use dedicated Windows memory allocations, which are returned
+on release rather than retained for reuse by the general heap. Small
+allocations stay on the existing heap. The blur and pixel calculations are
+unchanged. See [Windows VirtualFree](https://learn.microsoft.com/en-us/windows/win32/api/memoryapi/nf-memoryapi-virtualfree).

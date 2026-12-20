@@ -130,6 +130,21 @@ static bool blur_pixels(void)
     return true;
 }
 
+static bool large_image_lifetime(void)
+{
+    Image image = {0};
+    if (!image_alloc(&image, 256, 160)) return false;
+    uint32_t *pixels = image.px;
+    MEMORY_BASIC_INFORMATION info;
+    bool committed = VirtualQuery(pixels, &info, sizeof info) == sizeof info &&
+                     info.AllocationBase == (void *)pixels && info.State == MEM_COMMIT;
+    bool zero = pixels[0] == 0 && pixels[(size_t)image.w * image.h - 1u] == 0;
+    pixels[0] = 0xff112233u;
+    image_free(&image);
+    bool released = VirtualQuery(pixels, &info, sizeof info) == sizeof info && info.State == MEM_FREE;
+    return committed && zero && released && !image.px && !image.w && !image.h;
+}
+
 int main(void)
 {
     HWND hwnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
@@ -156,5 +171,7 @@ int main(void)
     if (!scale) fputs("Concurrent icon scaling changed pixel output\n", stderr);
     bool blur = blur_pixels();
     if (!blur) fputs("Box blur changed pixel output\n", stderr);
-    return ok && fonts && scale && blur ? 0 : 1;
+    bool lifetime = large_image_lifetime();
+    if (!lifetime) fputs("Large image allocation did not release its pages\n", stderr);
+    return ok && fonts && scale && blur && lifetime ? 0 : 1;
 }

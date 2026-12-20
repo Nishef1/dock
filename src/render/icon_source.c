@@ -29,7 +29,7 @@ bool icon_render_hicon(HICON h, Image *out)
     HBITMAP bmp = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &mapped, NULL, 0);
     HGDIOBJ old = bmp ? SelectObject(dc, bmp) : NULL;
     size_t n = (size_t)w * (size_t)hgt;
-    uint32_t *black = old && old != HGDI_ERROR ? malloc(n * sizeof *black) : NULL;
+    uint32_t *black = old && old != HGDI_ERROR ? image_pixels_alloc(n, false) : NULL;
     bool visible = false;
     if (black && mapped) {
         memset(mapped, 0, n * sizeof *black);
@@ -53,6 +53,6 @@ bool icon_render_hicon(HICON h, Image *out)
     if (bmp) DeleteObject(bmp);
     DeleteDC(dc);
     if (visible) *out = (Image){w, hgt, black};
-    else free(black);
+    else image_pixels_free(black, n);
     return visible;
 }

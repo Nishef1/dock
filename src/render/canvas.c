@@ -37,7 +37,8 @@ static inline void blend_col(uint32_t *d, Rgba c, float cov)
 
 bool image_alloc(Image *img, int w, int h)
 {
-    img->px = (uint32_t *)calloc((size_t)w * (size_t)h, sizeof(uint32_t));
+    img->px = w > 0 && h > 0 && (size_t)w <= SIZE_MAX / (size_t)h
+        ? image_pixels_alloc((size_t)w * (size_t)h, true) : NULL;
     if (!img->px) { img->w = img->h = 0; return false; }
     img->w = w;
     img->h = h;
@@ -46,7 +47,7 @@ bool image_alloc(Image *img, int w, int h)
 
 void image_free(Image *img)
 {
-    free(img->px);
+    image_pixels_free(img->px, (size_t)img->w * (size_t)img->h);
     img->px = NULL;
     img->w = img->h = 0;
 }
@@ -486,7 +487,7 @@ void image_blur(Image *img, int r)
 {
     if (!img->px || r < 1 || img->w < 2 || img->h < 2) return;
     size_t n = (size_t)img->w * (size_t)img->h;
-    uint32_t *tmp = malloc(n * sizeof *tmp);
+    uint32_t *tmp = image_pixels_alloc(n, false);
     if (!tmp) return;
     int rr = (int)((float)r * 0.58f + 0.5f);
     if (rr < 1) rr = 1;
@@ -500,7 +501,7 @@ void image_blur(Image *img, int r)
     box_h(tmp, px, h, w, rr);
     box_h(px, tmp, h, w, rr);
     transpose(tmp, px, h, w);
-    free(tmp);
+    image_pixels_free(tmp, n);
 }
 
 
