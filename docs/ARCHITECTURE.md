@@ -132,3 +132,13 @@ docs/                       this file and DEPENDENCIES.md
   Windows media-session worker with Control Center.
   [Muelle's spring model](https://github.com/crafter-station/Muelle/blob/59122d47625ec46aa87954d2c5323f05a0599195/crates/muelle-core/src/spring.rs)
   informed the frame-rate-independent cursor and window motion.
+
+### Render and launcher memory
+
+Glass and icon shadows keep the same six box-blur passes and pixel rounding. The
+image and one temporary pixel buffer alternate between passes; no second
+temporary image or initial full-image copy is needed. The launcher reserves
+its maximum catalog capacity during discovery and compacts the final array
+before publishing it to readers. If compaction fails, it keeps the complete
+catalog. Neither optimization changes capture cadence, icon resolution, or UI
+settings.

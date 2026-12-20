@@ -486,17 +486,21 @@ void image_blur(Image *img, int r)
 {
     if (!img->px || r < 1 || img->w < 2 || img->h < 2) return;
     size_t n = (size_t)img->w * (size_t)img->h;
-    uint32_t *a = (uint32_t *)malloc(n * 4u), *b = (uint32_t *)malloc(n * 4u);
-    if (!a || !b) { free(a); free(b); return; }
+    uint32_t *tmp = malloc(n * sizeof *tmp);
+    if (!tmp) return;
     int rr = (int)((float)r * 0.58f + 0.5f);
     if (rr < 1) rr = 1;
-    memcpy(a, img->px, n * 4u);
-    box_h(a, b, img->w, img->h, rr); box_h(b, a, img->w, img->h, rr); box_h(a, b, img->w, img->h, rr);
-    transpose(b, a, img->w, img->h);
-    box_h(a, b, img->h, img->w, rr); box_h(b, a, img->h, img->w, rr); box_h(a, b, img->h, img->w, rr);
-    transpose(b, img->px, img->h, img->w);
-    free(a);
-    free(b);
+    uint32_t *px = img->px;
+    int w = img->w, h = img->h;
+    box_h(px, tmp, w, h, rr);
+    box_h(tmp, px, w, h, rr);
+    box_h(px, tmp, w, h, rr);
+    transpose(tmp, px, w, h);
+    box_h(px, tmp, h, w, rr);
+    box_h(tmp, px, h, w, rr);
+    box_h(px, tmp, h, w, rr);
+    transpose(tmp, px, h, w);
+    free(tmp);
 }
 
 

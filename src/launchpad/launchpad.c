@@ -383,6 +383,10 @@ static DWORD WINAPI scan_thread(void *arg)
             read_configured_folders(list, &n, folders->apps, false);
             apply_windows_usage(list, n);
             qsort(list, (size_t)n, sizeof *list, by_name);
+            if (n < LP_MAX) {
+                LpApp *compact = realloc(list, (size_t)(n ? n : 1) * sizeof *list);
+                if (compact) list = compact;
+            }
             trace("launchpad: %d apps (%d from the Applications folder) in %lu ms", n, from_shell, GetTickCount() - t0);
         }
         free(folders);

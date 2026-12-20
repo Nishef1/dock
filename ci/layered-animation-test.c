@@ -111,6 +111,25 @@ static bool concurrent_scale(void)
     return ok;
 }
 
+static bool blur_pixels(void)
+{
+    static const struct { int w, h, radius; uint32_t hash; } cases[] = {
+        {2, 2, 10, 0xd59edba9u}, {7, 5, 3, 0x5abb92adu},
+        {5, 7, 12, 0xdaa84437u}, {32, 18, 1, 0x0ec39a1fu},
+    };
+    for (size_t j = 0; j < ARRAYSIZE(cases); j++) {
+        uint32_t pixels[32 * 18];
+        uint32_t state = 1, hash = 2166136261u;
+        int n = cases[j].w * cases[j].h;
+        for (int i = 0; i < n; i++) pixels[i] = (state = state * 1664525u + 1013904223u);
+        Image im = {cases[j].w, cases[j].h, pixels};
+        image_blur(&im, cases[j].radius);
+        for (int i = 0; i < n; i++) hash = (hash ^ pixels[i]) * 16777619u;
+        if (hash != cases[j].hash) return false;
+    }
+    return true;
+}
+
 int main(void)
 {
     HWND hwnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
@@ -135,5 +154,7 @@ int main(void)
     if (hwnd) DestroyWindow(hwnd);
     bool scale = concurrent_scale();
     if (!scale) fputs("Concurrent icon scaling changed pixel output\n", stderr);
-    return ok && fonts && scale ? 0 : 1;
+    bool blur = blur_pixels();
+    if (!blur) fputs("Box blur changed pixel output\n", stderr);
+    return ok && fonts && scale && blur ? 0 : 1;
 }
