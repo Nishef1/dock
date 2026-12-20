@@ -21,6 +21,7 @@ typedef struct {
 void media_watch(bool visible);
 void media_watch_menubar(HWND bar);
 void media_state(MediaState *state);
+void media_timeline_state(MediaState *state);
 bool media_action(uint64_t token, int action, int64_t target);
 int64_t media_now(void);
 #endif

@@ -1,4 +1,5 @@
 #include "system/media_model.h"
+#include "core/motion.h"
 #undef NDEBUG
 #include <assert.h>
 int main(void)
@@ -22,5 +23,18 @@ int main(void)
     assert(media_seek(10*s, 40*s, 14*s, 35*s, 0.5) == 25*s);
     assert(media_seek(0, 0, 0, 0, 0.5) == -1);
     assert(media_seek(0, 40*s, 14*s, 14*s, 0.5) == -1);
+    assert(media_timeline_interval(true, true, 15*s, 13*s, 1.0, 300) == 40);
+    assert(media_timeline_interval(false, true, 15*s, 13*s, 1.0, 300) == 0);
+    assert(media_timeline_interval(true, true, 15*s, 15*s, 1.0, 300) == 0);
+    assert(media_timeline_interval(true, true, 15*s, 15*s, -1.0, 300) == 40);
+    assert(media_timeline_interval(true, true, 0, 13*s, 1.0, 300) == 500);
+    assert(media_timeline_interval(true, false, 0, 0, 1.0, 300) == 0);
+    assert(media_timeline_interval(true, true, 300*s, 13*s, 1.0, 300) == 250);
+    uint64_t deadline = 0;
+    assert(!motion_tick_due(100, 40, &deadline) && deadline == 140);
+    for (uint64_t now = 101; now < 140; now++) assert(!motion_tick_due(now, 40, &deadline));
+    assert(motion_tick_due(140, 40, &deadline) && deadline == 180);
+    assert(motion_tick_due(300, 40, &deadline) && deadline == 340);
+    assert(!motion_tick_due(301, 0, &deadline) && deadline == 0);
     return 0;
 }

@@ -225,6 +225,7 @@ bool popup_open(Popup *p)
     p->result = 0;
     p->t = popup_anim_seconds() <= 0.f ? 1.f : 0.f;
     p->painted = false;
+    p->tick_deadline = 0;
     p->surface_style = popup_style(p);
     p->appearance_version = g_appearance_version;
     p->capture_requested = false;
@@ -819,9 +820,25 @@ static void pump(void)
     }
 }
 
+static bool redraw_tick(Popup *p)
+{
+    if (!p->tick_draw || p->dirty || !p->painted || p->t < 1.f ||
+        p->shown_alpha != 255 || p->glass_from.px || !p->body.px ||
+        p->body.w != p->cv.w || p->body.h != p->cv.h) return false;
+    RECT r = p->tick_rect;
+    if (r.left >= r.right || r.top >= r.bottom) return false;
+    GdiFlush();
+    restore_rect(&p->cv, &p->body, &r);
+    if (!p->tick_draw(p, &p->ui)) return false;
+    canvas_present_rect(&p->cv, p->hwnd, p->shown_at.x, p->shown_at.y, p->shown_alpha, &r);
+    return true;
+}
+
 bool popup_step(Popup *p)
 {
     if (p->done || !p->hwnd) return false;
+    if (motion_tick_due(GetTickCount64(), p->tick_ms > 0 ? (unsigned)p->tick_ms : 0, &p->tick_deadline) &&
+        !redraw_tick(p)) p->dirty = true;
     if (p->dirty) render(p);
     else if (p->t < 1.f) { advance(p); animate_frame(p); }
     if (p->done) return false;
@@ -854,10 +871,16 @@ bool popup_step(Popup *p)
             if ((double)(t1.QuadPart - t0.QuadPart) / (double)freq.QuadPart < 0.0005) Sleep(1);
         }
     } else {
-        DWORD timeout = p->ui.again ? 33u : p->tick_ms > 0 ? (DWORD)p->tick_ms : INFINITE;
+        DWORD timeout = p->ui.again ? 33u : INFINITE;
+        if (p->tick_ms > 0) {
+            uint64_t now = GetTickCount64();
+            if (!p->tick_deadline) p->tick_deadline = now + (unsigned)p->tick_ms;
+            DWORD wait = p->tick_deadline > now ? (DWORD)(p->tick_deadline-now) : 0;
+            if (wait < timeout) timeout = wait;
+        }
         if (p->parent && timeout > 60u) timeout = 60u;
         DWORD r = MsgWaitForMultipleObjectsEx(0, NULL, timeout, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
-        if (r == WAIT_TIMEOUT) p->dirty = true;
+        if (r == WAIT_TIMEOUT && p->parent) p->dirty = true;
     }
     if (p->ui.again) p->dirty = true;
     pump();

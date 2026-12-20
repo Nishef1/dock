@@ -25,6 +25,9 @@ struct Popup {
     float     w, h;
     float     radius;
     int       tick_ms;
+    uint64_t  tick_deadline;
+    RECT      tick_rect;
+    bool    (*tick_draw)(Popup *p, Ui *u);
     float     min_w, min_h, max_w, max_h;
     POINT     resize_origin;
     float     resize_w, resize_h;

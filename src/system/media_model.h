@@ -50,4 +50,14 @@ static inline int64_t media_seek(int64_t start, int64_t end, int64_t left, int64
     if (pos >= (double)right) return right;
     return (int64_t)pos;
 }
+static inline int media_timeline_interval(bool playing, bool have_time, int64_t duration, int64_t elapsed,
+                                          double rate, float track_px)
+{
+    if (!playing || !have_time || !(rate >= -16.0 && rate <= 16.0) || rate == 0 ||
+        (rate < 0 && elapsed <= 0) || (rate > 0 && duration > 0 && elapsed >= duration)) return 0;
+    if (duration <= 0 || !(track_px > 0)) return 500;
+    double speed = rate < 0 ? -rate : rate;
+    double ms = (double)duration * 600.0 / (MEDIA_SECOND * (double)track_px * speed);
+    return ms < 40.0 ? 40 : ms > 250.0 ? 250 : (int)ms;
+}
 #endif

@@ -35,7 +35,7 @@ static struct {
     int        view, root, cpu_thread_page, sound_parent, power_parent, bt_page;
     Popup     *p;
     ULONGLONG  read_at;
-    uint64_t   seek_token;
+    uint64_t   seek_token, media_drawn_token;
     float      seek_preview;
     float      vol;
     float      sound_visual, brightness_visual;
@@ -297,12 +297,89 @@ static void media_buttons(Ui *u, const MediaState *a, float center, float y)
         media_action(a->token, MEDIA_NEXT, 0);
 }
 
+static void draw_media_timeline(Popup *p, Ui *u, const MediaState *a, float left, float top,
+                                float w, float extra, bool expanded, bool interactive)
+{
+    const int slider = 64;
+    float s = u->s, hit = 14.f*s;
+    float x = left+12.f*s, y = top+49.f*s+extra, width = w-24.f*s;
+    float x0 = x+hit*.5f, x1 = x+width-hit*.5f, cy = y+hit*.5f;
+    float label_y = top+74.f*s+extra;
+    int time_px = (int)lroundf(11.f*s);
+    int64_t duration = a->have_time && a->end > a->start ? a->end-a->start : 0;
+    int64_t now = media_now(), age = a->updated > 0 && a->updated <= now ? now-a->updated : 0;
+    int64_t elapsed = a->have_time ? media_elapsed(a->position, a->start, a->end, age, a->rate, a->playing) : 0;
+    float value = duration > 0 ? clampf((float)((double)elapsed/duration), 0.f, 1.f) : 0.f;
+    bool seekable = (a->controls & MEDIA_BIT(MEDIA_SEEK)) && duration > 0;
+    if (interactive) {
+        if (S.seek_token && S.seek_token != a->token) {
+            if (u->active == slider) u->active = 0;
+            S.seek_token = 0;
+        }
+        if (!seekable) {
+            if (u->active == slider) u->active = 0;
+            S.seek_token = 0;
+        } else {
+            if (S.seek_token) value = S.seek_preview;
+            bool changed = ui_slider_input(u, slider, x, y, width, hit, &value);
+            if (u->active == slider) { S.seek_token = a->token; S.seek_preview = value; }
+            if (changed || S.seek_token) {
+                int64_t target = media_seek(a->start, a->end, a->left, a->right, (double)value);
+                if (target >= 0) {
+                    elapsed = target-a->start;
+                    value = (float)((double)elapsed/duration);
+                    if (changed && u->active != slider) media_action(a->token, MEDIA_SEEK, target);
+                }
+            }
+            if (u->active != slider) S.seek_token = 0;
+        }
+    }
+    bool active = seekable && (u->active == slider || ui_inside(u, x, y, width, hit));
+    float track_h = (active ? 4.8f : 3.7f)*s;
+    Rgba track = u->th.text;
+    track.a = u->th.dark ? .24f : .18f;
+    Rgba fill = u->th.accent;
+    fill.a *= seekable ? 1.f : .82f;
+    float length = fmaxf(0.f, x1-x0), at = x0+length*value;
+    canvas_rrect(u->c, x0, cy-track_h*.5f, length, track_h, track_h*.5f, track, track, 0);
+    if (at > x0)
+        canvas_rrect(u->c, x0, cy-track_h*.5f, at-x0, track_h, track_h*.5f, fill, fill, 0);
+    if (seekable) {
+        float r = (active ? 5.4f : 3.8f)*s;
+        Rgba dot = active ? u->th.on_accent : fill;
+        canvas_rrect(u->c, at-r, cy-r, 2.f*r, 2.f*r, r, dot, fill, s);
+    }
+    wchar_t cur[24] = L"—", total[24] = L"—";
+    if (a->have_time) time_label(elapsed, cur);
+    if (duration) time_label(duration, total);
+    ui_draw_text(u->c, cur, x, label_y, time_px, FW_NORMAL, u->th.text2, UI_LEFT, width*.5f);
+    ui_draw_text(u->c, total, x+width, label_y, time_px, FW_NORMAL, u->th.text2, UI_RIGHT, width*.5f);
+    if (expanded) {
+        int interval = u->active == slider ? 0 :
+                       media_timeline_interval(a->playing, a->have_time, duration, elapsed, a->rate, length);
+        if (p->tick_ms != interval) { p->tick_ms = interval; p->tick_deadline = 0; }
+        p->tick_rect = (RECT){(LONG)floorf(x-2.f*s), (LONG)floorf(y-2.f*s),
+                              (LONG)ceilf(x+width+2.f*s), (LONG)ceilf(label_y+8.f*s)};
+    }
+}
+
+static bool draw_media_tick(Popup *p, Ui *u)
+{
+    MediaState a;
+    media_timeline_state(&a);
+    if (!a.token || a.token != S.media_drawn_token) return false;
+    float s = u->s;
+    draw_media_timeline(p, u, &a, p->ox+12.f*s, p->oy+9.f*s, (p->w-24.f)*s, 38.f*s, true, false);
+    return true;
+}
+
 static float draw_media(Popup *p, Ui *u, float y, float width)
 {
     MediaState a;
     media_state(&a);
     bool expanded = S.view == PANEL_MEDIA;
     if (expanded) {
+        S.media_drawn_token = a.token;
         wchar_t title[224], current[224];
         swprintf(title, ARRAYSIZE(title), L"Now Playing%ls%ls", a.title[0] ? L" · " : L"", a.title);
         GetWindowTextW(p->hwnd, current, ARRAYSIZE(current));
@@ -322,11 +399,12 @@ static float draw_media(Popup *p, Ui *u, float y, float width)
         ui_draw_glyph(u->c, GL_MUSIC_NOTE, icon_x + center, icon_y + center,
                       (int)lroundf((expanded ? 29.f : 18.f)*s), u->th.text2);
     }
-    float buttons_x = left + w*0.5f, buttons_y = top + 94.f*s + extra;
+    float buttons_x = left + w*0.5f, buttons_y = top + (expanded ? 99.f : 94.f)*s + extra;
     float title_y = top + 21.f*s + extra*.38f, label_y = top + 39.f*s + extra*.49f;
     float text_width = w - 70.f*s - extra;
     int time_px = (int)lroundf(11.f*s), normal = (int)lroundf((expanded ? 17.f : 13.f)*s);
     if (!a.token) {
+        if (expanded) { p->tick_ms = 0; p->tick_deadline = 0; SetRectEmpty(&p->tick_rect); }
         const wchar_t *msg = !a.ready ? L"Finding media…" : a.connected ? L"No media shared with Windows" : L"Media controls unavailable";
         ui_draw_text(u->c, L"Now Playing", title_x, title_y, normal, FW_SEMIBOLD, u->th.text, UI_LEFT, text_width);
         ui_draw_text(u->c, msg, title_x, label_y, time_px, FW_NORMAL, u->th.text2, UI_LEFT, text_width);
@@ -344,39 +422,7 @@ static float draw_media(Popup *p, Ui *u, float y, float width)
     if (a.count > 1 && ui_round_button(u, 63, left + w - 22.f*s, top + 17.f*s, 12.f*s, GL_UPDOWN, false, true))
         media_action(a.token, MEDIA_SOURCE, 0);
 
-    int64_t duration = a.have_time && a.end > a.start ? a.end - a.start : 0;
-    int64_t now = media_now(), age = a.updated > 0 && a.updated <= now ? now - a.updated : 0;
-    int64_t elapsed = a.have_time ? media_elapsed(a.position, a.start, a.end, age, a.rate, a.playing) : 0;
-    float t = duration ? (float)((double)elapsed / (double)duration) : 0.f;
-    if (S.seek_token && S.seek_token != a.token) {
-        if (u->active == 64) u->active = 0;
-        S.seek_token = 0;
-    }
-    if ((a.controls & MEDIA_BIT(MEDIA_SEEK)) && duration) {
-        if (S.seek_token) t = S.seek_preview;
-        bool changed = ui_slider(u, 64, left + 12.f*s, top + 49.f*s + extra, w - 24.f*s, 12.f*s, NULL, &t);
-        if (u->active == 64) { S.seek_token = a.token; S.seek_preview = t; }
-        if (changed || S.seek_token) {
-            int64_t target = media_seek(a.start, a.end, a.left, a.right, (double)t);
-            if (target >= 0) {
-                elapsed = target - a.start;
-                if (changed && u->active != 64) media_action(a.token, MEDIA_SEEK, target);
-            }
-        }
-        if (u->active != 64) S.seek_token = 0;
-    } else {
-        if (u->active == 64) u->active = 0;
-        S.seek_token = 0;
-        float width = w - 24.f*s;
-        canvas_rrect(u->c, left + 12.f*s, top + 53.f*s + extra, width, 4.f*s, 2.f*s, u->th.track, u->th.track, 0.f);
-        if (t > 0.f) canvas_rrect(u->c, left + 12.f*s, top + 53.f*s + extra, width*t, 4.f*s, 2.f*s,
-                                  u->th.text2, u->th.text2, 0.f);
-    }
-    wchar_t cur[24] = L"—", total[24] = L"—";
-    if (a.have_time) time_label(elapsed, cur);
-    if (duration) time_label(duration, total);
-    ui_draw_text(u->c, cur, left + 12.f*s, top + 74.f*s + extra, time_px, FW_NORMAL, u->th.text2, UI_LEFT, 0.f);
-    ui_draw_text(u->c, total, left + w - 12.f*s, top + 74.f*s + extra, time_px, FW_NORMAL, u->th.text2, UI_RIGHT, 0.f);
+    draw_media_timeline(p, u, &a, left, top, w, extra, expanded, true);
 
     media_buttons(u, &a, buttons_x, buttons_y);
     return y + 130.f;
@@ -1967,8 +2013,9 @@ int panel_show(int which, const PanelHost *h)
     p.h = which == PANEL_MEDIA ? 169.f : which == PANEL_KEYBOARD ? 123.f + 27.f * (float)S.nkb : which == PANEL_SOUND
         ? 206.f + (S.have_audio ? 34.f : 0.f) + (S.nouts ? 29.f * (float)S.nouts : 28.f) : 200.f;
     p.radius = which == PANEL_MEDIA || which == PANEL_AI_USAGE ? 23.f : 16.f;
-    p.tick_ms = which == PANEL_SOUND ? 250 : 1000;
-    p.first_glass = which != PANEL_MEDIA;
+    p.tick_ms = which == PANEL_MEDIA ? 0 : which == PANEL_SOUND ? 250 : 1000;
+    p.tick_draw = which == PANEL_MEDIA ? draw_media_tick : NULL;
+    p.first_glass = true;
     p.menubar_surface = h->bar != NULL;
     p.bar = h->bar;
     p.bar_hit = h->bar_hit;

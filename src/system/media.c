@@ -426,11 +426,11 @@ static DWORD WINAPI worker(void *arg)
         HWND redraw_bar = NULL;
         if ((m.panel || m.bar) && generation == m.generation) {
             redraw = visible_change(&m.state, &next) || action != 0;
+            redraw_panel = m.panel && (redraw || next.rate != m.state.rate ||
+                                       next.left != m.state.left || next.right != m.state.right ||
+                                       (!next.playing && next.position != m.state.position));
             m.state = next;
-            if (redraw) {
-                redraw_panel = m.panel;
-                redraw_bar = m.bar;
-            }
+            if (redraw) redraw_bar = m.bar;
         }
         ReleaseSRWLockExclusive(&m.lock);
         if (redraw_panel) popup_invalidate();
@@ -483,6 +483,13 @@ void media_state(MediaState *state)
 {
     AcquireSRWLockShared(&m.lock);
     *state = m.state;
+    ReleaseSRWLockShared(&m.lock);
+}
+
+void media_timeline_state(MediaState *state)
+{
+    AcquireSRWLockShared(&m.lock);
+    memcpy(state, &m.state, offsetof(MediaState, artwork));
     ReleaseSRWLockShared(&m.lock);
 }
 

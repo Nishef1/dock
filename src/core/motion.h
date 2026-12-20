@@ -3,6 +3,7 @@
 
 #include <math.h>
 #include <stdbool.h>
+#include <stdint.h>
 
 static inline bool motion_spring(float *value, float *velocity, float target, float dt,
                                  float frequency, float damping, float tolerance)
@@ -38,6 +39,15 @@ static inline float motion_panel_progress(float time)
     if (time <= 0.f) return 0.f;
     if (time >= 1.f) return 1.f;
     return (1.f - (1.f + 8.f * time) * expf(-8.f * time)) / (1.f - 9.f * expf(-8.f));
+}
+
+static inline bool motion_tick_due(uint64_t now, unsigned interval, uint64_t *deadline)
+{
+    if (!interval) { *deadline = 0; return false; }
+    if (!*deadline) { *deadline = now+interval; return false; }
+    if (now < *deadline) return false;
+    *deadline = now+interval;
+    return true;
 }
 
 #endif
