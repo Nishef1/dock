@@ -36,6 +36,7 @@
 #define TIMER_HIDE    3
 #define TIMER_TRAY    4
 #define TIMER_WORKSPACE_MOVE 5
+#define TIMER_TRAY_CHANGE 6
 #define MAX_EL        64
 #define WORKSPACE_BUTTONS 6
 
@@ -104,6 +105,10 @@ static struct {
     bool   volume_ready;
     TrayMirrorEntry tray[TRAY_MIRROR_MAX];
     int    tray_n;
+    HWND   tray_shell;
+    HWINEVENTHOOK tray_watch;
+    bool   tray_change_pending;
+    ULONGLONG tray_changed_at;
     int    workspace_count, workspace_current;
     int    workspace_move_target, workspace_move_expected, workspace_move_count;
     ULONGLONG workspace_move_deadline;
@@ -1598,16 +1603,66 @@ static void tray_context_menu(int index)
     tray_mirror_open_context(&b.tray[b.el[index].index]);
 }
 
+static bool tray_should_refresh(void)
+{
+    return b.shown && cfg()->mb_tray_apps && !app.fullscreen &&
+           (!hiding() || b.reveal > 0.01f);
+}
+
+static void CALLBACK tray_native_changed(HWINEVENTHOOK hook, DWORD event, HWND wnd,
+                                         LONG object, LONG child, DWORD thread, DWORD time)
+{
+    (void)child; (void)thread; (void)time;
+    if (hook != b.tray_watch || !wnd || !b.tray_shell ||
+        (wnd != b.tray_shell && !IsChild(b.tray_shell, wnd)) ||
+        !tray_should_refresh() || !IsWindowVisible(b.tray_shell)) return;
+    if (event != EVENT_OBJECT_SHOW && event != EVENT_OBJECT_HIDE &&
+        event != EVENT_OBJECT_REORDER && event != EVENT_OBJECT_STATECHANGE &&
+        event != EVENT_OBJECT_NAMECHANGE && event != EVENT_OBJECT_VALUECHANGE) return;
+    if (object == OBJID_CURSOR || object == OBJID_CARET) return;
+    if (!b.tray_change_pending) {
+        ULONGLONG elapsed = GetTickCount64() - b.tray_changed_at;
+        UINT delay = elapsed < 800 ? (UINT)(1000 - elapsed) : 200;
+        b.tray_change_pending = SetTimer(b.hwnd, TIMER_TRAY_CHANGE, delay, NULL) != 0;
+    }
+}
+
+static void tray_watch_stop(void)
+{
+    if (b.tray_watch) UnhookWinEvent(b.tray_watch);
+    b.tray_watch = NULL;
+    b.tray_shell = NULL;
+    KillTimer(b.hwnd, TIMER_TRAY_CHANGE);
+    b.tray_change_pending = false;
+    b.tray_changed_at = 0;
+}
+
+static void tray_watch_sync(void)
+{
+    HWND shell = FindWindowW(L"Shell_TrayWnd", NULL);
+    if (shell && shell == b.tray_shell && b.tray_watch) return;
+    tray_watch_stop();
+    DWORD pid = 0;
+    if (shell) GetWindowThreadProcessId(shell, &pid);
+    if (!pid) return;
+    b.tray_shell = shell;
+    b.tray_watch = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_VALUECHANGE, NULL,
+                                   tray_native_changed, pid, 0,
+                                   WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+}
+
 static void tray_schedule(void)
 {
     bool want = b.shown && cfg()->mb_tray_apps && !app.fullscreen;
     if (want) {
         int limit = (int)cfg()->mb_tray_limit;
         if (b.tray_n > limit) b.tray_n = limit;
+        tray_watch_sync();
         tray_mirror_request(b.hwnd, limit);
         SetTimer(b.hwnd, TIMER_TRAY, 4000, NULL);
     } else {
         KillTimer(b.hwnd, TIMER_TRAY);
+        tray_watch_stop();
         bool clear = !cfg()->mb_tray_apps;
         tray_mirror_stop(clear);
         if (clear) b.tray_n = 0;
@@ -1792,8 +1847,18 @@ static LRESULT CALLBACK bar_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             if (!b.shown || !cfg()->mb_workspaces || app.fullscreen ||
                 GetTickCount64() >= b.workspace_move_deadline) workspace_move_stop();
             else workspace_request(b.hwnd, true);
+        } else if (wp == TIMER_TRAY_CHANGE) {
+            KillTimer(h, TIMER_TRAY_CHANGE);
+            b.tray_change_pending = false;
+            if (tray_should_refresh() && b.tray_shell && IsWindowVisible(b.tray_shell)) {
+                b.tray_changed_at = GetTickCount64();
+                tray_mirror_request(b.hwnd, (int)cfg()->mb_tray_limit);
+            }
         } else if (wp == TIMER_TRAY) {
-            if (!hiding() || b.reveal > 0.01f) tray_mirror_request(b.hwnd, (int)cfg()->mb_tray_limit);
+            if (tray_should_refresh()) {
+                tray_watch_sync();
+                tray_mirror_request(b.hwnd, (int)cfg()->mb_tray_limit);
+            }
         } else if (wp == TIMER_TICK) {
             refresh_facts(false);
             schedule_tick();
@@ -2004,6 +2069,7 @@ bool menubar_create(void)
 void menubar_destroy(void)
 {
     if (!b.hwnd) return;
+    tray_watch_stop();
     tray_mirror_stop(true);
     workspace_request(NULL, false);
     appbar_set(false);

@@ -74,7 +74,7 @@ static bool test_settings(const wchar_t *path)
     CHECK(config_load(path, &cfg, apps, &n, 4) && cfg.mb_clock_position == 0);
     CHECK(config_set(path, "menubar", "clock_position", L"right"));
     CHECK(config_load(path, &cfg, apps, &n, 4) && cfg.mb_clock_position == 2);
-    CHECK((int)cfg.preview_delay == 1000);
+    CHECK((int)cfg.preview_delay == 800);
     CHECK(cfg.bounce_height == 65.f && cfg.bounce_duration == 1050.f && cfg.bounce_count == 3.f);
     CHECK(cfg.icon_size == 36.f && cfg.max_size == 43.f);
     CHECK(cfg.windows_taskbar_hide);

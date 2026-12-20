@@ -288,9 +288,9 @@ for ($x = $dock.Right - 20; $x -gt $dock.Left + 12 -and -not $preview; $x -= 17)
     [W]::SetCursorPos(400, 300) | Out-Null
     Start-Sleep -Milliseconds 150
     [W]::SetCursorPos($x, $previewY) | Out-Null
-    Start-Sleep -Milliseconds 735
-    if (WinRect "LiteDockPreview") { Diagnose "Window preview appeared before its 1000 ms delay" }
-    Start-Sleep -Milliseconds 490
+    Start-Sleep -Milliseconds 570
+    if (WinRect "LiteDockPreview") { Diagnose "Window preview appeared before its 800 ms delay" }
+    Start-Sleep -Milliseconds 500
     $preview = WinRect "LiteDockPreview"
     if ($preview) { $previewTileX = $x }
 }
