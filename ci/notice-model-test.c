@@ -45,5 +45,13 @@ int main(void)
     assert(notice_badge_radius(1.f) == 0.f);
     assert(notice_badge_radius(0.f) == 1.f);
     assert(notice_badge_radius(.6f) > 1.f);
+    const uint32_t previous[] = {4, 3};
+    assert(!notice_new_id(previous, 2, 3));
+    assert(notice_new_id(previous, 2, 2));
+    assert(!notice_should_banner(false, true, false, false));
+    assert(!notice_should_banner(true, false, false, false));
+    assert(!notice_should_banner(true, true, true, false));
+    assert(!notice_should_banner(true, true, false, true));
+    assert(notice_should_banner(true, true, false, false));
     return 0;
 }

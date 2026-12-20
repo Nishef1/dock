@@ -404,8 +404,8 @@ function OpenBar($kind, $name, $w, $h) {
     Start-Sleep -Milliseconds 500
     if ($p.HasExited) { throw "dock.exe crashed after opening $kind (code $($p.ExitCode))" }
 }
-function SendNoticeSnapshot($writer, [uint32]$id) {
-    $writer.Write([uint32]0x4c444e01)
+function SendNoticeSnapshot($writer, [uint32]$id, [uint32]$banner) {
+    $writer.Write([uint32]0x4c444e02)
     $writer.Write([uint32]1)
     $writer.Write([uint32]1)
     $writer.Write($id)
@@ -418,6 +418,7 @@ function SendNoticeSnapshot($writer, [uint32]$id) {
             $writer.Write($v)
         }
     }
+    $writer.Write($banner)
     $writer.Flush()
 }
 
@@ -439,17 +440,28 @@ try {
     $accept = $pipe.WaitForConnectionAsync()
     if (-not $accept.Wait(8000)) { Diagnose "The dock did not connect to the notification source" }
     $writer = [System.IO.BinaryWriter]::new($pipe)
-    SendNoticeSnapshot $writer 101
+    SendNoticeSnapshot $writer 101 1
     if (-not (WaitNoticeTrace "notice: Windows snapshot connected=1 count=1")) {
         Diagnose "The notification center did not receive the initial list"
     }
     if (Select-String -Path $env:LITEDOCK_TRACE -SimpleMatch "notice: new Windows notification marked unread" -Quiet) {
         Diagnose "The first snapshot incorrectly marked existing notifications as new"
     }
-    SendNoticeSnapshot $writer 102
+    SendNoticeSnapshot $writer 102 0
     if (-not (WaitNoticeTrace "notice: new Windows notification marked unread")) {
         Diagnose "A new notification did not start the top-right badge"
     }
+    if (Select-String -Path $env:LITEDOCK_TRACE -SimpleMatch "notice: app banner shown" -Quiet) {
+        Diagnose "An initial or filtered notification incorrectly showed a banner"
+    }
+    SendNoticeSnapshot $writer 103 1
+    if (-not (WaitNoticeTrace "notice: app banner shown")) {
+        Diagnose "A new Windows notification did not reach the native Dock banner renderer"
+    }
+    Start-Sleep -Milliseconds 500
+    $banner = WinRect "LiteDockNotice"
+    if (-not $banner) { Diagnose "The actual LiteDock banner window was not visible" }
+    Shot "09d-native-app-banner" (Pad $banner 8)
     [W]::Click($pt[0], $pt[1])
     if (-not (WaitNoticeTrace "notice: center opened local=\d+ windows=1")) {
         Diagnose "The bell did not open the center with the current Windows list"
@@ -463,7 +475,7 @@ try {
 } finally {
     $pipe.Dispose()
 }
-"The right-hand bell opened the center and marked new notifications from a test source."
+"The right-hand bell opened the center, and a new test app notification used the native LiteDock banner."
 
 if ($testQuota) {
     $quotaPoint = BarItem "ai-usage"

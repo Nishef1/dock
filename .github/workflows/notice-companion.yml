@@ -6,6 +6,15 @@ on:
       - 'extras/notification-companion/**'
       - '.github/workflows/notice-companion.yml'
   workflow_dispatch:
+    inputs:
+      sign_package:
+        description: Sign with the configured publisher certificate
+        type: boolean
+        default: false
+      publish_latest:
+        description: Attach the verified signed package to the matching latest release
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -13,11 +22,61 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
-      - name: Build and validate unsigned MSIX
+      - name: Build unsigned development MSIX
+        if: github.event_name != 'workflow_dispatch' || !inputs.sign_package
         shell: pwsh
         run: ./extras/notification-companion/pack.ps1 -Out "$env:RUNNER_TEMP/notice-companion"
+      - name: Build and verify publisher-signed MSIX
+        if: github.event_name == 'workflow_dispatch' && inputs.sign_package
+        shell: pwsh
+        env:
+          SIGNING_PFX: ${{ secrets.NOTICE_SIGNING_PFX_BASE64 }}
+          SIGNING_PASSWORD: ${{ secrets.NOTICE_SIGNING_PFX_PASSWORD }}
+          TIMESTAMP_URI: ${{ vars.NOTICE_TIMESTAMP_URI }}
+        run: |
+          if (-not $env:SIGNING_PFX -or -not $env:SIGNING_PASSWORD) {
+            throw 'Configure the publisher signing certificate in repository secrets before requesting a signed package.'
+          }
+          $file = Join-Path $env:RUNNER_TEMP ("litedock-signing-" + [guid]::NewGuid() + ".pfx")
+          $cert = $null
+          try {
+            [IO.File]::WriteAllBytes($file, [Convert]::FromBase64String($env:SIGNING_PFX))
+            $password = ConvertTo-SecureString $env:SIGNING_PASSWORD -AsPlainText -Force
+            $cert = Import-PfxCertificate -FilePath $file -Password $password -CertStoreLocation Cert:\CurrentUser\My |
+                Where-Object HasPrivateKey | Select-Object -First 1
+            if (-not $cert) { throw 'The publisher certificate needs a signing key.' }
+            ./extras/notification-companion/pack.ps1 -Out "$env:RUNNER_TEMP/notice-companion" `
+                -CertificateThumbprint $cert.Thumbprint -TimestampUri $env:TIMESTAMP_URI
+          } finally {
+            if ($cert) { Remove-Item -LiteralPath ("Cert:\CurrentUser\My\" + $cert.Thumbprint) -DeleteKey -ErrorAction SilentlyContinue }
+            Remove-Item -LiteralPath $file -ErrorAction SilentlyContinue
+          }
       - uses: actions/upload-artifact@v7
         with:
-          name: LiteDock-Notifications-unsigned-development
+          name: ${{ inputs.sign_package && 'LiteDock-Notifications-signed' || 'LiteDock-Notifications-unsigned-development' }}
           path: ${{ runner.temp }}/notice-companion/*.msix
           if-no-files-found: error
+  publish:
+    needs: [package]
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.sign_package && inputs.publish_latest
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: LiteDock-Notifications-signed
+      - name: Publish only alongside the matching Dock executable
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          release="$(gh api "repos/$REPO/releases/tags/latest")"
+          target="$(jq -r .target_commitish <<<"$release")"
+          tag="$(gh api "repos/$REPO/git/ref/tags/latest" -q .object.sha)"
+          test "$target" = "$SHA" && test "$tag" = "$SHA"
+          target_url="$(jq -r '.upload_url | split("{")[0]' <<<"$release")"
+          gh api --method POST "$target_url?name=LiteDock.Notifications.msix" \
+            -H "Content-Type: application/msix" --input LiteDock.Notifications.msix

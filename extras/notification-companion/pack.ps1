@@ -1,6 +1,7 @@
 param(
     [string]$Out = "$PWD/dist-notifications",
-    [ValidatePattern('^[0-9A-Fa-f]{40}$')][string]$CertificateThumbprint
+    [ValidatePattern('^[0-9A-Fa-f]{40}$')][string]$CertificateThumbprint,
+    [string]$TimestampUri
 )
 $ErrorActionPreference = 'Stop'
 $project = Join-Path $PSScriptRoot 'LiteDock.NoticeCompanion.csproj'
@@ -44,8 +45,17 @@ try {
     & (Join-Path $tools 'MakeAppx.exe') pack /o /d $stage /p $file
     if ($LASTEXITCODE -ne 0) { throw 'MSIX packaging failed' }
     if ($CertificateThumbprint) {
-        & (Join-Path $tools 'SignTool.exe') sign /sha1 $CertificateThumbprint /fd SHA256 $file
-        if ($LASTEXITCODE -ne 0) { Remove-Item $file; throw 'Signing failed' }
+        $signTool = Join-Path $tools 'SignTool.exe'
+        $parameters = @('sign', '/sha1', $CertificateThumbprint, '/fd', 'SHA256')
+        if ($TimestampUri) {
+            $timestamp = [Uri]$TimestampUri
+            if (-not $timestamp.IsAbsoluteUri -or $timestamp.Scheme -ne 'https') { throw 'Use an HTTPS timestamp service.' }
+            $parameters += @('/tr', $TimestampUri, '/td', 'SHA256')
+        }
+        & $signTool @parameters $file
+        if ($LASTEXITCODE -ne 0) { Remove-Item -LiteralPath $file; throw 'Signing failed' }
+        & $signTool verify /pa /v $file
+        if ($LASTEXITCODE -ne 0) { Remove-Item -LiteralPath $file; throw 'Package signature verification failed' }
     }
     Write-Output $file
 } finally {

@@ -22,13 +22,13 @@
 typedef struct NoticeCard {
     HWND hwnd;
     Canvas canvas;
-    bool animating, closing, tracking;
+    bool animating, closing, tracking, from_app, visible;
     float elapsed, seconds, dpi;
     int x, y, body_w, body_h, pad;
     NoticePoint movement;
     wchar_t drive;
     RECT close, open;
-    wchar_t title[96], body[144];
+    wchar_t source[64], title[96], body[192];
 } NoticeCard;
 
 static NoticeCard cards[NOTICE_STACK];
@@ -37,11 +37,14 @@ static int count;
 
 #define NOTICE_LIMIT 128
 #define NOTICE_LOCAL_LIMIT 16
-#define NOTICE_WIRE_VERSION 0x4c444e01u
+#define NOTICE_WIRE_HISTORY 0x4c444e01u
+#define NOTICE_WIRE_VERSION 0x4c444e02u
+#define NOTICE_WIRE_BANNER 1u
 
 typedef struct NoticeEntry {
     uint32_t id;
     wchar_t source[64], title[96], body[192];
+    uint32_t flags;
 } NoticeEntry;
 
 typedef struct NoticeSnapshot {
@@ -49,7 +52,12 @@ typedef struct NoticeSnapshot {
     NoticeEntry entries[NOTICE_LIMIT];
 } NoticeSnapshot;
 
-_Static_assert(sizeof(NoticeEntry) == 708 && offsetof(NoticeSnapshot, entries) == 12, "Notice wire format");
+_Static_assert(offsetof(NoticeEntry, flags) == 708 && sizeof(NoticeEntry) == 712 &&
+               offsetof(NoticeSnapshot, entries) == 12, "Notice wire format");
+
+static void show(const wchar_t *source, const wchar_t *title, const wchar_t *body, wchar_t drive, bool from_app);
+static void drop_app_banners(void);
+static void expose_cards(void);
 
 static struct {
     HANDLE stop, thread;
@@ -122,9 +130,21 @@ static DWORD WINAPI read_snapshots(void *arg)
         if (pipe == INVALID_HANDLE_VALUE) continue;
         bool had_snapshot = false;
         while (read_pipe(pipe, ready, next, (DWORD)offsetof(NoticeSnapshot, entries))) {
-            if (next->version != NOTICE_WIRE_VERSION || next->connected > 1 ||
-                next->count > NOTICE_LIMIT || (!next->connected && next->count)) break;
-            if (!read_pipe(pipe, ready, next->entries, (DWORD)(next->count * sizeof next->entries[0]))) break;
+            if ((next->version != NOTICE_WIRE_VERSION && next->version != NOTICE_WIRE_HISTORY) ||
+                next->connected > 1 || next->count > NOTICE_LIMIT || (!next->connected && next->count)) break;
+            if (next->version == NOTICE_WIRE_VERSION) {
+                if (!read_pipe(pipe, ready, next->entries, (DWORD)(next->count * sizeof next->entries[0]))) break;
+            } else {
+                bool complete = true;
+                for (unsigned i = 0; i < next->count; i++) {
+                    next->entries[i].flags = 0;
+                    if (!read_pipe(pipe, ready, &next->entries[i], (DWORD)offsetof(NoticeEntry, flags))) {
+                        complete = false;
+                        break;
+                    }
+                }
+                if (!complete) break;
+            }
             for (unsigned i = 0; i < next->count; i++) {
                 NoticeEntry *e = &next->entries[i];
                 e->source[ARRAYSIZE(e->source)-1] = 0;
@@ -182,6 +202,23 @@ void notice_snapshot_changed(void)
         unread_windows = true;
         bump_badge();
         trace("notice: new Windows notification marked unread");
+    }
+    if (!windows.connected) drop_app_banners();
+    if (was_connected && windows.connected) {
+        unsigned selected[NOTICE_STACK], n = 0;
+        for (unsigned i = 0; i < windows.count && n < NOTICE_STACK; i++) {
+            const NoticeEntry *e = &windows.entries[i];
+            if (notice_should_banner(notice_new_id(old_ids, old_count, e->id),
+                                     (e->flags & NOTICE_WIRE_BANNER) != 0, center_open, app.fullscreen))
+                selected[n++] = i;
+        }
+        if (n) {
+            while (n) {
+                const NoticeEntry *e = &windows.entries[selected[--n]];
+                show(e->source, e->title, e->body, 0, true);
+            }
+            expose_cards();
+        }
     }
     if (center_open) popup_invalidate();
     trace("notice: Windows snapshot connected=%u count=%u", windows.connected, windows.count);
@@ -244,9 +281,14 @@ static void center_draw(Popup *p, Ui *u)
         float y = oy+52.f*s+(track-thumb)*(*first)/(float)max_first;
         canvas_rrect(u->c, ox+width-8.f*s, y, 3.f*s, thumb, 1.5f*s, u->th.text2, u->th.text2, 0.f);
     }
-    if (ui_link(u, 2, ox+12.f*s, oy+(p->h-23.f)*s, L"Windows notifications",
-                (int)lroundf(12.f*s), UI_LEFT)) {
+    float footer_y = oy+(p->h-23.f)*s;
+    if (ui_link(u, 2, ox+12.f*s, footer_y, L"Windows notifications", (int)lroundf(12.f*s), UI_LEFT)) {
         p->result = 1;
+        p->done = true;
+    }
+    if (p->w >= 300.f && ui_link(u, 3, ox+width-12.f*s, footer_y, L"Banner settings",
+                                (int)lroundf(12.f*s), UI_RIGHT)) {
+        p->result = 2;
         p->done = true;
     }
 }
@@ -278,15 +320,16 @@ bool notice_center(RECT anchor)
     while (popup_step(&p)) {}
     popup_close(&p);
     center_open = false;
+    if (p.result == 2) ShellExecuteW(NULL, L"open", L"ms-settings:notifications", NULL, NULL, SW_SHOWNORMAL);
     return p.result == 1;
 }
 
-static void add_history(const wchar_t *title, const wchar_t *body, wchar_t drive)
+static void add_history(const wchar_t *source, const wchar_t *title, const wchar_t *body)
 {
     if (local_count < NOTICE_LOCAL_LIMIT) local_count++;
     memmove(local+1, local, (local_count-1)*sizeof local[0]);
     memset(local, 0, sizeof local[0]);
-    wcsncpy(local[0].source, drive ? L"File Explorer" : APP_NAME, ARRAYSIZE(local[0].source)-1);
+    wcsncpy(local[0].source, source, ARRAYSIZE(local[0].source)-1);
     wcsncpy(local[0].title, title, ARRAYSIZE(local[0].title)-1);
     wcsncpy(local[0].body, body, ARRAYSIZE(local[0].body)-1);
     if (center_open) popup_invalidate();
@@ -356,9 +399,9 @@ static void paint(NoticeCard *card)
     float tx = p + 54.f*s, right = p+w-42.f*s;
     float cx = p+w-21.f*s, cy = p+19.f*s;
     canvas_rrect(c, p+13.f*s, p+14.f*s, 31.f*s, 31.f*s, 9.f*s, t.tile_on, t.sep, s);
-    ui_draw_glyph(c, card->drive ? GL_DISK : GL_ENVELOPE, p+28.5f*s, p+29.5f*s,
+    ui_draw_glyph(c, card->drive ? GL_DISK : card->from_app ? GL_BELL : GL_ENVELOPE, p+28.5f*s, p+29.5f*s,
                   (int)roundf(18.f*s), t.accent);
-    ui_draw_text(c, card->drive ? L"File Explorer" : APP_NAME, tx, p+17.f*s,
+    ui_draw_text(c, card->source, tx, p+17.f*s,
                  (int)roundf(11.f*s), FW_MEDIUM, t.text2, UI_LEFT, right-tx);
     ui_draw_text(c, card->title, tx, p+36.f*s, (int)roundf(14.f*s), FW_SEMIBOLD, t.text, UI_LEFT, right-tx);
     ui_draw_text(c, card->body, tx, p+57.f*s, (int)roundf(12.f*s), FW_NORMAL, t.text2, UI_LEFT, p+w-15.f*s-tx);
@@ -430,6 +473,17 @@ static void drop(NoticeCard *card)
     }
 }
 
+static void drop_app_banners(void)
+{
+    bool changed = false;
+    for (int i = count-1; i >= 0; i--) {
+        if (!order[i]->from_app) continue;
+        drop(order[i]);
+        changed = true;
+    }
+    if (changed) restack(false);
+}
+
 static void dismiss(NoticeCard *card)
 {
     if (!card->hwnd || card->closing) return;
@@ -494,10 +548,28 @@ static void play_notice_sound(void)
     if (wave) PlaySoundW((LPCWSTR)wave, NULL, SND_MEMORY | SND_ASYNC | SND_NODEFAULT | SND_NOSTOP);
 }
 
-static void show(const wchar_t *title, const wchar_t *body, wchar_t drive)
+static void expose_cards(void)
 {
-    add_history(title, body, drive);
-    if (app.fullscreen && drive) return;
+    restack(false);
+    bool shown = false;
+    for (int i = 0; i < count; i++) {
+        NoticeCard *card = order[i];
+        if (card->visible) continue;
+        card->visible = true;
+        shown = true;
+        ShowWindow(card->hwnd, SW_SHOWNOACTIVATE);
+        SetTimer(card->hwnd, NOTICE_EXPIRE, NOTICE_LIFE, NULL);
+        trace("notice: %ls", card->drive ? L"drive connected" : card->from_app ? L"app banner shown" : L"preview shown");
+    }
+    if (shown) { play_notice_sound(); app_wake(); }
+}
+
+static void show(const wchar_t *source, const wchar_t *title, const wchar_t *body, wchar_t drive, bool from_app)
+{
+    if (!source[0]) source = L"Windows app";
+    if (!title[0]) title = L"New notification";
+    if (!from_app) add_history(source, title, body);
+    if (app.fullscreen && (drive || from_app)) return;
     static bool registered;
     if (!registered) {
         WNDCLASSEXW wc = {0};
@@ -518,6 +590,8 @@ static void show(const wchar_t *title, const wchar_t *body, wchar_t drive)
                                 area.right-2, area.top+2, 1, 1, NULL, NULL, app.inst, card);
     if (!card->hwnd) return;
     card->drive = drive;
+    card->from_app = from_app;
+    wcsncpy(card->source, source, ARRAYSIZE(card->source)-1);
     wcsncpy(card->title, title, ARRAYSIZE(card->title)-1);
     wcsncpy(card->body, body, ARRAYSIZE(card->body)-1);
     card->dpi = (float)win_dpi(card->hwnd) / 96.f;
@@ -542,12 +616,7 @@ static void show(const wchar_t *title, const wchar_t *body, wchar_t drive)
     set_window_plain(card->hwnd);
     card->seconds = popup_anim_seconds() <= 0.f ? 0.f : 0.20f;
     card->animating = card->seconds > 0.f;
-    restack(false);
-    ShowWindow(card->hwnd, SW_SHOWNOACTIVATE);
-    SetTimer(card->hwnd, NOTICE_EXPIRE, NOTICE_LIFE, NULL);
-    play_notice_sound();
-    trace("notice: %ls", drive ? L"drive connected" : L"preview shown");
-    app_wake();
+    if (!from_app) expose_cards();
 }
 
 void notice_frame(float dt)
@@ -572,7 +641,7 @@ void notice_frame(float dt)
 
 void notice_preview(void)
 {
-    show(L"Test email notification", L"Preview only. No inbox was accessed.", 0);
+    show(APP_NAME, L"Test email notification", L"Preview only. No inbox was accessed.", 0, false);
 }
 
 void notice_device_event(WPARAM event, LPARAM detail)
@@ -599,6 +668,6 @@ void notice_device_event(WPARAM event, LPARAM detail)
         seen |= UINT32_C(1) << i;
         wchar_t title[48];
         swprintf(title, ARRAYSIZE(title), L"Drive %lc: connected", letter);
-        show(title, L"The drive is ready to open in File Explorer.", letter);
+        show(L"File Explorer", title, L"The drive is ready to open in File Explorer.", letter, false);
     }
 }

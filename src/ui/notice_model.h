@@ -59,15 +59,24 @@ static inline uint32_t notice_new_volumes(uint32_t already_seen, uint32_t arrive
 {
     return remote ? 0u : (arrived & ~already_seen & UINT32_C(0x03ffffff));
 }
+static inline bool notice_new_id(const uint32_t *before, unsigned old_count, uint32_t id)
+{
+    for (unsigned i = 0; i < old_count; i++)
+        if (before[i] == id) return false;
+    return true;
+}
+
 static inline bool notice_new_ids(const uint32_t *before, unsigned old_count,
                                   const uint32_t *after, unsigned new_count)
 {
-    for (unsigned i = 0; i < new_count; i++) {
-        unsigned j = 0;
-        while (j < old_count && before[j] != after[i]) j++;
-        if (j == old_count) return true;
-    }
+    for (unsigned i = 0; i < new_count; i++)
+        if (notice_new_id(before, old_count, after[i])) return true;
     return false;
+}
+
+static inline bool notice_should_banner(bool new_id, bool enabled, bool center_open, bool fullscreen)
+{
+    return new_id && enabled && !center_open && !fullscreen;
 }
 
 static inline float notice_badge_radius(float remaining)

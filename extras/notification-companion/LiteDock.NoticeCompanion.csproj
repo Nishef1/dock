@@ -9,7 +9,4 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
-  <ItemGroup>
-    <EmbeddedResource Include="../../res/notice.wav" LogicalName="Dock.NotificationChime.wav" />
-  </ItemGroup>
 </Project>
