@@ -1908,7 +1908,8 @@ static float draw_usage_provider(Popup *p, Ui *u, const AiUsage *usage, int inde
             draw_usage_window(u, &provider->window[i], provider->observed_at, now, left, top+(41.f+40.f*(float)i)*s, right-left);
     } else {
         const wchar_t *message;
-        if (index == 1) message = L"Claude Code hasn’t sent quota data yet";
+        if (index >= AI_PROVIDER_GROK) message = L"No verified usage reading";
+        else if (index == AI_PROVIDER_CLAUDE) message = L"Claude Code hasn’t sent quota data yet";
         else if (usage->codex == AI_CODEX_MANUAL) message = L"Press refresh to connect the installed CLI";
         else if (usage->codex == AI_CODEX_MISSING) message = L"Codex CLI unavailable";
         else if (usage->busy) message = L"Reading account limits…";
@@ -1946,7 +1947,7 @@ static void draw_ai_usage(Popup *p, Ui *u)
         ai_usage_request(true);
     float bottom = 48.f;
     for (int i = 0; i < usage.count; i++)
-        if (usage.provider[i].installed || usage.provider[i].windows)
+        if (ai_usage_provider_visible(&usage.provider[i], now))
             bottom = draw_usage_provider(p, u, &usage, i, now, bottom);
     if (footer_link(u, p, 4401, bottom-2.f, L"Open usage folder…")) {
         wchar_t path[PATH_CAP];

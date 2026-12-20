@@ -172,3 +172,12 @@ so that Windows can release their system image lists when a batch ends.
 The dock still owns and bounds its display icon cache. Child startup or
 pipe failure falls back to the existing in-process decoder. The smoke
 test checks child use, process exit, icon rendering and resident memory.
+
+### AI indicators
+
+The menu bar and its detail panel share one visibility rule: a provider
+must be detected locally or have a fresh usage reading. Artwork alone
+does not count as an installation. Grok and Google Antigravity are identified
+by matching Windows Start entries or corresponding launchers on PATH. This does not
+run the CLI, read browser sessions, or imply access to account quotas.
+Without a valid reading the indicator shows a dash.

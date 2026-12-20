@@ -6,7 +6,8 @@
 
 #define WM_AI_USAGE_CHANGED (WM_APP + 64)
 
-#define AI_USAGE_PROVIDERS 4
+enum { AI_PROVIDER_CODEX, AI_PROVIDER_CLAUDE, AI_PROVIDER_GROK, AI_PROVIDER_ANTIGRAVITY, AI_BUILTIN_PROVIDERS };
+#define AI_USAGE_PROVIDERS (AI_BUILTIN_PROVIDERS + 2)
 #define AI_USAGE_WINDOWS 3
 #define AI_ICON_SIDE 24
 
@@ -42,6 +43,7 @@ int64_t ai_usage_now(void);
 void ai_usage_watch(HWND window);
 void ai_usage_request(bool force);
 double ai_usage_remaining(const AiUsageProvider *provider, int64_t now);
+bool ai_usage_provider_visible(const AiUsageProvider *provider, int64_t now);
 void ai_usage_percent(double remaining, wchar_t *label, size_t cap);
 void ai_usage_snapshot(AiUsage *out);
 int ai_usage_claude_status(void);

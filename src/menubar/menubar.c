@@ -843,9 +843,11 @@ static void rebuild(void)
     }
     if (cfg()->mb_now_playing && (b.media_want || b.media_amount > 0.f))
         add(EL_MEDIA, L"", true, 0, false);
-    if (cfg()->mb_ai_usage)
+    if (cfg()->mb_ai_usage && b.ai.count) {
+        int64_t now = ai_usage_now();
         for (int i = b.ai.count-1; i >= 0; i--)
-            if (b.ai.provider[i].installed || b.ai.provider[i].windows) add(EL_AI_USAGE, L"", true, i, false);
+            if (ai_usage_provider_visible(&b.ai.provider[i], now)) add(EL_AI_USAGE, L"", true, i, false);
+    }
 
     float s = b.s, gap = bar_gap();
     for (int i = 0; i < b.nel; i++) {

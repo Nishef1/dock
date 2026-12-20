@@ -20,7 +20,11 @@
 #define AI_IMPORT_FILE L"ai-usage.json"
 
 static SRWLOCK usage_lock = SRWLOCK_INIT;
-static AiUsage snapshot = { .provider = {{ .name = L"Codex" }, { .name = L"Claude Code" }}, .count = 2 };
+static const wchar_t *const provider_names[AI_BUILTIN_PROVIDERS] = {
+    [AI_PROVIDER_CODEX] = L"Codex", [AI_PROVIDER_CLAUDE] = L"Claude Code",
+    [AI_PROVIDER_GROK] = L"Grok", [AI_PROVIDER_ANTIGRAVITY] = L"Antigravity",
+};
+static AiUsage snapshot;
 static ULONGLONG last_request, last_codex;
 static HWND watch;
 static bool allow_path_cli;
@@ -104,18 +108,20 @@ static void read_imports(AiUsage *out)
     cJSON *imports = read_json_file(AI_IMPORT_FILE);
     const cJSON *providers = field(imports, "providers"), *entry;
     if (cJSON_IsArray(providers)) cJSON_ArrayForEach(entry, providers) {
-        if (out->count >= AI_USAGE_PROVIDERS) break;
         const cJSON *name = field(entry, "name");
         if (!cJSON_IsString(name) || !name->valuestring) continue;
         AiUsageProvider next = {0};
         if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, name->valuestring, -1, next.name, ARRAYSIZE(next.name)) ||
             !next.name[0] || wcspbrk(next.name, L"\r\n\t")) continue;
-        bool duplicate = false;
-        for (int i = 0; i < out->count; i++)
-            if (!_wcsicmp(next.name, out->provider[i].name)) duplicate = true;
-        if (duplicate) continue;
-        read_windows(&next, entry);
-        if (next.windows) out->provider[out->count++] = next;
+        int existing = 0;
+        while (existing < out->count && _wcsicmp(next.name, out->provider[existing].name)) existing++;
+        if (existing == AI_PROVIDER_GROK || existing == AI_PROVIDER_ANTIGRAVITY) {
+            AiUsageProvider *provider = &out->provider[existing];
+            if (!provider->windows) read_windows(provider, entry);
+        } else if (existing == out->count && out->count < AI_USAGE_PROVIDERS) {
+            read_windows(&next, entry);
+            if (next.windows) out->provider[out->count++] = next;
+        }
     }
     cJSON_Delete(imports);
 }
@@ -271,11 +277,11 @@ static AiCodexState read_codex(AiUsageProvider *provider, bool use_path)
 }
 
 typedef struct AiBrand {
-    bool found;
+    bool found, installed;
     uint32_t icon[AI_ICON_SIDE * AI_ICON_SIDE];
 } AiBrand;
 
-static AiBrand brands[2];
+static AiBrand brands[AI_BUILTIN_PROVIDERS];
 static bool codex_start_registered;
 static ULONGLONG brand_updated;
 
@@ -299,10 +305,19 @@ static bool read_start_brand(const wchar_t *name, const wchar_t *path, void *unu
 {
     (void)unused;
     if (!_wcsicmp(name, L"Codex") || !_wcsicmp(name, L"OpenAI Codex")) codex_start_registered = true;
-    int index = !_wcsicmp(name, L"ChatGPT") || !_wcsicmp(name, L"OpenAI ChatGPT") ? 0 :
-                !_wcsicmp(name, L"Claude") || !_wcsicmp(name, L"Claude Desktop") ? 1 : -1;
-    if (index >= 0 && !brands[index].found) extract_brand(path, false, &brands[index]);
-    return !brands[0].found || !brands[1].found || !codex_start_registered;
+    int index = -1;
+    if (!_wcsicmp(name, L"ChatGPT") || !_wcsicmp(name, L"OpenAI ChatGPT")) index = AI_PROVIDER_CODEX;
+    else if (!_wcsicmp(name, L"Claude") || !_wcsicmp(name, L"Claude Desktop") || !_wcsicmp(name, L"Claude Code"))
+        index = AI_PROVIDER_CLAUDE;
+    else if (!_wcsicmp(name, L"Grok") || !_wcsicmp(name, L"Grok Build") || !_wcsicmp(name, L"Grok Desktop"))
+        index = AI_PROVIDER_GROK;
+    else if (!_wcsicmp(name, L"Antigravity") || !_wcsicmp(name, L"Google Antigravity") || !_wcsicmp(name, L"Antigravity IDE"))
+        index = AI_PROVIDER_ANTIGRAVITY;
+    if (index >= 0) {
+        if (index != AI_PROVIDER_CODEX) brands[index].installed = true;
+        if (!brands[index].found) extract_brand(path, false, &brands[index]);
+    }
+    return true;
 }
 
 static void read_brands(AiUsage *next)
@@ -312,7 +327,10 @@ static void read_brands(AiUsage *next)
         brand_updated = now;
         memset(brands, 0, sizeof brands);
         codex_start_registered = false;
-        const wchar_t *names[] = {L"Icons\\ChatGPT.ico", L"Icons\\Claude.ico"};
+        const wchar_t *names[AI_BUILTIN_PROVIDERS] = {
+            [AI_PROVIDER_CODEX] = L"Icons\\ChatGPT.ico", [AI_PROVIDER_CLAUDE] = L"Icons\\Claude.ico",
+            [AI_PROVIDER_GROK] = L"Icons\\Grok.ico", [AI_PROVIDER_ANTIGRAVITY] = L"Icons\\Antigravity.ico",
+        };
         HRESULT apt = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
         if (SUCCEEDED(apt)) {
             for (int i = 0; i < (int)ARRAYSIZE(names); i++) {
@@ -321,6 +339,10 @@ static void read_brands(AiUsage *next)
                     extract_brand(file, true, &brands[i]);
             }
             apps_visit_start(read_start_brand, NULL);
+            wchar_t exe[PATH_CAP];
+            brands[AI_PROVIDER_GROK].installed |= tool_on_path(L"grok.exe", exe) || tool_on_path(L"grok.cmd", exe);
+            brands[AI_PROVIDER_ANTIGRAVITY].installed |= tool_on_path(L"antigravity.exe", exe) ||
+                tool_on_path(L"antigravity.cmd", exe) || tool_on_path(L"agy.exe", exe) || tool_on_path(L"agy.cmd", exe);
             if (!brands[0].found) {
                 wchar_t legacy[PATH_CAP];
                 if (app_data_path(L"Icons\\Codex.ico", legacy) && GetFileAttributesW(legacy) != INVALID_FILE_ATTRIBUTES)
@@ -365,26 +387,28 @@ static DWORD WINAPI refresh_usage(void *context)
 {
     AiRefresh job = *(AiRefresh *)context;
     free(context);
-    AiUsage next = { .provider = {{ .name = L"Codex" }, { .name = L"Claude Code" }}, .count = 2 };
+    AiUsage next = { .count = AI_BUILTIN_PROVIDERS };
+    for (int i = 0; i < AI_BUILTIN_PROVIDERS; i++) wcscpy(next.provider[i].name, provider_names[i]);
     read_imports(&next);
-    next.provider[1].installed = next.provider[1].windows > 0 || claude_installed();
+    next.provider[AI_PROVIDER_CLAUDE].installed = claude_installed();
     if (job.codex) next.codex = read_codex(&next.provider[0], job.use_path);
     read_brands(&next);
     AcquireSRWLockExclusive(&usage_lock);
     if (!job.codex) next.codex = snapshot.codex;
-    if (!job.codex || (next.codex == AI_CODEX_UNAVAILABLE && snapshot.provider[0].windows)) {
+    if (snapshot.count && (!job.codex || (next.codex == AI_CODEX_UNAVAILABLE && snapshot.provider[0].windows))) {
         next.provider[0] = snapshot.provider[0];
         next.provider[0].have_icon = brands[0].found;
         if (brands[0].found) memcpy(next.provider[0].icon, brands[0].icon, sizeof brands[0].icon);
     }
     next.provider[0].installed |= codex_start_registered;
-    next.provider[1].installed |= next.provider[1].have_icon;
+    for (int i = AI_PROVIDER_CLAUDE; i < AI_BUILTIN_PROVIDERS; i++)
+        next.provider[i].installed |= brands[i].installed;
     unsigned alerts = usage_alerts(&next);
     snapshot = next;
     if (watch) PostMessageW(watch, WM_AI_USAGE_CHANGED, (WPARAM)alerts, 0);
     ReleaseSRWLockExclusive(&usage_lock);
     trace("ai usage: Codex state=%d windows=%d, Claude windows=%d, imported=%d",
-          next.codex, next.provider[0].windows, next.provider[1].windows, next.count - 2);
+          next.codex, next.provider[0].windows, next.provider[1].windows, next.count - AI_BUILTIN_PROVIDERS);
     popup_invalidate();
     return 0;
 }
@@ -428,6 +452,11 @@ double ai_usage_remaining(const AiUsageProvider *provider, int64_t now)
         if (ai_quota_fresh(provider->observed_at, w->reset_at, now)) lowest = fmin(lowest, 100.0-w->used);
     }
     return lowest <= 100.0 ? lowest : -1.0;
+}
+
+bool ai_usage_provider_visible(const AiUsageProvider *provider, int64_t now)
+{
+    return ai_provider_visible(provider->installed, ai_usage_remaining(provider, now));
 }
 
 void ai_usage_percent(double remaining, wchar_t *label, size_t cap)
