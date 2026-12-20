@@ -276,6 +276,7 @@ typedef struct AiBrand {
 } AiBrand;
 
 static AiBrand brands[2];
+static bool codex_start_registered;
 static ULONGLONG brand_updated;
 
 static bool extract_brand(const wchar_t *path, bool file, AiBrand *brand)
@@ -297,10 +298,11 @@ static bool extract_brand(const wchar_t *path, bool file, AiBrand *brand)
 static bool read_start_brand(const wchar_t *name, const wchar_t *path, void *unused)
 {
     (void)unused;
-    int index = !_wcsicmp(name, L"Codex") || !_wcsicmp(name, L"OpenAI Codex") ? 0 :
+    if (!_wcsicmp(name, L"Codex") || !_wcsicmp(name, L"OpenAI Codex")) codex_start_registered = true;
+    int index = !_wcsicmp(name, L"ChatGPT") || !_wcsicmp(name, L"OpenAI ChatGPT") ? 0 :
                 !_wcsicmp(name, L"Claude") || !_wcsicmp(name, L"Claude Desktop") ? 1 : -1;
     if (index >= 0 && !brands[index].found) extract_brand(path, false, &brands[index]);
-    return !brands[0].found || !brands[1].found;
+    return !brands[0].found || !brands[1].found || !codex_start_registered;
 }
 
 static void read_brands(AiUsage *next)
@@ -309,7 +311,8 @@ static void read_brands(AiUsage *next)
     if (!brand_updated || now-brand_updated >= 600000) {
         brand_updated = now;
         memset(brands, 0, sizeof brands);
-        const wchar_t *names[] = {L"Icons\\Codex.ico", L"Icons\\Claude.ico"};
+        codex_start_registered = false;
+        const wchar_t *names[] = {L"Icons\\ChatGPT.ico", L"Icons\\Claude.ico"};
         HRESULT apt = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
         if (SUCCEEDED(apt)) {
             for (int i = 0; i < (int)ARRAYSIZE(names); i++) {
@@ -317,7 +320,12 @@ static void read_brands(AiUsage *next)
                 if (app_data_path(names[i], file) && GetFileAttributesW(file) != INVALID_FILE_ATTRIBUTES)
                     extract_brand(file, true, &brands[i]);
             }
-            if (!brands[0].found || !brands[1].found) apps_visit_start(read_start_brand, NULL);
+            apps_visit_start(read_start_brand, NULL);
+            if (!brands[0].found) {
+                wchar_t legacy[PATH_CAP];
+                if (app_data_path(L"Icons\\Codex.ico", legacy) && GetFileAttributesW(legacy) != INVALID_FILE_ATTRIBUTES)
+                    extract_brand(legacy, true, &brands[0]);
+            }
             CoUninitialize();
         }
     }
@@ -369,7 +377,8 @@ static DWORD WINAPI refresh_usage(void *context)
         next.provider[0].have_icon = brands[0].found;
         if (brands[0].found) memcpy(next.provider[0].icon, brands[0].icon, sizeof brands[0].icon);
     }
-    for (int i = 0; i < (int)ARRAYSIZE(brands); i++) next.provider[i].installed |= next.provider[i].have_icon;
+    next.provider[0].installed |= codex_start_registered;
+    next.provider[1].installed |= next.provider[1].have_icon;
     unsigned alerts = usage_alerts(&next);
     snapshot = next;
     if (watch) PostMessageW(watch, WM_AI_USAGE_CHANGED, (WPARAM)alerts, 0);

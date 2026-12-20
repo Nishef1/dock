@@ -1,4 +1,4 @@
-E701 regular/wifi-high sfWifi
+E701 bold/wifi-high-bold sfWifi
 E702 regular/bluetooth
 E706 regular/sun sfSunMax
 E708 regular/moon sfMoon
@@ -8,15 +8,15 @@ E70E regular/caret-up sfChevronUp
 E710 regular/plus sfPlus
 E711 regular/x sfXmark
 E713 regular/gear-six sfGearshape
-E721 regular/magnifying-glass sfMagnifyingglass
+E721 bold/magnifying-glass-bold sfMagnifyingglass
 E722 regular/camera sfCamera
 E72B regular/caret-left sfChevronLeft
 E72C regular/arrow-clockwise sfArrowClockwise
 E72E regular/lock sfLock
 E73E bold/check-bold sfCheckmark
-E74F regular/speaker-slash sfSpeakerSlash
+E74F fill/speaker-simple-slash-fill sfSpeakerSlash
 E765 regular/keyboard sfKeyboard
-E767 regular/speaker-high sfSpeakerWave3
+E767 fill/speaker-simple-high-fill sfSpeakerWave3
 E768 fill/play-fill sfPlayFill
 E769 fill/pause-fill sfPauseFill
 E76B regular/caret-left sfChevronLeft
@@ -40,11 +40,11 @@ E995 regular/speaker-high sfSpeakerWave3
 E9F5 regular/scales
 EC0A regular/leaf sfLeaf
 EC4A regular/gauge sfGaugeOpen
-F101 regular/network sfNetwork
-F102 regular/cpu sfCpu
-F103 regular/memory sfMemorychip
-F104 regular/hard-drives sfInternaldrive
-F105 regular/graphics-card
+F101 bold/network-bold sfNetwork
+F102 bold/cpu-bold sfCpu
+F103 bold/memory-bold sfMemorychip
+F104 bold/hard-drives-bold sfInternaldrive
+F105 bold/graphics-card-bold
 F106 regular/file sfDocument
 F107 regular/folder sfFolder
 F108 regular/app-window

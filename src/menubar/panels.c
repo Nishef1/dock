@@ -1883,8 +1883,7 @@ void panel_ai_icon(Canvas *c, const AiUsageProvider *provider, int kind, float c
         canvas_image(c, &icon, cx-size*.5f, cy-size*.5f, size, 1.f, 1.f);
         return;
     }
-    const wchar_t *label = kind == 0 ? L"Cx" : kind == 1 ? L"Cl" : L"AI";
-    ui_draw_text(c, label, cx, cy, (int)lroundf(size*.72f), FW_SEMIBOLD, color, UI_CENTER, size);
+    ui_draw_glyph(c, kind == 0 ? GL_CODE : GL_SPARKLE, cx, cy, (int)lroundf(size*.86f), color);
 }
 
 static float draw_usage_provider(Popup *p, Ui *u, const AiUsage *usage, int index, int64_t now, float y)
@@ -1895,6 +1894,7 @@ static float draw_usage_provider(Popup *p, Ui *u, const AiUsage *usage, int inde
     if (index == 1) source = now - provider->observed_at >= 1800 ? L"Last reading" : L"Status line";
     float s = u->s, x = p->ox + 12.f*s, top = p->oy + y*s, width = (p->w-24.f)*s;
     float height = provider->windows ? 43.f + 40.f*(float)provider->windows : 63.f;
+    if (index == 1) height += 25.f;
     ui_card(u, x, top, width, height*s);
     int body = (int)lroundf(13.f*s), caption_px = (int)lroundf(10.5f*s);
     float left = x + 14.f*s, right = x + width - 14.f*s;
@@ -1906,14 +1906,19 @@ static float draw_usage_provider(Popup *p, Ui *u, const AiUsage *usage, int inde
             draw_usage_window(u, &provider->window[i], provider->observed_at, now, left, top+(41.f+40.f*(float)i)*s, right-left);
     } else {
         const wchar_t *message;
-        if (index == 1) message = L"Waiting for Claude Code’s next response";
+        if (index == 1) message = L"No account reading from Claude Code yet";
         else if (usage->codex == AI_CODEX_MANUAL) message = L"Press refresh to connect the installed CLI";
         else if (usage->codex == AI_CODEX_MISSING) message = L"Codex CLI unavailable";
         else if (usage->busy) message = L"Reading account limits…";
         else message = L"Account limits unavailable";
         ui_draw_text(u->c, message, left, top+42.f*s, body, FW_NORMAL, u->th.text2, UI_LEFT, right-left);
-        if (index == 1 && ui_link(u, 4402, right, top+18.f*s, L"Setup", caption_px, UI_RIGHT))
+    }
+    if (index == 1) {
+        float link_y = top + (height-16.f)*s;
+        if (ui_link(u, 4402, left, link_y, L"Set up status line", caption_px, UI_LEFT))
             open_uri(L"https://code.claude.com/docs/en/statusline");
+        if (ui_link(u, 4403, right, link_y, L"Claude Usage", caption_px, UI_RIGHT))
+            open_uri(L"https://claude.ai/settings/usage");
     }
     return y + height + 8.f;
 }

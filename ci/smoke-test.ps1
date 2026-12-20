@@ -166,6 +166,32 @@ $testQuota = $false
 if ($env:GITHUB_ACTIONS -eq "true") {
     $usageDirectory = Join-Path ([Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)) "LiteDock"
     $usagePath = Join-Path $usageDirectory "ai-usage.json"
+    $claudePath = Join-Path $usageDirectory "claude-usage.json"
+    if (-not (Test-Path $claudePath)) {
+        $statusInput = New-Object System.Diagnostics.ProcessStartInfo
+        $statusInput.FileName = $exe
+        $statusInput.Arguments = "--claude-usage-status"
+        $statusInput.UseShellExecute = $false
+        $statusInput.RedirectStandardInput = $true
+        $statusInput.RedirectStandardOutput = $true
+        $status = [System.Diagnostics.Process]::Start($statusInput)
+        $deadline = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() + 14400
+        try {
+            $status.StandardInput.WriteLine('{"rate_limits":{"five_hour":{"used_percentage":25,"resets_at":'+
+                $deadline+'},"seven_day":{"used_percentage":60,"resets_at":'+($deadline+86400)+'}}}')
+            $status.StandardInput.Close()
+            if (-not $status.WaitForExit(5000)) { $status.Kill(); throw "Claude Code status-line fixture timed out" }
+            $summary = $status.StandardOutput.ReadToEnd()
+            if ($status.ExitCode -ne 0 -or $summary -notmatch '5h 75% left' -or $summary -notmatch '7d 40% left') {
+                throw "Claude Code status-line conversion did not return the expected quota percentages"
+            }
+            $saved = Get-Content $claudePath -Raw | ConvertFrom-Json
+            if ($saved.windows.Count -ne 2 -or $saved.windows[0].usedPercent -ne 25 -or $saved.windows[1].usedPercent -ne 60) {
+                throw "Claude Code status-line file did not persist both documented rate limit buckets"
+            }
+            "Claude Code status-line fixture converted official 5-hour and weekly fields to 75% and 40% remaining."
+        } finally { $status.Dispose() }
+    }
     if (-not (Test-Path $usagePath)) {
         New-Item -ItemType Directory -Force -Path $usageDirectory | Out-Null
         $nowQuota = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
