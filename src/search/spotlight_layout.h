@@ -1,0 +1,41 @@
+#ifndef LITEDOCK_SPOTLIGHT_LAYOUT_H
+#define LITEDOCK_SPOTLIGHT_LAYOUT_H
+
+#include <stdbool.h>
+
+#define SP_FIELD_DIP 56.f
+#define SP_FILTER_DIP 32.f
+#define SP_ROW_DIP 38.f
+#define SP_SECTION_DIP 22.f
+#define SP_FOOTER_DIP 34.f
+
+static inline float spotlight_width(float work)
+{
+    float margin = work >= 256.f ? 32.f : 0.f;
+    return work - margin < 600.f ? work - margin : 600.f;
+}
+
+static inline bool spotlight_filters(bool has_query, int mode)
+{
+    return has_query || mode != 0;
+}
+
+static inline float spotlight_home_height(bool has_rows)
+{
+    return SP_FIELD_DIP + SP_FOOTER_DIP + (has_rows ? SP_SECTION_DIP + SP_ROW_DIP + 12.f : 0.f);
+}
+
+static inline int spotlight_row_cap(float height)
+{
+    float chrome = SP_FIELD_DIP + SP_FILTER_DIP + SP_SECTION_DIP * 2.f + SP_FOOTER_DIP + 18.f;
+    int cap = height > chrome ? (int)((height - chrome) / SP_ROW_DIP) : 0;
+    return cap < 1 ? 1 : cap;
+}
+
+static inline float spotlight_result_name_width(float width, bool detail)
+{
+    float available = width - 65.f;
+    return detail ? available * 0.59f : available;
+}
+
+#endif

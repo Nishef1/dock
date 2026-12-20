@@ -1,4 +1,5 @@
 #include "ui/menu_geometry.h"
+#include "search/spotlight_layout.h"
 #include "shell/workspace_policy.h"
 #include "render/appearance.h"
 #include "render/glass_geometry.h"
@@ -14,6 +15,16 @@
 
 int main(void)
 {
+    assert(spotlight_width(1920.f) == 600.f);
+    assert(spotlight_width(640.f) == 600.f);
+    assert(spotlight_width(320.f) == 288.f);
+    assert(spotlight_width(250.f) <= 250.f);
+    assert(!spotlight_filters(false, 0));
+    assert(spotlight_filters(true, 0));
+    assert(spotlight_filters(false, 2));
+    assert(spotlight_home_height(false) < spotlight_home_height(true));
+    assert(spotlight_row_cap(180.f) < spotlight_row_cap(600.f));
+    assert(spotlight_result_name_width(250.f, false) > spotlight_result_name_width(250.f, true));
     assert(!appearance_dark(THEME_LIGHT, true));
     assert(appearance_dark(THEME_DARK, false));
     assert(appearance_dark(THEME_AUTO, true));

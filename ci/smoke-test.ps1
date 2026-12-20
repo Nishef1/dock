@@ -730,6 +730,19 @@ if ($pt) {
     Shot "27-spotlight-empty" $area
     [System.Windows.Forms.SendKeys]::SendWait("LiteDockFixtureG")
     Start-Sleep -Milliseconds 500
+    $searchBounds = WinRect "LiteDockPopup"
+    if (-not $searchBounds -or ($searchBounds.Right - $searchBounds.Left) -ge $screen.Width) {
+        Diagnose "Spotlight did not fit the monitor"
+    }
+    [System.Windows.Forms.SendKeys]::SendWait("^k")
+    if (-not (WaitNoticeTrace 'spotlight: action menu for LiteDockFixtureGame')) {
+        Diagnose "Spotlight Ctrl+K did not open actions for the selected app"
+    }
+    Shot "27b-spotlight-actions" $area
+    [System.Windows.Forms.SendKeys]::SendWait("{ESC}")
+    Start-Sleep -Milliseconds 550
+    if (-not (WinRect "LiteDockPopup")) { Diagnose "Escape closed Spotlight instead of only its action menu" }
+    "Spotlight Ctrl+K opened contextual app actions and Escape returned to Search."
     [System.Windows.Forms.SendKeys]::SendWait("{ENTER}")
     Start-Sleep -Milliseconds 600
     if (WinRect "LiteDockPopup") { Diagnose "Spotlight did not open the selected app" }
