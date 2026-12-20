@@ -11,6 +11,7 @@ typedef struct TrayMirrorEntry {
     uint64_t id;
     wchar_t name[96];
     bool has_pixels;
+    uint8_t lightness;
     int size;
     uint32_t px[TRAY_PX * TRAY_PX];
 } TrayMirrorEntry;
@@ -21,6 +22,6 @@ void tray_mirror_open_context(const TrayMirrorEntry *item);
 void tray_mirror_open_overflow(void);
 int  tray_mirror_snapshot(TrayMirrorEntry *out);
 bool tray_mirror_copy_diagnostics(HWND owner);
-void tray_mirror_stop(void);
+void tray_mirror_stop(bool clear);
 
 #endif

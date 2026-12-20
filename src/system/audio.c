@@ -111,7 +111,7 @@ static bool play_feedback(bool empty_bin)
             double gain = fade * fade * (i < 96 ? (double)i / 96.0 : 1.0);
             double base = empty_bin ? (650.0 - 210.0*q) : 880.0;
             double over = empty_bin ? (1010.0 - 270.0*q) : 1320.0;
-            short sample = (short)(4100.0 * gain * (sin(2.0 * 3.141592653589793 * base * t) +
+            short sample = (short)((empty_bin ? 5500.0 : 4100.0) * gain * (sin(2.0 * 3.141592653589793 * base * t) +
                                                     0.23 * sin(2.0 * 3.141592653589793 * over * t)));
             unsigned bits = (unsigned)(unsigned short)sample;
             wave[44 + i*2] = (BYTE)(bits & 255u);

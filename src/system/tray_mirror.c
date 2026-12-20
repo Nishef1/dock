@@ -44,6 +44,7 @@ static struct {
     wchar_t request_name[96];
     TrayMirrorEntry snapshot[TRAY_MIRROR_MAX];
     TrayDiagnostics report;
+    TrayShrink shrink;
 } T;
 
 typedef struct Shot {
@@ -126,6 +127,7 @@ static ShotResult grab_icon(Shot *s, HWND tray, RECT b, UINT dpi, TrayMirrorEntr
             !owner_at(tray, x+want/2, y+want/2)) return SHOT_OWNER;
         if (tray_pixels(s->bits, n, out->px)) {
             out->size = tray_trim(out->px, n);
+            out->lightness = tray_pixels_lightness(out->px, out->size);
             return SHOT_OK;
         }
     }
@@ -309,7 +311,7 @@ static int scan(IUIAutomation *u, TrayMirrorEntry *out, int limit, bool refresh,
     if (!total) {
         if (list) IUIAutomationElementArray_Release(list);
         list = items(u, shell, UIA_ClassNamePropertyId, L"SystemTray.NotifyIconView");
-        if (list && SUCCEEDED(IUIAutomationElementArray_get_Length(list, &total))) queried = true;
+        queried = list && SUCCEEDED(IUIAutomationElementArray_get_Length(list, &total));
     }
     if (!total) {
         if (list) IUIAutomationElementArray_Release(list);
@@ -318,7 +320,7 @@ static int scan(IUIAutomation *u, TrayMirrorEntry *out, int limit, bool refresh,
         HWND pager = zone ? FindWindowExW(zone, NULL, L"SysPager", NULL) : NULL;
         HWND toolbar = pager ? FindWindowExW(pager, NULL, L"ToolbarWindow32", NULL) : NULL;
         if (toolbar) list = items(u, toolbar, UIA_ControlTypePropertyId, NULL);
-        if (list && SUCCEEDED(IUIAutomationElementArray_get_Length(list, &total))) queried = true;
+        queried = list && SUCCEEDED(IUIAutomationElementArray_get_Length(list, &total));
     }
     report->authoritative = queried;
     if (!list) return 0;
@@ -449,7 +451,9 @@ static DWORD WINAPI work(void *unused)
                 }
             }
         }
-        if (refresh && same_target && report.authoritative &&
+        uint64_t signature = 0;
+        for (int i = 0; i < n; i++) signature = (signature ^ view[i].id) * UINT64_C(1099511628211);
+        if (refresh && same_target && tray_accept_snapshot(&T.shrink, report.authoritative, T.count, n, signature) &&
             (T.count != n || memcmp(view, T.snapshot, (size_t)n * sizeof view[0]))) {
             T.count = n;
             memcpy(T.snapshot, view, (size_t)n * sizeof view[0]);
@@ -479,7 +483,10 @@ void tray_mirror_request(HWND notify, int limit)
     if (!notify || limit <= 0) return;
     AcquireSRWLockExclusive(&lock);
     int max = limit < TRAY_MIRROR_MAX ? limit : TRAY_MIRROR_MAX;
-    if (T.notify != notify || T.limit != max) T.epoch++;
+    if (T.notify != notify || T.limit != max) {
+        T.epoch++;
+        T.shrink.pending = false;
+    }
     T.notify = notify;
     T.limit = max;
     T.refresh = true;
@@ -563,13 +570,14 @@ bool tray_mirror_copy_diagnostics(HWND owner)
     return ok;
 }
 
-void tray_mirror_stop(void)
+void tray_mirror_stop(bool clear)
 {
     AcquireSRWLockExclusive(&lock);
     T.notify = NULL;
     T.epoch++;
     T.refresh = T.open_overflow = false;
     T.request_id = 0;
-    T.count = 0;
+    T.shrink.pending = false;
+    if (clear) T.count = 0;
     ReleaseSRWLockExclusive(&lock);
 }

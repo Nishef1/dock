@@ -16,4 +16,24 @@ static inline long tray_absolute_axis(long spot, long origin, long span)
     if (delta >= span) delta = span - 1;
     return (long)((delta * 65536 + 32768) / span);
 }
+typedef struct TrayShrink {
+    uint64_t signature;
+    bool pending;
+} TrayShrink;
+
+static inline bool tray_accept_snapshot(TrayShrink *state, bool authoritative, int previous, int next, uint64_t signature)
+{
+    if (!authoritative) {
+        state->pending = false;
+        return false;
+    }
+    if (next < previous && (!state->pending || state->signature != signature)) {
+        state->pending = true;
+        state->signature = signature;
+        return false;
+    }
+    state->pending = false;
+    return true;
+}
+
 #endif

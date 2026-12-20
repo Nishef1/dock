@@ -362,3 +362,63 @@ int menu_track_at(HMENU m, RECT anchor, int place)
     o.place = place;
     return menu_track(m, &o, NULL);
 }
+
+typedef struct ConfirmView {
+    const wchar_t *glyph, *title, *detail, *action;
+    int selected;
+} ConfirmView;
+
+static bool confirm_button(Ui *u, int id, float x, float y, float width, const wchar_t *text, bool selected)
+{
+    float s = u->s, h = 34.f*s;
+    bool inside = ui_inside(u, x, y, width, h);
+    if (inside) u->hot = id;
+    if (inside && u->pressed && !u->consumed) { u->active = id; u->consumed = true; }
+    bool activated = false;
+    if (u->active == id && u->released) { u->active = 0; activated = inside; }
+    Rgba fill = u->active == id ? u->th.pressed : inside ? u->th.hover : u->th.tile;
+    Rgba ink = id == 2 ? (u->th.dark ? (Rgba){1.f, 0.50f, 0.48f, 1.f}
+                                    : (Rgba){0.67f, 0.10f, 0.13f, 1.f}) : u->th.text;
+    canvas_rrect(u->c, x, y, width, h, 9.f*s, fill, selected ? u->th.accent : u->th.sep,
+                 (selected ? 1.5f : 0.75f)*s);
+    ui_draw_text(u->c, text, x + width*0.5f, y + h*0.5f, (int)lroundf(13.f*s),
+                 FW_SEMIBOLD, ink, UI_CENTER, width - 18.f*s);
+    return activated;
+}
+
+static void draw_confirmation(Popup *p, Ui *u)
+{
+    ConfirmView *v = p->ctx;
+    float s = u->s, x = p->ox, y = p->oy, w = p->w*s, mx = x + w*0.5f;
+    Rgba neutral = u->th.tile_on;
+    canvas_rrect(u->c, mx - 21.f*s, y + 17.f*s, 42.f*s, 42.f*s, 13.f*s, neutral, u->th.sep, s);
+    ui_draw_glyph(u->c, v->glyph, mx, y + 38.f*s, (int)lroundf(23.f*s), u->th.text);
+    ui_draw_text(u->c, v->title, mx, y + 81.f*s, (int)lroundf(16.f*s),
+                 FW_SEMIBOLD, u->th.text, UI_CENTER, w - 30.f*s);
+    ui_draw_text(u->c, v->detail, mx, y + 106.f*s, (int)lroundf(13.f*s),
+                 FW_NORMAL, u->th.text2, UI_CENTER, w - 30.f*s);
+    if (u->key == VK_TAB) v->selected = 3 - v->selected;
+    if (u->key == VK_LEFT) v->selected = 1;
+    if (u->key == VK_RIGHT) v->selected = 2;
+    float width = (w - 46.f*s)*0.5f, row = y + 131.f*s;
+    if (confirm_button(u, 1, x + 18.f*s, row, L"Cancel", v->selected == 1)) p->result = 1;
+    if (confirm_button(u, 2, x + 28.f*s + width, row, v->action, v->selected == 2)) p->result = 2;
+    if (u->key == VK_RETURN || u->key == VK_SPACE) p->result = v->selected;
+    if (p->result) p->done = true;
+}
+
+bool menu_confirm(HWND owner, Popup *parent, const wchar_t *glyph, const wchar_t *title,
+                  const wchar_t *detail, const wchar_t *action)
+{
+    RECT anchor;
+    if (!owner || !GetWindowRect(owner, &anchor)) {
+        POINT pt = {0};
+        GetCursorPos(&pt);
+        anchor = (RECT){pt.x, pt.y, pt.x + 1, pt.y + 1};
+    }
+    ConfirmView view = {glyph, title, detail, action, 1};
+    Popup p = {.draw = draw_confirmation, .ctx = &view, .anchor = anchor, .place = POP_CENTER,
+               .w = 348.f, .h = 183.f, .radius = 18.f, .first_glass = true, .parent = parent};
+    if (parent) p.keep = (RECT){parent->x, parent->y, parent->x + parent->cw, parent->y + parent->ch};
+    return popup_run(&p) == 2;
+}

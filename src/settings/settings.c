@@ -1031,8 +1031,8 @@ static void run_action(void)
         launchpad_add_folder(w.wnd, kSettings[w.act_setting].offset == offsetof(Config, lp_game_folders));
         break;
     case ACT_DEFAULTS: {
-        if (MessageBoxW(w.wnd, L"Reset all settings to their defaults? Pinned Dock items will be kept.",
-                        L"Restore " APP_NAME L" defaults", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) break;
+        if (!menu_confirm(w.wnd, NULL, GL_REFRESH, L"Restore default settings?",
+                          L"Your pinned Dock items will be kept.", L"Restore Defaults")) break;
         Config c;
         config_defaults(&c);
         w.u.focus = w.last_focus = 0;

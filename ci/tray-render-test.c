@@ -41,10 +41,22 @@ int main(void)
     for (int y = 11; y <= 27; y++)
         for (int x = 12; x <= 23; x++) px[y * 40 + x] = 0xff3456abu;
     int size = tray_trim(px, 40);
-    assert(TRAY_PX >= 40 && size >= 27 && size < 40);
+    assert(TRAY_PX >= 40 && size == 20);
     unsigned count = 0;
     for (int i = 0; i < size * size; i++) count += px[i] == 0xff3456abu;
     assert(count == 12u * 17u);
+    TrayShrink shrink = {0};
+    assert(!tray_accept_snapshot(&shrink, false, 5, 0, 0));
+    assert(!tray_accept_snapshot(&shrink, true, 5, 4, 1));
+    assert(!tray_accept_snapshot(&shrink, true, 5, 4, 2));
+    assert(tray_accept_snapshot(&shrink, true, 5, 4, 2));
+    assert(!tray_accept_snapshot(&shrink, true, 5, 4, 2));
+    assert(!tray_accept_snapshot(&shrink, false, 5, 0, 0));
+    assert(!tray_accept_snapshot(&shrink, true, 5, 4, 2));
+    assert(tray_accept_snapshot(&shrink, true, 5, 5, 3));
+    assert(tray_pixels_lightness(px, size) < 128);
+    for (int i = 0; i < TRAY_PX * TRAY_PX; i++) px[i] = 0xffffffffu;
+    assert(tray_pixels_lightness(px, TRAY_PX) == 255);
     puts("Tray pixels preserve a coloured icon and omit empty background.");
     return 0;
 }

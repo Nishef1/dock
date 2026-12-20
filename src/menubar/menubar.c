@@ -310,6 +310,7 @@ static int usage_style(int kind)
 }
 
 static float app_icon_size(void) { return roundf(font_px() * 1.22f); }
+static float tray_icon_size(void) { return fmaxf(roundf(17.f*b.s), roundf(font_px() * 1.38f)); }
 static float status_icon_size(void) { return roundf(font_px() * 1.30f); }
 
 static float bar_gap(void) { return roundf(cfg()->mb_gap * b.s); }
@@ -739,7 +740,7 @@ static void rebuild(void)
             continue;
         }
         if (e->kind == EL_TRAY_APP) {
-            e->w = app_icon_size() + gap;
+            e->w = tray_icon_size() + gap;
             continue;
         }
         if (e->kind == EL_APPNAME && !e->text[0]) { e->w = app_icon_size() + gap; continue; }
@@ -1070,8 +1071,15 @@ static void render(void)
         }
         if (e->kind == EL_TRAY_APP) {
             TrayMirrorEntry *item = &b.tray[e->index];
-            float px = app_icon_size(), cx = e->x + e->w * 0.5f;
+            float px = fminf(tray_icon_size(), H - 4.f*s), cx = e->x + e->w * 0.5f;
             if (item->has_pixels && item->size >= 2) {
+                bool low_contrast = light_text ? item->lightness < 55 : item->lightness > 200;
+                if (low_contrast) {
+                    Rgba plate = light_text ? (Rgba){1.f, 1.f, 1.f, 0.32f}
+                                            : (Rgba){0.f, 0.f, 0.f, 0.29f};
+                    float pad = 1.5f*s, size = px + 2.f*pad;
+                    canvas_rrect(c, cx - size*0.5f, cy - size*0.5f, size, size, 4.f*s, plate, plate, 0.f);
+                }
                 Image icon = {item->size, item->size, item->px};
                 canvas_image(c, &icon, roundf(cx - px * 0.5f), roundf(cy - px * 0.5f), px, 1.f, 1.f);
             } else ui_draw_glyph(c, GL_APPWINDOW, cx, cy, (int)px, text);
@@ -1200,12 +1208,7 @@ static void capture_background(void)
 }
 
 
-static bool confirm(const wchar_t *text)
-{
-    return MessageBoxW(NULL, text, APP_NAME, MB_OKCANCEL | MB_ICONQUESTION | MB_TOPMOST | MB_SETFOREGROUND) == IDOK;
-}
-
-static void power(int what)
+static void power(int what, Popup *parent)
 {
     if (what == ID_SLEEP) {
         typedef BOOLEAN (WINAPI *Fn)(BOOLEAN, BOOLEAN, BOOLEAN);
@@ -1215,9 +1218,10 @@ static void power(int what)
         return;
     }
     if (what == ID_LOCK) { LockWorkStation(); return; }
-    const wchar_t *q = what == ID_RESTART ? L"Restart the computer now?"
-                     : what == ID_SHUTDOWN ? L"Shut down the computer now?" : L"Sign out now?";
-    if (!confirm(q)) return;
+    const wchar_t *label = what == ID_RESTART ? L"Restart" : what == ID_SHUTDOWN ? L"Shut Down" : L"Sign Out";
+    const wchar_t *title = what == ID_RESTART ? L"Restart this computer?"
+                         : what == ID_SHUTDOWN ? L"Shut down this computer?" : L"Sign out of Windows?";
+    if (!menu_confirm(b.hwnd, parent, GL_POWER, title, L"Save any open work before continuing.", label)) return;
     if (what == ID_SIGNOUT) { ExitWindowsEx(EWX_LOGOFF, 0); return; }
     ShellExecuteW(NULL, L"open", L"shutdown.exe", what == ID_RESTART ? L"/r /t 0" : L"/s /t 0", NULL, SW_HIDE);
 }
@@ -1232,7 +1236,7 @@ void menubar_power_menu(Popup *parent, RECT anchor)
     AppendMenuW(menu, MF_STRING, ID_SHUTDOWN, L"Shut Down\x2026");
     int cmd = menu_track_child(menu, parent, anchor);
     DestroyMenu(menu);
-    if (cmd == ID_LOCK || cmd == ID_RESTART || cmd == ID_SHUTDOWN) power(cmd);
+    if (cmd == ID_LOCK || cmd == ID_RESTART || cmd == ID_SHUTDOWN) power(cmd, parent);
 }
 
 static BOOL CALLBACK close_process_windows(HWND h, LPARAM lp)
@@ -1372,7 +1376,7 @@ static void do_command(int cmd, HWND target)
     case ID_LAUNCHPAD:    launchpad_show(false); break;
     case ID_FORCEQUIT:
     case ID_TASKMGR:      ShellExecuteW(NULL, L"open", L"taskmgr.exe", NULL, NULL, SW_SHOWNORMAL); break;
-    case ID_SLEEP: case ID_RESTART: case ID_SHUTDOWN: case ID_LOCK: case ID_SIGNOUT: power(cmd); break;
+    case ID_SLEEP: case ID_RESTART: case ID_SHUTDOWN: case ID_LOCK: case ID_SIGNOUT: power(cmd, NULL); break;
     case ID_RESTORE_TASKBAR: app_restore_taskbar(); break;
     case ID_QUIT_LITEDOCK: app_quit(); break;
     case ID_HIDE:         if (target) ShowWindowAsync(target, SW_MINIMIZE); break;
@@ -1598,12 +1602,15 @@ static void tray_schedule(void)
 {
     bool want = b.shown && cfg()->mb_tray_apps && !app.fullscreen;
     if (want) {
-        tray_mirror_request(b.hwnd, (int)cfg()->mb_tray_limit);
+        int limit = (int)cfg()->mb_tray_limit;
+        if (b.tray_n > limit) b.tray_n = limit;
+        tray_mirror_request(b.hwnd, limit);
         SetTimer(b.hwnd, TIMER_TRAY, 4000, NULL);
     } else {
         KillTimer(b.hwnd, TIMER_TRAY);
-        tray_mirror_stop();
-        b.tray_n = 0;
+        bool clear = !cfg()->mb_tray_apps;
+        tray_mirror_stop(clear);
+        if (clear) b.tray_n = 0;
     }
 }
 
@@ -1997,7 +2004,7 @@ bool menubar_create(void)
 void menubar_destroy(void)
 {
     if (!b.hwnd) return;
-    tray_mirror_stop();
+    tray_mirror_stop(true);
     workspace_request(NULL, false);
     appbar_set(false);
     free_elements();

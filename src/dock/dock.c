@@ -1853,10 +1853,16 @@ static void show_menu(int idx)
         break;
     case ID_EMPTY_BIN: {
         if (!it || !is_recycle_bin(it->path)) break;
-        bool had_items = !recycle_bin_empty();
-        HRESULT emptied = had_items ? SHEmptyRecycleBinW(d.hwnd, NULL, SHERB_NOSOUND) : S_FALSE;
+        SHQUERYRBINFO bin = {sizeof bin, 0, 0};
+        if (FAILED(SHQueryRecycleBinW(NULL, &bin)) || bin.i64NumItems <= 0) { check_recycle_bin(); break; }
+        wchar_t detail[96];
+        swprintf(detail, ARRAYSIZE(detail), bin.i64NumItems == 1
+                 ? L"%lld item will be permanently deleted."
+                 : L"%lld items will be permanently deleted.", (long long)bin.i64NumItems);
+        if (!menu_confirm(d.hwnd, NULL, GL_TRASH, L"Empty the Recycle Bin?", detail, L"Empty Bin")) break;
+        HRESULT emptied = SHEmptyRecycleBinW(d.hwnd, NULL, SHERB_NOSOUND | SHERB_NOCONFIRMATION);
         check_recycle_bin();
-        if (had_items && emptied == S_OK && d.bin_empty) audio_bin_emptied();
+        if (emptied == S_OK && d.bin_empty) audio_bin_emptied();
         break;
     }
     case ID_PIN:
