@@ -528,10 +528,17 @@ OpenBar "menu" "11-app-menu" 420 420
 OpenBar "system" "12-system-menu" 420 520
 $systemItem = BarItem "system"
 if (-not $systemItem) { Diagnose "System menu was not available for the Task Manager test" }
+$systemMenuStart = @(Get-Content $env:LITEDOCK_TRACE).Count
 [W]::Click($systemItem[0], $systemItem[1])
-Start-Sleep -Milliseconds 450
-if (-not (WinRect "LiteDockPopup")) { Diagnose "System menu did not reopen" }
-[System.Windows.Forms.SendKeys]::SendWait("{DOWN 2}{ENTER}")
+$taskManagerRow = $null
+for ($attempt = 0; $attempt -lt 24; $attempt++) {
+    $taskManagerRow = Get-Content $env:LITEDOCK_TRACE | Select-Object -Skip $systemMenuStart |
+        Select-String -Pattern 'system menu: Task Manager at (-?\d+) (-?\d+)' | Select-Object -Last 1
+    if ($taskManagerRow) { break }
+    Start-Sleep -Milliseconds 125
+}
+if (-not $taskManagerRow -or -not (WinRect "LiteDockPopup")) { Diagnose "Task Manager row did not appear in the system menu" }
+[W]::Click([int]$taskManagerRow.Matches[0].Groups[1].Value, [int]$taskManagerRow.Matches[0].Groups[2].Value)
 $taskManagerLaunched = $false
 for ($attempt = 0; $attempt -lt 20; $attempt++) {
     if (Select-String -Path $env:LITEDOCK_TRACE -SimpleMatch "task manager: system launch accepted" -Quiet) {

@@ -10,6 +10,11 @@
 #define SP_SECTION_DIP 22.f
 #define SP_FOOTER_DIP 34.f
 
+static inline bool spotlight_same_target(const wchar_t *pressed, const wchar_t *shown)
+{
+    return pressed[0] && !wcscmp(pressed, shown);
+}
+
 static inline bool spotlight_windows_options(bool internal_action, const wchar_t *path)
 {
     return !internal_action && path && path[0] && !wcsstr(path, L"://");

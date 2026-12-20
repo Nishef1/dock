@@ -35,6 +35,7 @@ static struct {
     Popup   *p;
     wchar_t  query[128];
     wchar_t  asked[128];
+    wchar_t  pressed_path[300];
     Row      rows[MAX_APPS + MAX_FILES];
     int      nrows, napps;
     int      sel, mode;
@@ -276,6 +277,7 @@ static void draw(Popup *p, Ui *u)
     if (wcscmp(S.query, S.asked) || previous_mode != S.mode) {
         wcscpy(S.asked, S.query);
         S.row_position_logged = false;
+        S.pressed_path[0] = 0;
         S.home_icon_rows = 0;
         S.sel = 0;
         if (S.query[0] && app.cfg.sr_enabled && (S.mode == SP_MODE_ALL || S.mode == SP_MODE_FILES)) index_query(S.query);
@@ -339,6 +341,7 @@ static void draw(Popup *p, Ui *u)
         y += 6.f;
     }
 
+    if (u->pressed) S.pressed_path[0] = 0;
     bool moved = fabsf(u->my - S.hover_y) > 0.5f;
     S.hover_y = u->my;
     int budget = 24;
@@ -397,9 +400,12 @@ static void draw(Popup *p, Ui *u)
             request_actions(p, r, (POINT){(LONG)u->mx, (LONG)u->my});
             u->again = true;
         }
+        if (inside && u->pressed && !u->consumed)
+            wcscpy(S.pressed_path, r->path);
         if (inside && u->released && !u->consumed) {
             u->consumed = true;
-            if (open_row(r, ctrl)) p->done = true;
+            if (spotlight_same_target(S.pressed_path, r->path) && open_row(r, ctrl))
+                p->done = true;
         }
         y += SP_ROW_DIP;
     }
@@ -445,7 +451,8 @@ static void draw(Popup *p, Ui *u)
     y += SP_FOOTER_DIP;
     p->h = y;
 
-    if (enter && S.nrows) {
+    if (u->released) S.pressed_path[0] = 0;
+    if (enter && S.nrows && !p->done && !S.context_pending) {
         if (open_row(&S.rows[S.sel], reveal)) p->done = true;
     }
 }
@@ -471,6 +478,7 @@ void spotlight_toggle(void)
     }
     memset(S.query, 0, sizeof S.query);
     memset(S.asked, 0, sizeof S.asked);
+    S.pressed_path[0] = 0;
     S.nrows = S.napps = S.sel = 0;
     S.mode = SP_MODE_ALL;
     S.hover_y = -1e9f;

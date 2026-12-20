@@ -20,6 +20,9 @@ int main(void)
     assert(!spotlight_windows_options(false, L"steam://run/420"));
     assert(!spotlight_windows_options(true, L"ms-settings:sound"));
     assert(!spotlight_windows_options(false, L""));
+    assert(spotlight_same_target(L"C:\\Apps\\Telegram.exe", L"C:\\Apps\\Telegram.exe"));
+    assert(!spotlight_same_target(L"C:\\Apps\\Telegram.exe", L"C:\\Apps\\Terminal.exe"));
+    assert(!spotlight_same_target(L"", L"C:\\Apps\\Telegram.exe"));
     assert(spotlight_width(1920.f) == 600.f);
     assert(spotlight_width(640.f) == 600.f);
     assert(spotlight_width(320.f) == 288.f);

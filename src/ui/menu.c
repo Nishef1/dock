@@ -27,6 +27,7 @@ typedef struct MenuCtx {
     int        n;
     int        sel;
     int        want_sub;
+    bool       task_manager_logged;
     int        hover_row;
     ULONGLONG  hover_since;
     float      lmx, lmy;
@@ -256,6 +257,13 @@ static void draw_menu(Popup *p, Ui *u)
         float full = it->sep ? m->sep_h : m->row_h;
         if (row < -0.01f || row + full > viewport + 0.01f) continue;
         float y = p->oy + (m->row_y[i] - m->scroll) * s;
+        if (o->bar && !m->task_manager_logged && !wcscmp(it->text, L"Task Manager") &&
+            GetEnvironmentVariableW(L"LITEDOCK_TRACE", NULL, 0)) {
+            POINT center = {(LONG)(x + w*0.5f), (LONG)(y + m->row_h*s*0.5f)};
+            ClientToScreen(p->hwnd, &center);
+            trace("system menu: Task Manager at %ld %ld", center.x, center.y);
+            m->task_manager_logged = true;
+        }
         if (it->sep) {
             ui_separator(u, x + 6.f * s, y + m->sep_h * s * 0.5f, w - 12.f * s);
             continue;
