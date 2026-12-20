@@ -1765,7 +1765,8 @@ static void CALLBACK tray_native_changed(HWINEVENTHOOK hook, DWORD event, HWND w
         (wnd != b.tray_shell && !IsChild(b.tray_shell, wnd)) ||
         !tray_should_refresh() ||
         (!IsWindowVisible(b.tray_shell) && !(event == EVENT_OBJECT_HIDE && wnd == b.tray_shell && object == OBJID_WINDOW))) return;
-    if (event != EVENT_OBJECT_SHOW && event != EVENT_OBJECT_HIDE &&
+    if (event != EVENT_OBJECT_CREATE && event != EVENT_OBJECT_DESTROY &&
+        event != EVENT_OBJECT_SHOW && event != EVENT_OBJECT_HIDE &&
         event != EVENT_OBJECT_REORDER && event != EVENT_OBJECT_STATECHANGE &&
         event != EVENT_OBJECT_NAMECHANGE && event != EVENT_OBJECT_VALUECHANGE) return;
     if (object == OBJID_CURSOR || object == OBJID_CARET) return;
@@ -1795,7 +1796,7 @@ static void tray_watch_sync(void)
     if (shell) GetWindowThreadProcessId(shell, &pid);
     if (!pid) return;
     b.tray_shell = shell;
-    b.tray_watch = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_VALUECHANGE, NULL,
+    b.tray_watch = SetWinEventHook(EVENT_OBJECT_CREATE, EVENT_OBJECT_VALUECHANGE, NULL,
                                    tray_native_changed, pid, 0,
                                    WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
 }
@@ -1807,7 +1808,7 @@ static void tray_schedule(void)
         int limit = (int)cfg()->mb_tray_limit;
         if (b.tray_n > limit) b.tray_n = limit;
         tray_watch_sync();
-        tray_mirror_request(b.hwnd, limit, true);
+        tray_mirror_request(b.hwnd, limit);
         SetTimer(b.hwnd, TIMER_TRAY, 4000, NULL);
     } else {
         KillTimer(b.hwnd, TIMER_TRAY);
@@ -2028,12 +2029,12 @@ static LRESULT CALLBACK bar_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             b.tray_change_pending = false;
             if (tray_should_refresh() && b.tray_shell) {
                 b.tray_changed_at = GetTickCount64();
-                tray_mirror_request(b.hwnd, (int)cfg()->mb_tray_limit, true);
+                tray_mirror_request(b.hwnd, (int)cfg()->mb_tray_limit);
             }
         } else if (wp == TIMER_TRAY) {
             if (tray_should_refresh()) {
                 tray_watch_sync();
-                tray_mirror_request(b.hwnd, (int)cfg()->mb_tray_limit, false);
+                tray_mirror_request(b.hwnd, (int)cfg()->mb_tray_limit);
             }
         } else if (wp == TIMER_TICK) {
             refresh_facts(false);

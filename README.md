@@ -108,9 +108,12 @@ Unrecognized entries or duplicate names do not hide anything.
 **Windows tray apps.** Visible third-party tray items appear as a group in the menu
 bar, without moving or hiding the Windows taskbar. Change their position using
 `tray`, limit the number of icons or turn the mirror off in **Menu bar**.
-The mirror uses Windows UI Automation; it reads only the visible notification
-area on a background worker. If the icon's pixels are covered, a generic button
-with its accessible name remains clickable. Activation requires a native default
+The mirror uses Windows UI Automation to refresh the list and artwork of visible
+notification area icons. For continuous updates, leave the Windows taskbar
+visible. Completely hiding the taskbar clears the mirrored icons. While an
+auto-hidden taskbar is off screen, the mirror waits for it to reappear.
+If an icon's pixels are covered, the mirror uses its last captured artwork or a
+generic button with its accessible name. Activation requires a native default
 action exposed by the app. The overflow arrow asks Windows to open its own
 hidden-icons panel; it does not copy those icons into LiteDock. Native app-specific
 right-click menus are opened only after a real right-click and only at a verified

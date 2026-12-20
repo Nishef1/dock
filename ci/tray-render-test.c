@@ -58,6 +58,8 @@ int main(void)
     assert(!tray_accept_snapshot(&shrink, false, 5, 0, 0));
     assert(!tray_accept_snapshot(&shrink, true, 5, 4, 2));
     assert(tray_accept_snapshot(&shrink, true, 5, 5, 3));
+    assert(!tray_accept_snapshot(&shrink, true, 1, 0, 0));
+    assert(tray_accept_snapshot(&shrink, true, 1, 0, 0));
     assert(tray_pixels_lightness(px, size) < 128);
     for (int i = 0; i < TRAY_PX * TRAY_PX; i++) px[i] = 0xffffffffu;
     assert(tray_pixels_lightness(px, TRAY_PX) == 255);
