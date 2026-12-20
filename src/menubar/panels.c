@@ -26,10 +26,13 @@ static Rgba col4(float r, float g, float b, float a) { Rgba c = { r, g, b, a }; 
 #define GL_SPEED     L"\xEC4A"
 #define GL_BALANCE   L"\xE9F5"
 #define GL_DEVICE    L"\xE772"
+#define GL_ACCESSIBILITY L"\xF158"
+#define GL_CAPTIONS      L"\xF159"
+#define GL_NEARBY        L"\xF15A"
 
 
 static struct {
-    int        view, root, cpu_thread_page;
+    int        view, root, cpu_thread_page, sound_parent, power_parent;
     Popup     *p;
     ULONGLONG  read_at;
     uint64_t   seek_token;
@@ -75,7 +78,7 @@ static const Config *cfg(void) { return &app.cfg; }
 static void read_system(void)
 {
     int view = S.view;
-    if (view == PANEL_CONTROL || view == PANEL_SOUND) S.have_audio = audio_get(&S.vol, &S.mute);
+    if (view == PANEL_CONTROL || view == PANEL_WINDOWS || view == PANEL_SOUND) S.have_audio = audio_get(&S.vol, &S.mute);
     if (view == PANEL_CONTROL) {
         battery_read(&S.bat);
         S.have_bright = display_brightness(&S.bright);
@@ -118,7 +121,10 @@ static void CALLBACK panel_first_read(HWND h, UINT msg, UINT_PTR id, DWORD time)
     popup_invalidate();
 }
 
-static void open_uri(const wchar_t *u) { ShellExecuteW(NULL, L"open", u, NULL, NULL, SW_SHOWNORMAL); }
+static bool open_uri(const wchar_t *u)
+{
+    return (INT_PTR)ShellExecuteW(NULL, L"open", u, NULL, NULL, SW_SHOWNORMAL) > 32;
+}
 
 static void go(int view)
 {
@@ -375,6 +381,115 @@ static float draw_media(Popup *p, Ui *u, float y, float width)
     return y + 130.f;
 }
 
+static bool draw_quick_sound(Popup *p, Ui *u, float y, float W)
+{
+    float s = u->s, ox = p->ox, oy = p->oy;
+#define PX(v) (ox + (v) * s)
+#define PY(v) (oy + (v) * s)
+    ui_card(u, PX(12), PY(y), (W - 24.f) * s, 66.f * s);
+    if (ui_link(u, 50, PX(26), PY(y + 18), L"Sound", (int)lroundf(12.5f * s), UI_LEFT)) {
+        S.sound_parent = S.view;
+        go(PANEL_SOUND);
+        return true;
+    }
+    if (S.have_audio) {
+        if (ui_round_button(u, 51, PX(W - 12 - 22), PY(y + 18), 11.f * s, S.mute ? GL_MUTE : GL_VOLUME, S.mute, true)) {
+            S.mute = !S.mute;
+            audio_set_mute(S.mute);
+        }
+        float v = S.mute ? 0.f : S.vol;
+        float sx = PX(54.f), sw = (W - 118.f)*s, sh = 22.f*s;
+        if (ui_slider_input(u, 52, sx, PY(y + 32), sw, sh, &v)) {
+            S.vol = v;
+            S.mute = false;
+            audio_set_volume(v);
+        }
+        float shown = animate_level(p, u, v, u->active == 52, &S.sound_visual, &S.sound_at);
+        ui_slider_draw(u, sx, PY(y + 32), sw, sh, NULL, shown);
+        panel_volume_icon(u->c, PX(35.f), PY(y + 43.f), s, shown, u->th.text);
+        draw_level_percent(u, PX(W - 24.f), PY(y + 43.f), v);
+    } else {
+        ui_draw_text(u->c, L"No sound output", PX(26), PY(y + 44), (int)lroundf(11.f * s), FW_NORMAL, u->th.text2, UI_LEFT, 0.f);
+    }
+#undef PX
+#undef PY
+    return false;
+}
+
+typedef struct WindowsControl {
+    const wchar_t *label, *glyph, *uri;
+    WORD modifier, key;
+    int panel;
+} WindowsControl;
+
+static const WindowsControl windows_controls[] = {
+    {L"Accessibility", GL_ACCESSIBILITY, L"ms-settings:easeofaccess-display", 0, 0, -1},
+    {L"Power", GL_POWER_PLUG, NULL, 0, 0, PANEL_BATTERY},
+    {L"Live captions", GL_CAPTIONS, NULL, VK_CONTROL, 'L', -1},
+    {L"Night light", GL_BRIGHTNESS, L"ms-settings:nightlight", 0, 0, -1},
+    {L"Nearby sharing", GL_NEARBY, L"ms-settings:nearbysharing", 0, 0, -1},
+    {L"Wired display", GL_MONITOR, NULL, 0, 'P', -1},
+    {L"Windows Settings", GL_SETTINGS, L"ms-settings:", 0, 0, -1}
+};
+
+static void choose_windows_control(Popup *p, int index)
+{
+    int panel = windows_controls[index].panel;
+    if (panel == PANEL_BATTERY) {
+        S.power_parent = S.view;
+        trace("control center: power opened from Windows controls");
+        go(panel);
+    } else {
+        p->result = index + 1;
+        p->done = true;
+    }
+}
+
+static void draw_windows_controls(Popup *p, Ui *u)
+{
+    float s = u->s, ox = p->ox, oy = p->oy;
+    const float width = 320.f, gap = 8.f, inset = 12.f, tile_h = 64.f;
+    p->w = width;
+    p->h = 307.f;
+    if (header(u, p, L"Windows Controls", 0, false, NULL)) {
+        go(PANEL_CONTROL);
+        return;
+    }
+    float tw = (width - inset*2.f - gap*2.f) / 3.f;
+    for (int i = 0; i < (int)ARRAYSIZE(windows_controls) - 1; i++) {
+        const WindowsControl *q = &windows_controls[i];
+        float x = ox + (inset + (i % 3)*(tw+gap))*s;
+        float y = oy + (61.f + (i / 3)*(tile_h+gap))*s;
+        float w = tw*s, h = tile_h*s, cx = x + w*.5f;
+        bool inside = ui_inside(u, x, y, w, h);
+        int id = 4600+i;
+        if (inside) u->hot = id;
+        if (inside && u->pressed && !u->consumed) { u->active = id; u->consumed = true; }
+        bool pressed = inside && u->active == id && u->down;
+        if (u->active == id && u->released) {
+            u->active = 0;
+            if (inside) {
+                choose_windows_control(p, i);
+                return;
+            }
+        }
+        UiMotion m = ui_control_motion(u, id, inside, pressed);
+        Rgba bg = u->th.tile;
+        bg.a = fminf(1.f, bg.a + .18f*m.hover + .14f*m.press);
+        canvas_rrect(u->c, x, y, w, h, 12.f*s, bg, u->th.sep, .65f*s);
+        ui_draw_glyph(u->c, q->glyph, cx, y+22.f*s, (int)lroundf((19.f-m.press)*s), u->th.accent);
+        ui_draw_text(u->c, q->label, cx, y+47.f*s, (int)lroundf(11.f*s), FW_SEMIBOLD,
+                     u->th.text, UI_CENTER, w-8.f*s);
+        if (q->panel == PANEL_BATTERY)
+            trace("control center: windows power %d %d", p->x+(int)lroundf(cx), p->y+(int)lroundf(y+h*.5f));
+    }
+    if (draw_quick_sound(p, u, 208.f, width)) return;
+    const int settings = (int)ARRAYSIZE(windows_controls) - 1;
+    if (ui_row(u, 4610, ox+12.f*s, oy+278.f*s, (width-24.f)*s, 24.f*s,
+               windows_controls[settings].glyph, windows_controls[settings].label, NULL, false, true, false))
+        choose_windows_control(p, settings);
+}
+
 static void draw_control(Popup *p, Ui *u)
 {
     float s = u->s, W = 320.f;
@@ -383,16 +498,23 @@ static void draw_control(Popup *p, Ui *u)
 #define PY(v) (oy + (v) * s)
     int wifi = radio_state(RADIO_WIFI), bt = radio_state(RADIO_BLUETOOTH);
 
+    const float start = 46.f;
+    if (ui_row(u, 4609, PX(12), PY(10), (W-24.f)*s, 30.f*s, GL_MONITOR,
+               L"Windows Controls", NULL, false, true, false)) {
+        go(PANEL_WINDOWS);
+        return;
+    }
+    trace("control center: windows tab %d %d", p->x+(int)lroundf(PX(W*.5f)), p->y+(int)lroundf(PY(25.f)));
     enum { R_ETH, R_WIFI, R_BT };
     int rows[3], nrows = 0;
     if (S.net.has_ethernet) rows[nrows++] = R_ETH;
     if (S.wifi_ok || wifi >= 0 || !S.net.has_ethernet) rows[nrows++] = R_WIFI;
     rows[nrows++] = R_BT;
     float cw = (W - 36.f) / 2.f, ch = 8.f + 60.f * (float)nrows;
-    ui_card(u, PX(12), PY(12), cw * s, ch * s);
+    ui_card(u, PX(12), PY(start), cw * s, ch * s);
     for (int row = 0; row < nrows; row++) {
         int kind = rows[row];
-        float cy = 12.f + 34.f + (float)row * 60.f;
+        float cy = start + 34.f + (float)row * 60.f;
         const wchar_t *title, *status, *glyph;
         wchar_t buf[96];
         bool on, can;
@@ -440,12 +562,12 @@ static void draw_control(Popup *p, Ui *u)
 
     float rx = 12.f + cw + 12.f;
     float th = (ch - 10.f) * 0.5f;
-    int t = ui_toggle_tile(u, 30, PX(rx), PY(12), cw * s, th * s, GL_MOON, L"Dark Mode", S.dark ? L"On" : L"Off", S.dark, true);
+    int t = ui_toggle_tile(u, 30, PX(rx), PY(start), cw * s, th * s, GL_MOON, L"Dark Mode", S.dark ? L"On" : L"Off", S.dark, true);
     if (t) { dark_mode_set(!S.dark); S.dark = !S.dark; }
     float ns = night_shift();
-    t = ui_toggle_tile(u, 31, PX(rx), PY(12 + th + 10), cw * s, th * s, GL_BRIGHTNESS, L"Night Shift", ns > 0 ? L"On" : L"Off", ns > 0, true);
+    t = ui_toggle_tile(u, 31, PX(rx), PY(start + th + 10), cw * s, th * s, GL_BRIGHTNESS, L"Night Shift", ns > 0 ? L"On" : L"Off", ns > 0, true);
     if (t) night_shift_set(ns > 0 ? 0.f : S.warm);
-    float y = 12.f + ch + 12.f;
+    float y = start + ch + 12.f;
 
     static bool awake, airplane, restore_wifi, restore_bt;
     float tile_h = 52.f;
@@ -498,27 +620,7 @@ static void draw_control(Popup *p, Ui *u)
                      FW_NORMAL, u->th.text2, UI_LEFT, (W - 52.f) * s);
     y += dh + 10.f;
 
-    ui_card(u, PX(12), PY(y), (W - 24.f) * s, 66.f * s);
-    if (ui_link(u, 50, PX(26), PY(y + 18), L"Sound", (int)lroundf(12.5f * s), UI_LEFT)) { go(PANEL_SOUND); return; }
-    if (S.have_audio) {
-        if (ui_round_button(u, 51, PX(W - 12 - 22), PY(y + 18), 11.f * s, S.mute ? GL_MUTE : GL_VOLUME, S.mute, true)) {
-            S.mute = !S.mute;
-            audio_set_mute(S.mute);
-        }
-        float v = S.mute ? 0.f : S.vol;
-        float sx = PX(54.f), sw = (W - 118.f)*s, sh = 22.f*s;
-        if (ui_slider_input(u, 52, sx, PY(y + 32), sw, sh, &v)) {
-            S.vol = v;
-            S.mute = false;
-            audio_set_volume(v);
-        }
-        float shown = animate_level(p, u, v, u->active == 52, &S.sound_visual, &S.sound_at);
-        ui_slider_draw(u, sx, PY(y + 32), sw, sh, NULL, shown);
-        panel_volume_icon(u->c, PX(35.f), PY(y + 43.f), s, shown, u->th.text);
-        draw_level_percent(u, PX(W - 24.f), PY(y + 43.f), v);
-    } else {
-        ui_draw_text(u->c, L"No sound output", PX(26), PY(y + 44), (int)lroundf(11.f * s), FW_NORMAL, u->th.text2, UI_LEFT, 0.f);
-    }
+    if (draw_quick_sound(p, u, y, W)) return;
     y += 76.f;
 
     y = draw_media(p, u, y, W);
@@ -532,7 +634,7 @@ static void draw_control(Popup *p, Ui *u)
             p->done = true;
             if (i == 0) { popup_cancel_all(); Sleep(120); send_chord(VK_LWIN, VK_SHIFT, 'S'); }
             else if (i == 1) LockWorkStation();
-            else if (i == 2) { p->done = false; go(PANEL_BATTERY); return; }
+            else if (i == 2) { p->done = false; S.power_parent = PANEL_CONTROL; go(PANEL_BATTERY); return; }
             else app_open_settings();
             return;
         }
@@ -707,7 +809,7 @@ static void draw_sound(Popup *p, Ui *u)
 {
     float s = u->s, W = panel_width(PANEL_SOUND), ox = p->ox, oy = p->oy;
     p->w = W;
-    if (header(u, p, L"Sound", 0, false, NULL)) { p->vsync = false; go(PANEL_CONTROL); return; }
+    if (header(u, p, L"Sound", 0, false, NULL)) { p->vsync = false; go(S.sound_parent); return; }
     float y = 62.f;
     if (S.have_audio) {
         float v = S.mute ? 0.f : S.vol;
@@ -825,7 +927,7 @@ static void draw_battery(Popup *p, Ui *u)
 {
     float s = u->s, W = 280.f, ox = p->ox, oy = p->oy;
     p->w = W;
-    if (header(u, p, S.bat.ups ? L"UPS" : L"Power", 0, false, NULL)) { go(PANEL_CONTROL); return; }
+    if (header(u, p, S.bat.ups ? L"UPS" : L"Power", 0, false, NULL)) { go(S.power_parent); return; }
     float y = 58.f;
     wchar_t big[32], line[96];
     if (S.bat.present) {
@@ -1756,7 +1858,7 @@ static void draw_ai_usage(Popup *p, Ui *u)
 static void draw(Popup *p, Ui *u)
 {
     S.p = p;
-    u->animate_controls = S.view == PANEL_CONTROL || S.view == PANEL_MEDIA;
+    u->animate_controls = S.view == PANEL_CONTROL || S.view == PANEL_WINDOWS || S.view == PANEL_MEDIA;
     p->vsync = false;
     if (!S.read_at) {
         if (S.first_read_pending || SetTimer(p->hwnd, 117, 35, panel_first_read)) {
@@ -1774,6 +1876,7 @@ static void draw(Popup *p, Ui *u)
     } else if (S.view == PANEL_WIFI && GetTickCount64() - S.read_at > 1800) read_system();
     switch (S.view) {
     case PANEL_CONTROL:   draw_control(p, u); break;
+    case PANEL_WINDOWS:   draw_windows_controls(p, u); break;
     case PANEL_MEDIA:     draw_media(p, u, 9.f, p->w); break;
     case PANEL_AI_USAGE:  draw_ai_usage(p, u); break;
     case PANEL_WIFI:      draw_wifi(p, u); break;
@@ -1799,6 +1902,7 @@ static void draw(Popup *p, Ui *u)
 int panel_show(int which, const PanelHost *h)
 {
     S.root = which;
+    S.sound_parent = S.power_parent = PANEL_CONTROL;
     S.target = h->target;
     S.keyboard_action = 0;
     S.cal_y = S.cal_m = S.cpu_thread_page = 0;
@@ -1835,7 +1939,13 @@ int panel_show(int which, const PanelHost *h)
     p.bar_hit = h->bar_hit;
     p.bar_ctx = h->bar_ctx;
     p.bar_current = h->bar_current;
-    popup_run(&p);
+    int result = popup_run(&p);
+    if (result > 0 && (unsigned)result <= ARRAYSIZE(windows_controls)) {
+        const WindowsControl *q = &windows_controls[result-1];
+        if (q->uri) {
+            if (!open_uri(q->uri)) open_uri(L"ms-settings:");
+        } else if (q->key) send_chord(VK_LWIN, q->modifier, q->key);
+    }
     if (S.keyboard_action == 1) {
         if (S.target && IsWindow(S.target)) SetForegroundWindow(S.target);
         keyboard_emoji();

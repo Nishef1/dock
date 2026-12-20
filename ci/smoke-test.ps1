@@ -498,6 +498,35 @@ if ($trayOverflow -and -not [W]::TrayOverflowVisible()) {
 }
 OpenBar "clock" "13-calendar" 460 520
 OpenBar "control" "14-control-center" 480 720
+
+$controlButton = BarItem "control"
+if (-not $controlButton) { Diagnose "Control Center button not found" }
+$beforeWindowsControls = @(Get-Content $env:LITEDOCK_TRACE).Count
+[W]::Click($controlButton[0], $controlButton[1])
+Start-Sleep -Milliseconds 600
+function ClickControlTrace($pattern, $after) {
+    for ($attempt = 0; $attempt -lt 24; $attempt++) {
+        $hit = Get-Content $env:LITEDOCK_TRACE | Select-Object -Skip $after |
+            Where-Object { $_ -match $pattern } | Select-Object -Last 1
+        if ($hit -match $pattern) {
+            [W]::Click([int]$Matches[1], [int]$Matches[2])
+            return
+        }
+        Start-Sleep -Milliseconds 150
+    }
+    Diagnose "A Control Center shortcut was missing: $pattern"
+}
+ClickControlTrace 'control center: windows tab (\d+) (\d+)' $beforeWindowsControls
+Start-Sleep -Milliseconds 600
+$windowsControls = WinRect "LiteDockPopup"
+if (-not $windowsControls) { Diagnose "Windows controls did not appear within Control Center" }
+Shot "14b-windows-controls" (Pad $windowsControls 12)
+ClickControlTrace 'control center: windows power (\d+) (\d+)' $beforeWindowsControls
+if (-not (WaitNoticeTrace "control center: power opened from Windows controls")) {
+    Diagnose "Power did not open as a Control Center subpanel"
+}
+[System.Windows.Forms.SendKeys]::SendWait("{ESC}")
+Start-Sleep -Milliseconds 500
 OpenBar "volume" "15-sound" 480 420
 OpenBar "wifi" "16-wifi" 480 420
 OpenBar "input" "17-keyboard" 420 360
