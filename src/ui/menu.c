@@ -401,8 +401,8 @@ static void draw_confirmation(Popup *p, Ui *u)
     if (u->key == VK_LEFT) v->selected = 1;
     if (u->key == VK_RIGHT) v->selected = 2;
     float width = (w - 46.f*s)*0.5f, row = y + 131.f*s;
-    if (confirm_button(u, 1, x + 18.f*s, row, L"Cancel", v->selected == 1)) p->result = 1;
-    if (confirm_button(u, 2, x + 28.f*s + width, row, v->action, v->selected == 2)) p->result = 2;
+    if (confirm_button(u, 1, x + 18.f*s, row, width, L"Cancel", v->selected == 1)) p->result = 1;
+    if (confirm_button(u, 2, x + 28.f*s + width, row, width, v->action, v->selected == 2)) p->result = 2;
     if (u->key == VK_RETURN || u->key == VK_SPACE) p->result = v->selected;
     if (p->result) p->done = true;
 }
