@@ -680,11 +680,12 @@ void index_query(const wchar_t *query)
 
 int index_results(SearchHit *out, int cap, wchar_t *for_query, int qcap)
 {
+    if (for_query && qcap > 0) for_query[0] = 0;
     if (!X.started) return 0;
     EnterCriticalSection(&X.qlock);
     int n = X.nhits < cap ? X.nhits : cap;
     memcpy(out, X.hits, (size_t)n * sizeof *out);
-    if (for_query) {
+    if (for_query && qcap > 0) {
         wcsncpy(for_query, X.done, (size_t)qcap - 1);
         for_query[qcap - 1] = 0;
     }

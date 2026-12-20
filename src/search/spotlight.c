@@ -72,7 +72,7 @@ static void refresh_rows(void)
     }
     S.napps = S.nrows;
     static SearchHit hits[HIT_MAX];
-    wchar_t for_q[128];
+    wchar_t for_q[128] = L"";
     bool files = S.query[0] && (S.mode == SP_MODE_ALL || S.mode == SP_MODE_FILES) && app.cfg.sr_enabled;
     int nh = files ? index_results(hits, HIT_MAX, for_q, 128) : 0;
     S.files_current = !files || !wcscmp(for_q, S.query);

@@ -1,6 +1,7 @@
 #include "menu.h"
 #include "menu_geometry.h"
 #include "app/app.h"
+#include "core/platform.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
