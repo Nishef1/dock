@@ -8,6 +8,15 @@
 #include <stdio.h>
 #include <stdarg.h>
 
+bool app_data_path(const wchar_t *relative, wchar_t out[PATH_CAP])
+{
+    PWSTR local = NULL;
+    if (FAILED(SHGetKnownFolderPath(&FOLDERID_LocalAppData, KF_FLAG_DEFAULT, NULL, &local)) || !local) return false;
+    int n = swprintf(out, PATH_CAP, L"%ls\\LiteDock%ls%ls", local, relative ? L"\\" : L"", relative ? relative : L"");
+    CoTaskMemFree(local);
+    return n > 0 && n < PATH_CAP;
+}
+
 UINT win_dpi(HWND h)
 {
     typedef UINT (WINAPI *Fn)(HWND);

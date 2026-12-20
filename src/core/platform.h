@@ -4,6 +4,7 @@
 #include "common.h"
 
 bool system_allows_transparency(void);
+bool app_data_path(const wchar_t *relative, wchar_t out[PATH_CAP]);
 
 #define PI_F 3.14159265f
 

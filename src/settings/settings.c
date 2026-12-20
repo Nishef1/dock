@@ -16,6 +16,7 @@
 #include <dwmapi.h>
 #include <commdlg.h>
 #include <shlobj.h>
+#include <shellapi.h>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -36,11 +37,11 @@
 enum {
     ID_CLOSE = 10, ID_MIN, ID_DEFAULTS, ID_EDITINI, ID_STARTUP, ID_FIND, ID_ADDFOLDER, ID_ADDGAMEFOLDER,
     ID_APP_ADD, ID_APP_SEPARATOR, ID_APP_DEL, ID_APP_UP, ID_APP_DOWN, ID_APP_ICON, ID_APP_ICON_RESET,
-    ID_QUERY = 80, ID_CATEGORY = 81, ID_NOTICE_PREVIEW = 82, ID_TRAY_COPY = 83,
+    ID_QUERY = 80, ID_CATEGORY = 81, ID_NOTICE_PREVIEW = 82, ID_TRAY_COPY = 83, ID_ICON_FOLDER = 84,
     ID_SIDE0 = 100, ID_APP0 = 300, ID_CTRL0 = 1000, ID_FIELD0 = 3000
 };
 
-enum { ACT_NONE, ACT_ENUM, ACT_FONT, ACT_DISPLAY, ACT_COLOR, ACT_CATEGORY, ACT_NOTICE_PREVIEW, ACT_TRAY_COPY, ACT_ADD_APP, ACT_ADD_SEPARATOR, ACT_CHOOSE_ICON, ACT_RESET_ICON, ACT_ADD_FOLDER, ACT_DEFAULTS, ACT_EDITINI, ACT_FIND, ACT_CLOSE, ACT_MIN };
+enum { ACT_NONE, ACT_ENUM, ACT_FONT, ACT_DISPLAY, ACT_COLOR, ACT_CATEGORY, ACT_NOTICE_PREVIEW, ACT_TRAY_COPY, ACT_ICON_FOLDER, ACT_ADD_APP, ACT_ADD_SEPARATOR, ACT_CHOOSE_ICON, ACT_RESET_ICON, ACT_ADD_FOLDER, ACT_DEFAULTS, ACT_EDITINI, ACT_FIND, ACT_CLOSE, ACT_MIN };
 
 static struct {
     HWND    wnd;
@@ -505,8 +506,11 @@ static float draw_settings_box(float bx, float y, float bw, int part, const wcha
                   (!searching || settings_match(w.query, L"Preview notification banner", search_group, "notice_preview"));
     bool tray_copy = part == 2 && group == GROUP_MENUBAR &&
                      (!searching || settings_match(w.query, L"Copy Tray Diagnostics", search_group, "tray_diagnostics"));
+    bool icons = group == GROUP_LOOK &&
+                 (!searching || settings_match(w.query, L"Open custom icon folder", search_group, "custom_icons"));
+    if (matched && icons) (*matched)++;
     if (matched) *matched += n + (startup ? 1 : 0) + (sample ? 1 : 0) + (tray_copy ? 1 : 0);
-    if (!n && !startup && !sample && !tray_copy) return y;
+    if (!n && !startup && !sample && !tray_copy && !icons) return y;
     if (heading || searching) {
         const wchar_t *title = searching ? search_group : heading;
         ui_draw_text(w.u.c, title, bx + S(3), y + S(9), (int)lroundf(S(12)),
@@ -517,7 +521,7 @@ static float draw_settings_box(float bx, float y, float bw, int part, const wcha
     for (int k = 0; k < n; k++) h += S(row_height(&kSettings[rows[k]]));
     if (startup) h += S(40);
     if (sample) h += S(40);
-    if (tray_copy) h += S(40);
+    if (tray_copy || icons) h += S(40);
     ui_card(&w.u, bx, y, bw, h);
     float ry = y;
     for (int k = 0; k < n; k++) {
@@ -536,6 +540,11 @@ static float draw_settings_box(float bx, float y, float bw, int part, const wcha
         if (mac_button(ID_NOTICE_PREVIEW, bx + S(14), ry + S(20), L"Preview Notification", NULL, false, 0.f))
             w.act = ACT_NOTICE_PREVIEW;
         ry += S(40);
+    }
+    if (icons) {
+        if (n) ui_separator(&w.u, bx + S(14), ry, bw - S(28));
+        if (mac_button(ID_ICON_FOLDER, bx + S(14), ry + S(20), L"Open custom icon folder", GL_FOLDER, false, 0.f))
+            w.act = ACT_ICON_FOLDER;
     }
     if (tray_copy) {
         if (n || sample) ui_separator(&w.u, bx + S(14), ry, bw - S(28));
@@ -898,6 +907,14 @@ static void run_action(void)
     w.act = ACT_NONE;
     switch (act) {
     case ACT_NOTICE_PREVIEW: notice_preview(); break;
+    case ACT_ICON_FOLDER: {
+        wchar_t root[PATH_CAP], folder[PATH_CAP];
+        if (app_data_path(NULL, root) && app_data_path(L"Icons", folder) &&
+            (CreateDirectoryW(root, NULL) || GetLastError() == ERROR_ALREADY_EXISTS) &&
+            (CreateDirectoryW(folder, NULL) || GetLastError() == ERROR_ALREADY_EXISTS))
+            ShellExecuteW(w.wnd, L"open", folder, NULL, NULL, SW_SHOWNORMAL);
+        break;
+    }
     case ACT_TRAY_COPY:
         w.tray_copy = tray_mirror_copy_diagnostics(w.wnd) ? 1 : -1;
         InvalidateRect(w.wnd, NULL, FALSE);

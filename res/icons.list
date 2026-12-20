@@ -1,123 +1,123 @@
-E701 regular/wifi-high
+E701 regular/wifi-high sfWifi
 E702 regular/bluetooth
-E706 regular/sun
-E708 regular/moon
-E709 regular/airplane
-E70D regular/caret-down
-E70E regular/caret-up
-E710 regular/plus
-E711 regular/x
-E713 regular/gear-six
-E721 regular/magnifying-glass
-E722 regular/camera
-E72B regular/caret-left
-E72C regular/arrow-clockwise
-E72E regular/lock
-E73E bold/check-bold
-E74F regular/speaker-slash
-E765 regular/keyboard
-E767 regular/speaker-high
-E768 fill/play-fill
-E769 fill/pause-fill
-E76B regular/caret-left
-E76C regular/caret-right
-E772 regular/devices
-E774 regular/globe
-E787 regular/calendar-blank
-E7E8 regular/power
-E7F4 regular/monitor
-E7F6 regular/headphones
-E81D regular/map-pin
-E83D regular/shield
-E83F regular/battery-full
-E892 fill/rewind-fill
-E893 fill/fast-forward-fill
+E706 regular/sun sfSunMax
+E708 regular/moon sfMoon
+E709 regular/airplane sfAirplane
+E70D regular/caret-down sfChevronDown
+E70E regular/caret-up sfChevronUp
+E710 regular/plus sfPlus
+E711 regular/x sfXmark
+E713 regular/gear-six sfGearshape
+E721 regular/magnifying-glass sfMagnifyingglass
+E722 regular/camera sfCamera
+E72B regular/caret-left sfChevronLeft
+E72C regular/arrow-clockwise sfArrowClockwise
+E72E regular/lock sfLock
+E73E bold/check-bold sfCheckmark
+E74F regular/speaker-slash sfSpeakerSlash
+E765 regular/keyboard sfKeyboard
+E767 regular/speaker-high sfSpeakerWave3
+E768 fill/play-fill sfPlayFill
+E769 fill/pause-fill sfPauseFill
+E76B regular/caret-left sfChevronLeft
+E76C regular/caret-right sfChevronRight
+E772 regular/devices sfMacbookAndIphone
+E774 regular/globe sfGlobe
+E787 regular/calendar-blank sfCalendar
+E7E8 regular/power sfPower
+E7F4 regular/monitor sfDisplay
+E7F6 regular/headphones sfHeadphones
+E81D regular/map-pin sfMappin
+E83D regular/shield sfShield
+E83F regular/battery-full sfBattery100percent
+E892 fill/rewind-fill sfBackwardFill
+E893 fill/fast-forward-fill sfForwardFill
 E8A9 regular/squares-four
-E945 fill/lightning-fill
-E993 regular/speaker-none
-E994 regular/speaker-low
-E995 regular/speaker-high
+E945 fill/lightning-fill sfBoltFill
+E993 regular/speaker-none sfSpeaker
+E994 regular/speaker-low sfSpeakerWave1
+E995 regular/speaker-high sfSpeakerWave3
 E9F5 regular/scales
-EC0A regular/leaf
-EC4A regular/gauge
-F101 regular/network
-F102 regular/cpu
-F103 regular/memory
-F104 regular/hard-drives
+EC0A regular/leaf sfLeaf
+EC4A regular/gauge sfGaugeOpen
+F101 regular/network sfNetwork
+F102 regular/cpu sfCpu
+F103 regular/memory sfMemorychip
+F104 regular/hard-drives sfInternaldrive
 F105 regular/graphics-card
-F106 regular/file
-F107 regular/folder
+F106 regular/file sfDocument
+F107 regular/folder sfFolder
 F108 regular/app-window
-F109 regular/arrow-up
-F10A regular/arrow-down
-F10B regular/wifi-slash
-F10C regular/network-slash
-F10D fill/wifi-high-fill
+F109 regular/arrow-up sfArrowUp
+F10A regular/arrow-down sfArrowDown
+F10B regular/wifi-slash sfWifiSlash
+F10C regular/network-slash sfNetworkSlash
+F10D fill/wifi-high-fill sfWifi
 F10E fill/bluetooth-fill
-F10F fill/moon-fill
-F110 regular/sliders-horizontal
-F111 regular/thermometer
-F112 regular/text-aa
-F113 regular/folder-open
-F114 regular/image
+F10F fill/moon-fill sfMoonFill
+F110 regular/sliders-horizontal sfSliderHorizontal3
+F111 regular/thermometer sfThermometerMedium
+F112 regular/text-aa sfTextformat
+F113 regular/folder-open sfFolder
+F114 regular/image sfPhoto
 F115 regular/music-note
-F116 regular/film-strip
-F117 regular/file-text
+F116 regular/film-strip sfFilm
+F117 regular/file-text sfDocument
 F118 regular/code
-F119 regular/archive
-F11A regular/arrow-square-out
-F11B regular/chart-bar
+F119 regular/archive sfArchivebox
+F11A regular/arrow-square-out sfSquareAndArrowUp
+F11B regular/chart-bar sfChartBar
 F11C regular/info
-F11D regular/command
-F11E regular/clock
-F11F regular/desktop
-F120 regular/paint-brush
-F121 regular/drop
-F122 regular/magnifying-glass-plus
-F123 regular/sparkle
-F124 regular/hand-pointing
+F11D regular/command sfCommand
+F11E regular/clock sfClock
+F11F regular/desktop sfDesktopcomputer
+F120 regular/paint-brush sfPaintbrush
+F121 regular/drop sfDrop
+F122 regular/magnifying-glass-plus sfPlusMagnifyingglass
+F123 regular/sparkle sfSparkles
+F124 regular/hand-pointing sfHandPointUp
 F125 regular/rows
-F126 regular/corners-out
+F126 regular/corners-out sfArrowUpLeftAndArrowDownRight
 F127 regular/rocket-launch
 F128 regular/squares-four
-F129 regular/user
-F12A regular/download-simple
-F12B regular/trash
-F130 fill/sun-fill
-F131 fill/moon-fill
-F132 fill/cloud-sun-fill
-F133 fill/cloud-moon-fill
-F134 fill/cloud-fill
-F135 fill/cloud-rain-fill
-F136 fill/cloud-snow-fill
-F137 fill/cloud-lightning-fill
-F138 fill/cloud-fog-fill
-F139 regular/caret-up-down
-F13A regular/minus
-F13B regular/arrow-counter-clockwise
-F140 regular/note-pencil
-F141 regular/calculator
+F129 regular/user sfPerson
+F12A regular/download-simple sfArrowDownToLine
+F12B regular/trash sfTrash
+F130 fill/sun-fill sfSunMaxFill
+F131 fill/moon-fill sfMoonFill
+F132 fill/cloud-sun-fill sfCloudSunFill
+F133 fill/cloud-moon-fill sfCloudMoonFill
+F134 fill/cloud-fill sfCloudFill
+F135 fill/cloud-rain-fill sfCloudRainFill
+F136 fill/cloud-snow-fill sfCloudSnowFill
+F137 fill/cloud-lightning-fill sfCloudBoltFill
+F138 fill/cloud-fog-fill sfCloudFogFill
+F139 regular/caret-up-down sfChevronUpChevronDown
+F13A regular/minus sfMinus
+F13B regular/arrow-counter-clockwise sfArrowCounterclockwise
+F140 regular/note-pencil sfSquareAndPencil
+F141 regular/calculator sfPlusForwardslashMinus
 F142 regular/terminal-window
-F143 bold/magnifying-glass-bold
-F144 fill/speaker-simple-high-fill
-F145 fill/speaker-simple-low-fill
-F146 fill/speaker-simple-none-fill
-F147 fill/speaker-simple-slash-fill
-F148 regular/envelope-simple
+F143 bold/magnifying-glass-bold sfMagnifyingglass
+F144 fill/speaker-simple-high-fill sfSpeakerWave3Fill
+F145 fill/speaker-simple-low-fill sfSpeakerWave1Fill
+F146 fill/speaker-simple-none-fill sfSpeakerFill
+F147 fill/speaker-simple-slash-fill sfSpeakerSlashFill
+F148 regular/envelope-simple sfEnvelope
 F149 regular/music-note
-F14A regular/plug
-F14B regular/speaker-simple-high
-F14C regular/push-pin
-F14D regular/eye-slash
-F14E regular/sign-out
-F14F regular/browsers
-F150 regular/plus-square
-F151 regular/x-circle
-F152 regular/minus-circle
-F153 regular/warning-octagon
-F154 regular/arrow-square-out
-F155 regular/folder-plus
-F156 regular/square-half-bottom
+F14A regular/plug sfPowerplug
+F14B regular/speaker-simple-high sfSpeakerWave2
+F14C regular/push-pin sfPin
+F14D regular/eye-slash sfEyeSlash
+F14E regular/sign-out sfRectanglePortraitAndArrowRight
+F14F regular/browsers sfRectangleOnRectangle
+F150 regular/plus-square sfPlusRectangle
+F151 regular/x-circle sfXmarkCircle
+F152 regular/minus-circle sfMinusCircle
+F153 regular/warning-octagon sfXmarkOctagon
+F154 regular/arrow-square-out sfArrowUpForwardApp
+F155 regular/folder-plus sfFolderBadgePlus
+F156 regular/square-half-bottom sfDockArrowDownRectangle
 F157 regular/bell
 F158 regular/person-arms-spread
 F159 regular/closed-captioning

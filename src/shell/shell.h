@@ -14,6 +14,8 @@ bool icon_from_image(Image *base, IconMips *out);
 const Image *icon_pick(const IconMips *m, float size);
 bool exe_description(const wchar_t *exe, wchar_t *out, int cap);
 void item_resolve(Item *it);
+typedef bool (*ShellAppVisitor)(const wchar_t *name, const wchar_t *path, void *ctx);
+void apps_visit_start(ShellAppVisitor visit, void *ctx);
 
 
 typedef struct ScanResult {

@@ -12,6 +12,39 @@
 static const GUID kIID_IPropStore = {0x886D8EEB,0x8CF2,0x4446,{0x8D,0x02,0xCD,0xBA,0x1D,0xBD,0xCF,0x99}};
 static const PROPERTYKEY kPKEY_AUMID = {{0x9F4C2855,0x9F79,0x4B39,{0xA8,0xD0,0xE1,0xD4,0x2D,0xE1,0xD5,0xF3}}, 5};
 
+static const GUID kBhidEnumItems = { 0x94f60519, 0x2850, 0x4924, { 0xaa, 0x5a, 0xd1, 0x5e, 0x84, 0x86, 0x80, 0x39 } };
+static const GUID kIidEnumShellItems = { 0x70629033, 0xe363, 0x4a28, { 0xa5, 0x67, 0x0d, 0xb7, 0x80, 0x06, 0xe6, 0xd7 } };
+static const GUID kIidShellItem = { 0x43826d1e, 0xe718, 0x42ee, { 0xbc, 0x55, 0xa1, 0xe2, 0x61, 0xc3, 0x7b, 0xfe } };
+
+void apps_visit_start(ShellAppVisitor visit, void *ctx)
+{
+    IShellItem *folder = NULL;
+    if (!visit || FAILED(SHCreateItemFromParsingName(L"shell:AppsFolder", NULL, &kIidShellItem, (void **)&folder)) || !folder)
+        return;
+    IEnumShellItems *en = NULL;
+    if (SUCCEEDED(IShellItem_BindToHandler(folder, NULL, &kBhidEnumItems, &kIidEnumShellItems, (void **)&en)) && en) {
+        IShellItem *it = NULL;
+        while (IEnumShellItems_Next(en, 1, &it, NULL) == S_OK && it) {
+            LPWSTR name = NULL, id = NULL;
+            IShellItem_GetDisplayName(it, SIGDN_NORMALDISPLAY, &name);
+            IShellItem_GetDisplayName(it, SIGDN_PARENTRELATIVEPARSING, &id);
+            bool more = true;
+            if (name && id) {
+                wchar_t path[PATH_CAP];
+                int len = swprintf(path, ARRAYSIZE(path), L"shell:AppsFolder\\%ls", id);
+                if (len > 0 && len < (int)ARRAYSIZE(path)) more = visit(name, path, ctx);
+            }
+            CoTaskMemFree(name);
+            CoTaskMemFree(id);
+            IShellItem_Release(it);
+            it = NULL;
+            if (!more) break;
+        }
+        IEnumShellItems_Release(en);
+    }
+    IShellItem_Release(folder);
+}
+
 typedef LONG (WINAPI *GetAumidFn)(HANDLE, UINT32 *, PWSTR);
 
 typedef struct ProcInfo {

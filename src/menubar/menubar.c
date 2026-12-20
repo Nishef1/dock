@@ -1257,8 +1257,7 @@ static void render(void)
             track.a *= .24f;
             float ph = fminf(21.f*s, H-4.f*s), left = e->x+3.f*s;
             canvas_rrect(c, left, cy-ph*.5f, e->w-6.f*s, ph, ph*.5f, tile, tile, 0.f);
-            ui_draw_glyph(c, e->index == 0 ? L"\xF11D" : GL_SPARKLE,
-                          left+10.f*s, cy, (int)lroundf(11.f*s), tint);
+            panel_ai_icon(c, provider, e->index, left+10.f*s, cy, fminf(14.f*s, ph-3.f*s), tint);
             float radius = fminf(6.f*s, (ph-4.f*s)*.5f);
             float ring_x = e->x+e->w-12.f*s;
             if (remaining >= 0 && remaining <= 15) tint = (Rgba){.98f,.35f,.31f,1.f};

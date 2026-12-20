@@ -289,6 +289,10 @@ app = shell:RecycleBinFolder
 
 **Now Playing** shows the current Windows media session in the center of the menu bar. Click the artwork and title to open its player beneath the bar. The player and Control Center share the same artwork, track controls and timeline. The player’s timeline follows Windows playback without needing the pointer over the panel; it repaints only the time and progress strip while playback advances. **Menu bar items → Show Now Playing in the center** controls the shortcut.
 
+**Use your own UI icons:** Open **Appearance → Open custom icon folder**, then copy your local outline SVGs into that folder and restart LiteDock. The loader recognizes the previous export names (for example, `sfSpeakerWave3Fill.svg` and `sfMagnifyingglass.svg`) and numbered files such as `E721.svg` from `res/icons.list`. Files stay on your PC. Only the open-license default icons are bundled; missing or invalid local icons fall back to those defaults.
+
+**AI app icons:** LiteDock uses the Windows-registered icons for installed Claude and Codex desktop apps when available. If only a CLI is installed, you can put your own `Claude.ico` or `Codex.ico` in the same local icon folder. Without a provider icon, the bar uses a text badge.
+
 **AI subscriptions** shows a ring and the tightest fresh quota for each supported provider detected on this PC. Click a ring to see all available windows and reset times. Undetected sources are hidden, and unavailable or expired readings are shown without a percentage. A short sound marks a drop to 15% remaining or below, or a refill confirmed by a fresh provider reading. **Menu bar items** controls visibility and lets you turn off **Play AI quota alerts**.
 
 - **Codex** reads the signed-in CLI's account limits through [Codex App Server](https://learn.chatgpt.com/docs/app-server). The background check uses the known per-user installation at most once every five minutes. A standalone executable found only on PATH must be connected by pressing Refresh first; this permission lasts for the current Dock session.

@@ -2,6 +2,7 @@
 #define LITEDOCK_PANELS_H
 
 #include "ui/popup.h"
+#include "system/ai_usage.h"
 
 enum {
     PANEL_CONTROL, PANEL_WIFI, PANEL_SOUND, PANEL_BLUETOOTH,
@@ -25,6 +26,7 @@ void stats_sparkline(Canvas *c, float x, float y, float w, float h,
 
 Rgba panel_load_color(float pct, Rgba accent);
 
+void panel_ai_icon(Canvas *c, const AiUsageProvider *provider, int kind, float cx, float cy, float size, Rgba color);
 void panel_volume_icon(Canvas *c, float x, float cy, float scale, float level, Rgba color);
 void panel_weather_icon(Canvas *c, float cx, float cy, float size, int code, bool day, Rgba col);
 

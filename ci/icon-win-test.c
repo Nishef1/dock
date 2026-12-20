@@ -1,3 +1,5 @@
+#include "ui/icons.h"
+#include "core/platform.h"
 #include "render/icon_source.h"
 #include "render/font.h"
 #ifdef NDEBUG
@@ -6,9 +8,59 @@
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
+#include <wchar.h>
+
+static wchar_t overrides[PATH_CAP];
+
+bool app_data_path(const wchar_t *relative, wchar_t out[PATH_CAP])
+{
+    if (!relative || wcscmp(relative, L"Icons") || !overrides[0]) return false;
+    wcscpy(out, overrides);
+    return true;
+}
+
+static void put_svg(const wchar_t *name, const char *svg)
+{
+    wchar_t path[PATH_CAP];
+    assert(swprintf(path, ARRAYSIZE(path), L"%ls\\%ls", overrides, name) > 0);
+    HANDLE f = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    assert(f != INVALID_HANDLE_VALUE);
+    DWORD done = 0, size = (DWORD)strlen(svg);
+    assert(WriteFile(f, svg, size, &done, NULL) && done == size);
+    CloseHandle(f);
+}
+
+static void test_overrides(void)
+{
+    wchar_t temp[MAX_PATH];
+    assert(GetTempPathW(ARRAYSIZE(temp), temp));
+    assert(swprintf(overrides, ARRAYSIZE(overrides), L"%lsLiteDockIconTest-%lu", temp, (unsigned long)GetCurrentProcessId()) > 0);
+    assert(CreateDirectoryW(overrides, NULL));
+    const char *square = "<svg width='16' height='16' xmlns='http://www.w3.org/2000/svg'><rect width='16' height='16'/></svg>";
+    put_svg(L"sfChevronDown.svg", square);
+    put_svg(L"E70E.svg", square);
+    put_svg(L"sfPlus.svg", "not an svg");
+    Mask m = {0};
+    assert(icon_mask(0xE70D, 16, &m) && m.a[17] > 220);
+    free(m.a);
+    assert(icon_mask(0xE70E, 16, &m) && m.a[17] > 220);
+    free(m.a);
+    assert(icon_mask(0xE710, 16, &m) && m.a[17] < 12 && m.a[8*16+8] > 20);
+    free(m.a);
+    const wchar_t *names[] = {L"sfChevronDown.svg", L"E70E.svg", L"sfPlus.svg"};
+    for (unsigned i = 0; i < ARRAYSIZE(names); i++) {
+        wchar_t path[PATH_CAP];
+        swprintf(path, ARRAYSIZE(path), L"%ls\\%ls", overrides, names[i]);
+        DeleteFileW(path);
+    }
+    RemoveDirectoryW(overrides);
+    puts("Local icon filename aliases, numeric overrides and malformed-SVG fallback passed.");
+}
 
 int main(void)
 {
+    test_overrides();
     BITMAPINFO bi = {0};
     bi.bmiHeader.biSize = sizeof bi.bmiHeader;
     bi.bmiHeader.biWidth = 16;

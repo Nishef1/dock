@@ -1,6 +1,8 @@
 #include "ai_usage.h"
 #include "core/platform.h"
 #include "ui/popup.h"
+#include "shell/shell.h"
+#include "render/canvas.h"
 #include <cJSON.h>
 #include <shlobj.h>
 #include <shlwapi.h>
@@ -35,11 +37,7 @@ int64_t ai_usage_now(void)
 
 bool ai_usage_path(const wchar_t *name, wchar_t out[PATH_CAP])
 {
-    PWSTR local = NULL;
-    if (FAILED(SHGetKnownFolderPath(&FOLDERID_LocalAppData, KF_FLAG_DEFAULT, NULL, &local)) || !local) return false;
-    int n = swprintf(out, PATH_CAP, L"%ls\\LiteDock%ls%ls", local, name ? L"\\" : L"", name ? name : L"");
-    CoTaskMemFree(local);
-    return n > 0 && n < PATH_CAP;
+    return app_data_path(name, out);
 }
 
 static const cJSON *field(const cJSON *item, const char *name)
@@ -272,6 +270,63 @@ static AiCodexState read_codex(AiUsageProvider *provider, bool use_path)
     return provider->windows ? AI_CODEX_READY : AI_CODEX_UNAVAILABLE;
 }
 
+typedef struct AiBrand {
+    bool found;
+    uint32_t icon[AI_ICON_SIDE * AI_ICON_SIDE];
+} AiBrand;
+
+static AiBrand brands[2];
+static ULONGLONG brand_updated;
+
+static bool extract_brand(const wchar_t *path, bool file, AiBrand *brand)
+{
+    IconMips icon = {0};
+    bool ok = file ? icon_load_file(path, AI_ICON_SIDE, &icon) : icon_load_without_shadow(path, AI_ICON_SIDE, &icon);
+    if (ok) {
+        const Image *image = icon_pick(&icon, AI_ICON_SIDE);
+        if (image && image->px) {
+            memset(brand->icon, 0, sizeof brand->icon);
+            blit_scaled(brand->icon, AI_ICON_SIDE, AI_ICON_SIDE, image, 0.f, 0.f, AI_ICON_SIDE, 1.f, 1.f);
+            brand->found = true;
+        }
+    }
+    icon_free(&icon);
+    return brand->found;
+}
+
+static bool read_start_brand(const wchar_t *name, const wchar_t *path, void *unused)
+{
+    (void)unused;
+    int index = !_wcsicmp(name, L"Codex") || !_wcsicmp(name, L"OpenAI Codex") ? 0 :
+                !_wcsicmp(name, L"Claude") || !_wcsicmp(name, L"Claude Desktop") ? 1 : -1;
+    if (index >= 0 && !brands[index].found) extract_brand(path, false, &brands[index]);
+    return !brands[0].found || !brands[1].found;
+}
+
+static void read_brands(AiUsage *next)
+{
+    ULONGLONG now = GetTickCount64();
+    if (!brand_updated || now-brand_updated >= 600000) {
+        brand_updated = now;
+        memset(brands, 0, sizeof brands);
+        const wchar_t *names[] = {L"Icons\\Codex.ico", L"Icons\\Claude.ico"};
+        HRESULT apt = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+        if (SUCCEEDED(apt)) {
+            for (int i = 0; i < (int)ARRAYSIZE(names); i++) {
+                wchar_t file[PATH_CAP];
+                if (app_data_path(names[i], file) && GetFileAttributesW(file) != INVALID_FILE_ATTRIBUTES)
+                    extract_brand(file, true, &brands[i]);
+            }
+            if (!brands[0].found || !brands[1].found) apps_visit_start(read_start_brand, NULL);
+            CoUninitialize();
+        }
+    }
+    for (int i = 0; i < (int)ARRAYSIZE(brands); i++) {
+        next->provider[i].have_icon = brands[i].found;
+        if (brands[i].found) memcpy(next->provider[i].icon, brands[i].icon, sizeof brands[i].icon);
+    }
+}
+
 static unsigned usage_alerts(AiUsage *next)
 {
     unsigned alerts = 0;
@@ -306,10 +361,15 @@ static DWORD WINAPI refresh_usage(void *context)
     read_imports(&next);
     next.provider[1].installed = next.provider[1].windows > 0 || claude_installed();
     if (job.codex) next.codex = read_codex(&next.provider[0], job.use_path);
+    read_brands(&next);
     AcquireSRWLockExclusive(&usage_lock);
     if (!job.codex) next.codex = snapshot.codex;
-    if (!job.codex || (next.codex == AI_CODEX_UNAVAILABLE && snapshot.provider[0].windows))
+    if (!job.codex || (next.codex == AI_CODEX_UNAVAILABLE && snapshot.provider[0].windows)) {
         next.provider[0] = snapshot.provider[0];
+        next.provider[0].have_icon = brands[0].found;
+        if (brands[0].found) memcpy(next.provider[0].icon, brands[0].icon, sizeof brands[0].icon);
+    }
+    for (int i = 0; i < (int)ARRAYSIZE(brands); i++) next.provider[i].installed |= next.provider[i].have_icon;
     unsigned alerts = usage_alerts(&next);
     snapshot = next;
     if (watch) PostMessageW(watch, WM_AI_USAGE_CHANGED, (WPARAM)alerts, 0);

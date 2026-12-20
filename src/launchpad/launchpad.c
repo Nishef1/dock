@@ -70,10 +70,6 @@ static struct {
 } L;
 
 
-static const GUID kBhidEnumItems = { 0x94f60519, 0x2850, 0x4924, { 0xaa, 0x5a, 0xd1, 0x5e, 0x84, 0x86, 0x80, 0x39 } };
-static const GUID kIidEnumShellItems = { 0x70629033, 0xe363, 0x4a28, { 0xa5, 0x67, 0x0d, 0xb7, 0x80, 0x06, 0xe6, 0xd7 } };
-static const GUID kIidShellItem = { 0x43826d1e, 0xe718, 0x42ee, { 0xbc, 0x55, 0xa1, 0xe2, 0x61, 0xc3, 0x7b, 0xfe } };
-
 static bool ends_with(const wchar_t *s, const wchar_t *tail)
 {
     size_t a = wcslen(s), b = wcslen(tail);
@@ -119,31 +115,19 @@ static void add_app(LpApp *list, int *n, const wchar_t *name, const wchar_t *pat
     if (art) wcsncpy(a->artwork, art, ARRAYSIZE(a->artwork) - 1);
 }
 
+typedef struct StartCatalog { LpApp *list; int *count; } StartCatalog;
+
+static bool add_start_app(const wchar_t *name, const wchar_t *path, void *context)
+{
+    StartCatalog *status = context;
+    if (!skip_entry(name, path)) add_app(status->list, status->count, name, path, false, NULL);
+    return *status->count < LP_MAX;
+}
+
 static void read_apps_folder(LpApp *list, int *n)
 {
-    IShellItem *folder = NULL;
-    if (FAILED(SHCreateItemFromParsingName(L"shell:AppsFolder", NULL, &kIidShellItem, (void **)&folder)) || !folder) return;
-    IEnumShellItems *en = NULL;
-    if (SUCCEEDED(IShellItem_BindToHandler(folder, NULL, &kBhidEnumItems, &kIidEnumShellItems, (void **)&en)) && en) {
-        IShellItem *it = NULL;
-        while (*n < LP_MAX && IEnumShellItems_Next(en, 1, &it, NULL) == S_OK && it) {
-            LPWSTR name = NULL, id = NULL;
-            IShellItem_GetDisplayName(it, SIGDN_NORMALDISPLAY, &name);
-            IShellItem_GetDisplayName(it, SIGDN_PARENTRELATIVEPARSING, &id);
-            if (name && id && !skip_entry(name, id)) {
-                wchar_t path[300];
-                _snwprintf(path, 299, L"shell:AppsFolder\\%ls", id);
-                path[299] = 0;
-                add_app(list, n, name, path, false, NULL);
-            }
-            CoTaskMemFree(name);
-            CoTaskMemFree(id);
-            IShellItem_Release(it);
-            it = NULL;
-        }
-        IEnumShellItems_Release(en);
-    }
-    IShellItem_Release(folder);
+    StartCatalog scan = {list, n};
+    apps_visit_start(add_start_app, &scan);
 }
 
 static bool local_folder(const wchar_t *path)

@@ -1,7 +1,6 @@
 #include "core/calendar.h"
 #include "panels.h"
 #include "app/app.h"
-#include "system/ai_usage.h"
 #include "system/system.h"
 #include "system/media.h"
 #include "system/sound_motion.h"
@@ -1877,6 +1876,17 @@ static void draw_usage_window(Ui *u, const AiUsageWindow *window, int64_t observ
     ui_draw_text(u->c, reset, x, y+23.f*s, caption_px, FW_NORMAL, u->th.text2, UI_LEFT, width);
 }
 
+void panel_ai_icon(Canvas *c, const AiUsageProvider *provider, int kind, float cx, float cy, float size, Rgba color)
+{
+    if (provider->have_icon) {
+        Image icon = {AI_ICON_SIDE, AI_ICON_SIDE, (uint32_t *)provider->icon};
+        canvas_image(c, &icon, cx-size*.5f, cy-size*.5f, size, 1.f, 1.f);
+        return;
+    }
+    const wchar_t *label = kind == 0 ? L"Cx" : kind == 1 ? L"Cl" : L"AI";
+    ui_draw_text(c, label, cx, cy, (int)lroundf(size*.72f), FW_SEMIBOLD, color, UI_CENTER, size);
+}
+
 static float draw_usage_provider(Popup *p, Ui *u, const AiUsage *usage, int index, int64_t now, float y)
 {
     const AiUsageProvider *provider = &usage->provider[index];
@@ -1888,7 +1898,8 @@ static float draw_usage_provider(Popup *p, Ui *u, const AiUsage *usage, int inde
     ui_card(u, x, top, width, height*s);
     int body = (int)lroundf(13.f*s), caption_px = (int)lroundf(10.5f*s);
     float left = x + 14.f*s, right = x + width - 14.f*s;
-    ui_draw_text(u->c, provider->name, left, top+19.f*s, body, FW_SEMIBOLD, u->th.text, UI_LEFT, width-128.f*s);
+    panel_ai_icon(u->c, provider, index, left+8.f*s, top+19.f*s, 16.f*s, u->th.text2);
+    ui_draw_text(u->c, provider->name, left+23.f*s, top+19.f*s, body, FW_SEMIBOLD, u->th.text, UI_LEFT, width-128.f*s);
     if (provider->windows) {
         ui_draw_text(u->c, source, right, top+19.f*s, caption_px, FW_MEDIUM, u->th.text2, UI_RIGHT, 0.f);
         for (int i = 0; i < provider->windows; i++)

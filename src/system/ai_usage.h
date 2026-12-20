@@ -8,6 +8,7 @@
 
 #define AI_USAGE_PROVIDERS 4
 #define AI_USAGE_WINDOWS 3
+#define AI_ICON_SIDE 24
 
 typedef struct AiUsageWindow {
     double used;
@@ -18,7 +19,8 @@ typedef struct AiUsageWindow {
 typedef struct AiUsageProvider {
     wchar_t name[40];
     int windows;
-    bool installed;
+    bool installed, have_icon;
+    uint32_t icon[AI_ICON_SIDE * AI_ICON_SIDE];
     int64_t observed_at;
     AiUsageWindow window[AI_USAGE_WINDOWS];
     AiQuota quota[AI_USAGE_WINDOWS];
