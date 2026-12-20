@@ -133,10 +133,11 @@ static void go(int view)
     if (S.p && S.view != view) popup_crossfade_from_current(S.p);
     S.view = view;
     S.seek_token = 0;
-    media_watch(view == PANEL_CONTROL);
+    media_watch(view == PANEL_CONTROL || view == PANEL_MEDIA);
     S.pass_for = -1;
     S.first_read_pending = false;
-    S.read_at = view == PANEL_CALENDAR || view == PANEL_WEATHER || view >= PANEL_STATS ? GetTickCount64() : 0;
+    S.read_at = view == PANEL_CALENDAR || view == PANEL_WEATHER || view == PANEL_MEDIA ||
+                view >= PANEL_STATS ? GetTickCount64() : 0;
     if (S.p) { S.p->dirty = true; S.p->ui.again = true; }
 }
 
@@ -292,26 +293,36 @@ static float draw_media(Popup *p, Ui *u, float y, float width)
 {
     MediaState a;
     media_state(&a);
+    bool expanded = S.view == PANEL_MEDIA;
+    if (expanded) {
+        wchar_t title[224], current[224];
+        swprintf(title, ARRAYSIZE(title), L"Now Playing%ls%ls", a.title[0] ? L" · " : L"", a.title);
+        GetWindowTextW(p->hwnd, current, ARRAYSIZE(current));
+        if (wcscmp(title, current)) SetWindowTextW(p->hwnd, title);
+    }
     float s = u->s, left = p->ox + 12.f*s, top = p->oy + y*s, w = (width - 24.f)*s;
-    ui_card(u, left, top, w, (a.token ? 120.f : 86.f)*s);
+    if (!expanded) ui_card(u, left, top, w, (a.token ? 120.f : 86.f)*s);
+    float extra = expanded ? 38.f*s : 0.f, art_side = (expanded ? 72.f : 34.f)*s;
     float icon_x = left + 12.f*s, icon_y = top + 11.f*s;
-    float title_x = left + 58.f*s;
+    float title_x = left + 58.f*s + extra;
     if (a.have_art) {
         Image art = { MEDIA_ART_SIDE, MEDIA_ART_SIDE, a.artwork };
-        canvas_image(u->c, &art, icon_x, icon_y, 34.f*s, 1.f, 1.f);
+        canvas_image(u->c, &art, icon_x, icon_y, art_side, 1.f, 1.f);
     } else {
-        disc(u->c, icon_x + 17.f*s, icon_y + 17.f*s, 17.f*s, u->th.tile_on);
-        ui_draw_glyph(u->c, GL_MUSIC_NOTE, icon_x + 17.f*s, icon_y + 17.f*s, (int)lroundf(18.f*s), u->th.text2);
+        float center = art_side*0.5f;
+        canvas_rrect(u->c, icon_x, icon_y, art_side, art_side, 11.f*s, u->th.tile_on, u->th.sep, 0.7f*s);
+        ui_draw_glyph(u->c, GL_MUSIC_NOTE, icon_x + center, icon_y + center,
+                      (int)lroundf((expanded ? 29.f : 18.f)*s), u->th.text2);
     }
-    float buttons_x = left + w*0.5f, buttons_y = top + 94.f*s;
-    int time_px = (int)lroundf(11.f*s), normal = (int)lroundf(13.f*s);
+    float buttons_x = left + w*0.5f, buttons_y = top + 94.f*s + extra;
+    float title_y = top + 21.f*s + extra*.38f, label_y = top + 39.f*s + extra*.49f;
+    float text_width = w - 70.f*s - extra;
+    int time_px = (int)lroundf(11.f*s), normal = (int)lroundf((expanded ? 17.f : 13.f)*s);
     if (!a.token) {
         const wchar_t *msg = !a.ready ? L"Finding media…" : a.connected ? L"No media shared with Windows" : L"Media controls unavailable";
-        ui_draw_text(u->c, L"Now Playing", title_x, top + 21.f*s, normal, FW_SEMIBOLD,
-                     u->th.text, UI_LEFT, w - 70.f*s);
-        ui_draw_text(u->c, msg, title_x, top + 39.f*s, time_px, FW_NORMAL,
-                     u->th.text2, UI_LEFT, w - 70.f*s);
-        media_buttons(u, &a, buttons_x, top + 65.f*s);
+        ui_draw_text(u->c, L"Now Playing", title_x, title_y, normal, FW_SEMIBOLD, u->th.text, UI_LEFT, text_width);
+        ui_draw_text(u->c, msg, title_x, label_y, time_px, FW_NORMAL, u->th.text2, UI_LEFT, text_width);
+        media_buttons(u, &a, buttons_x, expanded ? buttons_y : top + 65.f*s);
         return y + 96.f;
     }
     const wchar_t *source = media_source_name(a.source);
@@ -319,9 +330,9 @@ static float draw_media(Popup *p, Ui *u, float y, float width)
     if (a.rejected) wcscpy(label, L"The player did not accept the command");
     else if (a.artist[0]) swprintf(label, ARRAYSIZE(label), L"%ls  ·  %ls", source, a.artist);
     else swprintf(label, ARRAYSIZE(label), L"%ls", source);
-    ui_draw_text(u->c, a.title[0] ? a.title : L"Untitled media", title_x, top + 21.f*s, normal, FW_SEMIBOLD,
-                 u->th.text, UI_LEFT, w - (a.count > 1 ? 99.f : 70.f)*s);
-    ui_draw_text(u->c, label, title_x, top + 39.f*s, time_px, FW_NORMAL, u->th.text2, UI_LEFT, w - 70.f*s);
+    ui_draw_text(u->c, a.title[0] ? a.title : L"Untitled media", title_x, title_y, normal, FW_SEMIBOLD,
+                 u->th.text, UI_LEFT, text_width - (a.count > 1 ? 29.f*s : 0.f));
+    ui_draw_text(u->c, label, title_x, label_y, time_px, FW_NORMAL, u->th.text2, UI_LEFT, text_width);
     if (a.count > 1 && ui_round_button(u, 63, left + w - 22.f*s, top + 17.f*s, 12.f*s, GL_UPDOWN, false, true))
         media_action(a.token, MEDIA_SOURCE, 0);
 
@@ -335,7 +346,7 @@ static float draw_media(Popup *p, Ui *u, float y, float width)
     }
     if ((a.controls & MEDIA_BIT(MEDIA_SEEK)) && duration) {
         if (S.seek_token) t = S.seek_preview;
-        bool changed = ui_slider(u, 64, left + 12.f*s, top + 49.f*s, w - 24.f*s, 12.f*s, NULL, &t);
+        bool changed = ui_slider(u, 64, left + 12.f*s, top + 49.f*s + extra, w - 24.f*s, 12.f*s, NULL, &t);
         if (u->active == 64) { S.seek_token = a.token; S.seek_preview = t; }
         if (changed || S.seek_token) {
             int64_t target = media_seek(a.start, a.end, a.left, a.right, (double)t);
@@ -349,15 +360,15 @@ static float draw_media(Popup *p, Ui *u, float y, float width)
         if (u->active == 64) u->active = 0;
         S.seek_token = 0;
         float width = w - 24.f*s;
-        canvas_rrect(u->c, left + 12.f*s, top + 53.f*s, width, 4.f*s, 2.f*s, u->th.track, u->th.track, 0.f);
-        if (t > 0.f) canvas_rrect(u->c, left + 12.f*s, top + 53.f*s, width*t, 4.f*s, 2.f*s,
+        canvas_rrect(u->c, left + 12.f*s, top + 53.f*s + extra, width, 4.f*s, 2.f*s, u->th.track, u->th.track, 0.f);
+        if (t > 0.f) canvas_rrect(u->c, left + 12.f*s, top + 53.f*s + extra, width*t, 4.f*s, 2.f*s,
                                   u->th.text2, u->th.text2, 0.f);
     }
     wchar_t cur[24] = L"—", total[24] = L"—";
     if (a.have_time) time_label(elapsed, cur);
     if (duration) time_label(duration, total);
-    ui_draw_text(u->c, cur, left + 12.f*s, top + 74.f*s, time_px, FW_NORMAL, u->th.text2, UI_LEFT, 0.f);
-    ui_draw_text(u->c, total, left + w - 12.f*s, top + 74.f*s, time_px, FW_NORMAL, u->th.text2, UI_RIGHT, 0.f);
+    ui_draw_text(u->c, cur, left + 12.f*s, top + 74.f*s + extra, time_px, FW_NORMAL, u->th.text2, UI_LEFT, 0.f);
+    ui_draw_text(u->c, total, left + w - 12.f*s, top + 74.f*s + extra, time_px, FW_NORMAL, u->th.text2, UI_RIGHT, 0.f);
 
     media_buttons(u, &a, buttons_x, buttons_y);
     return y + 130.f;
@@ -686,6 +697,7 @@ static float panel_width(int view)
     case PANEL_KEYBOARD: return 260.f;
     case PANEL_CPU: case PANEL_MEMORY: case PANEL_GPU: case PANEL_DISK: return 330.f;
     case PANEL_SOUND: return 340.f;
+    case PANEL_MEDIA: return 356.f;
     default: return 300.f;
     }
 }
@@ -1646,7 +1658,7 @@ static void draw_stats(Popup *p, Ui *u)
 static void draw(Popup *p, Ui *u)
 {
     S.p = p;
-    u->animate_controls = S.view == PANEL_CONTROL;
+    u->animate_controls = S.view == PANEL_CONTROL || S.view == PANEL_MEDIA;
     p->vsync = false;
     if (!S.read_at) {
         if (S.first_read_pending || SetTimer(p->hwnd, 117, 35, panel_first_read)) {
@@ -1664,6 +1676,7 @@ static void draw(Popup *p, Ui *u)
     } else if (S.view == PANEL_WIFI && GetTickCount64() - S.read_at > 1800) read_system();
     switch (S.view) {
     case PANEL_CONTROL:   draw_control(p, u); break;
+    case PANEL_MEDIA:     draw_media(p, u, 9.f, p->w); break;
     case PANEL_WIFI:      draw_wifi(p, u); break;
     case PANEL_SOUND:     draw_sound(p, u); break;
     case PANEL_BLUETOOTH: draw_bluetooth(p, u); break;
@@ -1711,12 +1724,13 @@ int panel_show(int which, const PanelHost *h)
     p.anchor = h->anchor;
     p.place = POP_BELOW_RIGHT;
     if (which == PANEL_KEYBOARD) p.place = POP_BELOW;
+    if (which == PANEL_MEDIA) p.place = POP_BELOW_CENTER;
     p.w = panel_width(which);
-    p.h = which == PANEL_KEYBOARD ? 123.f + 27.f * (float)S.nkb : which == PANEL_SOUND
+    p.h = which == PANEL_MEDIA ? 169.f : which == PANEL_KEYBOARD ? 123.f + 27.f * (float)S.nkb : which == PANEL_SOUND
         ? 206.f + (S.have_audio ? 34.f : 0.f) + (S.nouts ? 29.f * (float)S.nouts : 28.f) : 200.f;
-    p.radius = 16.f;
+    p.radius = which == PANEL_MEDIA ? 23.f : 16.f;
     p.tick_ms = which == PANEL_SOUND ? 250 : 1000;
-    p.first_glass = true;
+    p.first_glass = which != PANEL_MEDIA;
     p.menubar_surface = h->bar != NULL;
     p.bar = h->bar;
     p.bar_hit = h->bar_hit;

@@ -10,7 +10,8 @@ enum {
     POP_RIGHT,
     POP_LEFT,
     POP_FULLSCREEN,
-    POP_CENTER
+    POP_CENTER,
+    POP_BELOW_CENTER
 };
 
 typedef struct Popup Popup;

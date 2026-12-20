@@ -3,6 +3,7 @@
 #include "ui/icons.h"
 #include "panels.h"
 #include "system/sound_motion.h"
+#include "system/media.h"
 #include "app/app.h"
 #include "settings/settings.h"
 #include "core/platform.h"
@@ -47,7 +48,7 @@
 typedef enum {
     EL_SYSTEM, EL_APPNAME, EL_MENU, EL_INPUT, EL_WEATHER, EL_BATTERY, EL_WIFI, EL_VOLUME,
     EL_SEARCH, EL_CONTROL, EL_CLOCK, EL_STATS, EL_DATE, EL_DATE_SOLAR, EL_TRAY_APP, EL_TRAY_OVERFLOW,
-    EL_WORKSPACE, EL_WORKSPACE_ADD
+    EL_WORKSPACE, EL_WORKSPACE_ADD, EL_MEDIA
 } ElKind;
 
 typedef WorkspaceApps WorkspaceSnapshot;
@@ -104,6 +105,9 @@ static struct {
     bool   charging;
     float  volume, volume_drawn;
     bool   volume_ready;
+    MediaState media;
+    bool   media_want;
+    float  media_amount, media_velocity;
     TrayMirrorEntry tray[TRAY_MIRROR_MAX];
     int    tray_n;
     bool   tray_overflow;
@@ -140,7 +144,9 @@ bool menubar_busy(void)
 {
     if (!b.shown) return false;
     float target = b.reveal_want ? 1.f : 0.f;
-    return b.dirty || b.need_capture || (cfg()->mb_volume && b.volume_drawn != b.volume) || (hiding() && fabsf(b.reveal - target) > 0.001f);
+    return b.dirty || b.need_capture || (cfg()->mb_volume && b.volume_drawn != b.volume) ||
+           b.media_amount != (b.media_want ? 1.f : 0.f) ||
+           (hiding() && fabsf(b.reveal - target) > 0.001f);
 }
 
 
@@ -616,12 +622,14 @@ static void layout_status_items(float *right, float floor, float gap)
 static MenuBarBands layout_pinned_status(float gap)
 {
     El *group[4] = {NULL, NULL, NULL, NULL};
+    El *media = NULL;
     int clock = cfg()->mb_clock_position, weather = cfg()->mb_weather_position;
     for (int i = 0; i < b.nel; i++) {
         El *e = &b.el[i];
         if (e->kind == EL_CLOCK) group[0] = e;
         else if (e->kind == EL_DATE_SOLAR) group[1] = e;
         else if (e->kind == EL_DATE) group[2] = e;
+        else if (e->kind == EL_MEDIA) media = e;
         else if (e->kind == EL_WEATHER && weather != BAR_POSITION_RIGHT) group[3] = e;
     }
     int zones[] = {clock, clock, clock, weather};
@@ -641,6 +649,12 @@ static MenuBarBands layout_pinned_status(float gap)
         group[i]->w = 0.f;
     }
     MenuBarBands bnd = menu_bar_bands((float)b.win_w, gap, widths[0], widths[1], widths[2]);
+    if (media) {
+        if (menu_bar_media_bands(&bnd, (float)b.win_w, gap, widths[BAR_POSITION_CENTER], media->w)) {
+            media->x = ((float)b.win_w - media->w) * 0.5f;
+            media->band = BAR_POSITION_CENTER;
+        } else media->w = 0.f;
+    }
     float x[3] = {bnd.start[0], bnd.start[1], bnd.start[2]};
     float clock_start = x[clock], clock_width = 0.f;
     for (int i = 0; i < (int)ARRAYSIZE(group); i++) {
@@ -808,11 +822,14 @@ static void rebuild(void)
         for (int i = b.tray_n - 1; i >= 0; i--) add(EL_TRAY_APP, L"", true, i, false);
         if (b.tray_overflow) add(EL_TRAY_OVERFLOW, GL_DOWN, true, 0, true);
     }
+    if (cfg()->mb_now_playing && (b.media_want || b.media_amount > 0.f))
+        add(EL_MEDIA, L"", true, 0, false);
 
     float s = b.s, gap = bar_gap();
     for (int i = 0; i < b.nel; i++) {
         El *e = &b.el[i];
         e->pad = gap;
+        if (e->kind == EL_MEDIA) { e->w = fminf(216.f*s, b.win_w*0.24f); continue; }
         if (e->kind == EL_SYSTEM) { e->w = roundf(px * 1.25f) + gap; continue; }
         if (status_control(e->kind)) {
             e->w = menu_bar_control_width(status_icon_size(), gap, s);
@@ -872,7 +889,7 @@ static void rebuild(void)
     if (b.log_layout) {
         static const char *names[] = { "system", "appname", "menu", "input", "weather", "battery", "wifi", "volume",
                                        "search", "control", "clock", "stats", "date", "persian-date", "tray-app", "tray-overflow",
-                                       "workspace", "workspace-add" };
+                                       "workspace", "workspace-add", "now-playing" };
         b.log_layout = false;
         trace("menubar layout begin");
         for (int i = 0; i < b.nel; i++)
@@ -1189,6 +1206,30 @@ static void render(void)
             canvas_rrect(c, cx - r, cy - r, 2.f * r, 2.f * r, r, none, text, fmaxf(1.4f, 1.7f * s));
             float r2 = r * 0.42f;
             canvas_rrect(c, cx - r2, cy - r2, 2.f * r2, 2.f * r2, r2, text, text, 0.f);
+            continue;
+        }
+        if (e->kind == EL_MEDIA) {
+            float amount = clampf(b.media_amount, 0.f, 1.f);
+            if (amount <= 0.f) continue;
+            float inset = e->w*0.12f*(1.f-amount);
+            float art_size = fminf(18.f*s, H-8.f*s), art_x = e->x+inset+10.f*s, hint = e->x+e->w-inset-14.f*s;
+            float ph = fminf(24.f*s, H-6.f*s);
+            Rgba plate = light_text ? (Rgba){0.f, 0.f, 0.f, 0.21f} : (Rgba){1.f, 1.f, 1.f, 0.45f};
+            Rgba edge = light_text ? (Rgba){1.f, 1.f, 1.f, 0.18f} : (Rgba){0.f, 0.f, 0.f, 0.12f};
+            plate.a *= amount;
+            edge.a *= amount;
+            text.a *= amount;
+            canvas_rrect(c, e->x+inset, cy-ph*.5f, e->w-2.f*inset, ph, ph*.5f, plate, edge, 0.65f*s);
+            if (b.media.have_art) {
+                Image art = { MEDIA_ART_SIDE, MEDIA_ART_SIDE, b.media.artwork };
+                canvas_image(c, &art, art_x, cy-art_size*.5f, art_size, amount, 1.f);
+            } else ui_draw_glyph(c, GL_MUSIC_NOTE, art_x+art_size*.5f, cy, (int)lroundf(art_size), text);
+            float x = art_x+art_size+7.f*s;
+            float room = hint-x-11.f*s;
+            if (room > 0.f)
+                ui_draw_text(c, b.media.title[0] ? b.media.title : L"Now Playing", x, cy,
+                             bar_text_size(EL_MENU), FW_SEMIBOLD, text, UI_LEFT, room);
+            ui_draw_glyph(c, b.open == i ? GL_UPDOWN : GL_DOWN, hint, cy, (int)lroundf(9.f*s), text);
             continue;
         }
         if (e->kind == EL_CONTROL) { draw_control_icon(c, e->x + e->w * 0.5f, cy, text); continue; }
@@ -1662,6 +1703,7 @@ static int open_one(int i, HWND target)
     case EL_WIFI:    next = panel_show(PANEL_WIFI, &ph); break;
     case EL_VOLUME:  next = panel_show(PANEL_SOUND, &ph); break;
     case EL_CONTROL: next = panel_show(PANEL_CONTROL, &ph); break;
+    case EL_MEDIA:   if (b.media_want) next = panel_show(PANEL_MEDIA, &ph); break;
     case EL_CLOCK:
     case EL_DATE:
     case EL_DATE_SOLAR: next = panel_show(PANEL_CALENDAR, &ph); break;
@@ -1985,6 +2027,18 @@ static LRESULT CALLBACK bar_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         else if (b.nel && b.el[0].kind == EL_SYSTEM) open_element(0);
         return 0;
     }
+    case WM_MEDIA_CHANGED:
+        if (b.shown && cfg()->mb_now_playing && !app.fullscreen) {
+            MediaState next;
+            media_state(&next);
+            bool had_media = b.media_want;
+            b.media_want = next.token && (next.title[0] || next.playing);
+            if (b.media_want) b.media = next;
+            if (!had_media && b.media_want) { b.log_layout = true; rebuild(); }
+            else if (had_media || b.media_want) b.dirty = true;
+            if (b.dirty) app_wake();
+        }
+        return 0;
     case WM_TRAY_MIRROR:
         if (wp && b.shown && cfg()->mb_tray_apps && !app.fullscreen) {
             TrayMirrorEntry next[TRAY_MIRROR_MAX];
@@ -2074,6 +2128,14 @@ static LRESULT CALLBACK backdrop_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 bool menubar_frame(float dt, bool dock_sliding)
 {
     if (!b.shown) return false;
+    float target_media = b.media_want ? 1.f : 0.f;
+    if (b.media_amount != target_media) {
+        float time = popup_anim_seconds();
+        if (time > 0.f) animate(&b.media_amount, &b.media_velocity, target_media, dt, time, false);
+        else { b.media_amount = target_media; b.media_velocity = 0.f; }
+        if (!b.media_amount) { b.log_layout = true; rebuild(); }
+        else b.dirty = true;
+    }
     if (cfg()->mb_volume && b.volume_drawn != b.volume) {
         b.volume_drawn = sound_motion(b.volume_drawn, b.volume, dt, false);
         b.dirty = true;
@@ -2119,6 +2181,11 @@ void menubar_theme_changed(void)
 void menubar_fullscreen_changed(void)
 {
     if (!b.shown) return;
+    media_watch_menubar(!app.fullscreen && cfg()->mb_now_playing ? b.hwnd : NULL);
+    if (app.fullscreen) {
+        b.media_want = false;
+        b.media_amount = b.media_velocity = 0.f;
+    }
     tray_schedule();
     if (app.fullscreen) {
         workspace_request(NULL, false);
@@ -2158,6 +2225,11 @@ void menubar_apply(void)
 {
     if (!b.hwnd) return;
     bool want = cfg()->mb_enabled;
+    media_watch_menubar(want && cfg()->mb_now_playing && !app.fullscreen ? b.hwnd : NULL);
+    if (!want || !cfg()->mb_now_playing) {
+        b.media_want = false;
+        b.media_amount = b.media_velocity = 0.f;
+    }
     if (want != b.shown) {
         b.shown = want;
         if (want) {
@@ -2245,6 +2317,7 @@ bool menubar_create(void)
 void menubar_destroy(void)
 {
     if (!b.hwnd) return;
+    media_watch_menubar(NULL);
     tray_watch_stop();
     tray_mirror_stop(true);
     workspace_request(NULL, false);

@@ -1,0 +1,43 @@
+#ifndef LITEDOCK_MOTION_H
+#define LITEDOCK_MOTION_H
+
+#include <math.h>
+#include <stdbool.h>
+
+static inline bool motion_spring(float *value, float *velocity, float target, float dt,
+                                 float frequency, float damping, float tolerance)
+{
+    float distance = *value - target;
+    float next, speed;
+    if (damping >= 1.f) {
+        float slope = *velocity + frequency * distance;
+        float decay = expf(-frequency * dt);
+        next = (distance + slope * dt) * decay;
+        speed = (slope - frequency * (distance + slope * dt)) * decay;
+    } else {
+        float decay_rate = damping * frequency;
+        float wave = frequency * sqrtf(1.f - damping*damping);
+        float cosine = cosf(wave * dt), sine = sinf(wave * dt);
+        float slope = (*velocity + decay_rate * distance) / wave;
+        float decay = expf(-decay_rate * dt);
+        next = (distance * cosine + slope * sine) * decay;
+        speed = wave * (-distance * sine + slope * cosine) * decay - decay_rate * next;
+    }
+    if (fabsf(next) <= tolerance && fabsf(speed) <= tolerance * frequency) {
+        *value = target;
+        *velocity = 0.f;
+        return false;
+    }
+    *value = target + next;
+    *velocity = speed;
+    return true;
+}
+
+static inline float motion_panel_progress(float time)
+{
+    if (time <= 0.f) return 0.f;
+    if (time >= 1.f) return 1.f;
+    return (1.f - (1.f + 8.f * time) * expf(-8.f * time)) / (1.f - 9.f * expf(-8.f));
+}
+
+#endif

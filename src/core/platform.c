@@ -1,4 +1,5 @@
 #include "platform.h"
+#include "motion.h"
 #include <dwmapi.h>
 #include <shlobj.h>
 #include <math.h>
@@ -183,30 +184,15 @@ void send_chord(WORD mod1, WORD mod2, WORD key)
 bool animate(float *v, float *vel, float target, float dt, float duration, bool spring)
 {
     if (duration < 0.01f) duration = 0.01f;
-    if (!spring) {
+    if (*v == target && (!vel || *vel == 0.f)) return false;
+    if (!vel) {
         float k = 1.f - expf(-dt * 4.f / duration);
         *v += (target - *v) * k;
-        if (vel) *vel = 0.f;
         if (fabsf(target - *v) < 0.002f) { *v = target; return false; }
         return true;
     }
-    float w = 2.f * PI_F / duration * 0.9f, z = 0.62f;
-    float vv = vel ? *vel : 0.f;
-    int steps = (int)ceilf(dt / (1.f / 240.f));
-    if (steps < 1) steps = 1;
-    float h = dt / (float)steps;
-    for (int i = 0; i < steps; i++) {
-        float a = w * w * (target - *v) - 2.f * z * w * vv;
-        vv += a * h;
-        *v += vv * h;
-    }
-    if (vel) *vel = vv;
-    if (fabsf(target - *v) < 0.002f && fabsf(vv) < 0.02f) {
-        *v = target;
-        if (vel) *vel = 0.f;
-        return false;
-    }
-    return true;
+    return motion_spring(v, vel, target, dt, (spring ? 1.8f*PI_F : 8.f) / duration,
+                         spring ? 0.62f : 1.f, 0.002f);
 }
 
 bool is_fullscreen_window(HWND fg)

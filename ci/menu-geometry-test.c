@@ -89,9 +89,13 @@ int main(void)
     assert(combined.left_start == 126.f && combined.left_end == 404.f);
     MenuBarBands shared_center = menu_bar_bands(1024.f, 8.f, 0.f, 310.f, 0.f);
     assert(shared_center.start[1] == 357.f && shared_center.right_start == 675.f);
+    assert(menu_bar_media_bands(&shared_center, 1024.f, 8.f, 120.f, 200.f));
+    assert(shared_center.start[1] == 284.f && shared_center.left_end == 276.f);
+    assert(shared_center.right_start == 620.f);
     MenuBarBands constrained = menu_bar_bands(250.f, 8.f, 70.f, 130.f, 30.f);
     assert(constrained.start[0] + 70.f <= constrained.start[1]);
     assert(constrained.start[1] + 130.f <= constrained.start[2]);
+    assert(!menu_bar_media_bands(&constrained, 250.f, 8.f, 130.f, 110.f));
     assert(menu_bar_separation(8.f, true, 0.f, 40.f) == 8.f);
     assert(menu_bar_separation(12.f, true, 0.f, 40.f) == 12.f);
     assert(menu_bar_separation(8.f, false, 0.f, 40.f) == 0.f);

@@ -1,11 +1,13 @@
 #ifndef DOCK_MEDIA_H
 #define DOCK_MEDIA_H
+#include "core/common.h"
 #include "media_model.h"
 #include <wchar.h>
 
 enum { MEDIA_PLAY = 1, MEDIA_PAUSE, MEDIA_TOGGLE, MEDIA_PREVIOUS, MEDIA_NEXT, MEDIA_SEEK, MEDIA_SOURCE };
 #define MEDIA_BIT(x) (1u << (x))
 #define MEDIA_ART_SIDE 48
+#define WM_MEDIA_CHANGED (WM_APP + 57)
 typedef struct {
     wchar_t title[200], artist[120], source[96];
     uint64_t token;
@@ -17,6 +19,7 @@ typedef struct {
 } MediaState;
 
 void media_watch(bool visible);
+void media_watch_menubar(HWND bar);
 void media_state(MediaState *state);
 bool media_action(uint64_t token, int action, int64_t target);
 int64_t media_now(void);

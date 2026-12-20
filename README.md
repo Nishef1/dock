@@ -285,8 +285,9 @@ app = shell:RecycleBinFolder
   later); temperatures are not shown, because Windows has no standard way to read them
   without a driver.
 
+**Now Playing** shows the current Windows media session in the center of the menu bar. Click the artwork and title to open its player beneath the bar. The player and Control Center share the same artwork, track controls and timeline. **Menu bar items → Show Now Playing in the center** controls the shortcut.
+
 **What Windows does not let a separate program do** (so these are not in Dock):
-- Show what is playing (song title, artwork) in the Control Center; the media keys work.
 - Turn Focus / Do Not Disturb, airplane mode or the built-in Night light on and off.
   The Control Center's Night Shift is Dock's own colour filter instead.
 - Connect a Bluetooth device from the list; the Bluetooth switch works, and the list

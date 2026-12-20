@@ -337,10 +337,10 @@ bool ui_slider_input(Ui *u, int id, float x, float y, float w, float h, float *v
 {
     bool inside = ui_inside(u, x, y, w, h);
     if (inside) u->hot = id;
-    if (inside && u->pressed && !u->consumed) { u->active = id; u->consumed = true; }
+    if (inside && u->pressed && !u->context_click && !u->consumed) { u->active = id; u->consumed = true; }
     bool changed = false;
     float v = clampf(*value, 0.f, 1.f);
-    if (u->active == id && u->down) {
+    if (u->active == id && (u->down || (u->released && !u->context_click))) {
         float nv = clampf((u->mx - x - h * 0.5f) / fmaxf(1.f, w - h), 0.f, 1.f);
         if (fabsf(nv - v) > 0.0005f) { v = nv; changed = true; }
     }

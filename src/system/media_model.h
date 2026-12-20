@@ -4,6 +4,30 @@
 #include <stdbool.h>
 #define MEDIA_SECOND INT64_C(10000000)
 
+typedef struct MediaCandidate {
+    uint64_t started;
+    bool playing;
+} MediaCandidate;
+
+static inline int media_choose(const MediaCandidate *list, int count, int previous, int system,
+                               int *manual, uint64_t selected_at)
+{
+    int best = 0;
+    for (int i = 0; i < count; i++) {
+        if (*manual >= 0 && i != *manual && list[i].playing && list[i].started > selected_at) *manual = -1;
+        MediaCandidate a = list[i], b = list[best];
+        if (a.playing != b.playing) {
+            if (a.playing) best = i;
+        } else if (a.playing && a.started != b.started) {
+            if (a.started > b.started) best = i;
+        } else if (i == previous || (best != previous && i == system) ||
+                   (best != previous && best != system && a.started > b.started)) {
+            best = i;
+        }
+    }
+    return count ? (*manual >= 0 ? *manual : best) : -1;
+}
+
 static inline int64_t media_elapsed(int64_t position, int64_t start, int64_t end,
                                    int64_t age, double rate, bool running)
 {

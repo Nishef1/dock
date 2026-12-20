@@ -31,7 +31,8 @@ enum {
 static struct {
     SRWLOCK lock;
     HANDLE wake;
-    bool visible, started;
+    bool panel, started;
+    HWND bar;
     unsigned generation;
     uint64_t serial, action_token;
     int action;
@@ -210,6 +211,44 @@ static void media_snapshot(MediaObject *session, MediaState *s, MediaObject **th
     drop(props); drop(op); drop(time); drop(controls); drop(rate); drop(playback);
 }
 
+typedef struct MediaHistory {
+    MediaObject *identity;
+    MediaCandidate state;
+} MediaHistory;
+
+static void release_history(MediaHistory *history, unsigned count)
+{
+    for (unsigned i = 0; i < count; i++) drop(history[i].identity);
+}
+
+static void observe_sessions(MediaObject **sessions, unsigned count, MediaHistory *history, unsigned previous,
+                             uint64_t *sequence, MediaCandidate *candidates)
+{
+    MediaHistory next[24] = {0};
+    for (unsigned i = 0; i < count; i++) {
+        MediaObject *playback = NULL;
+        int state = 0;
+        if (SUCCEEDED(out(sessions[i], ABI_PLAYBACK, &playback)) && playback) out(playback, 7, &state);
+        drop(playback);
+        MediaCandidate observed = {0};
+        MediaObject *identity = NULL;
+        if (SUCCEEDED(((Query)sessions[i]->v[0])(sessions[i], &unknown, (void **)&identity)) && identity) {
+            for (unsigned j = 0; j < previous; j++) {
+                if (history[j].identity != identity) continue;
+                observed = history[j].state;
+                break;
+            }
+        }
+        bool playing = state == 4;
+        if (previous && playing && !observed.playing) observed.started = ++*sequence;
+        observed.playing = playing;
+        candidates[i] = observed;
+        next[i] = (MediaHistory){identity, observed};
+    }
+    release_history(history, previous);
+    memcpy(history, next, count * sizeof *history);
+}
+
 static bool execute(MediaObject *session, const MediaState *s, int action, int64_t target)
 {
     static const int slots[] = {0, ABI_PLAY, ABI_PAUSE, ABI_TOGGLE, ABI_PREVIOUS, ABI_NEXT};
@@ -263,14 +302,17 @@ static DWORD WINAPI worker(void *arg)
     bool available = init && factory && make && del && raw && SUCCEEDED(init(1));
     MediaObject *manager = NULL, *held = NULL;
     unsigned generation = 0;
-    uint64_t token = 0, retry = 0;
+    uint64_t token = 0, retry = 0, sequence = 0, pinned_at = 0;
+    MediaHistory history[24];
+    unsigned history_count = 0;
     bool pinned = false, rejected = false, art_ready = false;
     uint64_t artwork_token = 0, art_retry = 0;
     wchar_t art_title[200] = L"", art_artist[120] = L"";
     uint32_t artwork[MEDIA_ART_SIDE * MEDIA_ART_SIDE];
     for (;;) {
         AcquireSRWLockExclusive(&m.lock);
-        bool visible = m.visible;
+        bool panel = m.panel;
+        bool visible = panel || m.bar;
         unsigned gen = m.generation;
         int action = m.action;
         uint64_t at = m.action_token;
@@ -279,6 +321,8 @@ static DWORD WINAPI worker(void *arg)
         ReleaseSRWLockExclusive(&m.lock);
         if (!visible || gen != generation) {
             drop(held); held = NULL;
+            release_history(history, history_count);
+            history_count = 0;
             pinned = rejected = false;
             token = retry = 0;
             generation = gen;
@@ -297,8 +341,8 @@ static DWORD WINAPI worker(void *arg)
         }
         next.connected = manager != NULL;
         MediaObject *current = NULL, *list = NULL, *items[24] = {0};
-        unsigned n = 0, selected = 0, current_idx = 0;
-        int held_idx = -1;
+        unsigned n = 0, selected = 0;
+        int held_idx = -1, current_idx = -1;
         if (manager) {
             out(manager, 6, &current);
             if (SUCCEEDED(out(manager, 7, &list)) && list) {
@@ -307,18 +351,29 @@ static DWORD WINAPI worker(void *arg)
                 for (UINT32 i = 0; i < size && n < ARRAYSIZE(items); i++) {
                     MediaObject *p = NULL;
                     if (FAILED(((At)list->v[6])(list, i, &p)) || !p) continue;
-                    if (same(p, current)) current_idx = n;
+                    if (same(p, current)) current_idx = (int)n;
                     if (same(p, held)) held_idx = (int)n;
                     items[n++] = p;
                 }
             }
-            if (!n && current) { items[n++] = current; current = NULL; }
+            if (!n && current) {
+                if (same(current, held)) held_idx = 0;
+                current_idx = 0;
+                items[n++] = current;
+                current = NULL;
+            }
         }
         if (n) {
-            selected = pinned && held_idx >= 0 ? (unsigned)held_idx : current_idx;
+            MediaCandidate candidates[ARRAYSIZE(history)];
+            observe_sessions(items, n, history, history_count, &sequence, candidates);
+            history_count = n;
+            int manual = pinned ? held_idx : -1;
+            selected = (unsigned)media_choose(candidates, (int)n, held_idx, current_idx, &manual, pinned_at);
+            pinned = manual >= 0;
             if (action == MEDIA_SOURCE && at == token && held_idx >= 0 && n > 1) {
                 selected = ((unsigned)held_idx + 1) % n;
                 pinned = true;
+                pinned_at = sequence;
             }
             bool unchanged = same(held, items[selected]);
             if (!unchanged) {
@@ -331,7 +386,7 @@ static DWORD WINAPI worker(void *arg)
             media_snapshot(held, &next, &thumbnail);
             if (action && action != MEDIA_SOURCE && at == token && unchanged) {
                 AcquireSRWLockShared(&m.lock);
-                bool valid = m.visible && generation == m.generation;
+                bool valid = (m.panel || m.bar) && generation == m.generation;
                 ReleaseSRWLockShared(&m.lock);
                 if (valid) {
                     rejected = !execute(held, &next, action, target);
@@ -359,38 +414,67 @@ static DWORD WINAPI worker(void *arg)
             if (art_ready) memcpy(next.artwork, artwork, sizeof artwork);
         } else {
             drop(held); held = NULL;
+            release_history(history, history_count);
+            history_count = 0;
             pinned = rejected = false;
             token = 0;
         }
         for (unsigned i = 0; i < n; i++) drop(items[i]);
         drop(list); drop(current);
         AcquireSRWLockExclusive(&m.lock);
-        bool redraw = false;
-        if (m.visible && generation == m.generation) {
+        bool redraw = false, redraw_panel = false;
+        HWND redraw_bar = NULL;
+        if ((m.panel || m.bar) && generation == m.generation) {
             redraw = visible_change(&m.state, &next) || action != 0;
             m.state = next;
+            if (redraw) {
+                redraw_panel = m.panel;
+                redraw_bar = m.bar;
+            }
         }
         ReleaseSRWLockExclusive(&m.lock);
-        if (redraw) popup_invalidate();
-        WaitForSingleObject(m.wake, 500);
+        if (redraw_panel) popup_invalidate();
+        if (redraw_bar) PostMessageW(redraw_bar, WM_MEDIA_CHANGED, 0, 0);
+        WaitForSingleObject(m.wake, panel ? 500 : next.token ? 1000 : 2000);
     }
+}
+
+static void watch_locked(bool was_active)
+{
+    bool active = m.panel || m.bar;
+    if (active != was_active) {
+        m.generation++;
+        m.state = (MediaState){0};
+        m.action = 0;
+    }
+    if (active && !m.started) {
+        if (!m.wake) m.wake = CreateEventW(NULL, FALSE, FALSE, NULL);
+        HANDLE thread = m.wake ? CreateThread(NULL, 0, worker, NULL, 0, NULL) : NULL;
+        if (thread) { CloseHandle(thread); m.started = true; }
+        else m.state.ready = true;
+    }
+    if (m.wake) SetEvent(m.wake);
 }
 
 void media_watch(bool visible)
 {
     AcquireSRWLockExclusive(&m.lock);
-    if (visible != m.visible) {
-        m.visible = visible;
-        m.generation++;
-        m.state = (MediaState){0};
-        m.action = 0;
-        if (visible && !m.started) {
-            if (!m.wake) m.wake = CreateEventW(NULL, FALSE, FALSE, NULL);
-            HANDLE thread = m.wake ? CreateThread(NULL, 0, worker, NULL, 0, NULL) : NULL;
-            if (thread) { CloseHandle(thread); m.started = true; }
-            else m.state.ready = true;
-        }
-        if (m.wake) SetEvent(m.wake);
+    if (visible != m.panel) {
+        bool active = m.panel || m.bar;
+        m.panel = visible;
+        watch_locked(active);
+    }
+    ReleaseSRWLockExclusive(&m.lock);
+}
+
+void media_watch_menubar(HWND bar)
+{
+    AcquireSRWLockExclusive(&m.lock);
+    if (bar != m.bar) {
+        bool active = m.panel || m.bar;
+        m.bar = bar;
+        watch_locked(active);
+        if (bar) PostMessageW(bar, WM_MEDIA_CHANGED, 0, 0);
     }
     ReleaseSRWLockExclusive(&m.lock);
 }
@@ -405,7 +489,7 @@ void media_state(MediaState *state)
 bool media_action(uint64_t token, int action, int64_t target)
 {
     AcquireSRWLockExclusive(&m.lock);
-    bool ok = m.visible && m.started && token && token == m.state.token && !m.action;
+    bool ok = (m.panel || m.bar) && m.started && token && token == m.state.token && !m.action;
     if (ok) {
         m.action_token = token;
         m.action = action;

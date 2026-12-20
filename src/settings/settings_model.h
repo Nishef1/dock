@@ -56,7 +56,8 @@ static inline int settings_section(const char *ini_section, const char *key, boo
     if (strncmp(key, "tray_", 4) == 0) return 2;
     if (strcmp(key, "drive_notices") == 0 || strncmp(key, "notice_", 7) == 0) return 3;
     if (strncmp(key, "show_", 5) == 0 || strncmp(key, "app_", 4) == 0 ||
-        strcmp(key, "volume_feedback") == 0 || strcmp(key, "status_order") == 0) return 1;
+        strcmp(key, "volume_feedback") == 0 || strcmp(key, "status_order") == 0 ||
+        strcmp(key, "now_playing") == 0) return 1;
     return 0;
 }
 

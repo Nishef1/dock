@@ -87,6 +87,17 @@ static inline MenuBarBands menu_bar_bands(float width, float inset, float left, 
     return b;
 }
 
+static inline bool menu_bar_media_bands(MenuBarBands *b, float width, float inset, float grouped, float media)
+{
+    float left = (width - media) * 0.5f;
+    float right = left + media;
+    float group_start = left - grouped - (grouped > 0.f ? inset : 0.f);
+    if (media <= 0.f || group_start < b->left_start + inset || right > b->right_end - inset) return false;
+    b->start[1] = group_start;
+    b->left_end = group_start - inset;
+    b->right_start = right + inset;
+    return true;
+}
 static inline float menu_bar_metric_padding(float gap, float scale)
 {
     return menu_bound(gap * 0.5f, 3.f*scale, 8.f*scale);

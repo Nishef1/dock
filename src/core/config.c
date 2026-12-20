@@ -112,6 +112,7 @@ const Setting kSettings[] = {
     { "menubar", "show_input_name", NULL, SET_BOOL, OFF(mb_input_name), 0, 0, 1, 1, "", NULL, NULL, L"Show keyboard layout name", GROUP_MENUBAR },
     { "menubar", "show_wifi", NULL, SET_BOOL, OFF(mb_wifi), 1, 0, 1, 1, "", NULL, NULL, L"Show network icon", GROUP_MENUBAR },
     { "menubar", "show_volume", NULL, SET_BOOL, OFF(mb_volume), 1, 0, 1, 1, "", NULL, NULL, L"Show sound icon", GROUP_MENUBAR },
+    { "menubar", "now_playing", NULL, SET_BOOL, OFF(mb_now_playing), 1, 0, 1, 1, "", NULL, NULL, L"Show Now Playing in the center", GROUP_MENUBAR },
     { "menubar", "volume_feedback", NULL, SET_BOOL, OFF(mb_volume_feedback), 1, 0, 1, 1, "", NULL, NULL, L"Feedback sound when adjusting volume", GROUP_MENUBAR },
     { "menubar", "show_search", NULL, SET_BOOL, OFF(mb_search), 1, 0, 1, 1, "", NULL, NULL, L"Show Spotlight icon", GROUP_MENUBAR },
     { "menubar", "show_control", NULL, SET_BOOL, OFF(mb_control), 1, 0, 1, 1, "", NULL, NULL, L"Show Control Center icon", GROUP_MENUBAR },

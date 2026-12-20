@@ -127,3 +127,8 @@ docs/                       this file and DEPENDENCIES.md
 - [GlassDock's banner design](https://github.com/leemadov/OpenDock/blob/3dfbb595b7b56ee2115c9bda351812a81b258724/src/Notify.cs)
   informed Dock's bounded stack. The optional companion still uses the Windows
   permission prompt to read new application notifications.
+- [Muelle's center island](https://github.com/crafter-station/Muelle/blob/59122d47625ec46aa87954d2c5323f05a0599195/apps/dock/src/menubar/render.rs)
+  informed the Now Playing shortcut and its top-center player. Both share the
+  Windows media-session worker with Control Center.
+  [Muelle's spring model](https://github.com/crafter-station/Muelle/blob/59122d47625ec46aa87954d2c5323f05a0599195/crates/muelle-core/src/spring.rs)
+  informed the frame-rate-independent cursor and window motion.

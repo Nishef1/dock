@@ -3,6 +3,7 @@
 #include "hide_policy.h"
 #include <dwmapi.h>
 #include "core/platform.h"
+#include "core/motion.h"
 #include "render/canvas.h"
 #include "render/icon_source.h"
 #include "ui/ui.h"
@@ -73,7 +74,7 @@ static struct {
 
     bool  hovering, tracking, menu_open, animating, dirty, edge_hover;
     bool  settings_listed;
-    float mouse_u, mouse_v;
+    float mouse_u, mouse_v, wave_u, wave_vel;
     float hover_amt, hover_vel, hide_amt, hide_vel, hide_target;
     uint64_t slide_start, slide_draw_max, slide_present_max, slide_first;
     unsigned slide_frames;
@@ -629,7 +630,9 @@ static void update_geometry(void)
         x = (d.mon.left + d.mon.right) / 2 - w / 2;
         y = area.bottom - h;
     }
-    d.mouse_u -= vertical() ? (float)(y - d.win_y) : (float)(x - d.win_x);
+    float shift = vertical() ? (float)(y - d.win_y) : (float)(x - d.win_x);
+    d.mouse_u -= shift;
+    d.wave_u -= shift;
     d.win_x = x;
     d.win_y = y;
     d.win_w = w;
@@ -786,7 +789,7 @@ static void render(void)
 
     float hover = clampf(d.hover_amt, 0.f, 1.06f);
     float su, sw;
-    layout(d.along * 0.5f, hover, d.mouse_u, true, &su, &sw);
+    layout(d.along * 0.5f, hover, d.dragging ? d.mouse_u : d.wave_u, true, &su, &sw);
     d.shelf_u = su;
     d.shelf_w = sw;
 
@@ -1013,6 +1016,15 @@ static void tick(float dt)
     float mag = c->magnify_speed / 1000.f;
     bool magnify = c->zoom_trigger ? d.pressed >= 0 || d.dragging || GetTickCount64() < d.zoom_until
                                    : d.hovering || d.dragging;
+    if (magnify && !d.dragging && d.M > d.B) {
+        float old = d.wave_u;
+        moving |= motion_spring(&d.wave_u, &d.wave_vel, d.mouse_u, dt,
+                                8.f / clampf(mag*0.37f, 0.045f, 0.14f), 1.f, 0.15f*d.scale);
+        if (old != d.wave_u) d.dirty = true;
+    } else if (d.dragging || d.hover_amt <= 0.f) {
+        d.wave_u = d.mouse_u;
+        d.wave_vel = 0.f;
+    }
     moving |= animate(&d.hover_amt, &d.hover_vel, magnify ? 1.f : 0.f, dt,
                       d.hovering ? mag : mag * 2.f, spring);
     float before = d.hide_amt;
@@ -2122,6 +2134,10 @@ static LRESULT CALLBACK dock_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             preview_hide();
         }
         if (d.dragging) drag_update();
+        if (!d.hovering && d.hover_amt <= 0.002f) {
+            d.wave_u = d.mouse_u;
+            d.wave_vel = 0.f;
+        }
         d.hovering = true;
         int recent_item = hit_test(d.mouse_u);
         if (!d.dragging && recent_item >= 0 && recent_item < d.count &&
@@ -2131,7 +2147,7 @@ static LRESULT CALLBACK dock_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         if (cfg()->autohide || d.overlaps_active) {
             KillTimer(h, TIMER_HIDE);
             KillTimer(h, TIMER_AUTOHIDE0);
-            d.hide_target = 0.f;
+            set_hide_target(0.f);
         }
         if (!cfg()->zoom_trigger || d.dragging || d.pressed >= 0 || hit_test(d.mouse_u) != d.hot ||
             d.hide_amt > 0.f || d.animating) {
@@ -2148,6 +2164,10 @@ static LRESULT CALLBACK dock_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 
     case WM_LBUTTONDOWN:
         set_mouse(lp);
+        if (d.hover_amt <= 0.002f) {
+            d.wave_u = d.mouse_u;
+            d.wave_vel = 0.f;
+        }
         KillTimer(h, TIMER_PREVIEW);
         d.pressed = hit_test(d.mouse_u);
         if (cfg()->zoom_trigger && d.pressed >= 0) d.zoom_until = GetTickCount64() + 170;

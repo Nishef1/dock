@@ -1,4 +1,5 @@
 #include "system/sound_motion.h"
+#include "core/motion.h"
 #undef NDEBUG
 #include <assert.h>
 int main(void)
@@ -15,5 +16,18 @@ int main(void)
     assert(sound_wave_alpha(0.5f, 2) == 0.f);
     assert(sound_wave_alpha(0.7f, 2) > 0.f && sound_wave_alpha(0.7f, 2) < 1.f);
     assert(sound_wave_alpha(1.f, 2) == 1.f);
+    float fast = 0.f, slow = 0.f, vf = 0.f, vs = 0.f;
+    for (int i = 0; i < 30; i++) {
+        float before = fast;
+        motion_spring(&fast, &vf, 1.f, 1.f/240.f, 36.f, 1.f, 0.0001f);
+        assert(fast >= before && fast <= 1.f);
+    }
+    for (int i = 0; i < 5; i++)
+        motion_spring(&slow, &vs, 1.f, 1.f/40.f, 36.f, 1.f, 0.0001f);
+    assert(fabsf(fast - slow) < 0.0001f);
+    assert(!motion_spring(&fast, &vf, 1.f, 4.f, 36.f, 1.f, 0.0001f));
+    assert(fast == 1.f && vf == 0.f);
+    assert(motion_panel_progress(0.f) == 0.f && motion_panel_progress(1.f) == 1.f);
+    assert(motion_panel_progress(0.5f) > 0.85f && motion_panel_progress(0.9f) < 1.f);
     return 0;
 }

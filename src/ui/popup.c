@@ -3,6 +3,7 @@
 #include "menu_geometry.h"
 #include "app/app.h"
 #include "core/platform.h"
+#include "core/motion.h"
 #include <windowsx.h>
 #include <dwmapi.h>
 #include <math.h>
@@ -146,6 +147,13 @@ static void layout(Popup *p)
     const RECT *a = &p->anchor;
     switch (p->place) {
     case POP_BELOW_RIGHT: bx = a->right - bw; by = a->bottom + gap; break;
+    case POP_BELOW_CENTER: {
+        int available = mon.right - mon.left - (int)lroundf(12.f*s);
+        if (available > 0 && bw > available) { bw = available; p->w = (float)bw / s; }
+        bx = (a->left + a->right - bw) / 2;
+        by = a->bottom + gap;
+        break;
+    }
     case POP_ABOVE:       bx = (a->left + a->right - bw) / 2; by = a->top - gap - bh; break;
     case POP_RIGHT:       bx = a->right + gap; by = a->top - (int)lroundf(6.f * s); break;
     case POP_LEFT:        bx = a->left - gap - bw; by = a->top - (int)lroundf(6.f * s); break;
@@ -223,7 +231,8 @@ bool popup_open(Popup *p)
     memset(&p->ui, 0, sizeof p->ui);
     p->ui.mx = p->ui.my = -1e6f;
     layout(p);
-    if (!p->plain && !p->first_glass && app.cfg.fast_popups && p->t < 1.f) p->t = 0.24f;
+    if (p->place != POP_BELOW_CENTER && !p->plain && !p->first_glass && app.cfg.fast_popups && p->t < 1.f)
+        p->t = 0.24f;
     DWORD ex = WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | (p->no_activate ? WS_EX_NOACTIVATE : 0);
     p->hwnd = CreateWindowExW(ex, L"LiteDockPopup", APP_NAME, WS_POPUP, p->x, p->y, p->cw, p->ch,
                               NULL, NULL, app.inst, NULL);
@@ -277,7 +286,8 @@ void popup_close(Popup *p)
             SetForegroundWindow(app.last_app);
         if (fade && p->on_alpha) p->on_alpha(p, -1);
         if (fade) {
-            int travel = (p->plain || p->parent) ? 0 : (int)lroundf(7.f * p->s), dx = 0, dy = 0;
+            int travel = (p->plain || p->parent) ? 0 : (int)lroundf((p->place == POP_BELOW_CENTER ? 13.f : 9.f)*p->s);
+            int dx = 0, dy = 0;
             switch (p->place) {
             case POP_ABOVE: dy = travel; break;
             case POP_RIGHT: dx = -travel; break;
@@ -329,8 +339,9 @@ static void advance(Popup *p)
 
 static void pose(Popup *p, int *x, int *y, int *alpha)
 {
-    float e = ease_out(p->t);
-    float d = (p->plain || p->parent) ? 0.f : (1.f - e) * 7.f * p->s;
+    bool island = p->place == POP_BELOW_CENTER;
+    float e = p->plain || p->parent ? ease_out(p->t) : motion_panel_progress(p->t);
+    float d = (p->plain || p->parent) ? 0.f : (1.f - e) * (island ? 13.f : 9.f) * p->s;
     int dx = 0, dy = 0;
     switch (p->place) {
     case POP_ABOVE: dy = (int)lroundf(d); break;
@@ -341,7 +352,7 @@ static void pose(Popup *p, int *x, int *y, int *alpha)
     }
     *x = p->x + dx;
     *y = p->y + dy;
-    *alpha = (int)lroundf(255.f * smooth_step(fminf(1.f, p->t)));
+    *alpha = (int)lroundf(255.f * smooth_step(fminf(1.f, p->t / (island ? 0.72f : 1.f))));
 }
 
 static void animate_frame(Popup *p)
@@ -687,12 +698,14 @@ static void feed(Popup *p, const MSG *m)
     case WM_LBUTTONDBLCLK:
         u->mx = (float)GET_X_LPARAM(m->lParam);
         u->my = (float)GET_Y_LPARAM(m->lParam);
+        u->context_click = false;
         u->down = u->pressed = true;
         SetCapture(p->hwnd);
         break;
     case WM_LBUTTONUP:
         u->mx = (float)GET_X_LPARAM(m->lParam);
         u->my = (float)GET_Y_LPARAM(m->lParam);
+        u->context_click = false;
         u->down = false;
         u->released = true;
         if (GetCapture() == p->hwnd) ReleaseCapture();
@@ -700,8 +713,8 @@ static void feed(Popup *p, const MSG *m)
     case WM_RBUTTONUP:
         u->mx = (float)GET_X_LPARAM(m->lParam);
         u->my = (float)GET_Y_LPARAM(m->lParam);
-        if (p->separate_context_click) u->context_click = true;
-        else u->pressed = u->released = true;
+        u->context_click = true;
+        if (!p->separate_context_click) u->pressed = u->released = true;
         break;
     case WM_MOUSEWHEEL:
         u->wheel += (float)GET_WHEEL_DELTA_WPARAM(m->wParam) / 120.f;
