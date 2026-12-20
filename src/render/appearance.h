@@ -42,6 +42,11 @@ static inline float appearance_fraction(float percent)
     return percent >= 100.f ? 1.f : percent / 100.f;
 }
 
+static inline float appearance_luma(float r, float g, float b)
+{
+    return 0.2126f * r + 0.7152f * g + 0.0722f * b;
+}
+
 static inline GlassParams appearance_glass(AppearanceSurface surface, int style, bool dark,
                                           float scale, float tint, float refraction, float highlight)
 {
@@ -50,19 +55,20 @@ static inline GlassParams appearance_glass(AppearanceSurface surface, int style,
     bool frosted = style == STYLE_FROSTED;
     GlassParams p = {dark, 0.f, 0.f, 0.f, 1.f, scale, 0.f};
     if (surface == SURFACE_DOCK) {
-        p.tint = milk * (frosted ? 1.6f : 0.75f) + (frosted ? 0.18f : 0.f);
-        p.refraction = bend * 10.f * scale * (frosted ? 0.3f : 1.f);
+        p.tint = milk * (frosted ? 1.6f : 0.80f) + (frosted ? 0.18f : 0.04f);
+        p.refraction = bend * (frosted ? 3.f : 9.f) * scale;
         p.highlight = shine;
-        p.saturation = dark ? 1.12f : 1.23f;
+        p.saturation = 1.15f;
     } else if (surface == SURFACE_MENUBAR) {
-        p.tint = (frosted ? 0.30f : 0.08f) + milk * 0.5f;
-        p.refraction = bend * 6.f * scale;
-        p.highlight = shine * 0.6f;
-        p.saturation = 1.5f;
+        p.tint = (frosted ? 0.34f : 0.12f) + milk * 0.65f;
+        p.refraction = bend * (frosted ? 2.2f : 7.f) * scale;
+        p.highlight = shine * (frosted ? 0.55f : 0.90f);
+        p.saturation = frosted ? 1.0f : 1.12f;
+        p.background_limit = dark ? 0.39f : 0.64f;
     } else {
         p.tint = (dark ? 0.40f : 0.48f) + milk * 0.25f;
         p.refraction = bend * 7.f * scale;
-        p.highlight = shine * 0.55f;
+            p.highlight = shine * 0.55f;
         p.saturation = 1.28f;
         if (style == STYLE_GLASS) {
             p.tint = (dark ? 0.16f : 0.20f) + milk * 0.52f;

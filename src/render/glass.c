@@ -179,18 +179,20 @@ void glass_rrect(Canvas *c, const Glass *g, int ox, int oy,
     float scale_y = glass_texel_scale(g->src.h, g->rc.bottom - g->rc.top);
     if (scale_x <= 0.f || scale_y <= 0.f) return;
 
-    float bevel = fmaxf(4.f * p->scale, fminf(r * 1.15f, hh));
-    float rim = fmaxf(1.f, 1.75f * p->scale);
+    float bevel = fminf(hh, clampf(r * 0.72f, 4.f * p->scale, 12.f * p->scale));
+    float rim = fmaxf(1.f, 1.4f * p->scale);
     const float lx = -0.42f, ly = -0.91f;
-    float tr, tg, tb;
-    if (p->dark) { tr = 0.09f; tg = 0.09f; tb = 0.11f; }
-    else         { tr = 1.f;   tg = 1.f;   tb = 1.f; }
+    float tr = p->dark ? 0.075f : 0.96f;
+    float tg = p->dark ? 0.085f : 0.98f;
+    float tb = p->dark ? 0.115f : 1.f;
     float tint = clampf(p->tint, 0.f, 1.f);
-    float fill_luma = 0.2126f * tr + 0.7152f * tg + 0.0722f * tb;
+    float fill_luma = appearance_luma(tr, tg, tb);
 
     for (int py = y0; py < y1; py++) {
         uint32_t *row = c->px + (size_t)py * (size_t)c->w;
         float fy = (float)py + 0.5f, dy = fy - cy, qy = fabsf(dy) - (hh - r);
+        float sheen = clampf(1.f - (fy - y) / h, 0.f, 1.f);
+        sheen *= sheen * p->highlight * (p->dark ? 0.055f : 0.12f);
         float sy = glass_texel_position(fy, sy0, scale_y);
         int src_y = (int)clampf(sy, 0.f, (float)(g->src.h - 1));
         const uint32_t *src_row = g->src.px + (size_t)src_y * (size_t)g->src.w;
@@ -207,6 +209,7 @@ void glass_rrect(Canvas *c, const Glass *g, int ox, int oy,
             float k = t < bevel ? 1.f - clampf(t, 0.f, bevel) / bevel : 0.f;
             float sx = glass_texel_position(fx, sx0, scale_x);
             float facing = 0.f;
+            bool refract = k > 0.f && p->refraction > 0.f;
             if (k > 0.f) {
                 float nx, ny;
                 if (corner) {
@@ -217,9 +220,12 @@ void glass_rrect(Canvas *c, const Glass *g, int ox, int oy,
                 if (dx < 0.f) nx = -nx;
                 if (dy < 0.f) ny = -ny;
                 facing = nx * lx + ny * ly;
-                float bend = p->refraction * k * k * (3.f - 2.f * k);
-                sample(&g->src, sx + nx * bend * scale_x, sy + ny * bend * scale_y, &cr, &cg, &cb);
-            } else {
+                if (refract) {
+                    float bend = p->refraction * k * k * (3.f - 2.f * k);
+                    sample(&g->src, sx + nx * bend * scale_x, sy + ny * bend * scale_y, &cr, &cg, &cb);
+                }
+            }
+            if (!refract) {
                 int x = (int)clampf(sx, 0.f, (float)(g->src.w - 1));
                 uint32_t p = src_row[x];
                 cr = (float)((p >> 16) & 255u) / 255.f;
@@ -227,32 +233,24 @@ void glass_rrect(Canvas *c, const Glass *g, int ox, int oy,
                 cb = (float)(p & 255u) / 255.f;
             }
 
-            float l = 0.2126f * cr + 0.7152f * cg + 0.0722f * cb;
+            float l = appearance_luma(cr, cg, cb);
             cr = clampf(l + (cr - l) * p->saturation, 0.f, 1.f);
             cg = clampf(l + (cg - l) * p->saturation, 0.f, 1.f);
             cb = clampf(l + (cb - l) * p->saturation, 0.f, 1.f);
 
-            float tt = clampf(tint + k * k * 0.10f * (p->dark ? 0.5f : 1.f), 0.f, 1.f);
-            tt = appearance_readable_tint(p, tt, l, fill_luma);
+            float tt = clampf(tint + sheen + k * k * 0.09f, 0.f, 1.f);
+            if (p->background_limit > 0.f)
+                tt = appearance_readable_tint(p, tt, appearance_luma(cr, cg, cb), fill_luma);
             cr += (tr - cr) * tt;
             cg += (tg - cg) * tt;
             cb += (tb - cb) * tt;
 
             float rimk = clampf(1.f - t / rim, 0.f, 1.f);
-            float spec = 0.f;
-            if (rimk > 0.f) {
-                float f1 = facing > 0.f ? facing : 0.f;
-                float f2 = facing < 0.f ? -facing : 0.f;
-                spec += rimk * rimk * (0.10f + 0.51f * f1 * f1 + 0.26f * f2 * f2);
-            }
-            if (k > 0.f && facing > 0.f) spec += 0.10f * k * k * facing;
-            spec *= p->highlight;
-            if (spec > 0.f) {
-                spec = clampf(spec, 0.f, 1.f);
-                cr += (1.f - cr) * spec;
-                cg += (1.f - cg) * spec;
-                cb += (1.f - cb) * spec;
-            }
+            float spec = rimk * rimk * (0.16f + 0.48f * facing * facing) * p->highlight;
+            float edge = facing >= 0.f ? 1.f : 0.10f;
+            cr += (edge - cr) * spec;
+            cg += (edge - cg) * spec;
+            cb += (edge - cb) * spec;
 
             if (cov >= 1.f) {
                 row[px] = 0xFF000000u | ((uint32_t)u8(cr) << 16) | ((uint32_t)u8(cg) << 8) | u8(cb);

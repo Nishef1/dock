@@ -147,6 +147,8 @@ typedef struct Ui {
     UiMotion motion[24];
 } Ui;
 
+void ui_card(Ui *u, float x, float y, float w, float h);
+
 static inline bool ui_inside(const Ui *u, float x, float y, float w, float h)
 {
     return u->mx >= x && u->mx < x + w && u->my >= y && u->my < y + h;

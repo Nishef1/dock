@@ -14,12 +14,12 @@ static Rgba rgba(float r, float g, float b, float a) { Rgba c = { r, g, b, a }; 
 void ui_theme(UiTheme *t, bool dark)
 {
     t->dark = dark;
-    t->accent = rgba(0.04f, 0.48f, 1.f, 1.f);
-    t->on_accent = rgba(1.f, 1.f, 1.f, 1.f);
     if (dark) {
+        t->accent = rgba(0.49f, 0.66f, 1.f, 1.f);
+        t->on_accent = rgba(0.06f, 0.10f, 0.19f, 1.f);
         t->text = rgba(1.f, 1.f, 1.f, 0.93f);
-        t->text2 = rgba(1.f, 1.f, 1.f, 0.58f);
-        t->text3 = rgba(1.f, 1.f, 1.f, 0.30f);
+        t->text2 = rgba(1.f, 1.f, 1.f, 0.76f);
+        t->text3 = rgba(1.f, 1.f, 1.f, 0.45f);
         t->hover = rgba(1.f, 1.f, 1.f, 0.10f);
         t->pressed = rgba(1.f, 1.f, 1.f, 0.18f);
         t->sep = rgba(1.f, 1.f, 1.f, 0.12f);
@@ -28,9 +28,11 @@ void ui_theme(UiTheme *t, bool dark)
         t->field = rgba(0.f, 0.f, 0.f, 0.28f);
         t->track = rgba(1.f, 1.f, 1.f, 0.16f);
     } else {
+        t->accent = rgba(0.16f, 0.35f, 0.82f, 1.f);
+        t->on_accent = rgba(1.f, 1.f, 1.f, 1.f);
         t->text = rgba(0.f, 0.f, 0.f, 0.86f);
-        t->text2 = rgba(0.f, 0.f, 0.f, 0.52f);
-        t->text3 = rgba(0.f, 0.f, 0.f, 0.26f);
+        t->text2 = rgba(0.f, 0.f, 0.f, 0.67f);
+        t->text3 = rgba(0.f, 0.f, 0.f, 0.40f);
         t->hover = rgba(0.f, 0.f, 0.f, 0.07f);
         t->pressed = rgba(0.f, 0.f, 0.f, 0.13f);
         t->sep = rgba(0.f, 0.f, 0.f, 0.10f);
@@ -58,7 +60,7 @@ static void resolve_fonts(void)
     if (want[0] && _wcsicmp(want, L"auto") && ui_font_exists(want))
         wcsncpy(g_font, want, 63);
     else
-        wcscpy(g_font, font_face(L"auto"));
+        wcscpy(g_font, L"auto");
     wcscpy(g_icon, L"Phosphor");
 }
 
@@ -163,26 +165,29 @@ void ui_panel_styled(Canvas *c, const Glass *g, int ox, int oy, float x, float y
                      float r, float s, int style)
 {
     bool dark = app.dark;
-    canvas_rrect_shadow(c, x, y, w, h, r, 23.f * s, 6.f * s, dark ? 0.45f : 0.24f);
+    canvas_rrect_shadow(c, x, y, w, h, r, 20.f * s, 5.f * s, dark ? 0.44f : 0.27f);
     bool glassy = g && g->src.px && g->clean && style != STYLE_SOLID;
     if (glassy) {
         GlassParams p = appearance_glass(SURFACE_POPUP, style, dark, s, app.cfg.tint,
                                           app.cfg.refraction, app.cfg.highlight);
         glass_rrect(c, g, ox, oy, x, y, w, h, r, &p);
+        if (style == STYLE_GLASS) return;
     } else {
-        Rgba fill = dark ? rgba(0.15f, 0.15f, 0.16f, 0.985f) : rgba(0.96f, 0.96f, 0.97f, 0.985f);
+        Rgba fill = dark ? rgba(0.105f, 0.12f, 0.16f, 0.96f) : rgba(0.96f, 0.975f, 0.995f, 0.96f);
         canvas_rrect(c, x, y, w, h, r, fill, fill, 0.f);
     }
     Rgba none = { 0, 0, 0, 0 };
     Rgba edge = dark ? rgba(1.f, 1.f, 1.f, 0.10f) : rgba(0.f, 0.f, 0.f, 0.08f);
     canvas_rrect(c, x, y, w, h, r, none, edge, fmaxf(1.f, 0.75f * s));
-    if (w > 8.f * s && h > 8.f * s) {
-        Rgba rim = rgba(1.f, 1.f, 1.f, dark ? 0.08f : 0.39f);
-        canvas_rrect(c, x + s, y + s, w - 2.f * s, h - 2.f * s,
-                     fmaxf(1.f, r - s), none, rim, fmaxf(1.f, 0.65f * s));
-    }
 }
 
+void ui_card(Ui *u, float x, float y, float w, float h)
+{
+    float s = u->s;
+    Rgba fill = u->th.dark ? rgba(0.15f, 0.18f, 0.24f, 0.69f) : rgba(1.f, 1.f, 1.f, 0.68f);
+    if (!u->th.dark) canvas_rrect_shadow(u->c, x, y, w, h, 14.f * s, 4.f * s, s, 0.10f);
+    canvas_rrect(u->c, x, y, w, h, 14.f * s, fill, u->th.sep, fmaxf(1.f, 0.75f * s));
+}
 
 void ui_panel(Canvas *c, const Glass *g, int ox, int oy, float x, float y, float w, float h,
               float r, float s)
@@ -210,7 +215,7 @@ bool ui_row(Ui *u, int id, float x, float y, float w, float h, const wchar_t *gl
     float s = u->s;
     bool inside = ui_inside(u, x, y, w, h);
     bool hi = enabled && (selected || inside);
-    if (hi) canvas_rrect(u->c, x, y, w, h, 5.f * s, u->th.accent, u->th.accent, 0.f);
+    if (hi) canvas_rrect(u->c, x, y, w, h, 8.f * s, u->th.accent, u->th.accent, 0.f);
     Rgba col = !enabled ? u->th.text3 : hi ? u->th.on_accent : u->th.text;
     Rgba col2 = !enabled ? u->th.text3 : hi ? u->th.on_accent : u->th.text2;
     int px = (int)lroundf(13.f * s);
@@ -372,7 +377,8 @@ bool ui_text_field(Ui *u, int id, float x, float y, float w, float h, wchar_t *b
         u->again = true;
     }
     Rgba bg = u->th.field;
-    canvas_rrect(u->c, x, y, w, h, 7.f * s, bg, focused ? u->th.accent : u->th.sep, focused ? fmaxf(1.f, 1.5f * s) : fmaxf(1.f, 0.75f * s));
+    canvas_rrect(u->c, x, y, w, h, fminf(h * 0.5f, 11.f * s), bg, focused ? u->th.accent : u->th.sep,
+                 focused ? fmaxf(1.f, 1.5f * s) : fmaxf(1.f, 0.75f * s));
     float tx = x + 9.f * s, cy = y + h * 0.5f;
     if (glyph) {
         ui_draw_glyph(u->c, glyph, tx + 6.f * s, cy, (int)lroundf(12.f * s), u->th.text2);
@@ -401,7 +407,7 @@ bool ui_text_field(Ui *u, int id, float x, float y, float w, float h, wchar_t *b
         }
         tw = ui_draw_text(u->c, t, tx, cy, px, FW_NORMAL, u->th.text, UI_LEFT, avail);
     } else if (placeholder) {
-        ui_draw_text(u->c, placeholder, tx, cy, px, FW_NORMAL, u->th.text3, UI_LEFT, x + w - tx - 8.f * s);
+        ui_draw_text(u->c, placeholder, tx, cy, px, FW_NORMAL, u->th.text2, UI_LEFT, x + w - tx - 8.f * s);
     }
     if (focused && (GetTickCount() / 530u) % 2u == 0u) {
         float cx = fminf(tx + tw + 1.f * s, x + w - 8.f * s);

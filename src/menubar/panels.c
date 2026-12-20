@@ -148,15 +148,6 @@ static void draw_level_percent(Ui *u, float right, float cy, float level)
 }
 
 
-static void card(Ui *u, float x, float y, float w, float h)
-{
-    bool dark = u->th.dark;
-    Rgba fill = dark ? col4(0.13f, 0.17f, 0.24f, 0.75f) : col4(1.f, 1.f, 1.f, 0.63f);
-    Rgba edge = dark ? col4(0.81f, 0.89f, 1.f, 0.12f) : col4(0.27f, 0.33f, 0.44f, 0.20f);
-    if (!dark) canvas_rrect_shadow(u->c, x, y, w, h, 13.f*u->s, 4.f*u->s, 1.5f*u->s, 0.14f);
-    canvas_rrect(u->c, x, y, w, h, 13.f * u->s, fill, edge, fmaxf(1.f, 0.75f * u->s));
-}
-
 static bool pswitch(Ui *u, int id, float x, float cy, bool on, bool enabled)
 {
     float s = u->s, w = 34.f * s, h = 20.f * s, y = cy - h * 0.5f;
@@ -296,7 +287,7 @@ static float draw_media(Popup *p, Ui *u, float y, float width)
     MediaState a;
     media_state(&a);
     float s = u->s, left = p->ox + 12.f*s, top = p->oy + y*s, w = (width - 24.f)*s;
-    card(u, left, top, w, (a.token ? 120.f : 86.f)*s);
+    ui_card(u, left, top, w, (a.token ? 120.f : 86.f)*s);
     float icon_x = left + 12.f*s, icon_y = top + 11.f*s;
     float title_x = left + 58.f*s;
     if (a.have_art) {
@@ -380,7 +371,7 @@ static void draw_control(Popup *p, Ui *u)
     if (S.wifi_ok || wifi >= 0 || !S.net.has_ethernet) rows[nrows++] = R_WIFI;
     rows[nrows++] = R_BT;
     float cw = (W - 36.f) / 2.f, ch = 8.f + 60.f * (float)nrows;
-    card(u, PX(12), PY(12), cw * s, ch * s);
+    ui_card(u, PX(12), PY(12), cw * s, ch * s);
     for (int row = 0; row < nrows; row++) {
         int kind = rows[row];
         float cy = 12.f + 34.f + (float)row * 60.f;
@@ -440,7 +431,7 @@ static void draw_control(Popup *p, Ui *u)
 
     bool warm_row = night_shift() > 0;
     float dh = 34.f + (S.have_bright ? 32.f : 0.f) + (warm_row ? 32.f : 0.f) + (!S.have_bright && !warm_row ? 18.f : 0.f);
-    card(u, PX(12), PY(y), (W - 24.f) * s, dh * s);
+    ui_card(u, PX(12), PY(y), (W - 24.f) * s, dh * s);
     ui_draw_text(u->c, L"Display", PX(26), PY(y + 18), (int)lroundf(12.5f * s), FW_SEMIBOLD, u->th.text, UI_LEFT, 0.f);
     float sy = y + 32.f;
     if (S.have_bright) {
@@ -467,7 +458,7 @@ static void draw_control(Popup *p, Ui *u)
                      FW_NORMAL, u->th.text2, UI_LEFT, (W - 52.f) * s);
     y += dh + 10.f;
 
-    card(u, PX(12), PY(y), (W - 24.f) * s, 66.f * s);
+    ui_card(u, PX(12), PY(y), (W - 24.f) * s, 66.f * s);
     if (ui_link(u, 50, PX(26), PY(y + 18), L"Sound", (int)lroundf(12.5f * s), UI_LEFT)) { go(PANEL_SOUND); return; }
     if (S.have_audio) {
         if (ui_round_button(u, 51, PX(W - 12 - 22), PY(y + 18), 11.f * s, S.mute ? GL_MUTE : GL_VOLUME, S.mute, true)) {
@@ -1001,7 +992,7 @@ static void draw_weather(Popup *p, Ui *u)
             ui_draw_text(u->c, l2, ox + 18.f * s, oy + (y + 60.f) * s, (int)lroundf(11.f * s), FW_NORMAL, u->th.text2, UI_LEFT, (W - 36.f) * s);
             y += 76.f;
             if (w.nhours) {
-                card(u, ox + 12.f * s, oy + y * s, (W - 24.f) * s, 76.f * s);
+                ui_card(u, ox + 12.f * s, oy + y * s, (W - 24.f) * s, 76.f * s);
                 float hw = (W - 24.f) / (float)w.nhours;
                 for (int i = 0; i < w.nhours; i++) {
                     float cx = ox + (12.f + hw * ((float)i + 0.5f)) * s;
@@ -1022,7 +1013,7 @@ static void draw_weather(Popup *p, Ui *u)
                 }
                 float span = fmaxf(1.f, hi_all - lo_all);
                 static const wchar_t *dn[7] = { L"Sun", L"Mon", L"Tue", L"Wed", L"Thu", L"Fri", L"Sat" };
-                card(u, ox + 12.f * s, oy + y * s, (W - 24.f) * s, (8.f + 26.f * (float)w.ndays) * s);
+                ui_card(u, ox + 12.f * s, oy + y * s, (W - 24.f) * s, (8.f + 26.f * (float)w.ndays) * s);
                 y += 4.f;
                 for (int i = 0; i < w.ndays; i++) {
                     WeatherDay *d = &w.days[i];
@@ -1156,14 +1147,14 @@ static void draw_memory(Popup *p, Ui *u)
     int px = (int)lroundf(13.f * s);
     if (ui_row(u, 1881, xr - 92.f*s, oy + 12.f*s, 98.f*s, 28.f*s, NULL, L"Display", L">",
                false, true, false)) { go(PANEL_RAM_PREFS); return; }
-    card(u, x, oy + 59.f * s, w, 112.f * s);
+    ui_card(u, x, oy + 59.f * s, w, 112.f * s);
     ui_draw_text(u->c, L"Physical memory", x + 14.f * s, oy + 76.f * s, px, FW_SEMIBOLD, u->th.text, UI_LEFT, 0);
     if (t->valid) stats_sparkline(u->c, x + 14.f * s, oy + 90.f * s, w - 28.f * s, 30.f * s,
                             t->hist[STAT_RAM], t->nhist, 100.f, u->th.accent, s);
     meter(u, x + 14.f * s, oy + 128.f * s, w - 28.f * s, t->valid ? t->pct[STAT_RAM] / 100.f : 0.f);
     ui_draw_text(u->c, used, x + 14.f * s, oy + 150.f * s, px, FW_SEMIBOLD, u->th.text, UI_LEFT, 0);
     ui_draw_text(u->c, total, xr, oy + 150.f * s, px, FW_NORMAL, u->th.text2, UI_RIGHT, 0);
-    card(u, x, oy + 181.f * s, w, 158.f * s);
+    ui_card(u, x, oy + 181.f * s, w, 158.f * s);
     ui_draw_text(u->c, L"Top processes", x + 14.f * s, oy + 201.f * s, px, FW_SEMIBOLD, u->th.text, UI_LEFT, 0);
     ui_draw_text(u->c, L"Working set", xr, oy + 201.f * s, (int)lroundf(11.f * s), FW_MEDIUM, u->th.text2, UI_RIGHT, 0);
     int budget = STAT_PROCESS_MAX;
@@ -1178,7 +1169,7 @@ static void draw_memory(Popup *p, Ui *u)
         ui_draw_text(u->c, L"No readings yet", x + 14.f * s, oy + 231.f * s, px, FW_NORMAL, u->th.text2, UI_LEFT, 0);
     float last = 350.f;
     if (t->valid && t->dimm_count > 0) {
-        card(u, x, oy + last*s, w, (35.f + 23.f*(float)t->dimm_count)*s);
+        ui_card(u, x, oy + last*s, w, (35.f + 23.f*(float)t->dimm_count)*s);
         ui_draw_text(u->c, L"Memory modules", x + 14.f*s, oy + (last+18.f)*s, px, FW_SEMIBOLD, u->th.text, UI_LEFT, 0);
         for (int i = 0; i < t->dimm_count && i < STAT_DIMM_MAX; i++) {
             const MemoryDevice *d = &t->dimms[i];
@@ -1211,14 +1202,14 @@ static void draw_cpu(Popup *p, Ui *u)
     wchar_t usage[20] = L"\x2014";
     if (total >= 0.f) swprintf(usage, ARRAYSIZE(usage), L"%.0f%%", total);
     int px = (int)lroundf(12.f*s);
-    card(u, x, y + 59.f*s, w, 104.f*s);
+    ui_card(u, x, y + 59.f*s, w, 104.f*s);
     ui_draw_text(u->c, t->cpu_name[0] ? t->cpu_name : L"CPU usage", x + 14.f*s, y + 78.f*s, px,
                  FW_SEMIBOLD, u->th.text, UI_LEFT, w - 28.f*s);
     stats_sparkline(u->c, x + 14.f*s, y + 93.f*s, w - 28.f*s, 35.f*s, t->hist[STAT_CPU],
                     t->valid ? t->nhist : 0, 100.f, panel_load_color(total, u->th.accent), s);
     ui_draw_text(u->c, L"Total usage", x + 14.f*s, y + 145.f*s, px, FW_NORMAL, u->th.text2, UI_LEFT, 0);
     ui_draw_text(u->c, usage, end, y + 145.f*s, px, FW_SEMIBOLD, u->th.text, UI_RIGHT, 0);
-    card(u, x, y + 172.f*s, w, 140.f*s);
+    ui_card(u, x, y + 172.f*s, w, 140.f*s);
     ui_draw_text(u->c, L"Top processes", x + 14.f*s, y + 190.f*s, px, FW_SEMIBOLD, u->th.text, UI_LEFT, 0);
     ui_draw_text(u->c, L"CPU usage", end, y + 190.f*s, px, FW_NORMAL, u->th.text2, UI_RIGHT, 0);
     int budget = STAT_PROCESS_MAX;
@@ -1241,7 +1232,7 @@ static void draw_cpu(Popup *p, Ui *u)
     if (expected > 16) expected = 16;
     int rows = n ? (n + 1)/2 : expected > 0 ? (expected + 1)/2 : 1;
     float block = 51.f + (float)rows*21.f + (pages > 1 ? 28.f : 0.f);
-    card(u, x, y + 321.f*s, w, block*s);
+    ui_card(u, x, y + 321.f*s, w, block*s);
     ui_draw_text(u->c, L"Logical processors", x + 14.f*s, y + 340.f*s,
                  px, FW_SEMIBOLD, u->th.text, UI_LEFT, 0);
     if (!n) ui_draw_text(u->c, L"Waiting for Windows counters", x + 14.f*s, y + 367.f*s,
@@ -1273,13 +1264,13 @@ static void draw_thermals(Popup *p, Ui *u)
     if (header(u, p, L"Temperatures", 0, false, NULL)) { go(PANEL_STATS); return; }
     const Stats *t = &S.st;
     int px = (int)lroundf(13.f * s);
-    card(u, x, oy + 59.f * s, w, 92.f * s);
+    ui_card(u, x, oy + 59.f * s, w, 92.f * s);
     ui_draw_text(u->c, L"Processor", x + 14.f * s, oy + 76.f * s, px, FW_SEMIBOLD, u->th.text, UI_LEFT, 0);
     if (t->valid) stats_sparkline(u->c, x + 14.f * s, oy + 89.f * s, w - 28.f * s, 24.f * s,
                             t->hist[STAT_CPU], t->nhist, 100.f, u->th.accent, s);
     ui_draw_text(u->c, L"CPU temperature sensor unavailable", x + 14.f * s, oy + 132.f * s,
                  (int)lroundf(11.f * s), FW_NORMAL, u->th.text2, UI_LEFT, w - 28.f * s);
-    card(u, x, oy + 161.f * s, w, 54.f * s);
+    ui_card(u, x, oy + 161.f * s, w, 54.f * s);
     wchar_t temp[32];
     if (t->valid && t->gpu_celsius >= 0) swprintf(temp, ARRAYSIZE(temp), L"%d \x00B0" L"C", t->gpu_celsius);
     else wcscpy(temp, L"Unavailable");
@@ -1312,7 +1303,7 @@ static void draw_metric(Popup *p, Ui *u, int kind)
     float v = st->valid ? st->pct[kind] : -1.f;
     wchar_t value[24] = L"\x2014";
     if (v >= 0.f) swprintf(value, ARRAYSIZE(value), L"%.0f%%", v);
-    card(u, x + 12.f*s, y + 58.f*s, 286.f*s, 84.f*s);
+    ui_card(u, x + 12.f*s, y + 58.f*s, 286.f*s, 84.f*s);
     ui_draw_text(u->c, value, x + 24.f*s, y + 79.f*s, (int)lroundf(19.f*s),
                  FW_SEMIBOLD, u->th.text, UI_LEFT, 0);
     stats_sparkline(u->c, x + 24.f*s, y + 100.f*s, 262.f*s, 28.f*s,
@@ -1396,7 +1387,7 @@ static void draw_stats(Popup *p, Ui *u)
         else { stats_size_text(t->disk_free, a, 24); stats_size_text(t->disk_total, b2, 24); swprintf(detail, 160, L"%ls free of %ls", a, b2); }
         if (v >= 0.f) swprintf(pct, 16, L"%.0f%%", v); else wcscpy(pct, L"\x2013");
         Rgba lc = panel_load_color(v, u->th.accent);
-        card(u, ox + 12.f * s, oy + y * s, (W - 24.f) * s, 74.f * s);
+        ui_card(u, ox + 12.f * s, oy + y * s, (W - 24.f) * s, 74.f * s);
         if (ui_row(u, 1770 + k, ox + 12.f*s, oy + y*s, (W - 24.f)*s, 74.f*s,
                    NULL, L"", NULL, false, true, false)) { go(stats_panel_for(k)); return; }
         ui_draw_glyph(u->c, glyphs[k], ox + 32.f * s, oy + (y + 20.f) * s, (int)lroundf(17.f * s), u->th.text2);
@@ -1418,7 +1409,7 @@ static void draw_stats(Popup *p, Ui *u)
         wchar_t d[24], up_t[24], line[64];
         stats_rate_text(t->net_down, d, 24);
         stats_rate_text(t->net_up, up_t, 24);
-        card(u, ox + 12.f * s, oy + y * s, (W - 24.f) * s, 74.f * s);
+        ui_card(u, ox + 12.f * s, oy + y * s, (W - 24.f) * s, 74.f * s);
         ui_draw_glyph(u->c, S.net.kind == NET_WIFI ? GL_WIFI : GL_ETHERNET, ox + 32.f * s, oy + (y + 20.f) * s, (int)lroundf(17.f * s), u->th.text2);
         ui_draw_text(u->c, L"Network", ox + 50.f * s, oy + (y + 20.f) * s, (int)lroundf(12.5f * s), FW_SEMIBOLD, u->th.text, UI_LEFT, 0.f);
         swprintf(line, 64, L"\x2193 %ls   \x2191 %ls", d, up_t);

@@ -1529,6 +1529,7 @@ static void draw_floating(Popup *p, Ui *u)
         const LpApp *a = &L.list[L.filtered[k]];
         float left = start + (float)(j%cols)*cell, top = y + (64.f + (float)(j/cols)*84.f)*s;
         float cx = left + cell*0.5f, sz = 47.f*s;
+        bool highlighted = k == L.float_selected || ui_inside(u, left + 2.f*s, top, cell - 4.f*s, 76.f*s);
         if (ui_row(u, ident, left + 2.f*s, top, cell - 4.f*s, 76.f*s,
                    NULL, L"", NULL, false, true, k == L.float_selected)) {
             L.float_selected = k;
@@ -1537,9 +1538,10 @@ static void draw_floating(Popup *p, Ui *u)
         if (u->context_click && ui_inside(u, left + 2.f*s, top, cell - 4.f*s, 76.f*s)) context_app = a;
         const Image *im = launchpad_icon(a->artwork[0] ? a->artwork : a->path, sz, &budget, NULL);
         if (im) canvas_image(u->c, im, cx - sz*0.5f, top + 4.f*s, sz, 1.f, 1.f);
-        else ui_draw_glyph(u->c, GL_APPWINDOW, cx, top + 28.f*s, (int)lroundf(24.f*s), u->th.text2);
+        else ui_draw_glyph(u->c, GL_APPWINDOW, cx, top + 28.f*s, (int)lroundf(24.f*s),
+                           highlighted ? u->th.on_accent : u->th.text2);
         ui_draw_text(u->c, a->name, cx, top + 63.f*s, (int)lroundf(11.f*s),
-                     FW_MEDIUM, u->th.text, UI_CENTER, cell - 9.f*s);
+                     FW_MEDIUM, highlighted ? u->th.on_accent : u->th.text, UI_CENTER, cell - 9.f*s);
     }
     if (u->context_click) request_context(p, u, context_app);
     if (enter && L.nf && !p->done) p->done = launch(&L.list[L.filtered[L.float_selected]]);

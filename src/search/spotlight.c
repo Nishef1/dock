@@ -285,7 +285,7 @@ static void draw(Popup *p, Ui *u)
         }
         tw = ui_draw_text(c, t, tx, fy + fh * 0.5f, px, FW_NORMAL, u->th.text, UI_LEFT, avail);
     } else {
-        ui_draw_text(c, L"Search Dock", tx, fy + fh * 0.5f, px, FW_NORMAL, u->th.text3, UI_LEFT, avail);
+        ui_draw_text(c, L"Search Dock", tx, fy + fh * 0.5f, px, FW_NORMAL, u->th.text2, UI_LEFT, avail);
     }
     if ((GetTickCount() / 530u) % 2u == 0u)
         canvas_fill_rect(c, tx + tw + 1.5f * s, fy + fh * 0.5f - 12.f * s, fmaxf(1.f, 1.5f * s), 24.f * s, u->th.accent);
@@ -293,11 +293,14 @@ static void draw(Popup *p, Ui *u)
     float y = FIELD_DIP;
     ui_separator(u, ox, oy + y * s, W * s);
     static const wchar_t *const modes[] = {L"All", L"Apps", L"Files", L"Actions"};
-    float chip = fminf(120.f, (W - 28.f) * 0.25f);
+    float chip = (W - 16.f) * 0.25f;
+    int mode_px = (int)lroundf(13.f * s);
+    bool shortcuts = (chip - 58.f) * s >= ui_text_w(L"Actions", mode_px, FW_NORMAL) +
+                                          ui_text_w(L"Ctrl+3", mode_px, FW_NORMAL);
     for (int i = 0; i < (int)ARRAYSIZE(modes); i++) {
         wchar_t key[16]; swprintf(key, ARRAYSIZE(key), L"Ctrl+%d", i);
         if (ui_row(u, 701+i, ox + (10.f + chip*i)*s, oy + (y+4.f)*s, (chip-4.f)*s, 28.f*s,
-                   NULL, modes[i], W >= 485.f ? key : NULL, false, true, i == S.mode)) {
+                   NULL, modes[i], shortcuts ? key : NULL, false, true, i == S.mode)) {
             S.mode = i;
             S.sel = 0;
             if (S.query[0] && app.cfg.sr_enabled && (i == SP_MODE_ALL || i == SP_MODE_FILES)) index_query(S.query);

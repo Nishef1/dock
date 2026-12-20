@@ -286,7 +286,7 @@ static bool mac_button(int id, float x, float cy, const wchar_t *text, const wch
     bool inside = ui_inside(u, x, y, ww, hh);
     bool hit = clicked(id, inside);
     Rgba fill, edge, tc;
-    if (primary) { fill = u->th.accent; edge = fill; tc = rgb(1.f, 1.f, 1.f); }
+    if (primary) { fill = u->th.accent; edge = fill; tc = u->th.on_accent; }
     else if (u->th.dark) { fill = rgba(1.f, 1.f, 1.f, 0.14f); edge = rgba(1.f, 1.f, 1.f, 0.05f); tc = u->th.text; }
     else { fill = rgb(1.f, 1.f, 1.f); edge = rgba(0.f, 0.f, 0.f, 0.14f); tc = u->th.text; }
     if (u->active == id && inside) { fill.r *= 0.88f; fill.g *= 0.88f; fill.b *= 0.88f; }
@@ -365,9 +365,6 @@ static bool mac_slider(int id, float x, float cy, float ww, float *t)
     return changed;
 }
 
-
-static Rgba box_fill(void) { return w.u.th.dark ? rgba(1.f, 1.f, 1.f, 0.045f) : rgb(1.f, 1.f, 1.f); }
-static Rgba box_edge(void) { return w.u.th.dark ? rgba(1.f, 1.f, 1.f, 0.07f) : rgba(0.12f, 0.19f, 0.34f, 0.14f); }
 
 static float row_height(const Setting *s)
 {
@@ -487,12 +484,6 @@ static void draw_row(int i, float bx, float y, float bw)
     }
 }
 
-static void draw_box(float bx, float y, float bw, float h)
-{
-    if (!w.u.th.dark) canvas_rrect_shadow(w.u.c, bx, y, bw, h, S(12), S(4), S(1.5f), 0.10f);
-    canvas_rrect(w.u.c, bx, y, bw, h, S(12), box_fill(), box_edge(), S(0.75f));
-}
-
 static float draw_settings_box(float bx, float y, float bw, int part, const wchar_t *heading, int group, bool searching, int *matched)
 {
     wchar_t crumb[128];
@@ -527,7 +518,7 @@ static float draw_settings_box(float bx, float y, float bw, int part, const wcha
     if (startup) h += S(40);
     if (sample) h += S(40);
     if (tray_copy) h += S(40);
-    draw_box(bx, y, bw, h);
+    ui_card(&w.u, bx, y, bw, h);
     float ry = y;
     for (int k = 0; k < n; k++) {
         if (k) ui_separator(&w.u, bx + S(14), ry, bw - S(28));
@@ -597,7 +588,7 @@ static float draw_apps(float bx, float y, float bw)
                  bx + S(2), y + S(8), (int)lroundf(S(12)), FW_NORMAL, u->th.text2, UI_LEFT, bw);
     y += S(24);
     float rh = S(34), h = fmaxf(1.f, (float)app.napps) * rh;
-    draw_box(bx, y, bw, h);
+    ui_card(&w.u, bx, y, bw, h);
     for (int i = 0; i < app.napps; i++) {
         const AppEntry *e = &app.apps[i];
         float ry = y + (float)i * rh;
@@ -607,7 +598,7 @@ static float draw_apps(float bx, float y, float bw)
         if (clicked(ID_APP0 + i, inside)) w.app_sel = i;
         if (sel) canvas_rrect(u->c, bx + S(4), ry + S(2), bw - S(8), rh - S(4), S(6), u->th.accent, u->th.accent, 0.f);
         else if (i && i - 1 != w.app_sel) ui_separator(u, bx + S(14), ry, bw - S(28));
-        Rgba tc = sel ? rgb(1.f, 1.f, 1.f) : u->th.text, t2 = sel ? rgba(1.f, 1.f, 1.f, 0.75f) : u->th.text2;
+        Rgba tc = sel ? u->th.on_accent : u->th.text, t2 = sel ? tc : u->th.text2;
         outline(ID_APP0 + i, bx + S(6), ry + S(4), bw - S(12), rh - S(8));
         if (e->separator) {
             ui_draw_text(u->c, L"Separator", bx + S(14), ry + rh * 0.5f, px13(), FW_NORMAL, t2, UI_LEFT, 0.f);
@@ -672,7 +663,7 @@ static void draw_sidebar(float H)
 {
     Ui *u = &w.u;
     float SW = S(SIDE_W);
-    Rgba bg = u->th.dark ? rgb(0.14f, 0.15f, 0.17f) : rgb(0.928f, 0.937f, 0.951f);
+    Rgba bg = u->th.dark ? rgb(0.09f, 0.105f, 0.14f) : rgb(0.907f, 0.93f, 0.965f);
     canvas_fill_rect(u->c, 0.f, 0.f, SW, H, bg);
     canvas_fill_rect(u->c, SW - S(0.75f), 0.f, S(0.75f), H, u->th.dark ? rgba(0.f, 0.f, 0.f, 0.5f) : rgba(0.f, 0.f, 0.f, 0.08f));
 
@@ -696,12 +687,10 @@ static void draw_sidebar(float H)
         Rgba tint = u->th.accent;
         tint.a = u->th.dark ? 0.20f : 0.12f;
         if (sel) {
-            canvas_rrect(u->c, x, y, wdt, rh, S(8), tint, tint, 0.f);
-            canvas_rrect(u->c, x + S(3), y + S(7), S(2.5f), rh - S(14), S(1.25f),
-                         u->th.accent, u->th.accent, 0.f);
-        } else if (inside) canvas_rrect(u->c, x, y, wdt, rh, S(8), u->th.hover, u->th.hover, 0.f);
+            canvas_rrect(u->c, x, y, wdt, rh, S(10), tint, u->th.sep, fmaxf(1.f, S(0.75f)));
+        } else if (inside) canvas_rrect(u->c, x, y, wdt, rh, S(10), u->th.hover, u->th.hover, 0.f);
         ui_draw_glyph(u->c, group_glyph(g), x + S(22), y + rh * 0.5f, (int)lroundf(S(16)),
-                      sel ? u->th.text : u->th.text2);
+                      sel ? u->th.accent : u->th.text2);
         ui_draw_text(u->c, kGroupTitles[g], x + S(40), y + rh * 0.5f, px13(),
                      sel ? FW_SEMIBOLD : FW_NORMAL, u->th.text, UI_LEFT, wdt - S(50));
         outline(ID_SIDE0 + g, x, y, wdt, rh);

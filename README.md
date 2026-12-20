@@ -161,7 +161,11 @@ disk activity. Network shows either transfer rate or adapter totals. See
   written as ⌃ ⌥ ⇧ ⌘ symbols, and typing a letter jumps to the matching item.
 
 
-Theme selection (Follow Windows, Light or Dark) is shared. The Dock and menu bar retain independent material selections; a menu bar popup uses the menu bar material, while Clear affects only the bar itself. Glass controls use one profile for the selected surface and material. Liquid Glass defaults to 14% tint. Its popups retain more of the blurred wallpaper on moderate backgrounds and adjust the tint on very bright or dark backgrounds to keep text readable. Popups use captured blur/acrylic variants; the shelf and menu bar can use the native Windows backdrop. The system and Launchpad power menus share the same capabilities check. MinGW headers that do not name Windows’ Modern Standby byte still use the documented [power-capability structure layout](https://learn.microsoft.com/windows/win32/api/winnt/ns-winnt-system_power_capabilities).
+Theme selection (Follow Windows, Light or Dark) is shared. The Dock and menu bar have independent material selections. A menu bar popup uses the bar's material, and Clear applies to the bar itself. Liquid Glass and Frosted glass group the bar's app controls, clock and system controls into floating surfaces. In Automatic contrast, each group uses the lightness of its own background to choose text and icons. Liquid Glass defaults to 14% tint, with extra tint where the backdrop would make text hard to read. Windows blur and acrylic are also available as separate styles.
+
+The shared text renderer uses the system UI font and the bundled Vazirmatn family when font selection is Automatic. Choosing an installed font applies it across Dock, the bar, and settings. Persian and mixed-language text use the reading direction of the first strong character.
+
+The system and Launchpad power menus share the same capabilities check. MinGW headers that do not name Windows’ Modern Standby byte still use the documented [power-capability structure layout](https://learn.microsoft.com/windows/win32/api/winnt/ns-winnt-system_power_capabilities).
 
 ## Download
 

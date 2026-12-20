@@ -477,6 +477,20 @@ void image_blur(Image *img, int r)
 }
 
 
+static bool text_reads_rtl(const wchar_t *text)
+{
+    for (; *text; text++) {
+        wchar_t ch = *text;
+        if ((ch >= L'A' && ch <= L'Z') || (ch >= L'a' && ch <= L'z')) return false;
+        if (ch < 128) continue;
+        WORD direction;
+        if (!GetStringTypeW(CT_CTYPE2, text, 1, &direction)) continue;
+        if (direction == C2_RIGHTTOLEFT) return true;
+        if (direction == C2_LEFTTORIGHT) return false;
+    }
+    return false;
+}
+
 bool text_mask(const wchar_t *text, const wchar_t *face, int px_height, int weight, Mask *out)
 {
     memset(out, 0, sizeof *out);
@@ -497,6 +511,7 @@ bool text_mask(const wchar_t *text, const wchar_t *face, int px_height, int weig
 
     RECT rc = { 0, 0, 4096 * sample, 256 * sample };
     UINT fmt = DT_SINGLELINE | DT_NOPREFIX | DT_LEFT | DT_TOP;
+    if (text_reads_rtl(text)) fmt |= DT_RTLREADING;
     DrawTextW(dc, text, -1, &rc, fmt | DT_CALCRECT);
     int mw = (rc.right - rc.left + sample - 1) / sample + 2;
     int mh = (rc.bottom - rc.top + sample - 1) / sample + 2;

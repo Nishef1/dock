@@ -135,8 +135,7 @@ const wchar_t *font_face(const wchar_t *face)
 const wchar_t *font_face_for_text(const wchar_t *face, const wchar_t *text)
 {
     const wchar_t *active = font_face(face);
-    if (!face || !*face || !_wcsicmp(face, L"auto") || !_wcsicmp(active, FONT_DEFAULT) ||
-        !_wcsicmp(active, L"Segoe UI Variable") || !_wcsicmp(active, L"Microsoft YaHei UI")) {
+    if (!face || !*face || !_wcsicmp(face, L"auto")) {
         for (const wchar_t *p = text; p && *p; p++) {
             unsigned code = (unsigned)*p;
             if ((code >= 0x0600 && code <= 0x06ff) || (code >= 0x0750 && code <= 0x077f) ||

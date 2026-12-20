@@ -17,10 +17,12 @@ static bool text_edges(void)
     weight_setting = FW_MEDIUM;
     if (font_render_style(&px_setting, &weight_setting) != 2 ||
         px_setting != 16 || weight_setting != FW_MEDIUM) return false;
-    const wchar_t *expected = font_available(FONT_DEFAULT) ? FONT_DEFAULT : FONT_BUILTIN;
+    const wchar_t *expected = font_available(FONT_DEFAULT) ? FONT_DEFAULT :
+                              font_available(L"Segoe UI Variable") ? L"Segoe UI Variable" : L"Segoe UI";
     if (wcscmp(font_face(L"auto"), expected) || wcscmp(font_face(L"Segoe UI"), L"Segoe UI") ||
         wcscmp(font_face_for_text(FONT_DEFAULT, samples[0]), FONT_DEFAULT) ||
-        wcscmp(font_face_for_text(FONT_DEFAULT, samples[2]), FONT_BUILTIN)) return false;
+        wcscmp(font_face_for_text(FONT_DEFAULT, samples[2]), FONT_DEFAULT) ||
+        wcscmp(font_face_for_text(L"auto", samples[2]), FONT_BUILTIN)) return false;
     for (int px = 13; px <= 26; px += 13) for (int i = 0; i < (int)ARRAYSIZE(samples); i++) {
         Mask m = {0};
         bool ok = text_mask(samples[i], L"auto", px, FW_MEDIUM, &m);

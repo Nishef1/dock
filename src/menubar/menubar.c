@@ -9,6 +9,7 @@
 #include "core/calendar.h"
 #include "render/canvas.h"
 #include "render/glass.h"
+#include "render/glass_geometry.h"
 #include "render/font.h"
 #include "render/icon_source.h"
 #include "shell/shell.h"
@@ -62,7 +63,7 @@ static struct {
 typedef struct El {
     ElKind  kind;
     wchar_t text[96];
-    int     index;
+    int     index, band;
     bool    right;
     bool    glyph, compact;
     float   x, w, icon_w, leading;
@@ -92,7 +93,6 @@ static struct {
     int    nel;
     int    hot, open;
     bool   tracking;
-    bool   bg_dark;
     int    bd_kind;
     HWND   fg;
     wchar_t app_name[128], app_icon_source[MAX_PATH];
@@ -264,6 +264,7 @@ static void add(ElKind kind, const wchar_t *text, bool right, int index, bool gl
     memset(e, 0, sizeof *e);
     e->kind = kind;
     e->right = right;
+    e->band = right ? BAR_POSITION_RIGHT : BAR_POSITION_LEFT;
     e->index = index;
     e->glyph = glyph;
     wcsncpy(e->text, text, 95);
@@ -336,7 +337,7 @@ static int bar_text_size(ElKind kind)
 
 static int bar_text_weight(ElKind kind)
 {
-    if (kind == EL_DATE || kind == EL_DATE_SOLAR || kind == EL_MENU) return FW_NORMAL;
+    if (kind == EL_DATE || kind == EL_MENU) return FW_NORMAL;
     return kind == EL_CLOCK || kind == EL_WORKSPACE ? FW_SEMIBOLD : FW_MEDIUM;
 }
 
@@ -645,6 +646,7 @@ static MenuBarBands layout_pinned_status(float gap)
     for (int i = 0; i < (int)ARRAYSIZE(group); i++) {
         if (!group[i] || group[i]->w <= 0.f) continue;
         group[i]->x = x[zones[i]];
+        group[i]->band = zones[i];
         x[zones[i]] += group[i]->w;
         if (i < 3) clock_width += group[i]->w;
     }
@@ -971,19 +973,70 @@ static void weather_check(bool force)
 }
 
 
-static int style(void)
+static bool captured_style(int style)
 {
-    int s = cfg()->mb_style;
-    if ((s == STYLE_GLASS || s == STYLE_FROSTED) && b.glass.when && !b.glass.clean) s = STYLE_BLUR;
-    return s;
+    return style == STYLE_GLASS || style == STYLE_FROSTED;
 }
 
-static bool dark_text_bg(void)
+static RECT bar_bounds(void)
+{
+    return (RECT){b.win_x, b.win_y, b.win_x + b.win_w, b.win_y + b.win_h};
+}
+
+static bool bar_has_glass(void)
+{
+    RECT rc = bar_bounds();
+    return b.glass.clean && b.glass.src.px && EqualRect(&rc, &b.glass.rc);
+}
+
+static bool band_dark(bool captured, float left, float right)
 {
     if (cfg()->mb_contrast) return cfg()->mb_contrast == 1;
-    int st = style();
-    if (st == STYLE_GLASS || st == STYLE_FROSTED) return b.bg_dark;
-    return app.dark;
+    if (!captured) return app.dark;
+    const Image *im = &b.glass.src;
+    float sx = glass_texel_scale(im->w, b.win_w), sum = 0.f;
+    for (int y = 1; y <= 3; y++) {
+        const uint32_t *row = im->px + (size_t)(y * im->h / 4) * (size_t)im->w;
+        for (int x = 0; x < 8; x++) {
+            float at = left + (right - left) * ((float)x + 0.5f) / 8.f;
+            uint32_t px = row[(int)clampf(at * sx, 0.f, (float)(im->w - 1))];
+            sum += appearance_luma((float)((px >> 16) & 255u), (float)((px >> 8) & 255u),
+                                   (float)(px & 255u));
+        }
+    }
+    return sum < 24.f * 126.f;
+}
+
+static void draw_glass_bands(Canvas *c, int style, bool dark[3])
+{
+    float left[3] = {(float)b.win_w, (float)b.win_w, (float)b.win_w};
+    float right[3] = {0};
+    for (int i = 0; i < b.nel; i++) {
+        const El *e = &b.el[i];
+        if (e->w <= 0.f) continue;
+        left[e->band] = fminf(left[e->band], e->x);
+        right[e->band] = fmaxf(right[e->band], e->x + e->w);
+    }
+    float s = b.s, y = roundf(3.f * s), h = (float)b.win_h - 2.f * y;
+    float pad = fminf(4.f * s, bar_gap() * 0.34f);
+    bool captured = bar_has_glass();
+    for (int i = 0; i < 3; i++) {
+        if (right[i] <= left[i]) continue;
+        float x = left[i] - pad, w = right[i] - x + pad, r = h * 0.5f;
+        dark[i] = band_dark(captured, left[i], right[i]);
+        canvas_rrect_shadow(c, x, y, w, h, r, 3.f * s, s, 0.22f);
+        if (captured) {
+            GlassParams p = appearance_glass(SURFACE_MENUBAR, style, dark[i], s, cfg()->tint,
+                                             cfg()->refraction, cfg()->highlight);
+            glass_rrect(c, &b.glass, b.win_x, b.win_y, x, y, w, h, r, &p);
+        } else {
+            float tint = appearance_fraction(cfg()->tint);
+            Rgba fill = dark[i] ? (Rgba){0.075f, 0.085f, 0.115f, 0.73f + tint * 0.27f}
+                                : (Rgba){0.96f, 0.98f, 1.f, 0.72f + tint * 0.28f};
+            Rgba edge = {1.f, 1.f, 1.f, appearance_fraction(cfg()->highlight) * 0.45f};
+            canvas_rrect(c, x, y, w, h, r, fill, edge, s);
+        }
+    }
 }
 
 static void draw_battery(Canvas *c, float x, float y, float h, Rgba col)
@@ -1018,15 +1071,15 @@ static void render(void)
     if (!c->px || !b.shown) return;
     canvas_clear(c);
     float s = b.s, W = (float)b.win_w, H = (float)b.win_h;
-    int st = style();
-    bool light_text = dark_text_bg();
+    int st = cfg()->mb_style;
+    bool grouped = captured_style(st);
+    bool dark = band_dark(false, 0.f, 0.f);
+    bool bands_dark[] = {dark, dark, dark};
 
     if (st == STYLE_CLEAR) {
         canvas_fill_rect(c, 0, 0, W, H, (Rgba){0.f, 0.f, 0.f, 1.f / 255.f});
-    } else if ((st == STYLE_GLASS || st == STYLE_FROSTED) && b.glass.src.px) {
-        GlassParams p = appearance_glass(SURFACE_MENUBAR, st, light_text, s, cfg()->tint,
-                                          cfg()->refraction, cfg()->highlight);
-        glass_rrect(c, &b.glass, b.win_x, b.win_y, -40.f * s, -40.f * s, W + 80.f * s, H + 40.f * s, 0.f, &p);
+    } else if (grouped) {
+        draw_glass_bands(c, st, bands_dark);
     } else if (st == STYLE_SOLID) {
         canvas_fill_rect(c, 0, 0, W, H, app.dark ? (Rgba){ 0.11f, 0.11f, 0.12f, 0.96f } : (Rgba){ 0.97f, 0.97f, 0.97f, 0.96f });
     } else {
@@ -1034,18 +1087,19 @@ static void render(void)
         canvas_fill_rect(c, 0, 0, W, H, app.dark ? (Rgba){ 0.10f, 0.10f, 0.11f, tint } : (Rgba){ 1.f, 1.f, 1.f, tint });
     }
 
-    Rgba text = light_text ? (Rgba){ 1.f, 1.f, 1.f, 0.96f } : (Rgba){ 0.06f, 0.06f, 0.07f, 0.92f };
-    Rgba hl = light_text ? (Rgba){ 1.f, 1.f, 1.f, 0.18f } : (Rgba){ 0.f, 0.f, 0.f, 0.10f };
-    float pill_h = H - 6.f * s;
+    float pill_h = H - (grouped ? 10.f : 6.f) * s;
     float padding = bar_gap() * 0.5f;
     for (int i = 0; i < b.nel; i++) {
         El *e = &b.el[i];
         if (e->w <= 0.f) continue;
+        bool light_text = bands_dark[e->band];
+        Rgba text = light_text ? (Rgba){1.f, 1.f, 1.f, 0.98f} : (Rgba){0.055f, 0.065f, 0.09f, 0.96f};
         bool current_workspace = e->kind == EL_WORKSPACE && e->index >= 0 && e->index == b.workspace_current;
         if ((i == b.open || i == b.hot || current_workspace) && e->w > 4.f * s) {
-            Rgba col = hl;
+            Rgba col = light_text ? (Rgba){1.f, 1.f, 1.f, 0.14f} : (Rgba){0.055f, 0.065f, 0.09f, 0.09f};
             if (i == b.open || current_workspace) col.a *= 1.6f;
-            canvas_rrect(c, e->x + 2.f * s, (H - pill_h) * 0.5f, e->w - 4.f * s, pill_h, 6.f * s, col, col, 0.f);
+            canvas_rrect(c, e->x + 2.f * s, (H - pill_h) * 0.5f, e->w - 4.f * s, pill_h,
+                         pill_h * 0.5f, col, col, 0.f);
         }
         float cy = H * 0.5f;
         if (e->kind == EL_SYSTEM) {
@@ -1092,6 +1146,12 @@ static void render(void)
             continue;
         }
         float tx = e->x + padding + e->leading;
+        if (grouped && e->leading > 0.f) {
+            Rgba divider = text;
+            divider.a = 0.23f;
+            canvas_fill_rect(c, e->x + e->leading * 0.5f, cy - 4.f * s,
+                             fmaxf(1.f, 0.8f * s), 8.f * s, divider);
+        }
         if (e->kind == EL_APPNAME && e->icon_w > 0.f) {
             float z = app_icon_size();
             const Image *icon = icon_pick(&b.app_icon, z);
@@ -1109,7 +1169,7 @@ static void render(void)
         COLORREF date_color;
         if ((e->kind == EL_DATE || e->kind == EL_DATE_SOLAR) && config_color(cfg()->mb_date_color, &date_color))
             tc = (Rgba){GetRValue(date_color)/255.f, GetGValue(date_color)/255.f, GetBValue(date_color)/255.f, 1.f};
-        else if (e->kind == EL_DATE || e->kind == EL_DATE_SOLAR) tc.a *= 0.83f;
+        else if (e->kind == EL_DATE || e->kind == EL_DATE_SOLAR) tc.a *= 0.91f;
         if (e->mask.a)
             canvas_mask(c, &e->mask, (int)lroundf(tx), (int)lroundf((H - (float)e->mask.h) * 0.5f), tc);
     }
@@ -1172,7 +1232,7 @@ static void place(void)
     appbar_set(b.shown && !hiding() && cfg()->mb_reserve_space);
     if (!hiding()) { b.reveal = 1.f; b.reveal_want = true; }
     b.y_now = current_y();
-    int st = style();
+    int st = cfg()->mb_style;
     int kind = st == STYLE_ACRYLIC ? 2 : (st == STYLE_BLUR ? 1 : 0);
     if (kind != b.bd_kind) {
         set_window_backdrop(b.backdrop, kind, app.dark);
@@ -1189,28 +1249,14 @@ static void capture_background(void)
     b.need_capture = false;
     int st = cfg()->mb_style;
     if (!b.shown || app.fullscreen || popup_covers(b.hwnd) || (hiding() && b.reveal <= 0.01f) ||
-        (st != STYLE_GLASS && st != STYLE_FROSTED)) return;
-    RECT rc = { b.win_x, b.win_y, b.win_x + b.win_w, b.win_y + b.win_h };
+        !captured_style(st)) return;
+    RECT rc = bar_bounds();
     HWND self[8];
     int n = app_windows(self, 8);
     float blur = appearance_blur(SURFACE_MENUBAR, st, cfg()->blur);
-    int before = style();
-    bool changed = glass_capture(&b.glass, rc, (int)roundf(blur * b.s), self, n);
-    if (before != style()) {
-        b.bd_kind = style() == STYLE_BLUR ? 1 : 0;
-        set_window_backdrop(b.backdrop, b.bd_kind, app.dark);
-        place_backdrop();
-        b.dirty = true;
-    }
-    if (!changed) return;
-    double sum = 0.0;
-    size_t cnt = 0, total = (size_t)b.glass.src.w * (size_t)b.glass.src.h;
-    for (size_t i = 0; i < total; i += 7, cnt++) {
-        uint32_t p = b.glass.src.px[i];
-        sum += 0.2126 * ((p >> 16) & 255u) + 0.7152 * ((p >> 8) & 255u) + 0.0722 * (p & 255u);
-    }
-    b.bg_dark = cnt && sum / (double)cnt < 120.0;
-    b.dirty = true;
+    bool before = bar_has_glass();
+    if (glass_capture_reduced(&b.glass, rc, (int)roundf(blur * b.s), self, n, 2) ||
+        before != bar_has_glass()) b.dirty = true;
 }
 
 
@@ -1939,8 +1985,7 @@ bool menubar_frame(float dt, bool dock_sliding)
         }
     }
     if (b.need_capture) {
-        bool have_glass = b.glass.clean && b.glass.src.w == b.win_w && b.glass.src.h == b.win_h;
-        if (!hide_defer_capture(dock_sliding, false, have_glass)) capture_background();
+        if (!hide_defer_capture(dock_sliding, false, bar_has_glass())) capture_background();
     }
     if (b.dirty) render();
     return false;
@@ -1955,8 +2000,7 @@ void menubar_system_changed(void)
 
 void menubar_background_changed(void)
 {
-    int st = cfg()->mb_style;
-    if (!b.shown || (st != STYLE_GLASS && st != STYLE_FROSTED)) return;
+    if (!b.shown || !captured_style(cfg()->mb_style)) return;
     b.need_capture = true;
 }
 
