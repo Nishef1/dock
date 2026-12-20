@@ -644,8 +644,7 @@ static bool resize_input(Popup *p, const MSG *m)
             return m->message == WM_LBUTTONUP;
         }
         if (m->message == WM_MOUSEMOVE) {
-            POINT now;
-            if (!GetCursorPos(&now)) return true;
+            POINT now = m->pt;
             float w = menu_drag_span(p->resize_w, (now.x - p->resize_origin.x)/p->s, p->resize_x, p->min_w, p->max_w);
             float h = menu_drag_span(p->resize_h, (now.y - p->resize_origin.y)/p->s, p->resize_y, p->min_h, p->max_h);
             if (fabsf(w - p->w) >= 0.5f || fabsf(h - p->h) >= 0.5f) {
@@ -672,9 +671,10 @@ static bool resize_input(Popup *p, const MSG *m)
     if (!dx && !dy) return false;
     SetCursor(LoadCursorW(NULL, dx && dy ? (dx == dy ? IDC_SIZENWSE : IDC_SIZENESW) : dx ? IDC_SIZEWE : IDC_SIZENS));
     if (m->message == WM_MOUSEMOVE) return false;
-    if (!GetCursorPos(&p->resize_origin)) return false;
     SetCapture(p->hwnd);
     if (GetCapture() != p->hwnd) return false;
+    p->resize_origin = m->pt;
+    trace("popup: resize captured axes=%d,%d size=%.0fx%.0f", dx, dy, p->w, p->h);
     p->resize_x = dx; p->resize_y = dy;
     p->resize_w = p->w; p->resize_h = p->h;
     p->resizing = true;

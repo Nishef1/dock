@@ -799,10 +799,19 @@ if ($oldSpan -gt 660 * $launchScale) {
     [W]::SetCursorPos($edgeX, $edgeY) | Out-Null
     Start-Sleep -Milliseconds 160
     [W]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero)
-    Start-Sleep -Milliseconds 100
-    [W]::SetCursorPos([int]($edgeX - 38 * $launchScale), $edgeY) | Out-Null
-    Start-Sleep -Milliseconds 380
-    [W]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero)
+    try {
+        if (-not (WaitNoticeTrace 'popup: resize captured axes=1,0')) {
+            Diagnose "Launcher did not capture the pointer on its right edge"
+        }
+        [W]::SetCursorPos([int]($edgeX - 38 * $launchScale), $edgeY) | Out-Null
+        for ($attempt = 0; $attempt -lt 24; $attempt++) {
+            $afterDrag = WinRect "LiteDockPopup"
+            if ($afterDrag -and ($afterDrag.Right - $afterDrag.Left) -le ($oldSpan - 40 * $launchScale)) { break }
+            Start-Sleep -Milliseconds 100
+        }
+    } finally {
+        [W]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero)
+    }
     Start-Sleep -Milliseconds 380
     $afterDrag = WinRect "LiteDockPopup"
     if (-not $afterDrag -or ($afterDrag.Right - $afterDrag.Left) -gt ($oldSpan - 40 * $launchScale)) {
