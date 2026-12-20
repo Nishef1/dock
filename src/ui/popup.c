@@ -82,6 +82,11 @@ static LRESULT CALLBACK popup_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         if (p->resizing || p->ui.down || p->t < 1.f || g_stack[g_depth - 1] != p) return 0;
         KillTimer(h, wp);
         if (!p->plain && popup_style(p) == STYLE_SOLID) return 0;
+        image_free(&p->glass_from);
+        if (p->painted && p->cv.px && image_alloc(&p->glass_from, p->cw, p->ch)) {
+            memcpy(p->glass_from.px, p->cv.px, (size_t)p->cw * (size_t)p->ch * 4u);
+            QueryPerformanceCounter(&p->glass_swap_at);
+        }
         capture(p);
         image_free(&p->body);
         p->dirty = true;
@@ -271,13 +276,24 @@ void popup_close(Popup *p)
         if (fade && GetForegroundWindow() == p->hwnd && g_depth == 0 && app.last_app && IsWindow(app.last_app))
             SetForegroundWindow(app.last_app);
         if (fade && p->on_alpha) p->on_alpha(p, -1);
-        if (fade) popup_fade_out(p->hwnd, &p->cv, p->shown_alpha, popup_anim_seconds() * 0.75f);
+        if (fade) {
+            int travel = (p->plain || p->parent) ? 0 : (int)lroundf(7.f * p->s), dx = 0, dy = 0;
+            switch (p->place) {
+            case POP_ABOVE: dy = travel; break;
+            case POP_RIGHT: dx = -travel; break;
+            case POP_LEFT: dx = travel; break;
+            case POP_FULLSCREEN: break;
+            default: dy = -travel; break;
+            }
+            popup_fade_out(p->hwnd, &p->cv, p->shown_alpha, popup_anim_seconds() * 0.85f, dx, dy);
+        }
         else DestroyWindow(p->hwnd);
     }
     p->hwnd = NULL;
     canvas_free(&p->cv);
     glass_free(&p->glass);
     image_free(&p->body);
+    image_free(&p->glass_from);
     if (g_depth && !g_stack[g_depth - 1]->no_activate) SetForegroundWindow(g_stack[g_depth - 1]->hwnd);
 }
 
@@ -292,6 +308,11 @@ static float ease_out(float t)
 {
     float u = 1.f - t;
     return 1.f - u * u * u;
+}
+
+static float smooth_step(float t)
+{
+    return t * t * (3.f - 2.f * t);
 }
 
 static void advance(Popup *p)
@@ -320,7 +341,7 @@ static void pose(Popup *p, int *x, int *y, int *alpha)
     }
     *x = p->x + dx;
     *y = p->y + dy;
-    *alpha = (int)lroundf(255.f * fminf(1.f, e * 1.15f));
+    *alpha = (int)lroundf(255.f * smooth_step(fminf(1.f, p->t)));
 }
 
 static void animate_frame(Popup *p)
@@ -345,10 +366,19 @@ static void animate_frame(Popup *p)
 
 
 #define MAX_FADE 12
-static struct { HWND h; Canvas canvas; int from, last_alpha; float secs; LARGE_INTEGER t0; } g_fade[MAX_FADE];
+static struct { HWND h; Canvas canvas; int from, last_alpha, x, y, drift_x, drift_y, last_x, last_y; float secs; LARGE_INTEGER t0; } g_fade[MAX_FADE];
 static int g_nfade;
 
-void popup_fade_out(HWND h, Canvas *canvas, int from_alpha, float seconds)
+void popup_crossfade_from_current(Popup *p)
+{
+    if (!p->painted || !p->cv.px || popup_anim_seconds() <= 0.f) return;
+    image_free(&p->glass_from);
+    if (!image_alloc(&p->glass_from, p->cw, p->ch)) return;
+    memcpy(p->glass_from.px, p->cv.px, (size_t)p->cw * (size_t)p->ch * 4u);
+    QueryPerformanceCounter(&p->glass_swap_at);
+}
+
+void popup_fade_out(HWND h, Canvas *canvas, int from_alpha, float seconds, int drift_x, int drift_y)
 {
     if (!h) return;
     LONG_PTR ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
@@ -360,6 +390,12 @@ void popup_fade_out(HWND h, Canvas *canvas, int from_alpha, float seconds)
     g_fade[g_nfade].h = h;
     g_fade[g_nfade].canvas = *canvas;
     memset(canvas, 0, sizeof *canvas);
+    RECT at = {0};
+    GetWindowRect(h, &at);
+    g_fade[g_nfade].x = g_fade[g_nfade].last_x = at.left;
+    g_fade[g_nfade].y = g_fade[g_nfade].last_y = at.top;
+    g_fade[g_nfade].drift_x = drift_x;
+    g_fade[g_nfade].drift_y = drift_y;
     g_fade[g_nfade].from = g_fade[g_nfade].last_alpha = from_alpha;
     g_fade[g_nfade].secs = seconds;
     QueryPerformanceCounter(&g_fade[g_nfade].t0);
@@ -384,11 +420,16 @@ void popup_fade_tick(void)
             g_fade[i] = g_fade[--g_nfade];
             continue;
         }
-        float e = 1.f - t * t;
-        int alpha = (int)lroundf((float)g_fade[i].from * e);
-        if (alpha != g_fade[i].last_alpha &&
-            layered_pose(&g_fade[i].canvas, g_fade[i].h, INT_MIN, INT_MIN, alpha))
+        float eased = smooth_step(t);
+        int alpha = (int)lroundf((float)g_fade[i].from * (1.f - eased));
+        int x = g_fade[i].x + (int)lroundf((float)g_fade[i].drift_x * eased);
+        int y = g_fade[i].y + (int)lroundf((float)g_fade[i].drift_y * eased);
+        if ((alpha != g_fade[i].last_alpha || x != g_fade[i].last_x || y != g_fade[i].last_y) &&
+            layered_pose(&g_fade[i].canvas, g_fade[i].h, x, y, alpha)) {
             g_fade[i].last_alpha = alpha;
+            g_fade[i].last_x = x;
+            g_fade[i].last_y = y;
+        }
         i++;
     }
 }
@@ -510,6 +551,37 @@ static void render(Popup *p)
     u->key = 0;
     u->key_control = false;
     u->nchars = 0;
+    if (!p->painted) {
+        QueryPerformanceCounter(&p->opened_at);
+        p->t = p->open_from;
+    }
+    if (p->glass_from.px) {
+        static LARGE_INTEGER frequency;
+        LARGE_INTEGER now;
+        if (!frequency.QuadPart) QueryPerformanceFrequency(&frequency);
+        QueryPerformanceCounter(&now);
+        float k = (float)((double)(now.QuadPart - p->glass_swap_at.QuadPart) / (double)frequency.QuadPart) / 0.18f;
+        if (k >= 1.f) {
+            image_free(&p->glass_from);
+        } else {
+            unsigned keep = (unsigned)lroundf(256.f * (1.f - smooth_step(k)));
+            int cols = p->glass_from.w < p->cw ? p->glass_from.w : p->cw;
+            int rows = p->glass_from.h < p->ch ? p->glass_from.h : p->ch;
+            for (int row = 0; row < rows; row++) {
+                const uint32_t *from = p->glass_from.px + (size_t)row * (size_t)p->glass_from.w;
+                uint32_t *to = p->cv.px + (size_t)row * (size_t)p->cw;
+                for (int col = 0; col < cols; col++) {
+                    uint32_t a = from[col], b = to[col], out = 0;
+                    for (unsigned shift = 0; shift < 32; shift += 8) {
+                        unsigned va = (a >> shift) & 255u, vb = (b >> shift) & 255u;
+                        out |= ((va * keep + vb * (256u - keep)) >> 8) << shift;
+                    }
+                    to[col] = out;
+                }
+            }
+            partial = false;
+        }
+    }
     int x, y, a;
     pose(p, &x, &y, &a);
     if (partial && x == p->shown_at.x && y == p->shown_at.y) {
@@ -525,7 +597,7 @@ static void render(Popup *p)
     p->shown_at.x = x;
     p->shown_at.y = y;
     p->shown_alpha = a;
-    p->dirty = false;
+    p->dirty = p->glass_from.px != NULL;
 }
 
 
@@ -747,7 +819,7 @@ bool popup_step(Popup *p)
         }
     }
 
-    bool anim = p->t < 1.f || p->vsync || app_busy();
+    bool anim = p->t < 1.f || p->vsync || p->glass_from.px || app_busy();
     if (anim) {
         app_frame_now();
         static LARGE_INTEGER freq;

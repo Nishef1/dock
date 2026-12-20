@@ -10,11 +10,11 @@ of writing our own; where Windows already ships the piece, we use Windows.
 |---|---|---|---|
 | [inih](https://github.com/benhoyt/inih) | r63 (`523093e`) | Parses `dock.ini` | BSD-3-Clause |
 | [cJSON](https://github.com/DaveGamble/cJSON) | v1.7.18 | Reads the weather and city-search answers | MIT |
+| [Inter](https://rsms.me/inter/) | 4.1 | The interface font | SIL OFL 1.1 |
 | [stb_truetype](https://github.com/nothings/stb) | `2186693` | Draws text with the built-in Inter font | MIT or public domain |
 | [NanoSVG](https://github.com/memononen/nanosvg) | `239e102` | Turns the Phosphor SVG icons into anti-aliased masks | zlib |
 | [fzy](https://github.com/jhawthorn/fzy) | 1.1 (`match.c` only) | Ranks file names in Spotlight as you type | MIT |
 | [Phosphor Icons](https://phosphoricons.com/) | 2.1.1 | Every icon in the menu bar, panels and settings | MIT |
-| [Inter](https://rsms.me/inter/) | 4.1 | The interface font, close in spirit to Apple's SF Pro | SIL OFL 1.1 |
 
 CMake downloads all of them with `FetchContent` (see `CMakeLists.txt`). For inih it compiles
 only `ini.c`, with `INI_MAX_LINE=2048` and `INI_ALLOW_NO_VALUE=1` so a bare
@@ -59,13 +59,6 @@ there is nothing to install or redistribute.
 
 Only the coordinates of the place chosen in the settings (or a city name you type in
 the search box) are sent. Nothing is sent when the weather item is turned off.
-
-## Why Apple's own icons and font are not used
-
-Apple's SF Symbols and SF Pro may only be used in apps for Apple's own platforms, so
-Dock cannot ship them on Windows. Phosphor (MIT) and Inter (OFL) are open
-alternatives drawn in a very similar style, and they look the same on every PC
-because they are built into the exe instead of borrowed from Windows.
 
 ## Considered and not used
 

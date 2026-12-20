@@ -15,7 +15,7 @@ One small executable, no runtime, no background CPU when you are not touching it
   The shelf is a full capsule with no hard border. Also *Frosted glass*, *Windows
   blur*, *Windows acrylic* and *Solid*.
 - Light and dark themes, following Windows or set by hand.
-- **Segoe UI Variable Text** is the automatic Latin font when Windows makes it available to the renderer; it falls back to Segoe UI Variable or Segoe UI.
+- **Inter** is the automatic Latin font, loaded from the copy built into the exe. If it cannot load, Auto falls back to Segoe UI Variable Text, Segoe UI Variable or Segoe UI.
   Dock uses bundled **Vazirmatn** for Persian in Auto. Both use the same Windows shaping and rendering path. Custom font
   choices and **Phosphor** icons remain independent. **Appearance** also has global
   scale, high-quality rendering and an always-bold switch.
@@ -163,7 +163,7 @@ disk activity. Network shows either transfer rate or adapter totals. See
 
 Theme selection (Follow Windows, Light or Dark) is shared. The Dock and menu bar have independent material selections. A menu bar popup uses the bar's material, and Clear applies to the bar itself. Liquid Glass and Frosted glass group the bar's app controls, clock and system controls into floating surfaces. In Automatic contrast, each group uses the lightness of its own background to choose text and icons. Liquid Glass defaults to 14% tint, with extra tint where the backdrop would make text hard to read. Windows blur and acrylic are also available as separate styles.
 
-The shared text renderer uses the system UI font and the bundled Vazirmatn family when font selection is Automatic. Choosing an installed font applies it across Dock, the bar, and settings. Persian and mixed-language text use the reading direction of the first strong character.
+The shared text renderer uses the built-in Inter, falling back to the system UI font, and the bundled Vazirmatn family for Persian when font selection is Automatic. Choosing an installed font applies it across Dock, the bar, and settings. Persian and mixed-language text use the reading direction of the first strong character.
 
 The system and Launchpad power menus share the same capabilities check. MinGW headers that do not name Windows’ Modern Standby byte still use the documented [power-capability structure layout](https://learn.microsoft.com/windows/win32/api/winnt/ns-winnt-system_power_capabilities).
 

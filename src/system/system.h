@@ -70,6 +70,7 @@ enum { STAT_CPU = 0, STAT_RAM, STAT_GPU, STAT_DISK, STAT_COUNT };
 #define STAT_HISTORY 60
 #define STAT_PROCESS_MAX 5
 #define STAT_CPU_THREADS_MAX 128
+#define STAT_GPU_ENGINES 4
 typedef struct ProcessMemory {
     wchar_t name[96], path[MAX_PATH];
     unsigned long long bytes;
@@ -89,7 +90,13 @@ typedef struct CpuThreadSample {
 } CpuThreadSample;
 
 #include "memory_devices.h"
+#include "storage.h"
 #define STAT_DIMM_MAX 4
+typedef struct GpuEngineSample {
+    const wchar_t *label;
+    float pct;
+} GpuEngineSample;
+
 typedef struct Stats {
     bool   valid;
     float  pct[STAT_COUNT];
@@ -110,11 +117,17 @@ typedef struct Stats {
     bool   cpu_process_ready;
     ProcessCpu cpu_processes[STAT_PROCESS_MAX];
     CpuThreadSample cpu_threads[STAT_CPU_THREADS_MAX];
+    int    gpu_process_count, disk_count;
+    ProcessCpu gpu_processes[STAT_PROCESS_MAX];
+    GpuEngineSample gpu_engines[STAT_GPU_ENGINES];
+    DiskInfo disks[STORAGE_DISK_MAX];
     wchar_t cpu_name[96], gpu_name[96];
 } Stats;
 
 void stats_want(bool on, bool gpu, bool nv_telemetry, int interval_ms);
 void stats_cpu_details(bool on);
+void stats_gpu_details(bool on);
+void stats_disk_details(bool on);
 void stats_hold(bool on);
 void stats_get(Stats *out);
 bool stats_held(void);

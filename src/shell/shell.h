@@ -27,7 +27,15 @@ bool apps_owns_window(const Item *it, HWND h);
 void apps_click(Item *it);
 void apps_close(Item *it);
 void apps_activate(HWND h);
+enum { WORKSPACE_MAX = 8, WORKSPACE_APPS = 3 };
+typedef struct WorkspaceApps {
+    int     count, current;
+    int     apps[WORKSPACE_MAX];
+    wchar_t exe[WORKSPACE_MAX][WORKSPACE_APPS][MAX_PATH];
+} WorkspaceApps;
 int apps_workspace_state(int *active);
+bool apps_workspace_snapshot(WorkspaceApps *out);
+void window_process_path(HWND h, wchar_t *out, DWORD cap);
 int apps_menu_windows(HWND target, HWND *windows, int cap);
 bool launch_item(const Item *it);
 bool apps_can_run_as_admin(const Item *it);

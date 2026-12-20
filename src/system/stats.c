@@ -1,4 +1,5 @@
 #include "system.h"
+#include "storage.h"
 #include "cpu_model.h"
 #include "app/app.h"
 #include <winsock2.h>
@@ -18,7 +19,7 @@
 static CRITICAL_SECTION lock;
 static INIT_ONCE once = INIT_ONCE_STATIC_INIT;
 static Stats cur;
-static volatile LONG want, holds, running, use_gpu, use_nv, cpu_details, interval = 1000;
+static volatile LONG want, holds, running, use_gpu, use_nv, cpu_details, gpu_details, disk_details, interval = 1000;
 static HANDLE wake_ev;
 
 static void read_dimms(Stats *s)
@@ -266,6 +267,7 @@ typedef struct Reader {
     unsigned long long in, out;
     NvReader nv;
     CpuDetailReader cpu_detail;
+    StorageReader *storage;
     ULONGLONG net_at;
 } Reader;
 
@@ -315,6 +317,7 @@ static void reader_open(Reader *r)
 static void reader_close(Reader *r)
 {
     cpu_detail_close(&r->cpu_detail);
+    storage_close(r->storage);
     if (r->pdh) PdhCloseQuery(r->q);
     if (r->pdhg) PdhCloseQuery(r->qg);
     if (r->nv.shutdown) r->nv.shutdown();
@@ -335,7 +338,76 @@ static float read_cpu(Reader *r)
     return (float)(busy * 100.0);
 }
 
-static float read_gpu(Reader *r)
+typedef struct GpuEngineKey { const wchar_t *suffix; int type; double sum; } GpuEngineKey;
+typedef struct GpuProcessKey { DWORD pid; double sum; } GpuProcessKey;
+
+static int gpu_engine_type(const wchar_t *suffix)
+{
+    static const wchar_t *const names[STAT_GPU_ENGINES] = { L"engtype_3D", L"engtype_Copy", L"engtype_VideoDecode", L"engtype_VideoEncode" };
+    for (int i = 0; i < STAT_GPU_ENGINES; i++)
+        if (wcsstr(suffix, names[i])) return i;
+    return -1;
+}
+
+static void gpu_process_info(ProcessCpu *entry)
+{
+    HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, entry->pid);
+    if (!process) { swprintf(entry->name, ARRAYSIZE(entry->name), L"PID %lu", entry->pid); return; }
+    DWORD size = ARRAYSIZE(entry->path);
+    if (!QueryFullProcessImageNameW(process, 0, entry->path, &size)) entry->path[0] = 0;
+    CloseHandle(process);
+    const wchar_t *base = wcsrchr(entry->path, L'\\');
+    if (base) wcsncpy(entry->name, base + 1, ARRAYSIZE(entry->name) - 1);
+    else swprintf(entry->name, ARRAYSIZE(entry->name), L"PID %lu", entry->pid);
+}
+
+static void gpu_details_fill(const PDH_FMT_COUNTERVALUE_ITEM_W *items, DWORD count, const wchar_t *luid, Stats *s)
+{
+    static const wchar_t *const labels[STAT_GPU_ENGINES] = { L"3D", L"Copy", L"Video decode", L"Video encode" };
+    GpuEngineKey engines[64];
+    GpuProcessKey processes[256];
+    int ne = 0, np = 0;
+    for (DWORD i = 0; i < count; i++) {
+        const wchar_t *name = items[i].szName;
+        if (!name || !wcsstr(name, luid)) continue;
+        const PDH_FMT_COUNTERVALUE *v = &items[i].FmtValue;
+        if ((v->CStatus != PDH_CSTATUS_VALID_DATA && v->CStatus != PDH_CSTATUS_NEW_DATA) || !isfinite(v->doubleValue)) continue;
+        const wchar_t *suffix = wcsstr(name, L"_eng_");
+        unsigned pid = 0;
+        if (swscanf(name, L"pid_%u", &pid) == 1) {
+            int at = -1;
+            for (int k = 0; k < np; k++) if (processes[k].pid == pid) at = k;
+            if (at < 0 && np < (int)ARRAYSIZE(processes)) { at = np++; processes[at] = (GpuProcessKey){pid, 0.0}; }
+            if (at >= 0) processes[at].sum += v->doubleValue;
+        }
+        if (!suffix) continue;
+        int at = -1;
+        for (int k = 0; k < ne; k++) if (!wcscmp(engines[k].suffix, suffix)) at = k;
+        if (at < 0 && ne < (int)ARRAYSIZE(engines)) { at = ne++; engines[at] = (GpuEngineKey){suffix, gpu_engine_type(suffix), 0.0}; }
+        if (at >= 0) engines[at].sum += v->doubleValue;
+    }
+    for (int t = 0; t < STAT_GPU_ENGINES; t++) {
+        double best = 0.0;
+        for (int k = 0; k < ne; k++) if (engines[k].type == t && engines[k].sum > best) best = engines[k].sum;
+        s->gpu_engines[t] = (GpuEngineSample){labels[t], clampf((float)best, 0.f, 100.f)};
+    }
+    s->gpu_process_count = 0;
+    for (int k = 0; k < np; k++) {
+        float pct = clampf((float)processes[k].sum, 0.f, 100.f);
+        if (pct < 0.05f) continue;
+        int at = 0, n = s->gpu_process_count;
+        while (at < n && s->gpu_processes[at].pct >= pct) at++;
+        if (at >= STAT_PROCESS_MAX) continue;
+        if (n < STAT_PROCESS_MAX) s->gpu_process_count = ++n;
+        for (int j = n - 1; j > at; j--) s->gpu_processes[j] = s->gpu_processes[j - 1];
+        s->gpu_processes[at] = (ProcessCpu){0};
+        s->gpu_processes[at].pid = processes[k].pid;
+        s->gpu_processes[at].pct = pct;
+    }
+    for (int k = 0; k < s->gpu_process_count; k++) gpu_process_info(&s->gpu_processes[k]);
+}
+
+static float read_gpu(Reader *r, Stats *details)
 {
     if (!r->gpu) return -1.f;
     DWORD bytes = 0, count = 0;
@@ -346,7 +418,7 @@ static float read_gpu(Reader *r)
     if (PdhGetFormattedCounterArrayW(r->gpu, PDH_FMT_DOUBLE, &bytes, &count, items) == ERROR_SUCCESS) {
         typedef struct { const wchar_t *key; double sum; } Eng;
         Eng *eng = (Eng *)calloc(count ? count : 1, sizeof *eng);
-        int ne = 0;
+        int ne = 0, best_at = -1;
         for (DWORD i = 0; eng && i < count; i++) {
             if (items[i].FmtValue.CStatus != PDH_CSTATUS_VALID_DATA && items[i].FmtValue.CStatus != PDH_CSTATUS_NEW_DATA)
                 continue;
@@ -359,7 +431,12 @@ static float read_gpu(Reader *r)
             eng[at].sum += items[i].FmtValue.doubleValue;
         }
         for (int e = 0; e < ne; e++)
-            if (eng[e].sum > best) best = (float)eng[e].sum;
+            if (eng[e].sum > best) { best = (float)eng[e].sum; best_at = e; }
+        if (details && best_at >= 0) {
+            wchar_t luid[32] = {0};
+            wcsncpy(luid, eng[best_at].key, 26);
+            gpu_details_fill(items, count, luid, details);
+        }
         free(eng);
     }
     free(items);
@@ -468,6 +545,15 @@ static DWORD WINAPI thread(void *arg)
             s.cpu_process_ready = false;
             s.cpu_process_count = s.cpu_thread_count = 0;
         }
+        if (InterlockedCompareExchange(&disk_details, 0, 0)) {
+            if (!r.storage) r.storage = storage_open();
+            s.disk_count = storage_sample(r.storage, s.disks, STORAGE_DISK_MAX, r.tick % 10 == 0);
+        } else if (r.storage) {
+            storage_close(r.storage);
+            r.storage = NULL;
+            s.disk_count = 0;
+        }
+        if (!InterlockedCompareExchange(&gpu_details, 0, 0)) s.gpu_process_count = 0;
         if (held && !dimms_read) { read_dimms(&s); dimms_read = true; }
         if (held && (!process_at || now - process_at >= 5000)) {
             read_process_memory(&s);
@@ -478,7 +564,7 @@ static DWORD WINAPI thread(void *arg)
         }
         if (r.gpu && gpu_shown && (held || (r.tick & 1) == 0)) {
             PdhCollectQueryData(r.qg);
-            r.gpu_last = read_gpu(&r);
+            r.gpu_last = read_gpu(&r, InterlockedCompareExchange(&gpu_details, 0, 0) ? &s : NULL);
         }
         if (held || InterlockedCompareExchange(&use_nv, 0, 0)) {
             if (r.tick % 3 == 0 || !r.nv.attempted) nv_read(&r.nv, &s);
@@ -535,6 +621,16 @@ bool stats_held(void) { return holds > 0; }
 void stats_cpu_details(bool on)
 {
     if (InterlockedExchange(&cpu_details, on ? 1 : 0) != (on ? 1 : 0) && wake_ev) SetEvent(wake_ev);
+}
+
+void stats_gpu_details(bool on)
+{
+    if (InterlockedExchange(&gpu_details, on ? 1 : 0) != (on ? 1 : 0) && wake_ev) SetEvent(wake_ev);
+}
+
+void stats_disk_details(bool on)
+{
+    if (InterlockedExchange(&disk_details, on ? 1 : 0) != (on ? 1 : 0) && wake_ev) SetEvent(wake_ev);
 }
 
 void stats_hold(bool on)

@@ -163,7 +163,18 @@ int apps_recent(const Item *app_item, ProjectPath *out, int cap)
     return count;
 }
 
-static bool is_app_window(HWND h)
+void window_process_path(HWND h, wchar_t *out, DWORD cap)
+{
+    out[0] = 0;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(h, &pid);
+    HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!process) return;
+    if (!QueryFullProcessImageNameW(process, 0, out, &cap)) out[0] = 0;
+    CloseHandle(process);
+}
+
+static bool app_window_visible(HWND h, bool any_desktop)
 {
     if (!IsWindowVisible(h)) return false;
     LONG ex = GetWindowLongW(h, GWL_EXSTYLE);
@@ -172,7 +183,8 @@ static bool is_app_window(HWND h)
     if (owner && !(ex & WS_EX_APPWINDOW)) return false;
     if ((ex & WS_EX_NOACTIVATE) && !(ex & WS_EX_APPWINDOW)) return false;
     int cloaked = 0;
-    if (SUCCEEDED(DwmGetWindowAttribute(h, DWMWA_CLOAKED, &cloaked, sizeof cloaked)) && cloaked)
+    if (SUCCEEDED(DwmGetWindowAttribute(h, DWMWA_CLOAKED, &cloaked, sizeof cloaked)) && cloaked &&
+        !(any_desktop && cloaked == DWM_CLOAKED_SHELL))
         return false;
     if (!(ex & WS_EX_APPWINDOW) && GetWindowTextLengthW(h) == 0) return false;
     wchar_t cls[64];
@@ -184,8 +196,13 @@ static bool is_app_window(HWND h)
     return true;
 }
 
+static bool is_app_window(HWND h)
+{
+    return app_window_visible(h, false);
+}
+
 static const GUID kWorkspaceManager = {0xaa509086, 0x5ca9, 0x4c25, {0x8f,0x95,0x58,0x9d,0x3c,0x07,0xb4,0x8a}};
-static const GUID kWorkspaceInterface = {0xa5cd92ff, 0x29be, 0x454c, {0x8d,0x94,0xd8,0x28,0x79,0xfb,0x3f,0x1b}};
+static const GUID kWorkspaceInterface = {0xa5cd92ff, 0x29be, 0x454c, {0x8d,0x04,0xd8,0x28,0x79,0xfb,0x3f,0x1b}};
 static const wchar_t workspace_key[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\VirtualDesktops";
 
 static IVirtualDesktopManager *workspace_get(void)
@@ -203,7 +220,7 @@ static bool workspace_contains(IVirtualDesktopManager *manager, HWND window)
         SUCCEEDED(IVirtualDesktopManager_IsWindowOnCurrentVirtualDesktop(manager, window, &current)) && current;
 }
 
-static int workspace_state(IVirtualDesktopManager *manager, int *active)
+static int workspace_state(IVirtualDesktopManager *manager, int *active, GUID *ids_out)
 {
     GUID ids[64], current = {0}, zero = {0};
     DWORD size = sizeof ids;
@@ -239,6 +256,7 @@ static int workspace_state(IVirtualDesktopManager *manager, int *active)
     if (!known) return 0;
     for (int i = 0; i < count; i++) if (memcmp(&ids[i], &current, sizeof current) == 0) {
         *active = i;
+        if (ids_out) memcpy(ids_out, ids, (size_t)count * sizeof ids[0]);
         return count;
     }
     return 0;
@@ -247,9 +265,58 @@ static int workspace_state(IVirtualDesktopManager *manager, int *active)
 int apps_workspace_state(int *active)
 {
     IVirtualDesktopManager *manager = workspace_get();
-    int count = workspace_state(manager, active);
+    int count = workspace_state(manager, active, NULL);
     if (manager) IVirtualDesktopManager_Release(manager);
     return count;
+}
+
+typedef struct WorkspaceScan {
+    IVirtualDesktopManager *manager;
+    const GUID *ids;
+    WorkspaceApps *out;
+    DWORD own_pid;
+} WorkspaceScan;
+
+static BOOL CALLBACK workspace_window(HWND window, LPARAM data)
+{
+    WorkspaceScan *scan = (WorkspaceScan *)data;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(window, &pid);
+    GUID desktop;
+    if (pid == scan->own_pid || !app_window_visible(window, true) ||
+        FAILED(IVirtualDesktopManager_GetWindowDesktopId(scan->manager, window, &desktop))) return TRUE;
+    for (int d = 0; d < scan->out->count; d++) {
+        if (memcmp(&scan->ids[d], &desktop, sizeof desktop)) continue;
+        wchar_t exe[MAX_PATH];
+        window_process_path(window, exe, MAX_PATH);
+        if (!exe[0] || scan->out->apps[d] >= WORKSPACE_APPS) break;
+        bool seen = false;
+        for (int i = 0; i < scan->out->apps[d]; i++) seen |= !_wcsicmp(scan->out->exe[d][i], exe);
+        if (!seen) wcscpy(scan->out->exe[d][scan->out->apps[d]++], exe);
+        break;
+    }
+    return TRUE;
+}
+
+bool apps_workspace_snapshot(WorkspaceApps *out)
+{
+    memset(out, 0, sizeof *out);
+    out->current = -1;
+    IVirtualDesktopManager *manager = workspace_get();
+    GUID ids[64];
+    int active = -1;
+    int count = workspace_state(manager, &active, ids);
+    if (count > 0 && count <= WORKSPACE_MAX) {
+        out->count = count;
+        out->current = active;
+        WorkspaceScan scan = {manager, ids, out, GetCurrentProcessId()};
+        if (manager) EnumWindows(workspace_window, (LPARAM)&scan);
+    } else if (count > WORKSPACE_MAX) {
+        out->count = count;
+        out->current = active;
+    }
+    if (manager) IVirtualDesktopManager_Release(manager);
+    return true;
 }
 
 typedef struct AppMenuWindows {

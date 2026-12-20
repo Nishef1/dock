@@ -62,14 +62,27 @@ FetchContent_Declare(vazirmatn
   SOURCE_SUBDIR  do-not-build)
 FetchContent_MakeAvailable(vazirmatn)
 
+FetchContent_Declare(inter
+  URL      https://github.com/rsms/inter/releases/download/v4.1/Inter-4.1.zip
+  URL_HASH SHA256=9883fdd4a49d4fb66bd8177ba6625ef9a64aa45899767dde3d36aa425756b11e
+  DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+  SOURCE_SUBDIR  do-not-build)
+FetchContent_MakeAvailable(inter)
+
+
 set(GEN ${CMAKE_CURRENT_BINARY_DIR}/gen)
 file(MAKE_DIRECTORY ${GEN})
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/res/icons.list)
 file(STRINGS ${CMAKE_CURRENT_SOURCE_DIR}/res/icons.list ICON_LINES REGEX "^[0-9A-Fa-f]+ +[a-z]")
 set(ICON_C "/* generated from res/icons.list - do not edit */\n#include \"ui/icons_data.h\"\nconst IconSvg kIconSvgs[] = {\n")
 foreach(line IN LISTS ICON_LINES)
-  string(REGEX MATCH "^([0-9A-Fa-f]+) +([a-z]+)/([a-z0-9-]+)" _ "${line}")
+  string(REGEX MATCH "^([0-9A-Fa-f]+) +([a-z]+)/([A-Za-z0-9-]+)" _ "${line}")
   set(icon_code ${CMAKE_MATCH_1})
-  set(svg_file ${phosphor_SOURCE_DIR}/assets/${CMAKE_MATCH_2}/${CMAKE_MATCH_3}.svg)
+  if(CMAKE_MATCH_2 STREQUAL "sf")
+    set(svg_file ${CMAKE_CURRENT_SOURCE_DIR}/res/symbols/${CMAKE_MATCH_3}.svg)
+  else()
+    set(svg_file ${phosphor_SOURCE_DIR}/assets/${CMAKE_MATCH_2}/${CMAKE_MATCH_3}.svg)
+  endif()
   if(NOT EXISTS ${svg_file})
     message(FATAL_ERROR "icon not found: ${CMAKE_MATCH_2}/${CMAKE_MATCH_3}")
   endif()
@@ -81,11 +94,15 @@ endforeach()
 string(APPEND ICON_C "};\nconst int kIconSvgCount = (int)(sizeof kIconSvgs / sizeof kIconSvgs[0]);\n")
 file(CONFIGURE OUTPUT ${GEN}/icons_data.c CONTENT "${ICON_C}" @ONLY)
 set(VAZIR_TTF ${vazirmatn_SOURCE_DIR}/fonts/ttf)
+set(INTER_TTF ${inter_SOURCE_DIR}/extras/ttf)
 file(CONFIGURE OUTPUT ${GEN}/assets.rc CONTENT
 "204 RCDATA \"${VAZIR_TTF}/Vazirmatn-Regular.ttf\"
 205 RCDATA \"${VAZIR_TTF}/Vazirmatn-Medium.ttf\"
 206 RCDATA \"${VAZIR_TTF}/Vazirmatn-SemiBold.ttf\"
 207 RCDATA \"${CMAKE_CURRENT_SOURCE_DIR}/res/notice.wav\"
+208 RCDATA \"${INTER_TTF}/Inter-Regular.ttf\"
+209 RCDATA \"${INTER_TTF}/Inter-Medium.ttf\"
+210 RCDATA \"${INTER_TTF}/Inter-SemiBold.ttf\"
 " @ONLY)
 
 set(LITEDOCK_SOURCES
@@ -124,6 +141,7 @@ set(LITEDOCK_SOURCES
   src/ui/icons.c
   src/system/net.c
   src/system/stats.c
+  src/system/storage.c
   src/search/index.c
   src/search/spotlight.c
   ${GEN}/icons_data.c

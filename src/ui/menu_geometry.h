@@ -35,6 +35,17 @@ static inline float menu_bar_separation(float spacing, bool new_group, float ext
     float separation = new_group ? spacing : extra;
     return menu_bound(separation, 0.f, remaining > 0.f ? remaining : 0.f);
 }
+typedef enum BarFamily { BAR_FAMILY_NONE, BAR_FAMILY_TRAY, BAR_FAMILY_STATS, BAR_FAMILY_ICONS } BarFamily;
+
+static inline float menu_bar_item_gap(float unit, BarFamily previous, BarFamily next,
+                                      float previous_pad, float next_pad, float extra, float remaining)
+{
+    float visual = 2.5f * unit;
+    if (previous != BAR_FAMILY_NONE && previous == next)
+        visual = previous == BAR_FAMILY_TRAY ? 1.25f * unit + extra : previous == BAR_FAMILY_STATS ? 2.5f * unit : 1.75f * unit;
+    return menu_bound(visual - (previous_pad + next_pad) * 0.5f, 0.f, remaining > 0.f ? remaining : 0.f);
+}
+
 static inline float menu_bar_control_width(float icon, float gap, float scale)
 {
     float min_width = 28.f * scale;

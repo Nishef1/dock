@@ -201,6 +201,7 @@ static void taskbar_autohide(bool enabled)
 
 static struct {
     HWND wnd, owned;
+    HANDLE lease;
     DWORD owned_pid, explorer_pid;
     HWINEVENTHOOK show_hook;
     UINT taskbar_created;
@@ -251,6 +252,10 @@ static void CALLBACK guard_on_show(HWINEVENTHOOK hook, DWORD event, HWND h, LONG
 
 static void guard_refresh(void)
 {
+    if (guard.lease && WaitForSingleObject(guard.lease, 0) == WAIT_OBJECT_0) {
+        SetTimer(guard.wnd, 1, 120, NULL);
+        return;
+    }
     HWND shell = FindWindowW(L"Shell_TrayWnd", NULL);
     DWORD pid = 0;
     if (shell) GetWindowThreadProcessId(shell, &pid);
@@ -307,6 +312,7 @@ static int taskbar_guard_run(HINSTANCE inst, const wchar_t *cmd)
     wc.lpfnWndProc = guard_proc;
     wc.lpszClassName = L"LiteDockTaskbarGuard";
     if (!RegisterClassW(&wc)) return 1;
+    guard.lease = CreateEventW(NULL, TRUE, FALSE, TASKBAR_LEASE_EVENT);
     guard.wnd = CreateWindowExW(0, wc.lpszClassName, L"", WS_OVERLAPPED, 0, 0, 0, 0, NULL, NULL, inst, NULL);
     if (!guard.wnd) return 1;
     guard_refresh();
@@ -325,6 +331,7 @@ static int taskbar_guard_run(HINSTANCE inst, const wchar_t *cmd)
         if (done) break;
     }
     if (guard.show_hook) UnhookWinEvent(guard.show_hook);
+    if (guard.lease) CloseHandle(guard.lease);
     taskbar_autohide(false);
     guard_restore();
     DestroyWindow(guard.wnd);

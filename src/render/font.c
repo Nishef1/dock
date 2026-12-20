@@ -27,17 +27,23 @@ int font_render_style(int *pixels, int *weight)
     return high_quality && *pixels <= 24 ? 2 : 1;
 }
 
-static BOOL CALLBACK load_font(PINIT_ONCE once, PVOID param, PVOID *ctx)
+static bool register_fonts(int first, int last)
 {
-    (void)once; (void)param; (void)ctx;
-    for (int id = 204; id <= 206; id++) {
+    bool any = false;
+    for (int id = first; id <= last; id++) {
         HRSRC resource = FindResourceW(NULL, MAKEINTRESOURCEW(id), MAKEINTRESOURCEW(10));
         HGLOBAL h = resource ? LoadResource(NULL, resource) : NULL;
         void *bytes = h ? LockResource(h) : NULL;
         DWORD size = resource ? SizeofResource(NULL, resource) : 0, count = 0;
-        if (bytes && size && AddFontMemResourceEx(bytes, size, NULL, &count) && count)
-            registered = true;
+        if (bytes && size && AddFontMemResourceEx(bytes, size, NULL, &count) && count) any = true;
     }
+    return any;
+}
+
+static BOOL CALLBACK load_font(PINIT_ONCE once, PVOID param, PVOID *ctx)
+{
+    (void)once; (void)param; (void)ctx;
+    registered = register_fonts(204, 206);
     return TRUE;
 }
 
@@ -115,7 +121,8 @@ int font_family_list(FontFamily **families)
 static BOOL CALLBACK load_default(PINIT_ONCE once, PVOID param, PVOID *ctx)
 {
     (void)once; (void)param; (void)ctx;
-    if (font_available(FONT_DEFAULT)) default_face = FONT_DEFAULT;
+    if (font_available(FONT_PREFERRED) || register_fonts(208, 210)) default_face = FONT_PREFERRED;
+    else if (font_available(FONT_DEFAULT)) default_face = FONT_DEFAULT;
     else if (font_available(L"Segoe UI Variable")) default_face = L"Segoe UI Variable";
     return TRUE;
 }
@@ -144,4 +151,21 @@ const wchar_t *font_face_for_text(const wchar_t *face, const wchar_t *text)
         }
     }
     return active;
+}
+
+const wchar_t *font_face_for_weight(const wchar_t *face, int *weight)
+{
+    static const struct {
+        int minimum;
+        const wchar_t *name;
+    } steps[] = { {FW_SEMIBOLD, L"Inter SemiBold"}, {FW_MEDIUM, L"Inter Medium"} };
+    if (!face || _wcsicmp(face, FONT_PREFERRED) || *weight >= FW_BOLD) return face;
+    InitOnceExecuteOnce(&default_once, load_default, NULL, NULL);
+    if (wcscmp(default_face, FONT_PREFERRED)) return face;
+    for (int i = 0; i < (int)ARRAYSIZE(steps); i++) {
+        if (*weight < steps[i].minimum) continue;
+        *weight = FW_NORMAL;
+        return steps[i].name;
+    }
+    return face;
 }

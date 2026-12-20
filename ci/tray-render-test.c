@@ -32,10 +32,6 @@ int main(void)
     assert(tray_pixels(bg, TRAY_PX, px));
     assert(px[c] == 0xfff08020u);
     assert(px[c + 1] == 0);
-    assert(tray_native_route(true, true, false) == TRAY_CONTEXT_UIA);
-    assert(tray_native_route(false, true, false) == TRAY_CONTEXT_UNAVAILABLE);
-    assert(tray_native_route(false, true, true) == TRAY_CONTEXT_POINTER);
-    assert(tray_native_route(true, false, true) == TRAY_CONTEXT_UNAVAILABLE);
     assert(tray_pointer_stayed(-1918, 1024, -1920, 1024, 30));
     assert(!tray_pointer_stayed(-1890, 1024, -1920, 1024, 30));
     assert(!tray_pointer_stayed(-1920, 1024, -1920, 1024, 1101));

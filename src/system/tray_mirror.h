@@ -9,6 +9,7 @@
 
 typedef struct TrayMirrorEntry {
     uint64_t id;
+    RECT bounds;
     wchar_t name[96];
     bool has_pixels;
     uint8_t lightness;
@@ -16,7 +17,7 @@ typedef struct TrayMirrorEntry {
     uint32_t px[TRAY_PX * TRAY_PX];
 } TrayMirrorEntry;
 
-void tray_mirror_request(HWND notify, int limit);
+void tray_mirror_request(HWND notify, int limit, bool scan);
 void tray_mirror_invoke(const TrayMirrorEntry *item);
 void tray_mirror_open_context(const TrayMirrorEntry *item);
 void tray_mirror_open_overflow(void);

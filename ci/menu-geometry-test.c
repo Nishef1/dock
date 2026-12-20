@@ -96,6 +96,13 @@ int main(void)
     assert(menu_bar_separation(8.f, true, 3.f, 3.f) == 3.f);
     assert(menu_bar_separation(8.f, true, 3.f, 2.f) == 2.f);
     assert(menu_bar_separation(8.f, true, 3.f, -1.f) == 0.f);
+    assert(menu_bar_item_gap(8.f, BAR_FAMILY_STATS, BAR_FAMILY_STATS, 4.f, 4.f, 0.f, 99.f) == 16.f);
+    assert(menu_bar_item_gap(8.f, BAR_FAMILY_ICONS, BAR_FAMILY_ICONS, 11.f, 11.f, 0.f, 99.f) == 3.f);
+    assert(menu_bar_item_gap(8.f, BAR_FAMILY_TRAY, BAR_FAMILY_TRAY, 8.f, 8.f, 2.f, 99.f) == 4.f);
+    assert(menu_bar_item_gap(8.f, BAR_FAMILY_STATS, BAR_FAMILY_ICONS, 4.f, 11.f, 0.f, 99.f) == 12.5f);
+    assert(menu_bar_item_gap(8.f, BAR_FAMILY_NONE, BAR_FAMILY_NONE, 8.f, 8.f, 0.f, 99.f) == 12.f);
+    assert(menu_bar_item_gap(8.f, BAR_FAMILY_STATS, BAR_FAMILY_STATS, 4.f, 4.f, 0.f, 5.f) == 5.f);
+    assert(menu_bar_item_gap(8.f, BAR_FAMILY_STATS, BAR_FAMILY_STATS, 20.f, 20.f, 0.f, 99.f) == 0.f);
     assert(menu_bar_control_width(16.f, 8.f, 1.f) == 28.f);
     assert(menu_bar_control_width(32.f, 16.f, 2.f) == 56.f);
     assert(menu_bar_control_width(30.f, 10.f, 1.f) == 40.f);

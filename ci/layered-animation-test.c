@@ -17,8 +17,20 @@ static bool text_edges(void)
     weight_setting = FW_MEDIUM;
     if (font_render_style(&px_setting, &weight_setting) != 2 ||
         px_setting != 16 || weight_setting != FW_MEDIUM) return false;
-    const wchar_t *expected = font_available(FONT_DEFAULT) ? FONT_DEFAULT :
+    const wchar_t *automatic = font_face(L"auto");
+    const wchar_t *expected = !wcscmp(automatic, FONT_PREFERRED) ? FONT_PREFERRED :
+                              font_available(FONT_DEFAULT) ? FONT_DEFAULT :
                               font_available(L"Segoe UI Variable") ? L"Segoe UI Variable" : L"Segoe UI";
+    int weight = FW_SEMIBOLD;
+    if (wcscmp(font_face_for_weight(L"Segoe UI", &weight), L"Segoe UI") || weight != FW_SEMIBOLD) return false;
+    weight = FW_BOLD;
+    if (wcscmp(font_face_for_weight(FONT_PREFERRED, &weight), FONT_PREFERRED) || weight != FW_BOLD) return false;
+    weight = FW_SEMIBOLD;
+    if (!wcscmp(font_face(L"auto"), FONT_PREFERRED) &&
+        (wcscmp(font_face_for_weight(FONT_PREFERRED, &weight), L"Inter SemiBold") || weight != FW_NORMAL)) return false;
+    weight = FW_MEDIUM;
+    if (!wcscmp(font_face(L"auto"), FONT_PREFERRED) &&
+        (wcscmp(font_face_for_weight(FONT_PREFERRED, &weight), L"Inter Medium") || weight != FW_NORMAL)) return false;
     if (wcscmp(font_face(L"auto"), expected) || wcscmp(font_face(L"Segoe UI"), L"Segoe UI") ||
         wcscmp(font_face_for_text(FONT_DEFAULT, samples[0]), FONT_DEFAULT) ||
         wcscmp(font_face_for_text(FONT_DEFAULT, samples[2]), FONT_DEFAULT) ||

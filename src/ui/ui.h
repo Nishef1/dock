@@ -15,6 +15,17 @@
 #define GL_SEARCH      L"\xE721"
 #define GL_REFRESH     L"\xE72C"
 #define GL_LOCK        L"\xE72E"
+#define GL_SHIELD      L"\xE83D"
+#define GL_PIN         L"\xF14C"
+#define GL_HIDE        L"\xF14D"
+#define GL_EXIT        L"\xF14E"
+#define GL_OVERLAP     L"\xF14F"
+#define GL_ADD_WINDOW  L"\xF150"
+#define GL_CLOSE_CIRCLE L"\xF151"
+#define GL_REMOVE_CIRCLE L"\xF152"
+#define GL_FORCE_QUIT  L"\xF153"
+#define GL_OPEN_APP    L"\xF154"
+#define GL_DOCK_POSITION L"\xF156"
 #define GL_ENVELOPE    L"\xF148"
 #define GL_MUSIC_NOTE  L"\xF149"
 #define GL_POWER_PLUG  L"\xF14A"
@@ -144,7 +155,7 @@ typedef struct Ui {
     bool     key_control;
     bool     again;
     bool     consumed, animate_controls;
-    UiMotion motion[24];
+    UiMotion motion[64];
 } Ui;
 
 void ui_card(Ui *u, float x, float y, float w, float h);
@@ -157,6 +168,7 @@ static inline bool ui_inside(const Ui *u, float x, float y, float w, float h)
 bool ui_row(Ui *u, int id, float x, float y, float w, float h, const wchar_t *glyph,
             const wchar_t *text, const wchar_t *right, bool checked, bool enabled, bool selected);
 UiMotion ui_control_motion(Ui *u, int id, bool hover, bool press);
+float ui_state_motion(Ui *u, int id, bool on);
 bool ui_round_button(Ui *u, int id, float cx, float cy, float r, const wchar_t *glyph, bool on, bool enabled);
 int  ui_toggle_tile(Ui *u, int id, float x, float y, float w, float h, const wchar_t *glyph,
                     const wchar_t *title, const wchar_t *status, bool on, bool enabled);

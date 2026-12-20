@@ -35,6 +35,8 @@ static inline TaskbarAction taskbar_autohide_action(bool enabled, bool owns_auto
     return TASKBAR_LEAVE;
 }
 
+#define TASKBAR_LEASE_EVENT L"Local\\LiteDockTaskbarLease"
+
 typedef enum TaskbarWindowAction {
     TASKBAR_WINDOW_LEAVE, TASKBAR_WINDOW_HIDE, TASKBAR_WINDOW_SHOW,
 } TaskbarWindowAction;

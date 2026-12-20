@@ -40,6 +40,9 @@
 #define TIMER_TRAY_CHANGE 6
 #define MAX_EL        64
 #define WORKSPACE_BUTTONS 6
+#ifndef DWM_CLOAKED_SHELL
+#define DWM_CLOAKED_SHELL 2
+#endif
 
 typedef enum {
     EL_SYSTEM, EL_APPNAME, EL_MENU, EL_INPUT, EL_WEATHER, EL_BATTERY, EL_WIFI, EL_VOLUME,
@@ -47,9 +50,7 @@ typedef enum {
     EL_WORKSPACE, EL_WORKSPACE_ADD
 } ElKind;
 
-typedef struct WorkspaceSnapshot {
-    int count, current;
-} WorkspaceSnapshot;
+typedef WorkspaceApps WorkspaceSnapshot;
 
 static SRWLOCK workspace_lock = SRWLOCK_INIT;
 static struct {
@@ -66,7 +67,7 @@ typedef struct El {
     int     index, band;
     bool    right;
     bool    glyph, compact;
-    float   x, w, icon_w, leading;
+    float   x, w, icon_w, leading, pad;
     Mask    mask;
 } El;
 
@@ -111,6 +112,8 @@ static struct {
     bool   tray_change_pending;
     ULONGLONG tray_changed_at;
     int    workspace_count, workspace_current;
+    WorkspaceApps workspace_apps;
+    bool   workspace_close_after;
     int    workspace_move_target, workspace_move_expected, workspace_move_count;
     ULONGLONG workspace_move_deadline;
     ULONGLONG device_poll;
@@ -140,17 +143,6 @@ bool menubar_busy(void)
     return b.dirty || b.need_capture || (cfg()->mb_volume && b.volume_drawn != b.volume) || (hiding() && fabsf(b.reveal - target) > 0.001f);
 }
 
-
-static void process_path(HWND h, wchar_t *out, DWORD cap)
-{
-    out[0] = 0;
-    DWORD pid = 0;
-    GetWindowThreadProcessId(h, &pid);
-    HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
-    if (!p) return;
-    if (!QueryFullProcessImageNameW(p, 0, out, &cap)) out[0] = 0;
-    CloseHandle(p);
-}
 
 static void app_name_of(HWND h, const wchar_t *exe, wchar_t *out, int cap)
 {
@@ -342,7 +334,7 @@ static int bar_text_weight(ElKind kind)
 }
 
 static int stats_font(void) { return (int)roundf(font_px()); }
-static float stats_pct_w(void) { return ui_text_w(L"100%", stats_font(), FW_SEMIBOLD); }
+static float stats_pct_w(void) { return ui_text_w(L"99%", stats_font(), FW_SEMIBOLD); }
 static float stats_amount_w(int k)
 {
     const wchar_t *v = k == STAT_CPU ? L"999.9 cores" : L"999.9 GB";
@@ -381,7 +373,7 @@ static float gpu_percent_width(int style)
 static float gpu_metrics_width(int style, bool compact)
 {
     float percent = cfg()->st_gpu ? gpu_percent_width(style) : 0.f;
-    float temp = compact ? 0.f : ui_text_w(L"100 °C", stats_font(), FW_SEMIBOLD);
+    float temp = compact ? 0.f : ui_text_w(L"99°C", stats_font(), FW_SEMIBOLD);
     return menu_bar_pair_width(percent, temp, 6.f*b.s);
 }
 
@@ -483,7 +475,7 @@ static void draw_stats_item(Canvas *c, const El *e, float H, Rgba text)
         if (gpu_temp_on(kind)) {
             wchar_t t[16] = L"\x2014", percent[12] = L"\x2014";
             if (known) swprintf(percent, ARRAYSIZE(percent), L"%.0f%%", v);
-            if (b.st.valid && b.st.gpu_celsius >= 0) swprintf(t, ARRAYSIZE(t), L"%d °C", b.st.gpu_celsius);
+            if (b.st.valid && b.st.gpu_celsius >= 0) swprintf(t, ARRAYSIZE(t), L"%d°C", b.st.gpu_celsius);
             int rendered_size = text_px, rendered_weight = FW_SEMIBOLD;
             font_render_style(&rendered_size, &rendered_weight);
             if (cfg()->st_gpu) {
@@ -554,6 +546,16 @@ static ElKind bar_group(ElKind kind)
     }
 }
 
+static BarFamily bar_family(ElKind kind)
+{
+    switch (kind) {
+    case EL_TRAY_APP: case EL_TRAY_OVERFLOW: return BAR_FAMILY_TRAY;
+    case EL_STATS: return BAR_FAMILY_STATS;
+    case EL_BATTERY: case EL_WIFI: case EL_VOLUME: case EL_SEARCH: case EL_CONTROL: return BAR_FAMILY_ICONS;
+    default: return BAR_FAMILY_NONE;
+    }
+}
+
 static void layout_status_items(float *right, float floor, float gap)
 {
     static const wchar_t *names[] = {
@@ -600,11 +602,9 @@ static void layout_status_items(float *right, float floor, float gap)
                 mask_free(&e->mask);
                 e->w = 0.f;
             } else {
-                if (previous) {
-                    bool different = bar_group(previous->kind) != bar_group(e->kind);
-                    float extra = bar_group(e->kind) == EL_TRAY_APP ? tray_extra : 0.f;
-                    *right -= menu_bar_separation(gap, different, extra, *right - e->w - floor);
-                }
+                if (previous)
+                    *right -= menu_bar_item_gap(gap, bar_family(previous->kind), bar_family(e->kind),
+                                                previous->pad, e->pad, tray_extra, *right - e->w - floor);
                 *right -= e->w;
                 e->x = *right;
                 previous = e;
@@ -674,6 +674,72 @@ static void layout_tray_tip(void)
     SendMessageW(b.tray_tip, TTM_NEWTOOLRECTW, 0, (LPARAM)&tool);
 }
 
+static struct { wchar_t path[MAX_PATH]; IconMips mips; } workspace_icons[16];
+static int workspace_icon_next;
+
+static const IconMips *workspace_icon(const wchar_t *path)
+{
+    for (int i = 0; i < ARRAYSIZE(workspace_icons); i++)
+        if (workspace_icons[i].mips.levels && !_wcsicmp(workspace_icons[i].path, path)) return &workspace_icons[i].mips;
+    int slot = workspace_icon_next++ % ARRAYSIZE(workspace_icons);
+    icon_free(&workspace_icons[slot].mips);
+    wcscpy(workspace_icons[slot].path, path);
+    return icon_load(path, 64, &workspace_icons[slot].mips) ? &workspace_icons[slot].mips : NULL;
+}
+
+static float workspace_icon_size(void) { return roundf(font_px() * 1.08f); }
+
+static int workspace_app_count(int index)
+{
+    return index >= 0 && index < WORKSPACE_MAX && index < b.workspace_apps.count ? b.workspace_apps.apps[index] : 0;
+}
+
+static float workspace_cluster_width(int index)
+{
+    float s = (float)win_dpi(NULL) / 96.f;
+    int n = workspace_app_count(index);
+    if (n < 1) n = 1;
+    return (float)n * workspace_icon_size() + (float)(n - 1) * roundf(3.f * s);
+}
+
+static void workspace_badge(const El *e, float h, float *cx, float *cy, float *r)
+{
+    float s = (float)win_dpi(NULL) / 96.f;
+    *r = roundf(5.5f * s);
+    *cx = e->x + (e->w + e->icon_w) * 0.5f + 1.f * s;
+    *cy = h * 0.5f - workspace_icon_size() * 0.5f + 1.f * s;
+}
+
+static void draw_workspace(Canvas *c, const El *e, float h, Rgba ink, bool hot)
+{
+    float s = (float)win_dpi(NULL) / 96.f, z = workspace_icon_size(), cy = h * 0.5f;
+    bool current = e->index == b.workspace_current;
+    float alpha = current ? 1.f : hot ? 0.75f : 0.42f;
+    float x = e->x + (e->w - e->icon_w) * 0.5f, step = z + roundf(3.f * s);
+    int n = workspace_app_count(e->index);
+    if (!n) {
+        ink.a *= alpha;
+        ui_draw_glyph(c, GL_DESKTOP, x + z * 0.5f, cy, (int)z, ink);
+    }
+    for (int i = 0; i < n; i++) {
+        const IconMips *mips = workspace_icon(b.workspace_apps.exe[e->index][i]);
+        const Image *icon = mips ? icon_pick(mips, z) : NULL;
+        if (icon) canvas_image(c, icon, roundf(x + step * (float)i), roundf(cy - z * 0.5f), z, alpha, 1.f);
+        else {
+            Rgba dim = ink;
+            dim.a *= alpha;
+            ui_draw_glyph(c, GL_APPWINDOW, x + step * (float)i + z * 0.5f, cy, (int)z, dim);
+        }
+    }
+    if (hot && b.workspace_count > 1) {
+        float bx, by, r;
+        workspace_badge(e, h, &bx, &by, &r);
+        Rgba plate = {0.f, 0.f, 0.f, 0.62f}, white = {1.f, 1.f, 1.f, 0.95f};
+        canvas_rrect(c, bx - r, by - r, 2.f * r, 2.f * r, r, plate, plate, 0.f);
+        ui_draw_glyph(c, GL_CLOSE, bx, by, (int)lroundf(r * 1.1f), white);
+    }
+}
+
 static void rebuild(void)
 {
     free_elements();
@@ -683,9 +749,7 @@ static void rebuild(void)
     if (cfg()->mb_workspaces) {
         int first = workspace_first(b.workspace_count, b.workspace_current, WORKSPACE_BUTTONS);
         for (int i = first; i < b.workspace_count && i < first + WORKSPACE_BUTTONS; i++) {
-            wchar_t label[12];
-            swprintf(label, ARRAYSIZE(label), L"%d", i + 1);
-            add(EL_WORKSPACE, label, false, i, false);
+            add(EL_WORKSPACE, L"", false, i, false);
         }
         if (!b.workspace_count || b.workspace_count > WORKSPACE_BUTTONS)
             add(EL_WORKSPACE, L"\x22EF", false, -1, false);
@@ -742,9 +806,11 @@ static void rebuild(void)
     float s = b.s, gap = bar_gap();
     for (int i = 0; i < b.nel; i++) {
         El *e = &b.el[i];
+        e->pad = gap;
         if (e->kind == EL_SYSTEM) { e->w = roundf(px * 1.25f) + gap; continue; }
         if (status_control(e->kind)) {
             e->w = menu_bar_control_width(status_icon_size(), gap, s);
+            e->pad = e->w - status_icon_size();
             continue;
         }
         if (e->kind == EL_TRAY_APP) {
@@ -752,8 +818,14 @@ static void rebuild(void)
             continue;
         }
         if (e->kind == EL_APPNAME && !e->text[0]) { e->w = app_icon_size() + gap; continue; }
+        if (e->kind == EL_WORKSPACE && e->index >= 0) {
+            e->icon_w = workspace_cluster_width(e->index);
+            e->w = e->icon_w + gap;
+            continue;
+        }
         if (e->kind == EL_STATS) {
-            e->w = stats_width(e->index, false) + menu_bar_metric_padding(gap, s);
+            e->pad = menu_bar_metric_padding(gap, s);
+            e->w = stats_width(e->index, false) + e->pad;
             continue;
         }
         if (e->text[0] && e->glyph)
@@ -763,7 +835,7 @@ static void rebuild(void)
         e->w = (float)e->mask.w + gap;
         if (e->kind == EL_APPNAME && b.app_icon.levels) e->icon_w = app_icon_size() + 5.f * s;
         if (e->kind == EL_BATTERY) e->icon_w = roundf(px * 2.3f);
-        if (e->kind == EL_WEATHER) e->icon_w = roundf(px * 1.35f) + (e->text[0] ? 2.f * s : 0.f);
+        if (e->kind == EL_WEATHER) e->icon_w = roundf(px * 2.1f) + (e->text[0] ? 2.f * s : 0.f);
         e->w += e->icon_w;
         if ((e->kind == EL_DATE_SOLAR && b.clock[0]) ||
             (e->kind == EL_DATE && (b.clock[0] || b.solar[0]))) {
@@ -864,15 +936,13 @@ static DWORD WINAPI workspace_scan(void *unused)
     unsigned generation = workspace_job.generation;
     ReleaseSRWLockExclusive(&workspace_lock);
 
-    WorkspaceSnapshot snapshot = {0};
-    snapshot.current = -1;
+    WorkspaceSnapshot snapshot = {.current = -1};
     bool scanned = false;
     if (target) {
         HRESULT co = CoInitializeEx(NULL, COINIT_MULTITHREADED);
         if (SUCCEEDED(co)) {
-            snapshot.count = apps_workspace_state(&snapshot.current);
+            scanned = apps_workspace_snapshot(&snapshot);
             CoUninitialize();
-            scanned = true;
         }
     }
 
@@ -905,9 +975,11 @@ static void workspace_request(HWND target, bool foreground)
 
 static bool workspace_apply(const WorkspaceSnapshot *snapshot)
 {
-    bool changed = b.workspace_count != snapshot->count || b.workspace_current != snapshot->current;
+    bool changed = b.workspace_count != snapshot->count || b.workspace_current != snapshot->current ||
+                   memcmp(&b.workspace_apps, snapshot, sizeof *snapshot) != 0;
     b.workspace_count = snapshot->count;
     b.workspace_current = snapshot->current;
+    b.workspace_apps = *snapshot;
     return changed;
 }
 
@@ -1055,7 +1127,7 @@ static void draw_battery(Canvas *c, float x, float y, float h, Rgba col)
 
 static void draw_control_icon(Canvas *c, float cx, float cy, Rgba col)
 {
-    float s = b.s, w = roundf(status_icon_size() * 0.90f), h = roundf(w * 0.34f), sw = fmaxf(1.f, 1.2f * s);
+    float s = b.s, w = roundf(status_icon_size() * 0.95f), h = roundf(w * 0.36f), sw = fmaxf(1.f, 1.3f * s);
     Rgba none = { 0, 0, 0, 0 };
     float x = cx - w * 0.5f;
     float y1 = cy - h - 1.f * s, y2 = cy + 1.f * s;
@@ -1094,10 +1166,9 @@ static void render(void)
         if (e->w <= 0.f) continue;
         bool light_text = bands_dark[e->band];
         Rgba text = light_text ? (Rgba){1.f, 1.f, 1.f, 0.98f} : (Rgba){0.055f, 0.065f, 0.09f, 0.96f};
-        bool current_workspace = e->kind == EL_WORKSPACE && e->index >= 0 && e->index == b.workspace_current;
-        if ((i == b.open || i == b.hot || current_workspace) && e->w > 4.f * s) {
+        if ((i == b.open || i == b.hot) && e->w > 4.f * s && e->kind != EL_WORKSPACE) {
             Rgba col = light_text ? (Rgba){1.f, 1.f, 1.f, 0.14f} : (Rgba){0.055f, 0.065f, 0.09f, 0.09f};
-            if (i == b.open || current_workspace) col.a *= 1.6f;
+            if (i == b.open) col.a *= 1.6f;
             canvas_rrect(c, e->x + 2.f * s, (H - pill_h) * 0.5f, e->w - 4.f * s, pill_h,
                          pill_h * 0.5f, col, col, 0.f);
         }
@@ -1113,7 +1184,7 @@ static void render(void)
         if (e->kind == EL_CONTROL) { draw_control_icon(c, e->x + e->w * 0.5f, cy, text); continue; }
         if (e->kind == EL_STATS) { draw_stats_item(c, e, H, text); continue; }
         if (e->kind == EL_VOLUME) {
-            panel_volume_icon(c, e->x + e->w * 0.5f, cy, status_icon_size() / 20.f, b.volume_drawn, text);
+            panel_volume_icon(c, e->x + e->w * 0.5f, cy, status_icon_size() / 20.f * 1.25f, b.volume_drawn, text);
             continue;
         }
         if (e->kind == EL_APPNAME && !e->text[0]) {
@@ -1145,6 +1216,7 @@ static void render(void)
             } else ui_draw_glyph(c, GL_APPWINDOW, cx, cy, (int)px, text);
             continue;
         }
+        if (e->kind == EL_WORKSPACE && e->index >= 0) { draw_workspace(c, e, H, text, i == b.hot); continue; }
         float tx = e->x + padding + e->leading;
         if (grouped && e->leading > 0.f) {
             Rgba divider = text;
@@ -1160,7 +1232,7 @@ static void render(void)
         }
         if (e->kind == EL_BATTERY) draw_battery(c, tx + (float)e->mask.w + 4.f * s, 0.f, H, text);
         if (e->kind == EL_WEATHER) {
-            float z = roundf(font_px() * 1.35f);
+            float z = roundf(font_px() * 2.1f);
             panel_weather_icon(c, tx + z * 0.5f, cy, z, b.weather_code >= 0 ? b.weather_code : 2,
                                b.weather_code >= 0 ? b.weather_day : true, text);
             tx += e->icon_w;
@@ -1404,7 +1476,7 @@ static bool chrome_window(HWND target)
 {
     wchar_t path[MAX_PATH] = L"";
     if (!target || !IsWindow(target)) return false;
-    process_path(target, path, ARRAYSIZE(path));
+    window_process_path(target, path, ARRAYSIZE(path));
     const wchar_t *file = wcsrchr(path, L'\\');
     return _wcsicmp(file ? file + 1 : path, L"chrome.exe") == 0;
 }
@@ -1727,7 +1799,7 @@ static void tray_schedule(void)
         int limit = (int)cfg()->mb_tray_limit;
         if (b.tray_n > limit) b.tray_n = limit;
         tray_watch_sync();
-        tray_mirror_request(b.hwnd, limit);
+        tray_mirror_request(b.hwnd, limit, true);
         SetTimer(b.hwnd, TIMER_TRAY, 4000, NULL);
     } else {
         KillTimer(b.hwnd, TIMER_TRAY);
@@ -1766,6 +1838,7 @@ static void hide_check(void)
 
 static void workspace_move_stop(void)
 {
+    if (!b.workspace_move_deadline) b.workspace_close_after = false;
     KillTimer(b.hwnd, TIMER_WORKSPACE_MOVE);
     b.workspace_move_deadline = 0;
 }
@@ -1782,6 +1855,9 @@ static void workspace_move_step(const WorkspaceSnapshot *snapshot)
     WorkspaceAction action = workspace_action(snapshot->count, snapshot->current, b.workspace_move_target);
     if (action == WORKSPACE_KEEP || action == WORKSPACE_OVERVIEW) {
         workspace_move_stop();
+        if (action == WORKSPACE_KEEP && b.workspace_close_after && snapshot->count > 1)
+            send_chord(VK_LWIN, VK_CONTROL, VK_F4);
+        b.workspace_close_after = false;
         return;
     }
     int direction = action == WORKSPACE_PREVIOUS ? -1 : 1;
@@ -1790,41 +1866,61 @@ static void workspace_move_step(const WorkspaceSnapshot *snapshot)
     send_chord(VK_LWIN, VK_CONTROL, direction < 0 ? VK_LEFT : VK_RIGHT);
 }
 
-static void workspace_click(const El *item)
+static void workspace_go(int index, bool close_after)
+{
+    WorkspaceAction action = workspace_action(b.workspace_count, b.workspace_current, index);
+    if (action == WORKSPACE_OVERVIEW) {
+        send_chord(VK_LWIN, 0, VK_TAB);
+        return;
+    }
+    if (action == WORKSPACE_KEEP) {
+        if (close_after && b.workspace_count > 1) send_chord(VK_LWIN, VK_CONTROL, VK_F4);
+        return;
+    }
+    b.workspace_close_after = close_after;
+    b.workspace_move_target = index;
+    b.workspace_move_expected = b.workspace_current;
+    b.workspace_move_count = b.workspace_count;
+    b.workspace_move_deadline = GetTickCount64() + 1300;
+    if (SetTimer(b.hwnd, TIMER_WORKSPACE_MOVE, 100, NULL)) workspace_request(b.hwnd, true);
+    else workspace_move_stop();
+}
+
+static void workspace_click(const El *item, POINT pt)
 {
     workspace_move_stop();
     if (item->kind == EL_WORKSPACE_ADD) {
         send_chord(VK_LWIN, VK_CONTROL, 'D');
         return;
     }
-    WorkspaceAction action = workspace_action(b.workspace_count, b.workspace_current, item->index);
-    if (action == WORKSPACE_OVERVIEW) {
-        send_chord(VK_LWIN, 0, VK_TAB);
-    } else if (action != WORKSPACE_KEEP) {
-        b.workspace_move_target = item->index;
-        b.workspace_move_expected = b.workspace_current;
-        b.workspace_move_count = b.workspace_count;
-        b.workspace_move_deadline = GetTickCount64() + 1300;
-        if (SetTimer(b.hwnd, TIMER_WORKSPACE_MOVE, 100, NULL)) workspace_request(b.hwnd, true);
-        else workspace_move_stop();
+    if (item->index >= 0 && b.workspace_count > 1 && b.hot >= 0 && &b.el[b.hot] == item) {
+        float bx, by, r;
+        workspace_badge(item, (float)b.win_h, &bx, &by, &r);
+        float dx = (float)pt.x - bx, dy = (float)pt.y - by;
+        if (dx * dx + dy * dy <= (r + 3.f) * (r + 3.f)) {
+            workspace_go(item->index, true);
+            return;
+        }
     }
+    workspace_go(item->index, false);
 }
 
 static void workspace_context(int index)
 {
     workspace_move_stop();
-    if (index < 0 || index != b.workspace_current || b.workspace_count < 2) return;
+    if (index < 0 || b.workspace_count < 2) return;
     HMENU m = CreatePopupMenu();
     if (!m) return;
-    AppendMenuW(m, MF_STRING, 1, L"Close this desktop");
+    wchar_t label[40];
+    if (index == b.workspace_current) wcscpy(label, L"Close this desktop");
+    else swprintf(label, ARRAYSIZE(label), L"Close Desktop %d", index + 1);
+    AppendMenuW(m, MF_STRING, 1, label);
     POINT p;
     GetCursorPos(&p);
     RECT anchor = {p.x, p.y, p.x + 1, p.y + 1};
     int cmd = menu_track_at(m, anchor, POP_BELOW);
     DestroyMenu(m);
-    int current = -1;
-    if (cmd == 1 && apps_workspace_state(&current) == b.workspace_count && current == index)
-        send_chord(VK_LWIN, VK_CONTROL, VK_F4);
+    if (cmd == 1) workspace_go(index, true);
 }
 
 static LRESULT CALLBACK bar_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
@@ -1863,7 +1959,7 @@ static LRESULT CALLBACK bar_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         int i = hit(GET_X_LPARAM(lp));
         if (i >= 0 && b.el[i].kind == EL_TRAY_APP) tray_mirror_invoke(&b.tray[b.el[i].index]);
         else if (i >= 0 && b.el[i].kind == EL_TRAY_OVERFLOW) tray_mirror_open_overflow();
-        else if (i >= 0 && (b.el[i].kind == EL_WORKSPACE || b.el[i].kind == EL_WORKSPACE_ADD)) workspace_click(&b.el[i]);
+        else if (i >= 0 && (b.el[i].kind == EL_WORKSPACE || b.el[i].kind == EL_WORKSPACE_ADD)) workspace_click(&b.el[i], (POINT){GET_X_LPARAM(lp), GET_Y_LPARAM(lp)});
         else open_element(i);
         return 0;
     }
@@ -1924,12 +2020,12 @@ static LRESULT CALLBACK bar_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             b.tray_change_pending = false;
             if (tray_should_refresh() && b.tray_shell) {
                 b.tray_changed_at = GetTickCount64();
-                tray_mirror_request(b.hwnd, (int)cfg()->mb_tray_limit);
+                tray_mirror_request(b.hwnd, (int)cfg()->mb_tray_limit, true);
             }
         } else if (wp == TIMER_TRAY) {
             if (tray_should_refresh()) {
                 tray_watch_sync();
-                tray_mirror_request(b.hwnd, (int)cfg()->mb_tray_limit);
+                tray_mirror_request(b.hwnd, (int)cfg()->mb_tray_limit, false);
             }
         } else if (wp == TIMER_TICK) {
             refresh_facts(false);
@@ -2036,7 +2132,7 @@ void menubar_foreground_changed(HWND fg)
     wchar_t exe[MAX_PATH] = L"";
     if (is_desktop(fg)) wcscpy(b.app_name, L"Desktop");
     else {
-        process_path(fg, exe, MAX_PATH);
+        window_process_path(fg, exe, MAX_PATH);
         app_name_of(fg, exe, b.app_name, 128);
     }
     refresh_app_icon(exe);
@@ -2071,7 +2167,7 @@ void menubar_apply(void)
     if (!cfg()->mb_app_icon) refresh_app_icon(L"");
     else if (!b.app_icon_source[0] && b.fg && !is_desktop(b.fg)) {
         wchar_t exe[MAX_PATH];
-        process_path(b.fg, exe, MAX_PATH);
+        window_process_path(b.fg, exe, MAX_PATH);
         refresh_app_icon(exe);
     }
     refresh_facts(true);
@@ -2145,6 +2241,7 @@ void menubar_destroy(void)
     appbar_set(false);
     free_elements();
     icon_free(&b.app_icon);
+    for (int i = 0; i < ARRAYSIZE(workspace_icons); i++) icon_free(&workspace_icons[i].mips);
     glass_free(&b.glass);
     canvas_free(&b.cv);
     if (b.tray_tip) DestroyWindow(b.tray_tip);

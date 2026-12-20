@@ -1088,7 +1088,7 @@ static void layers_free(bool fade)
     for (int i = 0; i < 3; i++) {
         Layer *l = &G.ly[i];
         if (l->h) {
-            if (fade && l->visible) popup_fade_out(l->h, &l->cv, G.alpha, popup_anim_seconds() * 0.75f);
+            if (fade && l->visible) popup_fade_out(l->h, &l->cv, G.alpha, popup_anim_seconds() * 0.75f, 0, 0);
             else DestroyWindow(l->h);
         }
         canvas_free(&l->cv);

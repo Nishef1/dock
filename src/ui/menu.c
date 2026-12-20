@@ -13,6 +13,7 @@
 typedef struct MItem {
     wchar_t text[128];
     wchar_t key[40];
+    const wchar_t *symbol;
     UINT    id;
     HMENU   sub;
     int     pos;
@@ -94,6 +95,60 @@ static void mac_shortcut(wchar_t *key, int cap)
              shift ? L"\x21E7" : L"", win ? L"\x2318" : L"", rest);
 }
 
+typedef struct SymbolRule {
+    const wchar_t *text;
+    bool           prefix;
+    const wchar_t *glyph;
+} SymbolRule;
+
+static const SymbolRule kSymbolRules[] = {
+    {L"Open in File Explorer", false, GL_FOLDER}, {L"Open", true, GL_OPEN_APP},
+    {L"Run as administrator", false, GL_SHIELD}, {L"Show in File Explorer", false, GL_FOLDER},
+    {L"Close", true, GL_CLOSE_CIRCLE}, {L"Quit ", true, GL_EXIT}, {L"Force Quit", true, GL_FORCE_QUIT},
+    {L"Pin to Dock", false, GL_PIN}, {L"Remove ", true, GL_REMOVE_CIRCLE}, {L"Dock Options", false, GL_SLIDERS},
+    {L"Choose Icon", true, GL_IMAGE}, {L"Use Default Icon", false, GL_UNDO},
+    {L"Add App or File", true, GL_ADD_WINDOW}, {L"Add System Shortcut", false, GL_COMMAND},
+    {L"Add Separator", true, GL_MINUS}, {L"Position on Screen", false, GL_DOCK_POSITION},
+    {L"Automatically Hide Dock", false, GL_HIDE}, {L"IntelliHide on Overlap", false, GL_OVERLAP},
+    {L"Magnification", false, GL_ZOOM}, {L"Show Windows taskbar", false, GL_DESKTOP},
+    {L"Empty Recycle Bin", false, GL_TRASH}, {L"About This PC", false, GL_INFO},
+    {L"Launchpad", false, GL_GRID}, {L"Lock Screen", false, GL_LOCK}, {L"Sign Out", true, GL_USER},
+    {L"Sleep", false, GL_MOON_FILL}, {L"Restart", true, GL_REFRESH}, {L"Shut Down", true, GL_POWER},
+    {L"New Window", false, GL_ADD_WINDOW}, {L"Choose projects folder", true, GL_FOLDER_OPEN},
+    {L"Project folders", true, GL_FOLDER_OPEN}, {L"Recent", true, GL_CLOCK}, {L"All recent", true, GL_CLOCK},
+    {L"Previous page", false, GL_LEFT}, {L"Next page", false, GL_RIGHT},
+};
+
+static const wchar_t *symbol_for_text(const wchar_t *text)
+{
+    for (size_t i = 0; i < ARRAYSIZE(kSymbolRules); i++) {
+        const SymbolRule *r = &kSymbolRules[i];
+        if (r->prefix ? !wcsncmp(text, r->text, wcslen(r->text)) : !wcscmp(text, r->text)) return r->glyph;
+    }
+    size_t n = wcslen(text);
+    if (n >= 9 && !wcscmp(text + n - 9, L"Settings\x2026")) return GL_SETTINGS;
+    return NULL;
+}
+
+static void assign_symbols(MenuCtx *m)
+{
+    bool any = false;
+    for (int i = 0; i < m->n; i++) {
+        MItem *it = &m->it[i];
+        if (it->sep) continue;
+        it->symbol = m->o->item_glyph ? m->o->item_glyph(it->id, m->o->item_ctx) : NULL;
+        if (!it->symbol && !it->disabled && !(m->o->item_icon && m->o->item_icon(it->id, m->o->item_ctx)))
+            it->symbol = symbol_for_text(it->text);
+        else if (!it->symbol && !it->disabled) it->symbol = L"";
+        any |= it->symbol != NULL;
+    }
+    if (!any) return;
+    for (int i = 0; i < m->n; i++) {
+        MItem *it = &m->it[i];
+        if (!it->sep && !it->symbol && !it->disabled) it->symbol = L"";
+    }
+}
+
 static void read_menu(MenuCtx *m)
 {
     m->n = 0;
@@ -127,6 +182,7 @@ static void read_menu(MenuCtx *m)
         m->n++;
     }
     while (m->n && m->it[m->n - 1].sep) m->n--;
+    assign_symbols(m);
 }
 
 static void measure(MenuCtx *m, Popup *p)
@@ -144,8 +200,7 @@ static void measure(MenuCtx *m, Popup *p)
         if (it->sep) { y += m->sep_h; continue; }
         y += m->row_h;
         float w = ui_text_w(it->text, px, FW_NORMAL) / s;
-        if ((m->o->item_icon && m->o->item_icon(it->id, m->o->item_ctx)) ||
-            (m->o->item_glyph && m->o->item_glyph(it->id, m->o->item_ctx))) w += 22.f;
+        if (it->symbol) w += 22.f;
         if (w > wmax) wmax = w;
         float k = it->sub ? 14.f : (it->key[0] ? ui_text_w(it->key, px, FW_NORMAL) / s : 0.f);
         if (k > kmax) kmax = k;
@@ -262,7 +317,7 @@ static void draw_menu(Popup *p, Ui *u)
         } else if (inside) {
             m->hover_row = -1;
         }
-        const wchar_t *glyph = o->item_glyph ? o->item_glyph(it->id, o->item_ctx) : NULL;
+        const wchar_t *glyph = it->symbol;
         const Image *icon = o->item_icon ? o->item_icon(it->id, o->item_ctx) : NULL;
         bool hit = ui_row(u, 100 + i, x, y, w, h, icon ? L"" : glyph, it->text, it->sub ? L">" : it->key,
                           it->checked, !it->disabled, m->sel == i);

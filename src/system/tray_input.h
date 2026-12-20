@@ -3,17 +3,6 @@
 #include <stdint.h>
 #include <stdbool.h>
 
-typedef enum TrayContextRoute {
-    TRAY_CONTEXT_UNAVAILABLE, TRAY_CONTEXT_UIA, TRAY_CONTEXT_POINTER
-} TrayContextRoute;
-
-static inline TrayContextRoute tray_native_route(bool uia_accepted, bool input_current, bool onscreen)
-{
-    if (!input_current) return TRAY_CONTEXT_UNAVAILABLE;
-    if (uia_accepted) return TRAY_CONTEXT_UIA;
-    return onscreen ? TRAY_CONTEXT_POINTER : TRAY_CONTEXT_UNAVAILABLE;
-}
-
 static inline bool tray_overflow_available(bool control_available, int hidden_items)
 {
     return control_available && hidden_items > 0;
