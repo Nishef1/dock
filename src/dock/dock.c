@@ -13,7 +13,7 @@
 #include "settings/settings.h"
 #include "ui/menu.h"
 #include "preview.h"
-#include "launchpad/launchpad.h"
+#include "search/spotlight.h"
 #include <windowsx.h>
 #include <shellapi.h>
 #include <shlobj.h>
@@ -1207,7 +1207,7 @@ static void rebuild_items(void)
         it->bounce_t = -1.f;
         it->presence_target = 1.f;
         wcscpy(it->path, LAUNCHPAD_PATH);
-        wcscpy(it->label, L"Launchpad");
+        wcscpy(it->label, L"Launcher");
         for (int j = 0; j < oldn; j++)
             if (!used[j] && is_launchpad(&old[j])) {
                 used[j] = true;
@@ -1739,14 +1739,14 @@ static void app_projects(const Item *editor, int idx, bool recent)
 static void show_launchpad_menu(int idx)
 {
     HMENU m = CreatePopupMenu();
-    AppendMenuW(m, MF_STRING, ID_OPEN, L"Open Launchpad");
+    AppendMenuW(m, MF_STRING, ID_OPEN, L"Open Launcher");
     AppendMenuW(m, MF_SEPARATOR, 0, NULL);
     AppendMenuW(m, MF_STRING, ID_UNPIN, L"Remove from Dock");
     AppendMenuW(m, MF_STRING, ID_SETTINGS, L"Launchpad Settings\x2026");
     int cmd = run_menu(m, idx);
     DestroyMenu(m);
     Config c = app.cfg;
-    if (cmd == ID_OPEN) launchpad_show(false);
+    if (cmd == ID_OPEN) spotlight_apps();
     else if (cmd == ID_UNPIN) { c.launchpad_icon = false; set_and_sync(&c); }
     else if (cmd == ID_SETTINGS) settings_open_group(GROUP_LAUNCHPAD);
 }
@@ -2062,7 +2062,7 @@ static void on_click(int idx, bool new_instance)
     Item *it = &d.items[idx];
     if (it->kind != ITEM_APP) return;
     preview_hide();
-    if (is_launchpad(it)) { launchpad_show(false); return; }
+    if (is_launchpad(it)) { spotlight_apps(); return; }
     if (!new_instance && it->nwin == 0 && show_stack(it)) return;
     if (it->nwin > 0 && !new_instance) {
         apps_click(it);

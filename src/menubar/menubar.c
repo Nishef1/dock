@@ -21,7 +21,6 @@
 #include "ui/menu.h"
 #include "ui/notice.h"
 #include "ui/menu_geometry.h"
-#include "launchpad/launchpad.h"
 #include "search/spotlight.h"
 #include <windowsx.h>
 #include <commctrl.h>
@@ -1603,7 +1602,7 @@ static HMENU system_menu(void)
     AppendMenuW(m, MF_SEPARATOR, 0, NULL);
     AppendMenuW(m, MF_STRING, ID_SYSSETTINGS, L"System Settings\x2026");
     AppendMenuW(m, MF_STRING, ID_DOCKSETTINGS, APP_NAME L" Settings\x2026");
-    AppendMenuW(m, MF_STRING, ID_LAUNCHPAD, L"Launchpad");
+    AppendMenuW(m, MF_STRING, ID_LAUNCHPAD, L"Launcher");
     AppendMenuW(m, MF_SEPARATOR, 0, NULL);
     append_power(m);
     AppendMenuW(m, MF_SEPARATOR, 0, NULL);
@@ -1658,7 +1657,7 @@ static void do_command(int cmd, HWND target)
     case ID_ABOUT:        ShellExecuteW(NULL, L"open", L"ms-settings:about", NULL, NULL, SW_SHOWNORMAL); break;
     case ID_SYSSETTINGS:  ShellExecuteW(NULL, L"open", L"ms-settings:", NULL, NULL, SW_SHOWNORMAL); break;
     case ID_DOCKSETTINGS: app_open_settings(); break;
-    case ID_LAUNCHPAD:    launchpad_show(false); break;
+    case ID_LAUNCHPAD:    spotlight_apps(); break;
     case ID_TASKMGR:      open_task_manager(); break;
     case ID_SLEEP: case ID_HIBERNATE: case ID_RESTART: case ID_SHUTDOWN: case ID_LOCK: case ID_SIGNOUT: power(cmd, NULL); break;
     case ID_RESTORE_TASKBAR: app_restore_taskbar(); break;

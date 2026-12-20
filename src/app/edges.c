@@ -4,7 +4,7 @@
 #include "dock/dock.h"
 #include "menubar/menubar.h"
 #include "menubar/panels.h"
-#include "launchpad/launchpad.h"
+#include "search/spotlight.h"
 
 static struct {
     RECT     mon;
@@ -29,7 +29,7 @@ static int action_of(int corner)
 static void run(int action)
 {
     switch (action) {
-    case CORNER_LAUNCHPAD:   launchpad_show(false); break;
+    case CORNER_LAUNCHPAD:   spotlight_apps(); break;
     case CORNER_DESKTOP:     send_chord(VK_LWIN, 0, 'D'); break;
     case CORNER_TASKVIEW:    send_chord(VK_LWIN, 0, VK_TAB); break;
     case CORNER_CONTROL:     menubar_open_panel(PANEL_CONTROL); break;

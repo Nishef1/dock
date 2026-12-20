@@ -38,7 +38,7 @@ typedef struct Index {
 static struct {
     SRWLOCK  lock;
     Index    ix;
-    volatile LONG scanning, stop, booting, dirty;
+    volatile LONG scanning, stop, booting, dirty, query_revision, check_on_miss;
     uint32_t sig;
     bool     started;
     HANDLE   watch[MAX_ROOTS], watch_thread[MAX_ROOTS];
@@ -54,6 +54,14 @@ static struct {
     int      scope;
 } X;
 
+static bool start_index(void);
+
+static void refresh_query(void)
+{
+    EnterCriticalSection(&X.qlock);
+    if (!X.stop && X.qevent && X.want[0]) SetEvent(X.qevent);
+    LeaveCriticalSection(&X.qlock);
+}
 
 static void ix_free(Index *ix)
 {
@@ -407,6 +415,7 @@ static DWORD WINAPI scan_main(void *arg)
     }
     SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_END);
     InterlockedExchange(&X.scanning, 0);
+    refresh_query();
     system_changed();
     return 0;
 }
@@ -598,7 +607,7 @@ static int by_score(const void *a, const void *b)
     return x < y ? 1 : x > y ? -1 : 0;
 }
 
-static void run_query(const wchar_t *wq)
+static void run_query(const wchar_t *wq, LONG revision)
 {
     char q[512];
     int ql = to_utf8(wq, q, sizeof q);
@@ -610,7 +619,13 @@ static void run_query(const wchar_t *wq)
         int hn = 0;
         AcquireSRWLockShared(&X.lock);
         const Index *ix = &X.ix;
+        if (!ix->count && (X.booting || X.scanning)) {
+            ReleaseSRWLockShared(&X.lock);
+            free(hits);
+            return;
+        }
         for (int i = 0; i < ix->count; i++) {
+            if (!(i & 4095) && (X.stop || revision != X.query_revision)) break;
             const Node *nd = &ix->n[i];
             if ((nd->flags & F_DEAD) || nd->parent < 0) continue;
             const char *nm = ix->pool + nd->name;
@@ -643,13 +658,19 @@ static void run_query(const wchar_t *wq)
         ReleaseSRWLockShared(&X.lock);
     }
     EnterCriticalSection(&X.qlock);
-    memcpy(X.hits, hits, (size_t)nh * sizeof *hits);
-    X.nhits = nh;
-    wcsncpy(X.done, wq, 127);
-    X.done[127] = 0;
+    bool current = !X.stop && revision == X.query_revision;
+    if (current) {
+        memcpy(X.hits, hits, (size_t)nh * sizeof *hits);
+        X.nhits = nh;
+        wcsncpy(X.done, wq, 127);
+        X.done[127] = 0;
+    }
     LeaveCriticalSection(&X.qlock);
     free(hits);
-    system_changed();
+    if (current) {
+        if (ql >= 3 && !nh && InterlockedExchange(&X.check_on_miss, 0)) rescan_soon();
+        system_changed();
+    }
 }
 
 static DWORD WINAPI query_main(void *arg)
@@ -661,19 +682,23 @@ static DWORD WINAPI query_main(void *arg)
         EnterCriticalSection(&X.qlock);
         wcsncpy(q, X.want, 127);
         q[127] = 0;
+        LONG revision = X.query_revision;
         LeaveCriticalSection(&X.qlock);
-        run_query(q);
+        if (q[0]) run_query(q, revision);
     }
     return 0;
 }
 
 void index_query(const wchar_t *query)
 {
-    if (!X.started) index_apply();
+    if (!X.started && (!query[0] || !start_index())) return;
     if (!X.qthread) return;
     EnterCriticalSection(&X.qlock);
     wcsncpy(X.want, query, 127);
     X.want[127] = 0;
+    InterlockedIncrement(&X.query_revision);
+    X.done[0] = 0;
+    X.nhits = 0;
     LeaveCriticalSection(&X.qlock);
     SetEvent(X.qevent);
 }
@@ -729,46 +754,59 @@ static DWORD WINAPI boot_main(void *arg)
     trace("index: cache %s (%d entries, %.1f h old)", cached ? "loaded" : "missing", cached ? loaded.count : 0,
           cached ? age_h : 0.0);
     if (cached && age_h < 12.0) {
+        InterlockedExchange(&X.check_on_miss, 1);
         InterlockedExchange(&X.booting, 0);
+        refresh_query();
         return 0;
     }
-    DWORD ms = cached ? 120000 : 10000;
+    if (cached) refresh_query();
+    DWORD ms = cached ? 120000 : 0;
     for (DWORD t = 0; t < ms && !X.stop; t += 250) Sleep(250);
-    if (!X.stop && InterlockedCompareExchange(&X.scanning, 1, 0) == 0) scan_main(NULL);
+    bool scan = !X.stop && InterlockedCompareExchange(&X.scanning, 1, 0) == 0;
     InterlockedExchange(&X.booting, 0);
+    if (scan) scan_main(NULL);
     return 0;
 }
 
 void index_apply(void)
 {
+    if (X.started && (!app.cfg.sr_enabled || settings_sig() != X.sig)) index_shutdown();
+}
+
+static bool start_index(void)
+{
+    if (!app.cfg.sr_enabled || X.scanning || X.booting) return false;
     if (!g_walk_ok) {
         InitializeCriticalSection(&g_walk);
         InitializeSRWLock(&X.lock);
         InitializeCriticalSection(&X.qlock);
         g_walk_ok = true;
     }
-    if (!app.cfg.sr_enabled) {
-        if (X.started) index_shutdown();
-        return;
-    }
-    uint32_t sig = settings_sig();
-    if (X.started && sig == X.sig) return;
-    if (X.started) index_shutdown();
-    if (X.scanning || X.booting) return;
     X.stop = 0;
-    X.sig = sig;
+    X.check_on_miss = 0;
+    X.sig = settings_sig();
     wcsncpy(X.exclude, app.cfg.sr_exclude, 1023);
     X.exclude[1023] = 0;
     X.hidden = app.cfg.sr_hidden != 0;
     X.scope = app.cfg.sr_scope;
-    X.started = true;
     X.qevent = CreateEventW(NULL, FALSE, FALSE, NULL);
+    if (!X.qevent) return false;
     X.qthread = CreateThread(NULL, 0, query_main, NULL, 0, NULL);
+    if (!X.qthread) {
+        CloseHandle(X.qevent);
+        X.qevent = NULL;
+        return false;
+    }
+    X.started = true;
     start_watchers();
     InterlockedExchange(&X.booting, 1);
     HANDLE t = CreateThread(NULL, 0, boot_main, NULL, 0, NULL);
     if (t) CloseHandle(t);
-    else InterlockedExchange(&X.booting, 0);
+    else {
+        InterlockedExchange(&X.booting, 0);
+        rescan_soon();
+    }
+    return true;
 }
 
 void index_shutdown(void)
@@ -781,7 +819,11 @@ void index_shutdown(void)
         WaitForSingleObject(X.qthread, 2000);
         CloseHandle(X.qthread);
     }
+    EnterCriticalSection(&X.qlock);
     if (X.qevent) CloseHandle(X.qevent);
+    X.qevent = NULL;
+    X.want[0] = X.done[0] = 0;
+    LeaveCriticalSection(&X.qlock);
     for (int i = 0; i < 80 && (X.scanning || X.booting); i++) Sleep(25);
     if (X.dirty && !X.scanning && X.ix.count) {
         AcquireSRWLockShared(&X.lock);
@@ -792,7 +834,7 @@ void index_shutdown(void)
     AcquireSRWLockExclusive(&X.lock);
     ix_free(&X.ix);
     ReleaseSRWLockExclusive(&X.lock);
-    X.qthread = X.qevent = NULL;
+    X.qthread = NULL;
     X.nhits = 0;
     X.started = false;
 }

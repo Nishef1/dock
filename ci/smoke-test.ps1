@@ -699,10 +699,29 @@ New-Item -ItemType Directory -Force -Path $gameDir | Out-Null
 $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $gameDir "LiteDockFixtureGame.lnk"))
 $shortcut.TargetPath = Join-Path $env:WINDIR "System32\notepad.exe"
 $shortcut.Save()
+foreach ($name in "LiteDockArrowA", "LiteDockArrowB") {
+    $keyApp = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $gameDir "$name.lnk"))
+    $keyApp.TargetPath = $shortcut.TargetPath
+    $keyApp.Save()
+}
 SetIni "launchpad_game_folders" $gameDir
 Start-Sleep -Seconds 2
 
 Start-Process -FilePath $exe -ArgumentList "--launchpad" | Out-Null
+if (-not (WaitNoticeTrace "launcher: opened mode=1")) { Diagnose "The Launcher shortcut did not open the Apps view" }
+Start-Sleep -Milliseconds 650
+[System.Windows.Forms.SendKeys]::SendWait("LiteDockArrow")
+if (-not (WaitNoticeTrace "spotlight: first result LiteDockArrowA at")) {
+    Diagnose "Launcher did not find its keyboard test applications"
+}
+[System.Windows.Forms.SendKeys]::SendWait("{DOWN}{ENTER}")
+if (-not (WaitNoticeTrace "spotlight: opened LiteDockArrowB")) {
+    Diagnose "Arrow Down and Enter did not launch the second application"
+}
+Start-Sleep -Milliseconds 500
+Start-Process -FilePath $exe -ArgumentList "--launchpad" | Out-Null
+Start-Sleep -Milliseconds 650
+[System.Windows.Forms.SendKeys]::SendWait("^g")
 Start-Sleep -Seconds 4
 $launchPanel = WinRect "LiteDockPopup"
 if (-not $launchPanel) { Diagnose "Floating Launchpad did not open" }
@@ -777,6 +796,8 @@ Start-Sleep -Milliseconds 600
 if ($p.HasExited) { throw "dock.exe crashed in Launchpad (code $($p.ExitCode))" }
 if ($afterDrag) {
     Start-Process -FilePath $exe -ArgumentList "--launchpad" | Out-Null
+    Start-Sleep -Milliseconds 650
+    [System.Windows.Forms.SendKeys]::SendWait("^g")
     Start-Sleep -Seconds 2
     $reopenedLaunchpad = WinRect "LiteDockPopup"
     if (-not $reopenedLaunchpad -or [Math]::Abs(($reopenedLaunchpad.Right - $reopenedLaunchpad.Left) -

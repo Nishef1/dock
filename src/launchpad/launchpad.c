@@ -10,6 +10,7 @@
 #include "ui/popup.h"
 #include <shlobj.h>
 #include <shellapi.h>
+#include <match.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -643,15 +644,18 @@ bool launchpad_result_option(const wchar_t *path, int option)
     return true;
 }
 
-static int word_start(const wchar_t *name, const wchar_t *q)
+static int app_match(const wchar_t *name, const wchar_t *q, const char *fuzzy)
 {
     size_t n = wcslen(q);
     if (!n) return 0;
-    if (!_wcsicmp(name, q)) return 4;
-    if (!_wcsnicmp(name, q, n)) return 3;
+    if (!_wcsicmp(name, q)) return 5;
+    if (!_wcsnicmp(name, q, n)) return 4;
     for (const wchar_t *p = name + 1; *p; p++)
-        if (!iswalnum(p[-1]) && !_wcsnicmp(p, q, n)) return 2;
-    return contains_i(name, q) ? 1 : 0;
+        if (!iswalnum(p[-1]) && !_wcsnicmp(p, q, n)) return 3;
+    if (contains_i(name, q)) return 2;
+    char utf8[sizeof(((LpApp *)0)->name) * 2];
+    return fuzzy[0] && WideCharToMultiByte(CP_UTF8, 0, name, -1, utf8, sizeof utf8, NULL, NULL) &&
+           has_match(fuzzy, utf8);
 }
 
 static LpUsage app_recent_usage(const LpApp *a, bool tracking)
@@ -695,6 +699,41 @@ static void keep_hit(AppHit *hits, int *count, int cap, const AppHit *candidate,
     if (compare(candidate, &hits[worst]) < 0) hits[worst] = *candidate;
 }
 
+static AppHit app_hit(const LpApp *app, int policy)
+{
+    AppHit hit = {0};
+    wcscpy(hit.name, app->name);
+    wcscpy(hit.path, app->path);
+    wcscpy(hit.artwork, app->artwork);
+    hit.pinned = (policy & LP_RESULT_PIN) != 0;
+    hit.hidden = (policy & LP_RESULT_HIDE) != 0;
+    return hit;
+}
+
+int launchpad_browse(AppHit *out, int cap, bool include_hidden, int *page, int *total)
+{
+    *total = 0;
+    if (cap <= 0 || !L.lock_ok) return 0;
+    int visible[LP_MAX];
+    unsigned char policies[LP_MAX];
+    EnterCriticalSection(&L.lock);
+    for (int i = 0; i < L.n; i++) {
+        int policy = launchpad_result_policy(L.list[i].path);
+        if ((policy & LP_RESULT_HIDE) && !include_hidden) continue;
+        visible[*total] = i;
+        policies[(*total)++] = (unsigned char)policy;
+    }
+    int last = *total ? (*total - 1) / cap : 0;
+    if (*page < 0) *page = last;
+    if (*page > last) *page = 0;
+    int start = *page * cap, count = *total - start;
+    if (count > cap) count = cap;
+    for (int i = 0; i < count; i++)
+        out[i] = app_hit(&L.list[visible[start + i]], policies[start + i]);
+    LeaveCriticalSection(&L.lock);
+    return count;
+}
+
 int launchpad_find(const wchar_t *query, AppHit *out, int cap, bool include_hidden)
 {
     if (cap <= 0) return 0;
@@ -714,6 +753,11 @@ int launchpad_find(const wchar_t *query, AppHit *out, int cap, bool include_hidd
     AppHit recent[ARRAYSIZE(cache.best)];
     if (cap > (int)ARRAYSIZE(cache.best)) cap = ARRAYSIZE(cache.best);
     int n = 0, nr = 0;
+    char fuzzy[128] = "";
+    size_t length = 0;
+    while (query[length] && query[length] <= 0x7f && length < sizeof fuzzy - 1) length++;
+    if (length >= 2 && !query[length])
+        for (size_t i = 0; i < length; i++) fuzzy[i] = (char)query[i];
     EnterCriticalSection(&L.lock);
     if (cache.valid && cache.catalog == L.catalog_stamp && cache.policy == L.policy_stamp && cache.cap == cap &&
         cache.usage == L.usage_stamp && cache.tracking == tracking && cache.hidden == include_hidden && !wcscmp(cache.query, query)) {
@@ -728,20 +772,15 @@ int launchpad_find(const wchar_t *query, AppHit *out, int cap, bool include_hidd
     cache.tracking = tracking;
     for (int i = 0; i < L.n; i++) {
         const LpApp *a = &L.list[i];
-        int score = word_start(a->name, query);
+        int score = app_match(a->name, query, fuzzy);
         if (*query && !score) continue;
         int policy = launchpad_result_policy(a->path);
         bool pinned = (policy & LP_RESULT_PIN) != 0;
         bool hidden = (policy & LP_RESULT_HIDE) != 0;
         LpUsage usage = home ? app_recent_usage(a, tracking) : a->usage;
         if (!lp_search_visible(home, include_hidden, hidden, pinned, usage.last)) continue;
-        AppHit h = {0};
-        wcscpy(h.name, a->name);
-        wcscpy(h.path, a->path);
-        wcscpy(h.artwork, a->artwork);
+        AppHit h = app_hit(a, policy);
         h.score = score;
-        h.pinned = pinned;
-        h.hidden = hidden;
         h.launches = usage.launches;
         h.last = usage.last;
         if (home && !pinned) keep_hit(recent, &nr, cap, &h, compare);
@@ -1541,7 +1580,8 @@ static void draw_floating(Popup *p, Ui *u)
         L.page = (int)fmaxf(0.f, fminf((float)(pages-1), (float)(L.page+delta_page)));
         L.float_selected = L.page*per;
     }
-    int step = (u->key == VK_DOWN ? cols : u->key == VK_UP ? -cols : 0);
+    int step = u->key == VK_DOWN ? cols : u->key == VK_UP ? -cols :
+               u->key == VK_RIGHT ? 1 : u->key == VK_LEFT ? -1 : 0;
     if (step && L.nf) {
         L.float_selected = (int)fmaxf(0.f, fminf((float)(L.nf-1), (float)(L.float_selected+step)));
         L.page = L.float_selected/per;
@@ -1597,7 +1637,7 @@ static void draw_floating(Popup *p, Ui *u)
     }
 }
 
-void launchpad_show(bool search)
+void launchpad_grid(void)
 {
     static bool open;
     if (open) return;
@@ -1616,7 +1656,6 @@ void launchpad_show(bool search)
     L.focus_search = true;
     memset(&G, 0, sizeof G);
     for (int i = 0; i < 3; i++) G.ly[i].page = -1;
-    (void)search;
     Popup p;
     memset(&p, 0, sizeof p);
     const bool floating = app.cfg.launchpad_floating;

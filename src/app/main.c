@@ -13,7 +13,6 @@
 #include "dock/preview.h"
 #include "edges.h"
 #include "search/index.h"
-#include "launchpad/launchpad.h"
 #include "search/spotlight.h"
 #include <shellapi.h>
 #include <shlobj.h>
@@ -603,7 +602,7 @@ static LRESULT CALLBACK app_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     if (msg == m.msg_open_settings && msg) {
         if (wp == 0) settings_open();
         else if (popup_any_open()) { popup_cancel_all(); PostMessageW(h, msg, wp, lp); }
-        else if (wp == 1) launchpad_show(false);
+        else if (wp == 1) spotlight_apps();
         else if (wp == 2) spotlight_toggle();
         return 0;
     }

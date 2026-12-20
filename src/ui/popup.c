@@ -806,8 +806,10 @@ static void pump(void)
                 top->back = g_depth > 1;
                 continue;
             }
-            TranslateMessage(&m);
+            if (!top->ordered_keys || m.wParam != VK_RETURN) TranslateMessage(&m);
             feed(top, &m);
+            if (top->ordered_keys && (m.wParam == VK_RETURN || m.wParam == VK_TAB ||
+                (m.wParam >= VK_PRIOR && m.wParam <= VK_DOWN) || top->ui.key_control)) return;
             continue;
         } else if (m.message == WM_CHAR || m.message == WM_SYSCHAR) {
             feed(top, &m);

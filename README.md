@@ -1,6 +1,6 @@
 # Dock
 
-Launchpad opens as a floating app grid with search and categories; turn off **Open Launchpad as a floating panel** in Launchpad settings to use the full-screen view.
+The Dock's Launcher combines application browsing with app and file search. Open **App grid** from the Apps tab for the category grid. Launchpad settings control whether that grid floats or fills the screen.
 
 A macOS-style dock **and menu bar** for Windows 10 and 11, written in C11 and the Win32 API.
 One small executable, no runtime, no background CPU when you are not touching it.
@@ -55,13 +55,13 @@ One small executable, no runtime, no background CPU when you are not touching it
   and they follow your finger or mouse when you drag them.
 - Open and close speeds for menus and Launchpad are in Settings → Animation.
 
-**Launchpad**
+**Launcher**
 - The grid includes apps Windows publishes to Start, shortcuts on the user and public desktops, and Steam games registered in Windows with an existing install folder. Recognized Steam, Epic and GOG desktop shortcuts are included under **Games**. This is not a scan of every installed store library or drive.
 - Add a specific local game folder such as `D:\Games` with **Add game folder**; add utility folders in Launchpad settings. Folder discovery runs outside the UI, skips junctions, and has depth and entry limits. Add a specific subfolder if a wider library does not expose its launcher.
-- **Pinned** is shared between Launchpad and Spotlight. **Recent apps** uses Windows app activity and successful app launches in the current LiteDock session, not typed searches. It does not infer install dates from file timestamps.
+- **Pinned** is shared between the list and the app grid. **Recent apps** uses Windows app activity and successful app launches in the current LiteDock session, not typed searches. It does not infer install dates from file timestamps.
 - Left-click opens an app. Right-click opens its actions, including **Move to category** and **Automatic** to undo an override. Rename **Projects** and **Favorites** under Launchpad settings. Category assignments are stored per app in `dock.ini`. Right-click empty space for categories, folder shortcuts and refresh.
 - Pinned apps are first; other apps use the current Windows user's recorded launch counts and last launch time, then alphabetical order when unavailable. This is a local, read-only best effort, not a copy of Windows Start's ranking.
-- Search by typing, switch pages by scrolling, and press Enter to open the selection. Spotlight starts with **Pinned** and **Recent apps**, without typed query history. Type to reveal filters and results. **Enter** opens the selection. **Ctrl+K**, **Shift+F10**, or right-click opens only that result's actions. **Windows options…** opens the native shell menu for eligible apps, files, and folders. **Ctrl+Enter** shows a selected file or folder in Explorer; apps still open normally. **Show removed** can restore hidden results. Hiding does not delete files. All accelerator labels use Windows key names.
+- The Dock icon starts in **Apps**, and the magnifier or **Alt+Space** starts with **Pinned** and **Recent apps**. Type to search, use **Tab** to move between scopes, and use **Up/Down** and **Enter** to select and launch. **Left/Right**, **Page Up/Page Down**, and scrolling turn pages in the unfiltered app list. **Ctrl+G** opens the category grid from Apps. **Ctrl+K**, **Shift+F10**, and right-click show the selected result's actions, including the native Windows menu where available. **Ctrl+Enter** shows files and folders in Explorer. **Show removed** can restore hidden results.
 
 - The Dock shows the hovered app name before showing a preview. The preview delay is configurable and defaults to 1,250 ms from hover.
 
@@ -139,9 +139,9 @@ colour picker. Amount means equivalent busy logical CPU cores, RAM in use, VRAM 
 disk activity. Network shows either transfer rate or adapter totals. See
 [temperature and hardware support](docs/TELEMETRY.md).
 
-**Spotlight search** (Alt+Space, or the magnifier in the menu bar)
+**File search in Launcher** (Alt+Space, or the magnifier in the menu bar)
 - Finds apps and every file and folder on your drives as you type, ranked by how well
-  the name matches. Dock keeps its **own index**; it does not use Windows Search.
+  the name matches. Dock loads its file index when a query settles in **All** or **Files**. It checks a fresh cache first and can refresh it if a file query has no matches. Browsing and searching in **Apps** works without loading the file index.
 - The first index is built in the background at low priority, then saved
   (`%LOCALAPPDATA%\LiteDock\index.bin`) so the next start is instant. Changes are
   followed live as files are created, renamed and deleted.
@@ -280,8 +280,7 @@ app = shell:RecycleBinFolder
 - When pinned, the Recycle Bin refreshes on Windows shell changes, with an occasional fallback check. Its contents are queried off the drawing and application-scanning paths. A right-click tray request checks the original item and pointer; the context menu stays where Windows or the owning app places it.
 
 - Only one copy runs at a time; starting `dock.exe` again opens the settings
-  (`dock.exe --launchpad` opens Launchpad and `dock.exe --search` opens Spotlight,
-  handy for your own keyboard shortcuts).
+  (`dock.exe --launchpad` opens **Apps** and `dock.exe --search` opens **All** in the Launcher).
 - The first search index of a whole drive can take a minute or two; Spotlight shows
   apps straight away and says *Indexing your files…* until it is done. The index of
   a PC with about a million files uses roughly 30 MB of memory.
