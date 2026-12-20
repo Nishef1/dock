@@ -37,6 +37,9 @@ int main(void)
     assert(!tray_pointer_stayed(-1920, 1024, -1920, 1024, 1101));
     assert(tray_absolute_axis(-960, -1920, 3840) == 16392);
     assert(tray_absolute_axis(1600, -1920, 5760) < 65536);
+    assert(tray_axis_matches(-1025, -1008, -1024, -1008));
+    assert(!tray_axis_matches(-1029, -1008, -1024, -1008));
+    assert(!tray_axis_matches(200, 200, 192, 224));
     for (int i = 0; i < TRAY_PX * TRAY_PX; i++) px[i] = 0;
     for (int y = 11; y <= 27; y++)
         for (int x = 12; x <= 23; x++) px[y * 40 + x] = 0xff3456abu;

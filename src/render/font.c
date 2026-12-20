@@ -6,6 +6,7 @@ static INIT_ONCE font_once = INIT_ONCE_STATIC_INIT;
 static bool registered;
 static INIT_ONCE default_once = INIT_ONCE_STATIC_INIT;
 static const wchar_t *default_face = L"Segoe UI";
+static bool inter_medium, inter_semibold;
 static bool high_quality = true, always_bold;
 static float text_scale = 100.f;
 
@@ -121,8 +122,15 @@ int font_family_list(FontFamily **families)
 static BOOL CALLBACK load_default(PINIT_ONCE once, PVOID param, PVOID *ctx)
 {
     (void)once; (void)param; (void)ctx;
-    if (font_available(FONT_PREFERRED) || register_fonts(208, 210)) default_face = FONT_PREFERRED;
-    else if (font_available(FONT_DEFAULT)) default_face = FONT_DEFAULT;
+    if (font_available(FONT_PREFERRED)) {
+        default_face = FONT_PREFERRED;
+        inter_medium = font_available(L"Inter Medium");
+        inter_semibold = font_available(L"Inter SemiBold");
+    } else if (register_fonts(208, 208)) {
+        default_face = FONT_PREFERRED;
+        inter_medium = register_fonts(209, 209);
+        inter_semibold = register_fonts(210, 210);
+    } else if (font_available(FONT_DEFAULT)) default_face = FONT_DEFAULT;
     else if (font_available(L"Segoe UI Variable")) default_face = L"Segoe UI Variable";
     return TRUE;
 }
@@ -141,7 +149,6 @@ const wchar_t *font_face(const wchar_t *face)
 
 const wchar_t *font_face_for_text(const wchar_t *face, const wchar_t *text)
 {
-    const wchar_t *active = font_face(face);
     if (!face || !*face || !_wcsicmp(face, L"auto")) {
         for (const wchar_t *p = text; p && *p; p++) {
             unsigned code = (unsigned)*p;
@@ -150,22 +157,20 @@ const wchar_t *font_face_for_text(const wchar_t *face, const wchar_t *text)
                 (code >= 0xfe70 && code <= 0xfeff)) return font_face(FONT_BUILTIN);
         }
     }
-    return active;
+    return font_face(face);
 }
 
 const wchar_t *font_face_for_weight(const wchar_t *face, int *weight)
 {
-    static const struct {
-        int minimum;
-        const wchar_t *name;
-    } steps[] = { {FW_SEMIBOLD, L"Inter SemiBold"}, {FW_MEDIUM, L"Inter Medium"} };
     if (!face || _wcsicmp(face, FONT_PREFERRED) || *weight >= FW_BOLD) return face;
     InitOnceExecuteOnce(&default_once, load_default, NULL, NULL);
-    if (wcscmp(default_face, FONT_PREFERRED)) return face;
-    for (int i = 0; i < (int)ARRAYSIZE(steps); i++) {
-        if (*weight < steps[i].minimum) continue;
+    if (*weight >= FW_SEMIBOLD && inter_semibold) {
         *weight = FW_NORMAL;
-        return steps[i].name;
+        return L"Inter SemiBold";
+    }
+    if (*weight >= FW_MEDIUM && *weight < FW_SEMIBOLD && inter_medium) {
+        *weight = FW_NORMAL;
+        return L"Inter Medium";
     }
     return face;
 }

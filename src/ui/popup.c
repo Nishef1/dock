@@ -52,7 +52,7 @@ void popup_appearance_changed(void)
 
 static int popup_style(const Popup *p)
 {
-    return appearance_popup_style(p->menubar_surface, app.cfg.style, app.cfg.mb_style);
+    return app_surface_style(appearance_popup_style(p->menubar_surface, app.cfg.style, app.cfg.mb_style));
 }
 
 static Popup *find(HWND h)

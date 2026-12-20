@@ -70,9 +70,10 @@ bool app_owns(HWND h)
 int app_windows(HWND *out, int cap)
 {
     int n = 0;
-    HWND all[] = { dock_hwnd(), menubar_hwnd(), notice_hwnd() };
+    HWND all[] = { dock_hwnd(), menubar_hwnd() };
     for (int i = 0; i < (int)ARRAYSIZE(all) && n < cap; i++)
         if (all[i]) out[n++] = all[i];
+    n += notice_windows(out+n, cap-n);
     for (HWND h = FindWindowExW(NULL, NULL, L"LiteDockPopup", NULL); h && n < cap;
          h = FindWindowExW(NULL, h, L"LiteDockPopup", NULL))
         if (app_owns(h)) out[n++] = h;
@@ -85,6 +86,12 @@ int app_windows(HWND *out, int cap)
 static void resolve_theme(void)
 {
     app.dark = appearance_dark(app.cfg.theme, app.cfg.theme == THEME_AUTO && system_is_dark());
+    app.transparency = system_allows_transparency();
+}
+
+int app_surface_style(int style)
+{
+    return appearance_surface_style(style, app.transparency);
 }
 
 
@@ -136,7 +143,7 @@ static void restart_glass_timer(void)
 {
     bool glass = app.cfg.style == STYLE_GLASS || app.cfg.style == STYLE_FROSTED ||
                  (app.cfg.mb_enabled && (app.cfg.mb_style == STYLE_GLASS || app.cfg.mb_style == STYLE_FROSTED));
-    if (glass && app.cfg.glass_refresh >= 50.f)
+    if (app.transparency && glass && app.cfg.glass_refresh >= 50.f)
         SetTimer(m.wnd, T_GLASS, (UINT)app.cfg.glass_refresh, NULL);
     else
         KillTimer(m.wnd, T_GLASS);
@@ -431,6 +438,7 @@ void app_reload(void)
     search_apply();
     settings_sync();
     popup_appearance_changed();
+    notice_appearance_changed();
     check_fullscreen();
     restart_glass_timer();
     app_wake();
@@ -452,7 +460,10 @@ void app_set_config(const Config *c)
     }
     taskbar_apply();
     if (theme) resolve_theme();
-    if (appearance_change) popup_appearance_changed();
+    if (appearance_change) {
+        popup_appearance_changed();
+        notice_appearance_changed();
+    }
     dock_apply(false);
     menubar_apply();
     edges_apply();
@@ -661,19 +672,22 @@ static LRESULT CALLBACK app_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             settings_sync();
         }
         return 0;
-    case WM_SETTINGCHANGE:
-        if (lp && !wcscmp((const wchar_t *)lp, L"ImmersiveColorSet")) {
-            bool was = app.dark;
-            resolve_theme();
-            if (was != app.dark) {
-                dock_theme_changed();
-                menubar_theme_changed();
-                popup_appearance_changed();
-                app_wake();
-            }
+    case WM_SETTINGCHANGE: {
+        bool was = app.dark;
+        bool was_transparent = app.transparency;
+        resolve_theme();
+        if (was != app.dark || was_transparent != app.transparency) {
+            dock_theme_changed();
+            menubar_theme_changed();
+            popup_appearance_changed();
+            notice_appearance_changed();
+            restart_glass_timer();
+            settings_sync();
+            app_wake();
         }
         if (wp == SPI_SETDESKWALLPAPER) background_changed_soon(false);
         return 0;
+    }
     }
     return DefWindowProcW(h, msg, wp, lp);
 }

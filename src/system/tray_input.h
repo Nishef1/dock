@@ -21,6 +21,12 @@ static inline long tray_absolute_axis(long spot, long origin, long span)
     if (delta >= span) delta = span - 1;
     return (long)((delta * 65536 + 32768) / span);
 }
+
+static inline bool tray_axis_matches(long inner_lo, long inner_hi, long outer_lo, long outer_hi)
+{
+    return inner_hi > inner_lo && outer_hi > outer_lo &&
+           (int64_t)inner_lo >= (int64_t)outer_lo - 4 && (int64_t)inner_hi <= (int64_t)outer_hi + 4;
+}
 typedef struct TrayShrink {
     uint64_t signature;
     bool pending;

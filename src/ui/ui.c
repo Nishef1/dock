@@ -73,7 +73,7 @@ const wchar_t *ui_icon_font(void) { resolve_fonts(); return g_icon[0] ? g_icon :
 
 typedef struct TextEntry {
     wchar_t   key[KEY_CAP];
-    int       px, weight;
+    int       px, weight, max_width;
     bool      icon, used;
     uint64_t  tick;
     Mask      m;
@@ -91,7 +91,7 @@ void ui_fonts_changed(void)
     }
 }
 
-const Mask *ui_text(const wchar_t *s, int px, int weight, bool icon)
+static const Mask *text_cached(const wchar_t *s, int px, int weight, bool icon, int max_width)
 {
     if (!s || !s[0] || px <= 0) return NULL;
     resolve_fonts();
@@ -100,7 +100,8 @@ const Mask *ui_text(const wchar_t *s, int px, int weight, bool icon)
     for (int i = 0; i < CACHE_N; i++) {
         TextEntry *e = &g_cache[i];
         if (!e->used) { oldest = i; continue; }
-        if (e->px == px && e->weight == weight && e->icon == icon && !wcsncmp(e->key, s, KEY_CAP - 1)) {
+        if (e->px == px && e->weight == weight && e->icon == icon && e->max_width == max_width &&
+            !wcsncmp(e->key, s, KEY_CAP - 1)) {
             e->tick = g_tick;
             return e->m.a ? &e->m : NULL;
         }
@@ -112,12 +113,18 @@ const Mask *ui_text(const wchar_t *s, int px, int weight, bool icon)
     wcsncpy(e->key, s, KEY_CAP - 1);
     e->px = px;
     e->weight = weight;
+    e->max_width = max_width;
     e->icon = icon;
     e->used = true;
     e->tick = g_tick;
     if (icon) icon_mask((unsigned)e->key[0], px, &e->m);
-    else text_mask(e->key, ui_font(), px, weight, &e->m);
+    else text_mask_fit(e->key, ui_font(), px, weight, max_width, &e->m);
     return e->m.a ? &e->m : NULL;
+}
+
+const Mask *ui_text(const wchar_t *s, int px, int weight, bool icon)
+{
+    return text_cached(s, px, weight, icon, 0);
 }
 
 float ui_text_w(const wchar_t *s, int px, int weight)
@@ -134,18 +141,9 @@ float ui_draw_text(Canvas *c, const wchar_t *s, float x, float cy, int px, int w
     if (!m) return 0.f;
     float w = (float)m->w - 2.f;
     if (maxw > 0.f && w > maxw) {
-        wchar_t buf[KEY_CAP];
-        int n = (int)wcslen(s);
-        if (n > KEY_CAP - 2) n = KEY_CAP - 2;
-        while (n > 1) {
-            n = n > 8 ? n - (n / 8) : n - 1;
-            wcsncpy(buf, s, (size_t)n);
-            buf[n] = 0x2026;
-            buf[n + 1] = 0;
-            m = ui_text(buf, px, weight, false);
-            if (!m) return 0.f;
-            if ((float)m->w - 2.f <= maxw) break;
-        }
+        if (maxw < 1.f) return 0.f;
+        m = text_cached(s, px, weight, false, (int)maxw);
+        if (!m) return 0.f;
         w = (float)m->w - 2.f;
     }
     float tx = align == UI_CENTER ? x - w * 0.5f : align == UI_RIGHT ? x - w : x;
@@ -165,6 +163,7 @@ void ui_panel_styled(Canvas *c, const Glass *g, int ox, int oy, float x, float y
                      float r, float s, int style)
 {
     bool dark = app.dark;
+    style = app_surface_style(style);
     canvas_rrect_shadow(c, x, y, w, h, r, 20.f * s, 5.f * s, dark ? 0.44f : 0.27f);
     bool glassy = g && g->src.px && g->clean && style != STYLE_SOLID;
     if (glassy) {
@@ -173,7 +172,8 @@ void ui_panel_styled(Canvas *c, const Glass *g, int ox, int oy, float x, float y
         glass_rrect(c, g, ox, oy, x, y, w, h, r, &p);
         if (style == STYLE_GLASS) return;
     } else {
-        Rgba fill = dark ? rgba(0.105f, 0.12f, 0.16f, 0.96f) : rgba(0.96f, 0.975f, 0.995f, 0.96f);
+        float alpha = app.transparency ? 0.96f : 1.f;
+        Rgba fill = dark ? rgba(0.105f, 0.12f, 0.16f, alpha) : rgba(0.96f, 0.975f, 0.995f, alpha);
         canvas_rrect(c, x, y, w, h, r, fill, fill, 0.f);
     }
     Rgba none = { 0, 0, 0, 0 };

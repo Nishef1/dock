@@ -18,6 +18,9 @@ int main(void)
     assert(appearance_dark(THEME_DARK, false));
     assert(appearance_dark(THEME_AUTO, true));
     assert(!appearance_dark(THEME_AUTO, false));
+    assert(appearance_surface_style(STYLE_GLASS, true) == STYLE_GLASS);
+    assert(appearance_surface_style(STYLE_CLEAR, false) == STYLE_SOLID);
+    assert(appearance_surface_style(STYLE_ACRYLIC, false) == STYLE_SOLID);
     assert(appearance_popup_style(true, STYLE_SOLID, STYLE_GLASS) == STYLE_GLASS);
     assert(appearance_popup_style(true, STYLE_GLASS, STYLE_SOLID) == STYLE_SOLID);
     assert(appearance_popup_style(true, STYLE_SOLID, STYLE_CLEAR) == STYLE_GLASS);

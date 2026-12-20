@@ -65,7 +65,7 @@ One small executable, no runtime, no background CPU when you are not touching it
 - The Dock shows the hovered app name before showing a preview. The preview delay is configurable and defaults to 1,250 ms from hover.
 
 **Menu bar** (same process, same exe)
-- **Drive connection banners** show a small notification when a local volume becomes available. Open the drive from its banner, or turn the feature off in Menu bar settings. **Menu bar → Notifications → Preview Notification** shows a sample email without reading an inbox. The position, slide direction and optional chime settings apply to Dock banners. No network volumes are announced and no drive is opened automatically.
+- **Drive connection banners** show a small notification when a local volume becomes available. Open the drive from its banner, or turn the feature off in Menu bar settings. **Menu bar → Notifications → Preview Notification** shows a sample email without reading an inbox. Up to three banners stack from the selected screen edge. The position, slide direction and optional chime settings apply to each banner. No network volumes are announced and no drive is opened automatically.
 - Across the top of the selected screen; maximised windows stop below it. Height and
   text size are adjustable, and it can hide itself until the pointer reaches the top.
 - Every item opens Dock's own menu or glass panel, not a Windows flyout:
@@ -108,12 +108,13 @@ Unrecognized entries or duplicate names do not hide anything.
 **Windows tray apps.** Visible third-party tray items appear as a group in the menu
 bar, without moving or hiding the Windows taskbar. Change their position using
 `tray`, limit the number of icons or turn the mirror off in **Menu bar**.
-The mirror uses Windows UI Automation to refresh the list and artwork of visible
-notification area icons. For continuous updates, leave the Windows taskbar
-visible. Completely hiding the taskbar clears the mirrored icons. While an
-auto-hidden taskbar is off screen, the mirror waits for it to reappear.
-If an icon's pixels are covered, the mirror uses its last captured artwork or a
-generic button with its accessible name. Activation requires a native default
+The mirror uses Windows UI Automation to refresh the list of live notification
+area icons. On Windows 11, the tray's XAML accessibility tree can remain available
+while the Windows taskbar is hidden. Dock uses screen artwork when the original
+icon is visible. When it is hidden or covered, Dock can use Explorer's last
+image if it matches a single live button. Those images may lag changes such as
+mute badges. Other accessible buttons use their last captured artwork or a
+generic icon. Activation requires a native default
 action exposed by the app. The overflow arrow asks Windows to open its own
 hidden-icons panel; it does not copy those icons into LiteDock. Native app-specific
 right-click menus are opened only after a real right-click and only at a verified
@@ -166,7 +167,9 @@ disk activity. Network shows either transfer rate or adapter totals. See
 
 Theme selection (Follow Windows, Light or Dark) is shared. The Dock and menu bar have independent material selections. A menu bar popup uses the bar's material, and Clear applies to the bar itself. Liquid Glass and Frosted glass group the bar's app controls, clock and system controls into floating surfaces. In Automatic contrast, each group uses the lightness of its own background to choose text and icons. Liquid Glass defaults to 14% tint, with extra tint where the backdrop would make text hard to read. Windows blur and acrylic are also available as separate styles.
 
-The shared text renderer uses the built-in Inter, falling back to the system UI font, and the bundled Vazirmatn family for Persian when font selection is Automatic. Choosing an installed font applies it across Dock, the bar, and settings. Persian and mixed-language text use the reading direction of the first strong character.
+Dock uses solid surfaces when Windows transparency effects are off or a contrast theme is enabled. The selected materials take effect again when transparency is available.
+
+The shared text renderer uses the built-in Inter, falling back to the system UI font, and the bundled Vazirmatn family for Persian when font selection is Automatic. Choosing an installed font applies it across Dock, the bar, and settings. Persian and mixed-language text use the reading direction of the first strong character. Long text uses Windows' directional ellipsis within the available width.
 
 The system and Launchpad power menus share the same capabilities check. MinGW headers that do not name Windows’ Modern Standby byte still use the documented [power-capability structure layout](https://learn.microsoft.com/windows/win32/api/winnt/ns-winnt-system_power_capabilities).
 

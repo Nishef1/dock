@@ -12,6 +12,7 @@ typedef struct App {
     int       napps;
     wchar_t   cfg_path[MAX_PATH];
     bool      dark;
+    bool      transparency;
     bool      fullscreen;
     HWND      last_app;
 } App;
@@ -26,6 +27,7 @@ void app_open_settings(void);
 void app_edit_ini(void);
 void app_quit(void);
 void app_restore_taskbar(void);
+int app_surface_style(int style);
 bool app_taskbar_can_restore(void);
 
 bool app_startup_enabled(void);

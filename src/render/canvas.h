@@ -33,5 +33,6 @@ void blit_scaled(uint32_t *dst, int dw, int dh, const Image *src,
                  float x0, float y0, float size, float alpha, float brightness);
 
 bool text_mask(const wchar_t *text, const wchar_t *font, int px_height, int weight, Mask *out);
+bool text_mask_fit(const wchar_t *text, const wchar_t *font, int px_height, int weight, int max_width, Mask *out);
 
 #endif

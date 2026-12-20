@@ -3,6 +3,8 @@
 
 #include "common.h"
 
+bool system_allows_transparency(void);
+
 #define PI_F 3.14159265f
 
 void  enable_per_monitor_dpi(void);

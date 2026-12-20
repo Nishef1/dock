@@ -18,6 +18,11 @@ static inline bool appearance_dark(int theme, bool system_dark)
     return theme == THEME_DARK || (theme == THEME_AUTO && system_dark);
 }
 
+static inline int appearance_surface_style(int style, bool transparency)
+{
+    return transparency ? style : STYLE_SOLID;
+}
+
 static inline int appearance_popup_style(bool menu, int dock_style, int bar_style)
 {
     int style = menu ? bar_style : dock_style;
@@ -68,7 +73,7 @@ static inline GlassParams appearance_glass(AppearanceSurface surface, int style,
     } else {
         p.tint = (dark ? 0.40f : 0.48f) + milk * 0.25f;
         p.refraction = bend * 7.f * scale;
-            p.highlight = shine * 0.55f;
+        p.highlight = shine * 0.55f;
         p.saturation = 1.28f;
         if (style == STYLE_GLASS) {
             p.tint = (dark ? 0.16f : 0.20f) + milk * 0.52f;

@@ -12,6 +12,8 @@ int main(void)
     assert(top_left.x == -1908 && top_left.y == 43);
     assert(bottom_right.x == -352 && bottom_right.y == 951);
     assert(center.x == -1130 && center.y == 43);
+    assert(notice_stack_y(top_left.y, NOTICE_TOP_LEFT, 85) == 128);
+    assert(notice_stack_y(bottom_right.y, NOTICE_BOTTOM_RIGHT, 85) == 866);
     NoticePoint left = notice_offset(NOTICE_BOTTOM_RIGHT, NOTICE_FROM_LEFT);
     NoticePoint below = notice_offset(NOTICE_BOTTOM_RIGHT, NOTICE_FROM_BOTTOM);
     NoticePoint auto_top = notice_offset(NOTICE_TOP_CENTER, NOTICE_FROM_EDGE);

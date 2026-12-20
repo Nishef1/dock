@@ -24,6 +24,11 @@ static inline NoticePoint notice_origin(NoticeRect area, int width, int height, 
     return (NoticePoint){x, y};
 }
 
+static inline int notice_stack_y(int edge_y, int position, int offset)
+{
+    return edge_y + (position >= NOTICE_BOTTOM_RIGHT ? -offset : offset);
+}
+
 static inline NoticePoint notice_offset(int position, int direction)
 {
     if (direction == NOTICE_FROM_EDGE) {

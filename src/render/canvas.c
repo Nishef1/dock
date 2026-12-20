@@ -491,7 +491,7 @@ static bool text_reads_rtl(const wchar_t *text)
     return false;
 }
 
-bool text_mask(const wchar_t *text, const wchar_t *face, int px_height, int weight, Mask *out)
+bool text_mask_fit(const wchar_t *text, const wchar_t *face, int px_height, int weight, int max_width, Mask *out)
 {
     memset(out, 0, sizeof *out);
     if (!text || !*text || px_height <= 0) return false;
@@ -513,11 +513,14 @@ bool text_mask(const wchar_t *text, const wchar_t *face, int px_height, int weig
 
     RECT rc = { 0, 0, 4096 * sample, 256 * sample };
     UINT fmt = DT_SINGLELINE | DT_NOPREFIX | DT_LEFT | DT_TOP;
-    if (text_reads_rtl(text)) fmt |= DT_RTLREADING;
+    bool rtl = text_reads_rtl(text);
+    if (rtl) fmt |= DT_RTLREADING;
     DrawTextW(dc, text, -1, &rc, fmt | DT_CALCRECT);
     int mw = (rc.right - rc.left + sample - 1) / sample + 2;
     int mh = (rc.bottom - rc.top + sample - 1) / sample + 2;
     if (mw > 2000) mw = 2000;
+    bool clipped = max_width > 0 && mw - 2 > max_width;
+    if (clipped) mw = max_width + 2;
     int w = mw * sample, h = mh * sample;
 
     BITMAPINFO bi;
@@ -537,6 +540,7 @@ bool text_mask(const wchar_t *text, const wchar_t *face, int px_height, int weig
         SetBkMode(dc, TRANSPARENT);
         SetTextColor(dc, RGB(255, 255, 255));
         RECT dr = { sample, sample, w - sample, h - sample };
+        if (clipped && rtl) fmt |= DT_RIGHT;
         DrawTextW(dc, text, -1, &dr, fmt | DT_END_ELLIPSIS);
         GdiFlush();
         out->a = (uint8_t *)malloc((size_t)mw * (size_t)mh);
@@ -562,6 +566,11 @@ bool text_mask(const wchar_t *text, const wchar_t *face, int px_height, int weig
     DeleteObject(font);
     DeleteDC(dc);
     return ok;
+}
+
+bool text_mask(const wchar_t *text, const wchar_t *face, int px_height, int weight, Mask *out)
+{
+    return text_mask_fit(text, face, px_height, weight, 0, out);
 }
 
 void canvas_mask(Canvas *c, const Mask *m, int x, int y, Rgba col)

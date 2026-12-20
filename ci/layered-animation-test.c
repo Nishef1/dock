@@ -26,11 +26,13 @@ static bool text_edges(void)
     weight = FW_BOLD;
     if (wcscmp(font_face_for_weight(FONT_PREFERRED, &weight), FONT_PREFERRED) || weight != FW_BOLD) return false;
     weight = FW_SEMIBOLD;
-    if (!wcscmp(font_face(L"auto"), FONT_PREFERRED) &&
-        (wcscmp(font_face_for_weight(FONT_PREFERRED, &weight), L"Inter SemiBold") || weight != FW_NORMAL)) return false;
+    const wchar_t *semibold = font_face_for_weight(FONT_PREFERRED, &weight);
+    if (wcscmp(semibold, L"Inter SemiBold") ? wcscmp(semibold, FONT_PREFERRED) || weight != FW_SEMIBOLD
+                                           : weight != FW_NORMAL) return false;
     weight = FW_MEDIUM;
-    if (!wcscmp(font_face(L"auto"), FONT_PREFERRED) &&
-        (wcscmp(font_face_for_weight(FONT_PREFERRED, &weight), L"Inter Medium") || weight != FW_NORMAL)) return false;
+    const wchar_t *medium = font_face_for_weight(FONT_PREFERRED, &weight);
+    if (wcscmp(medium, L"Inter Medium") ? wcscmp(medium, FONT_PREFERRED) || weight != FW_MEDIUM
+                                       : weight != FW_NORMAL) return false;
     if (wcscmp(font_face(L"auto"), expected) || wcscmp(font_face(L"Segoe UI"), L"Segoe UI") ||
         wcscmp(font_face_for_text(FONT_DEFAULT, samples[0]), FONT_DEFAULT) ||
         wcscmp(font_face_for_text(FONT_DEFAULT, samples[2]), FONT_DEFAULT) ||
@@ -45,6 +47,13 @@ static bool text_edges(void)
         }
         mask_free(&m);
         if (!ok || ink < 10 || edges < 4) return false;
+        Mask clipped = {0};
+        ok = text_mask_fit(samples[i], L"auto", px, FW_MEDIUM, 24, &clipped);
+        ink = 0;
+        for (int j = 0; ok && j < clipped.w * clipped.h; j++) ink += clipped.a[j] != 0;
+        if (clipped.w > 26) ok = false;
+        mask_free(&clipped);
+        if (!ok || !ink) return false;
     }
     return true;
 }

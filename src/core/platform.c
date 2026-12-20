@@ -44,6 +44,16 @@ bool system_is_dark(void)
     return false;
 }
 
+bool system_allows_transparency(void)
+{
+    HIGHCONTRASTW contrast = {.cbSize = sizeof contrast};
+    if (SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof contrast, &contrast, 0) &&
+        (contrast.dwFlags & HCF_HIGHCONTRASTON)) return false;
+    DWORD value = 1, size = sizeof value;
+    return RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                        L"EnableTransparency", RRF_RT_REG_DWORD, NULL, &value, &size) != ERROR_SUCCESS || value != 0;
+}
+
 static HMONITOR selected_display;
 
 typedef struct DisplayQuery {

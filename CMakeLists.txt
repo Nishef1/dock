@@ -136,6 +136,7 @@ set(LITEDOCK_SOURCES
   src/system/input.c
   src/system/weather.c
   src/system/tray_mirror.c
+  src/system/tray_artwork.c
   src/system/tray_pixels.c
   src/render/font.c
   src/ui/icons.c

@@ -8,6 +8,7 @@ void notice_device_event(WPARAM event, LPARAM detail);
 void notice_shutdown(void);
 void notice_frame(float dt);
 bool notice_busy(void);
-HWND notice_hwnd(void);
+int notice_windows(HWND *out, int cap);
+void notice_appearance_changed(void);
 
 #endif

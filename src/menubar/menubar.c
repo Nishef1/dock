@@ -1069,6 +1069,7 @@ static bool bar_has_glass(void)
 
 static bool band_dark(bool captured, float left, float right)
 {
+    if (!app.transparency) return app.dark;
     if (cfg()->mb_contrast) return cfg()->mb_contrast == 1;
     if (!captured) return app.dark;
     const Image *im = &b.glass.src;
@@ -1149,7 +1150,7 @@ static void render(void)
     if (!c->px || !b.shown) return;
     canvas_clear(c);
     float s = b.s, W = (float)b.win_w, H = (float)b.win_h;
-    int st = cfg()->mb_style;
+    int st = app_surface_style(cfg()->mb_style);
     bool grouped = captured_style(st);
     bool dark = band_dark(false, 0.f, 0.f);
     bool bands_dark[] = {dark, dark, dark};
@@ -1159,7 +1160,8 @@ static void render(void)
     } else if (grouped) {
         draw_glass_bands(c, st, bands_dark);
     } else if (st == STYLE_SOLID) {
-        canvas_fill_rect(c, 0, 0, W, H, app.dark ? (Rgba){ 0.11f, 0.11f, 0.12f, 0.96f } : (Rgba){ 0.97f, 0.97f, 0.97f, 0.96f });
+        float alpha = app.transparency ? 0.96f : 1.f;
+        canvas_fill_rect(c, 0, 0, W, H, app.dark ? (Rgba){ 0.11f, 0.11f, 0.12f, alpha } : (Rgba){ 0.97f, 0.97f, 0.97f, alpha });
     } else {
         float tint = 0.10f + cfg()->tint / 100.f * 0.5f;
         canvas_fill_rect(c, 0, 0, W, H, app.dark ? (Rgba){ 0.10f, 0.10f, 0.11f, tint } : (Rgba){ 1.f, 1.f, 1.f, tint });
@@ -1312,7 +1314,7 @@ static void place(void)
     appbar_set(b.shown && !hiding() && cfg()->mb_reserve_space);
     if (!hiding()) { b.reveal = 1.f; b.reveal_want = true; }
     b.y_now = current_y();
-    int st = cfg()->mb_style;
+    int st = app_surface_style(cfg()->mb_style);
     int kind = st == STYLE_ACRYLIC ? 2 : (st == STYLE_BLUR ? 1 : 0);
     if (kind != b.bd_kind) {
         set_window_backdrop(b.backdrop, kind, app.dark);
@@ -1327,7 +1329,7 @@ static void place(void)
 static void capture_background(void)
 {
     b.need_capture = false;
-    int st = cfg()->mb_style;
+    int st = app_surface_style(cfg()->mb_style);
     if (!b.shown || app.fullscreen || popup_covers(b.hwnd) || (hiding() && b.reveal <= 0.01f) ||
         !captured_style(st)) return;
     RECT rc = bar_bounds();
@@ -1763,8 +1765,7 @@ static void CALLBACK tray_native_changed(HWINEVENTHOOK hook, DWORD event, HWND w
     (void)child; (void)thread; (void)time;
     if (hook != b.tray_watch || !wnd || !b.tray_shell ||
         (wnd != b.tray_shell && !IsChild(b.tray_shell, wnd)) ||
-        !tray_should_refresh() ||
-        (!IsWindowVisible(b.tray_shell) && !(event == EVENT_OBJECT_HIDE && wnd == b.tray_shell && object == OBJID_WINDOW))) return;
+        !tray_should_refresh()) return;
     if (event != EVENT_OBJECT_CREATE && event != EVENT_OBJECT_DESTROY &&
         event != EVENT_OBJECT_SHOW && event != EVENT_OBJECT_HIDE &&
         event != EVENT_OBJECT_REORDER && event != EVENT_OBJECT_STATECHANGE &&
@@ -2105,7 +2106,7 @@ void menubar_system_changed(void)
 
 void menubar_background_changed(void)
 {
-    if (!b.shown || !captured_style(cfg()->mb_style)) return;
+    if (!b.shown || !captured_style(app_surface_style(cfg()->mb_style))) return;
     b.need_capture = true;
 }
 

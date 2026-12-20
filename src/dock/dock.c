@@ -160,7 +160,7 @@ static bool dock_has_glass(void)
 
 static int style(void)
 {
-    int s = cfg()->style;
+    int s = app_surface_style(cfg()->style);
     if ((s == STYLE_GLASS || s == STYLE_FROSTED) && d.glass.when && !d.glass.clean && !dock_has_glass())
         s = STYLE_BLUR;
     return s;
@@ -175,7 +175,7 @@ static void update_theme(void)
     float tint = cfg()->tint / 100.f;
     Theme *t = &d.theme;
     if (dark) {
-        t->shelf       = (Rgba){ 0.12f, 0.12f, 0.13f, see_through ? 0.25f + tint * 0.6f : 0.90f };
+        t->shelf       = (Rgba){ 0.12f, 0.12f, 0.13f, see_through ? 0.25f + tint * 0.6f : app.transparency ? 0.90f : 1.f };
         t->border      = (Rgba){ 1.f, 1.f, 1.f, 0.14f };
         t->dot         = (Rgba){ 1.f, 1.f, 1.f, 0.82f };
         t->sep         = (Rgba){ 1.f, 1.f, 1.f, 0.24f };
@@ -184,7 +184,7 @@ static void update_theme(void)
         t->text        = (Rgba){ 0.96f, 0.96f, 0.97f, 1.f };
         t->shadow      = 0.34f;
     } else {
-        t->shelf       = (Rgba){ 1.f, 1.f, 1.f, see_through ? 0.18f + tint * 0.6f : 0.88f };
+        t->shelf       = (Rgba){ 1.f, 1.f, 1.f, see_through ? 0.18f + tint * 0.6f : app.transparency ? 0.88f : 1.f };
         t->border      = (Rgba){ 0.f, 0.f, 0.f, 0.08f };
         t->dot         = (Rgba){ 0.10f, 0.10f, 0.11f, 0.70f };
         t->sep         = (Rgba){ 0.f, 0.f, 0.f, 0.16f };
@@ -676,7 +676,7 @@ static void place_backdrop(float x, float y, float w, float h, bool show)
 static void capture_background(bool first_frame)
 {
     d.need_capture = false;
-    int st = cfg()->style;
+    int st = app_surface_style(cfg()->style);
     if (st != STYLE_GLASS && st != STYLE_FROSTED) return;
     if (app.fullscreen || (!first_frame && !IsWindowVisible(d.hwnd)) ||
         (d.hide_target > 0.5f && d.hide_amt > 0.995f) || popup_covers(d.hwnd)) return;
@@ -2306,7 +2306,7 @@ bool dock_frame(float dt)
 
 void dock_background_changed(void)
 {
-    int st = cfg()->style;
+    int st = app_surface_style(cfg()->style);
     if (st != STYLE_GLASS && st != STYLE_FROSTED) return;
     d.need_capture = true;
     app_wake();

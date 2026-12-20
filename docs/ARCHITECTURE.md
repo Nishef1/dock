@@ -111,3 +111,19 @@ docs/                       this file and DEPENDENCIES.md
   parent index per entry, so a million files take about 30 MB. The scan runs with
   `THREAD_MODE_BACKGROUND_BEGIN` (low disk and CPU priority); queries run on their own
   thread and never block the UI.
+
+## Desktop integration references
+
+- [Muelle's native tray provider](https://github.com/crafter-station/Muelle/blob/59122d47625ec46aa87954d2c5323f05a0599195/apps/dock/src/tray/native.rs)
+  and [icon lookup](https://github.com/crafter-station/Muelle/blob/59122d47625ec46aa87954d2c5323f05a0599195/apps/dock/src/tray/registry.rs)
+  informed the XAML bridge lookup and the match between a live button, its Shell
+  rectangle and its cached image. Dock keeps live screen sampling for visible icons
+  and uses cached images only for artwork. The accessibility tree owns membership.
+- [Muelle's appearance selection](https://github.com/crafter-station/Muelle/blob/59122d47625ec46aa87954d2c5323f05a0599195/apps/dock/src/appearance.rs)
+  separates the saved material choice from whether Windows allows translucency.
+  [MacDock's typography](https://github.com/gadgetcue/MacDock/blob/592fb6f6be449c1e373a45598561fc2b193d8a65/mac-dock/Typography.cs)
+  was compared with Dock's Inter and Vazirmatn pipeline. Dock uses its existing
+  shared fonts and delegates width-limited shaping and ellipsis to Windows.
+- [GlassDock's banner design](https://github.com/leemadov/OpenDock/blob/3dfbb595b7b56ee2115c9bda351812a81b258724/src/Notify.cs)
+  informed Dock's bounded stack. The optional companion still uses the Windows
+  permission prompt to read new application notifications.
