@@ -594,7 +594,6 @@ static int scan_items(IUIAutomation *u, TrayMirrorEntry *out, int limit, bool re
     bool use_shot = refresh && n > 0 && begin_shot(&shot);
     UINT dpi = report->dpi;
     int result = refresh && visible ? (n < limit ? n : limit) : 0;
-    if (total > 0 && n == 0) report->authoritative = false;
     report->visible = n;
     report->attempted = result;
     int *shot_results = report->outcomes;
