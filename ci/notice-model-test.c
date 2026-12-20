@@ -35,5 +35,15 @@ int main(void)
     assert(notice_new_volumes(0x10u, 0x30u, false) == 0x20u);
     assert(notice_new_volumes(0, 0x30u, true) == 0);
     assert(notice_new_volumes(0, UINT32_MAX, false) == UINT32_C(0x03ffffff));
+    const uint32_t prior[] = {8, 7, 6};
+    const uint32_t reordered[] = {6, 8};
+    const uint32_t newer[] = {8, 10, 7};
+    assert(!notice_new_ids(prior, 3, reordered, 2));
+    assert(notice_new_ids(prior, 3, newer, 3));
+    assert(!notice_new_ids(prior, 3, newer, 0));
+    assert(notice_new_ids(prior, 0, newer, 3));
+    assert(notice_badge_radius(1.f) == 0.f);
+    assert(notice_badge_radius(0.f) == 1.f);
+    assert(notice_badge_radius(.6f) > 1.f);
     return 0;
 }

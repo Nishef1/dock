@@ -18,6 +18,7 @@
 #include "system/system.h"
 #include "system/tray_mirror.h"
 #include "ui/menu.h"
+#include "ui/notice.h"
 #include "ui/menu_geometry.h"
 #include "launchpad/launchpad.h"
 #include "search/spotlight.h"
@@ -48,7 +49,7 @@
 typedef enum {
     EL_SYSTEM, EL_APPNAME, EL_MENU, EL_INPUT, EL_WEATHER, EL_BATTERY, EL_WIFI, EL_VOLUME,
     EL_SEARCH, EL_CONTROL, EL_CLOCK, EL_STATS, EL_DATE, EL_DATE_SOLAR, EL_TRAY_APP, EL_TRAY_OVERFLOW,
-    EL_WORKSPACE, EL_WORKSPACE_ADD, EL_MEDIA, EL_AI_USAGE
+    EL_WORKSPACE, EL_WORKSPACE_ADD, EL_MEDIA, EL_AI_USAGE, EL_NOTICE
 } ElKind;
 
 typedef WorkspaceApps WorkspaceSnapshot;
@@ -144,7 +145,7 @@ bool menubar_busy(void)
 {
     if (!b.shown) return false;
     float target = b.reveal_want ? 1.f : 0.f;
-    return b.dirty || b.need_capture || (cfg()->mb_volume && b.volume_drawn != b.volume) ||
+    return b.dirty || b.need_capture || notice_badge_busy() || (cfg()->mb_volume && b.volume_drawn != b.volume) ||
            b.media_amount != (b.media_want ? 1.f : 0.f) ||
            (hiding() && fabsf(b.reveal - target) > 0.001f);
 }
@@ -323,7 +324,7 @@ static float bar_gap(void) { return roundf(cfg()->mb_gap * b.s); }
 static bool status_control(ElKind kind)
 {
     return kind == EL_TRAY_OVERFLOW || kind == EL_WIFI || kind == EL_VOLUME ||
-           kind == EL_SEARCH || kind == EL_CONTROL;
+           kind == EL_SEARCH || kind == EL_CONTROL || kind == EL_NOTICE;
 }
 
 static int bar_text_size(ElKind kind)
@@ -545,7 +546,7 @@ static ElKind bar_group(ElKind kind)
     switch (kind) {
     case EL_DATE: case EL_DATE_SOLAR: case EL_CLOCK: return EL_CLOCK;
     case EL_BATTERY: case EL_WIFI: case EL_VOLUME: return EL_VOLUME;
-    case EL_SEARCH: case EL_CONTROL: case EL_AI_USAGE: return EL_CONTROL;
+    case EL_SEARCH: case EL_CONTROL: case EL_AI_USAGE: case EL_NOTICE: return EL_CONTROL;
     case EL_SYSTEM: case EL_APPNAME: return EL_APPNAME;
     case EL_TRAY_OVERFLOW: return EL_TRAY_APP;
     case EL_WORKSPACE: case EL_WORKSPACE_ADD: return EL_WORKSPACE;
@@ -558,7 +559,7 @@ static BarFamily bar_family(ElKind kind)
     switch (kind) {
     case EL_TRAY_APP: case EL_TRAY_OVERFLOW: return BAR_FAMILY_TRAY;
     case EL_STATS: return BAR_FAMILY_STATS;
-    case EL_BATTERY: case EL_WIFI: case EL_VOLUME: case EL_SEARCH: case EL_CONTROL: case EL_AI_USAGE: return BAR_FAMILY_ICONS;
+    case EL_BATTERY: case EL_WIFI: case EL_VOLUME: case EL_SEARCH: case EL_CONTROL: case EL_AI_USAGE: case EL_NOTICE: return BAR_FAMILY_ICONS;
     default: return BAR_FAMILY_NONE;
     }
 }
@@ -623,7 +624,7 @@ static void layout_status_items(float *right, float floor, float gap)
 static MenuBarBands layout_pinned_status(float gap)
 {
     El *group[4] = {NULL, NULL, NULL, NULL};
-    El *media = NULL;
+    El *media = NULL, *bell = NULL;
     int clock = cfg()->mb_clock_position, weather = cfg()->mb_weather_position;
     for (int i = 0; i < b.nel; i++) {
         El *e = &b.el[i];
@@ -631,6 +632,7 @@ static MenuBarBands layout_pinned_status(float gap)
         else if (e->kind == EL_DATE_SOLAR) group[1] = e;
         else if (e->kind == EL_DATE) group[2] = e;
         else if (e->kind == EL_MEDIA) media = e;
+        else if (e->kind == EL_NOTICE) bell = e;
         else if (e->kind == EL_WEATHER && weather != BAR_POSITION_RIGHT) group[3] = e;
     }
     int zones[] = {clock, clock, clock, weather};
@@ -639,6 +641,7 @@ static MenuBarBands layout_pinned_status(float gap)
         total += group[i]->w;
         widths[zones[i]] += group[i]->w;
     }
+    if (bell) { total += bell->w; widths[BAR_POSITION_RIGHT] += bell->w; }
     const int overflow[] = {2, 3, 1, 0};
     float available = fmaxf(0.f, (float)b.win_w - 2.f * gap);
     for (int j = 0; j < (int)ARRAYSIZE(overflow) && total > available; j++) {
@@ -665,6 +668,7 @@ static MenuBarBands layout_pinned_status(float gap)
         x[zones[i]] += group[i]->w;
         if (i < 3) clock_width += group[i]->w;
     }
+    if (bell) bell->x = x[BAR_POSITION_RIGHT];
     if (b.log_layout && clock_width > 0.f)
         trace("menubar clock group: position=%d start=%d width=%d", clock,
               (int)lroundf(clock_start), (int)lroundf(clock_width));
@@ -794,6 +798,7 @@ static void rebuild(void)
         for (int i = 0; i < 4; i++) add(EL_MENU, generic[i], false, -1 - i, false);
     }
 
+    add(EL_NOTICE, GL_BELL, true, 0, true);
     if (b.clock[0]) add(EL_CLOCK, b.clock, true, 0, false);
     if (b.solar[0]) add(EL_DATE_SOLAR, b.solar, true, 0, false);
     if (b.date[0]) add(EL_DATE, b.date, true, 0, false);
@@ -892,7 +897,7 @@ static void rebuild(void)
     if (b.log_layout) {
         static const char *names[] = { "system", "appname", "menu", "input", "weather", "battery", "wifi", "volume",
                                        "search", "control", "clock", "stats", "date", "persian-date", "tray-app", "tray-overflow",
-                                       "workspace", "workspace-add", "now-playing", "ai-usage" };
+                                       "workspace", "workspace-add", "now-playing", "ai-usage", "notifications" };
         b.log_layout = false;
         trace("menubar layout begin");
         for (int i = 0; i < b.nel; i++)
@@ -1242,6 +1247,17 @@ static void render(void)
                 ui_draw_text(c, b.media.title[0] ? b.media.title : L"Now Playing", x, cy,
                              bar_text_size(EL_MENU), FW_SEMIBOLD, text, UI_LEFT, room);
             ui_draw_glyph(c, b.open == i ? GL_UPDOWN : GL_DOWN, hint, cy, (int)lroundf(9.f*s), text);
+            continue;
+        }
+        if (e->kind == EL_NOTICE && notice_unread()) {
+            float cx = e->x + e->w * .5f, size = status_icon_size();
+            ui_draw_glyph(c, GL_BELL, cx, cy, (int)size, text);
+            float r = fminf(4.5f*s, 2.65f*s*notice_badge_scale());
+            if (r > 0.f) {
+                Rgba dot = { .97f, .29f, .26f, 1.f };
+                canvas_rrect(c, cx+size*.29f-r, cy-size*.29f-r, 2.f*r, 2.f*r, r,
+                             dot, light_text ? (Rgba){.17f,.16f,.19f,1.f} : (Rgba){1.f,1.f,1.f,1.f}, s);
+            }
             continue;
         }
         if (e->kind == EL_CONTROL) { draw_control_icon(c, e->x + e->w * 0.5f, cy, text); continue; }
@@ -1715,6 +1731,9 @@ static int open_one(int i, HWND target)
     case EL_WIFI:    next = panel_show(PANEL_WIFI, &ph); break;
     case EL_VOLUME:  next = panel_show(PANEL_SOUND, &ph); break;
     case EL_CONTROL: next = panel_show(PANEL_CONTROL, &ph); break;
+    case EL_NOTICE:
+        if (notice_center(o.anchor)) send_chord(VK_LWIN, 0, 'N');
+        break;
     case EL_MEDIA:   if (b.media_want) next = panel_show(PANEL_MEDIA, &ph); break;
     case EL_AI_USAGE: next = panel_show(PANEL_AI_USAGE, &ph); break;
     case EL_CLOCK:
@@ -2040,6 +2059,10 @@ static LRESULT CALLBACK bar_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         else if (b.nel && b.el[0].kind == EL_SYSTEM) open_element(0);
         return 0;
     }
+    case WM_NOTICE_SNAPSHOT:
+        notice_snapshot_changed();
+        if (b.shown) { b.dirty = true; app_wake(); }
+        return 0;
     case WM_MEDIA_CHANGED:
         if (b.shown && cfg()->mb_now_playing && !app.fullscreen) {
             MediaState next;
@@ -2141,6 +2164,7 @@ static LRESULT CALLBACK backdrop_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 bool menubar_frame(float dt, bool dock_sliding)
 {
     if (!b.shown) return false;
+    if (notice_badge_busy()) { notice_badge_frame(dt); b.dirty = true; }
     float target_media = b.media_want ? 1.f : 0.f;
     if (b.media_amount != target_media) {
         float time = popup_anim_seconds();
@@ -2303,6 +2327,7 @@ bool menubar_create(void)
                              L"LiteDockMenuBar", APP_NAME L" Menu Bar", WS_POPUP, mon.left, mon.top, 1, 1,
                              b.backdrop, NULL, app.inst, NULL);
     if (!b.hwnd || !b.backdrop) return false;
+    notice_listen(b.hwnd);
     INITCOMMONCONTROLSEX controls = {sizeof controls, ICC_WIN95_CLASSES};
     if (InitCommonControlsEx(&controls)) {
         b.tray_tip = CreateWindowExW(WS_EX_TOPMOST | WS_EX_NOACTIVATE, TOOLTIPS_CLASSW, NULL,

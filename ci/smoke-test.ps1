@@ -358,7 +358,7 @@ if ($preview) {
     if ($context -and (WinRect "LiteDockPreview")) { Diagnose "Preview overlapped the right-click menu" }
     if ($context) {
         $first = Get-Content $env:LITEDOCK_TRACE | Select-Object -Skip $beforeContext |
-            Where-Object { $_ -match 'popup: menu first frame surface=dock eager=1 ready=[01]' } |
+            Where-Object { $_ -match 'popup: menu first frame surface=dock eager=1 capture=1 ready=[01]' } |
             Select-Object -First 1
         if (-not $first) { Diagnose "Dock context menu did not request glass before its first frame" }
         $first
@@ -392,6 +392,67 @@ function OpenBar($kind, $name, $w, $h) {
     Start-Sleep -Milliseconds 500
     if ($p.HasExited) { throw "dock.exe crashed after opening $kind (code $($p.ExitCode))" }
 }
+function SendNoticeSnapshot($writer, [uint32]$id) {
+    $writer.Write([uint32]0x4c444e01)
+    $writer.Write([uint32]1)
+    $writer.Write([uint32]1)
+    $writer.Write($id)
+    $values = @("LiteDock CI", "New message", "Synthetic notification for the center")
+    $sizes = @(64, 96, 192)
+    for ($i = 0; $i -lt $values.Length; $i++) {
+        $value = $values[$i]
+        for ($j = 0; $j -lt $sizes[$i]; $j++) {
+            $v = if ($j -lt $value.Length) { [uint16]$value[$j] } else { [uint16]0 }
+            $writer.Write($v)
+        }
+    }
+    $writer.Flush()
+}
+
+function WaitNoticeTrace($pattern) {
+    for ($i = 0; $i -lt 32; $i++) {
+        if (Select-String -Path $env:LITEDOCK_TRACE -Pattern $pattern -Quiet) { return $true }
+        Start-Sleep -Milliseconds 125
+    }
+    return $false
+}
+
+$pt = BarItem "notifications"
+if (-not $pt) { Diagnose "The top-right bell is missing" }
+$pipe = [System.IO.Pipes.NamedPipeServerStream]::new(
+    "LiteDock.NotificationCenter.$((Get-Process -Id $PID).SessionId)",
+    [System.IO.Pipes.PipeDirection]::Out, 1, [System.IO.Pipes.PipeTransmissionMode]::Byte,
+    ([System.IO.Pipes.PipeOptions]::Asynchronous -bor [System.IO.Pipes.PipeOptions]::CurrentUserOnly))
+try {
+    $accept = $pipe.WaitForConnectionAsync()
+    if (-not $accept.Wait(8000)) { Diagnose "The dock did not connect to the notification source" }
+    $writer = [System.IO.BinaryWriter]::new($pipe)
+    SendNoticeSnapshot $writer 101
+    if (-not (WaitNoticeTrace "notice: Windows snapshot connected=1 count=1")) {
+        Diagnose "The notification center did not receive the initial list"
+    }
+    if (Select-String -Path $env:LITEDOCK_TRACE -SimpleMatch "notice: new Windows notification marked unread" -Quiet) {
+        Diagnose "The first snapshot incorrectly marked existing notifications as new"
+    }
+    SendNoticeSnapshot $writer 102
+    if (-not (WaitNoticeTrace "notice: new Windows notification marked unread")) {
+        Diagnose "A new notification did not start the top-right badge"
+    }
+    [W]::Click($pt[0], $pt[1])
+    if (-not (WaitNoticeTrace "notice: center opened local=\d+ windows=1")) {
+        Diagnose "The bell did not open the center with the current Windows list"
+    }
+    Start-Sleep -Milliseconds 600
+    $center = WinRect "LiteDockPopup"
+    if (-not $center) { Diagnose "The notification center was not visible" }
+    Shot "09d-notification-center" (Pad $center 8)
+    [System.Windows.Forms.SendKeys]::SendWait("{ESC}")
+    Start-Sleep -Milliseconds 500
+} finally {
+    $pipe.Dispose()
+}
+"The right-hand bell opened the center and marked new notifications from a test source."
+
 Add-Type -AssemblyName Microsoft.VisualBasic
 [Microsoft.VisualBasic.Interaction]::AppActivate($np2.Id) | Out-Null
 Start-Sleep -Seconds 1

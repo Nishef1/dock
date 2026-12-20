@@ -209,6 +209,7 @@ static void capture(Popup *p)
         if (g_stack[i]->hwnd) ex[n++] = g_stack[i]->hwnd;
     GlassBounds body = glass_body_bounds(p->x, p->y, p->cw, p->ch, (int)p->ox, (int)p->oy);
     RECT rc = { body.left, body.top, body.right, body.bottom };
+    p->capture_requested = true;
     glass_capture_reduced(&p->glass, rc, capture_blur(p), ex, n, capture_divisor(p));
 }
 
@@ -226,6 +227,7 @@ bool popup_open(Popup *p)
     p->painted = false;
     p->surface_style = popup_style(p);
     p->appearance_version = g_appearance_version;
+    p->capture_requested = false;
     p->shown_alpha = 0;
     p->shown_at.x = p->shown_at.y = INT_MIN;
     memset(&p->ui, 0, sizeof p->ui);
@@ -355,6 +357,18 @@ static void pose(Popup *p, int *x, int *y, int *alpha)
     *alpha = (int)lroundf(255.f * smooth_step(fminf(1.f, p->t / (island ? 0.72f : 1.f))));
 }
 
+static void record_presentation(Popup *p, int x, int y, int a)
+{
+    if (p->on_alpha && a != p->shown_alpha) p->on_alpha(p, a);
+    if (p->menu_surface && a > 0 && !p->shown_alpha)
+        trace("popup: menu first frame surface=%s eager=%d capture=%d ready=%d",
+              p->menubar_surface ? "bar" : "dock", (int)p->first_glass,
+              (int)p->capture_requested, (int)p->glass.clean);
+    p->shown_at.x = x;
+    p->shown_at.y = y;
+    p->shown_alpha = a;
+}
+
 static void animate_frame(Popup *p)
 {
     int x, y, a;
@@ -369,10 +383,7 @@ static void animate_frame(Popup *p)
                              SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER)) {
         return;
     }
-    if (p->on_alpha && a != p->shown_alpha) p->on_alpha(p, a);
-    p->shown_at.x = x;
-    p->shown_at.y = y;
-    p->shown_alpha = a;
+    record_presentation(p, x, y, a);
 }
 
 
@@ -598,16 +609,13 @@ static void render(Popup *p)
     if (partial && x == p->shown_at.x && y == p->shown_at.y) {
         for (int i = 0; i < p->nclip && i < 4; i++) canvas_present_rect(&p->cv, p->hwnd, x, y, a, &p->clip[i]);
     } else {
-        canvas_present_alpha(&p->cv, p->hwnd, x, y, a);
+        if (!canvas_present_alpha(&p->cv, p->hwnd, x, y, a)) {
+            p->dirty = true;
+            return;
+        }
         p->painted = true;
     }
-    if (p->on_alpha && a != p->shown_alpha) p->on_alpha(p, a);
-    if (p->menu_surface && a > 0 && !p->shown_alpha)
-        trace("popup: menu first frame surface=%s eager=%d ready=%d",
-              p->menubar_surface ? "bar" : "dock", (int)p->first_glass, (int)p->glass.clean);
-    p->shown_at.x = x;
-    p->shown_at.y = y;
-    p->shown_alpha = a;
+    record_presentation(p, x, y, a);
     p->dirty = p->glass_from.px != NULL;
 }
 

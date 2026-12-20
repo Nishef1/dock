@@ -32,7 +32,7 @@ struct Popup {
     bool      resizing;
     unsigned  size_axes;
     bool      no_activate, separate_context_click;
-    bool      first_glass, menubar_surface;
+    bool      first_glass, menubar_surface, capture_requested;
     int       surface_style;
     unsigned  appearance_version;
     bool      menu_surface;

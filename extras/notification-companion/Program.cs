@@ -1,5 +1,9 @@
 using System.Media;
 using System.IO;
+using System.IO.Pipes;
+using System.Diagnostics;
+using System.Threading;
+using System.Threading.Channels;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
@@ -30,6 +34,12 @@ internal sealed class Program : Application
     private readonly CheckBox otherApps = new() { Content = "Other Windows app notifications (including Claude)" };
     private readonly Button enable = new() { Content = "Enable with Windows permission", Padding = new Thickness(12, 6, 12, 6) };
     private readonly HashSet<uint> seen = [];
+    private readonly Channel<bool> centerChanged = Channel.CreateBounded<bool>(new BoundedChannelOptions(1) {
+        FullMode = BoundedChannelFullMode.DropOldest, SingleReader = true, SingleWriter = true
+    });
+    private readonly CancellationTokenSource centerStop = new();
+    private readonly DispatcherTimer permissionWatch = new() { Interval = TimeSpan.FromSeconds(5) };
+    private byte[] centerState = EmptyCenter();
     private readonly Queue<BannerItem> pending = new();
     private UserNotificationListener? listener;
     private bool connected, syncing, refreshPending;
@@ -50,7 +60,7 @@ internal sealed class Program : Application
         var box = new StackPanel { Margin = new Thickness(22) };
         box.Children.Add(new TextBlock { Text = "Notifications", FontSize = 22, FontWeight = FontWeights.SemiBold });
         box.Children.Add(new TextBlock {
-            Text = "Mirror new Windows app notifications in local banners. Windows keeps the original notifications.",
+            Text = "Show Windows notifications in the LiteDock bell. Banner filters are below. Windows keeps the originals.",
             TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 16)
         });
         box.Children.Add(browsers);
@@ -72,7 +82,19 @@ internal sealed class Program : Application
         box.Children.Add(status);
         enable.Click += async (_, _) => { if (connected) Stop(); else await Start(); };
         MainWindow.Content = new ScrollViewer { Content = box, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-        MainWindow.Closed += (_, _) => { quitting = true; Stop(); };
+        MainWindow.Closed += (_, _) => { quitting = true; Stop(); centerStop.Cancel(); };
+        details.Checked += (_, _) => _ = Pull();
+        details.Unchecked += (_, _) => _ = Pull();
+        permissionWatch.Tick += (_, _) => {
+            try
+            {
+                if (listener?.GetAccessStatus() != UserNotificationListenerAccessStatus.Allowed)
+                    Stop("Notification access was removed in Windows settings.");
+            }
+            catch (UnauthorizedAccessException) { Stop("Windows no longer allows notification access."); }
+            catch (System.Runtime.InteropServices.COMException) { Stop("Windows notification access was interrupted."); }
+        };
+        _ = PublishCenter(centerStop.Token);
         MainWindow.Show();
     }
 
@@ -95,6 +117,7 @@ internal sealed class Program : Application
             listener.NotificationChanged += OnChanged;
             connection++;
             connected = true;
+            permissionWatch.Start();
             enable.Content = "Stop listening";
             status.Text = "Listening locally. Windows notifications remain enabled and unchanged.";
             await Pull();
@@ -130,6 +153,7 @@ internal sealed class Program : Application
                 }
                 var list = await source.GetNotificationsAsync(NotificationKinds.Toast);
                 if (!connected || quitting || current != connection) return;
+                UpdateCenter(EncodeCenter(list));
                 var active = new HashSet<uint>();
                 foreach (var item in list.OrderBy(item => item.CreationTime).ThenBy(item => item.Id))
                 {
@@ -140,14 +164,7 @@ internal sealed class Program : Application
                         var display = item.AppInfo.DisplayInfo;
                         string name = display.DisplayName;
                         if (!Allowed(name)) continue;
-                        string title = "New notification", body = "Open Windows Notification Center to read it.";
-                        if (details.IsChecked is true)
-                        {
-                            var binding = item.Notification.Visual.GetBinding(KnownNotificationBindings.ToastGeneric);
-                            var lines = binding?.GetTextElements();
-                            if (lines is not null && lines.Count > 0) title = Clip(lines[0].Text, 90);
-                            if (lines is not null && lines.Count > 1) body = Clip(lines[1].Text, 180);
-                        }
+                        var (title, body) = MessageText(item);
                         var icon = await ReadLogo(display);
                         if (!connected || quitting || current != connection) return;
                         if (pending.Count == 8) pending.Dequeue();
@@ -167,6 +184,104 @@ internal sealed class Program : Application
         finally {
             syncing = false;
             if (connected && refreshPending) _ = Dispatcher.InvokeAsync(Pull);
+        }
+    }
+
+    private (string Title, string Body) MessageText(UserNotification item)
+    {
+        string title = "New notification", body = "";
+        if (details.IsChecked is true)
+        {
+            var lines = item.Notification.Visual.GetBinding(KnownNotificationBindings.ToastGeneric)?.GetTextElements();
+            if (lines is not null && lines.Count > 0) title = Clip(lines[0].Text, 90);
+            if (lines is not null && lines.Count > 1) body = Clip(lines[1].Text, 180);
+        }
+        return (title, body);
+    }
+
+    private const uint CenterWireVersion = 0x4c444e01;
+
+    private static byte[] EmptyCenter()
+    {
+        using var data = new MemoryStream(12);
+        using var writer = new BinaryWriter(data);
+        writer.Write(CenterWireVersion);
+        writer.Write(0u);
+        writer.Write(0u);
+        return data.ToArray();
+    }
+
+    private byte[] EncodeCenter(IReadOnlyList<UserNotification> items)
+    {
+        const int max = 128;
+        using var data = new MemoryStream(12 + Math.Min(max, items.Count) * 708);
+        using var writer = new BinaryWriter(data);
+        writer.Write(CenterWireVersion);
+        writer.Write(1u);
+        writer.Write(0u);
+        uint count = 0;
+        foreach (var item in items.OrderByDescending(n => n.CreationTime).ThenByDescending(n => n.Id))
+        {
+            try
+            {
+                string source = item.AppInfo.DisplayInfo.DisplayName;
+                var (title, body) = MessageText(item);
+                writer.Write(item.Id);
+                WriteCenterField(writer, source, 64);
+                WriteCenterField(writer, title, 96);
+                WriteCenterField(writer, body, 192);
+                if (++count == max) break;
+            }
+            catch (System.Runtime.InteropServices.COMException) { }
+        }
+        data.Position = 8;
+        writer.Write(count);
+        return data.ToArray();
+    }
+
+    private static void WriteCenterField(BinaryWriter writer, string text, int width)
+    {
+        int size = Math.Min(width - 1, text.Length);
+        if (size > 0 && char.IsHighSurrogate(text[size - 1])) size--;
+        for (int i = 0; i < width; i++) writer.Write(i < size ? (ushort)text[i] : (ushort)0);
+    }
+
+    private void UpdateCenter(byte[] bytes)
+    {
+        Volatile.Write(ref centerState, bytes);
+        centerChanged.Writer.TryWrite(true);
+    }
+
+    private async Task PublishCenter(CancellationToken ct)
+    {
+        using var process = Process.GetCurrentProcess();
+        string name = $"LiteDock.NotificationCenter.{process.SessionId}";
+        while (!ct.IsCancellationRequested)
+        {
+            try
+            {
+                using var pipe = new NamedPipeServerStream(name, PipeDirection.Out, 1, PipeTransmissionMode.Byte,
+                    PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+                await pipe.WaitForConnectionAsync(ct).ConfigureAwait(false);
+                byte[]? sent = null;
+                do
+                {
+                    byte[] next = Volatile.Read(ref centerState);
+                    if (!ReferenceEquals(next, sent))
+                    {
+                        await pipe.WriteAsync(next.AsMemory(), ct).ConfigureAwait(false);
+                        sent = next;
+                    }
+                }
+                while (await centerChanged.Reader.ReadAsync(ct).ConfigureAwait(false));
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { break; }
+            catch (IOException) when (!ct.IsCancellationRequested)
+            {
+                try { await Task.Delay(500, ct).ConfigureAwait(false); }
+                catch (OperationCanceledException) { break; }
+            }
+            catch (UnauthorizedAccessException) { break; }
         }
     }
 
@@ -330,12 +445,14 @@ internal sealed class Program : Application
     private void Stop(string message = "Off. Windows keeps all original notifications.")
     {
         connected = false;
+        permissionWatch.Stop();
         connection++;
         refreshPending = false;
         if (listener is not null) listener.NotificationChanged -= OnChanged;
         listener = null;
         seen.Clear();
         pending.Clear();
+        UpdateCenter(EmptyCenter());
         timer?.Stop();
         chime?.Stop();
         if (quitting) chime?.Dispose();

@@ -3,6 +3,15 @@
 
 #include "core/common.h"
 
+#define WM_NOTICE_SNAPSHOT (WM_APP + 63)
+
+void notice_listen(HWND window);
+void notice_snapshot_changed(void);
+bool notice_unread(void);
+bool notice_badge_busy(void);
+void notice_badge_frame(float dt);
+float notice_badge_scale(void);
+bool notice_center(RECT anchor);
 void notice_preview(void);
 void notice_device_event(WPARAM event, LPARAM detail);
 void notice_shutdown(void);

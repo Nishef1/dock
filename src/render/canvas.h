@@ -23,7 +23,7 @@ void canvas_image(Canvas *c, const Image *src, float x, float y, float size,
                   float alpha, float brightness);
 void canvas_mask(Canvas *c, const Mask *m, int x, int y, Rgba col);
 void canvas_present(Canvas *c, HWND hwnd, int x, int y);
-void canvas_present_alpha(Canvas *c, HWND hwnd, int x, int y, int alpha);
+bool canvas_present_alpha(Canvas *c, HWND hwnd, int x, int y, int alpha);
 void canvas_present_rect(Canvas *c, HWND hwnd, int x, int y, int alpha, const RECT *dirty);
 bool layered_pose(const Canvas *c, HWND hwnd, int x, int y, int alpha);
 

@@ -388,14 +388,14 @@ void canvas_present(Canvas *c, HWND hwnd, int x, int y)
     canvas_present_alpha(c, hwnd, x, y, 255);
 }
 
-void canvas_present_alpha(Canvas *c, HWND hwnd, int x, int y, int alpha)
+bool canvas_present_alpha(Canvas *c, HWND hwnd, int x, int y, int alpha)
 {
-    if (!c->px) return;
+    if (!c->px) return false;
     GdiFlush();
     POINT dst = { x, y }, src = { 0, 0 };
     SIZE sz = { c->w, c->h };
     BLENDFUNCTION bf = { AC_SRC_OVER, 0, (BYTE)(alpha < 0 ? 0 : alpha > 255 ? 255 : alpha), AC_SRC_ALPHA };
-    UpdateLayeredWindow(hwnd, NULL, &dst, &sz, c->dc, &src, 0, &bf, ULW_ALPHA);
+    return UpdateLayeredWindow(hwnd, NULL, &dst, &sz, c->dc, &src, 0, &bf, ULW_ALPHA);
 }
 
 void canvas_present_rect(Canvas *c, HWND hwnd, int x, int y, int alpha, const RECT *dirty)
