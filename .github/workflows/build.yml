@@ -111,3 +111,16 @@ jobs:
               --target "$GITHUB_SHA" --title "Dock (latest build)" --latest \
               --notes "Built automatically from ${GITHUB_SHA::7} on main. Download **dock.exe** and run it."
           fi
+
+  notice_companion:
+    name: Publish matching signed notification companion
+    needs: [release]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
+    uses: ./.github/workflows/notice-companion.yml
+    with:
+      automatic: true
+    secrets:
+      NOTICE_SIGNING_PFX_BASE64: ${{ secrets.NOTICE_SIGNING_PFX_BASE64 }}
+      NOTICE_SIGNING_PFX_PASSWORD: ${{ secrets.NOTICE_SIGNING_PFX_PASSWORD }}

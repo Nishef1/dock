@@ -5,6 +5,16 @@ on:
     paths:
       - 'extras/notification-companion/**'
       - '.github/workflows/notice-companion.yml'
+  workflow_call:
+    inputs:
+      automatic:
+        type: boolean
+        required: true
+    secrets:
+      NOTICE_SIGNING_PFX_BASE64:
+        required: false
+      NOTICE_SIGNING_PFX_PASSWORD:
+        required: false
   workflow_dispatch:
     inputs:
       sign_package:
@@ -20,21 +30,29 @@ permissions:
 jobs:
   package:
     runs-on: windows-latest
+    outputs:
+      signed: ${{ steps.sign.outputs.signed }}
     steps:
       - uses: actions/checkout@v7
       - name: Build unsigned development MSIX
-        if: github.event_name != 'workflow_dispatch' || !inputs.sign_package
+        if: '!inputs.automatic && !inputs.sign_package'
         shell: pwsh
         run: ./extras/notification-companion/pack.ps1 -Out "$env:RUNNER_TEMP/notice-companion"
       - name: Build and verify publisher-signed MSIX
-        if: github.event_name == 'workflow_dispatch' && inputs.sign_package
+        id: sign
+        if: inputs.automatic || inputs.sign_package
         shell: pwsh
         env:
           SIGNING_PFX: ${{ secrets.NOTICE_SIGNING_PFX_BASE64 }}
           SIGNING_PASSWORD: ${{ secrets.NOTICE_SIGNING_PFX_PASSWORD }}
           TIMESTAMP_URI: ${{ vars.NOTICE_TIMESTAMP_URI }}
+          AUTOMATIC: ${{ inputs.automatic }}
         run: |
           if (-not $env:SIGNING_PFX -or -not $env:SIGNING_PASSWORD) {
+            if ($env:AUTOMATIC -eq 'true') {
+              Write-Output 'Signed companion not published: repository signing credentials are not configured.'
+              return
+            }
             throw 'Configure the publisher signing certificate in repository secrets before requesting a signed package.'
           }
           $file = Join-Path $env:RUNNER_TEMP ("litedock-signing-" + [guid]::NewGuid() + ".pfx")
@@ -47,18 +65,20 @@ jobs:
             if (-not $cert) { throw 'The publisher certificate needs a signing key.' }
             ./extras/notification-companion/pack.ps1 -Out "$env:RUNNER_TEMP/notice-companion" `
                 -CertificateThumbprint $cert.Thumbprint -TimestampUri $env:TIMESTAMP_URI
+            'signed=true' >> $env:GITHUB_OUTPUT
           } finally {
             if ($cert) { Remove-Item -LiteralPath ("Cert:\CurrentUser\My\" + $cert.Thumbprint) -DeleteKey -ErrorAction SilentlyContinue }
             Remove-Item -LiteralPath $file -ErrorAction SilentlyContinue
           }
       - uses: actions/upload-artifact@v7
+        if: steps.sign.outputs.signed == 'true' || (!inputs.automatic && !inputs.sign_package)
         with:
-          name: ${{ inputs.sign_package && 'LiteDock-Notifications-signed' || 'LiteDock-Notifications-unsigned-development' }}
+          name: ${{ steps.sign.outputs.signed == 'true' && 'LiteDock-Notifications-signed' || 'LiteDock-Notifications-unsigned-development' }}
           path: ${{ runner.temp }}/notice-companion/*.msix
           if-no-files-found: error
   publish:
     needs: [package]
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.sign_package && inputs.publish_latest
+    if: github.ref == 'refs/heads/main' && needs.package.outputs.signed == 'true' && (inputs.automatic || inputs.publish_latest)
     runs-on: ubuntu-latest
     permissions:
       contents: write
