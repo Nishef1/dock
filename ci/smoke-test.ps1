@@ -17,6 +17,15 @@ public static class W {
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, IntPtr title);
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
   [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint message, IntPtr w, IntPtr l);
+  [DllImport("shell32.dll", CharSet=CharSet.Unicode)] static extern int SHParseDisplayName(string name, IntPtr bind, out IntPtr id, uint flags, out uint attrs);
+  [DllImport("shell32.dll")] static extern void SHChangeNotify(int change, uint flags, IntPtr item, IntPtr other);
+  public static bool SignalRecycleBin() {
+    IntPtr id;
+    uint attrs;
+    if (SHParseDisplayName("shell:RecycleBinFolder", IntPtr.Zero, out id, 0, out attrs) < 0 || id == IntPtr.Zero) return false;
+    try { SHChangeNotify(0x1000, 0, id, IntPtr.Zero); return true; }
+    finally { Marshal.FreeCoTaskMem(id); }
+  }
   [DllImport("shell32.dll")] static extern UIntPtr SHAppBarMessage(uint message, ref APPBARDATA data);
   public static bool TaskbarAutoHide() {
     var data = new APPBARDATA { Size = (uint)Marshal.SizeOf(typeof(APPBARDATA)) };
@@ -493,6 +502,25 @@ if ($testQuota) {
     "The quota ring opened details using a local test reading."
 }
 Add-Type -AssemblyName Microsoft.VisualBasic
+if ($env:GITHUB_ACTIONS -eq "true") {
+    if (-not (WaitNoticeTrace "dock: recycle shell subscription=1")) {
+        Diagnose "The dock did not subscribe to Recycle Bin changes"
+    }
+    $beforeRecycle = @(Get-Content $env:LITEDOCK_TRACE).Count
+    if (-not [W]::SignalRecycleBin()) { Diagnose "The runner could not signal the Recycle Bin shell item" }
+    $updated = $false
+    for ($attempt = 0; $attempt -lt 32; $attempt++) {
+        $changes = (Get-Content $env:LITEDOCK_TRACE | Select-Object -Skip $beforeRecycle) -join "`n"
+        if ($changes -match '(?s)dock: recycle shell event.*dock: recycle state=[01]') {
+            $updated = $true
+            break
+        }
+        Start-Sleep -Milliseconds 125
+    }
+    if (-not $updated) { Diagnose "The Recycle Bin shell event did not lead to a background query" }
+    "The Recycle Bin read responded to a Windows shell event without rescanning application windows."
+}
+
 [Microsoft.VisualBasic.Interaction]::AppActivate($np2.Id) | Out-Null
 Start-Sleep -Seconds 1
 Shot "10-menubar-notepad" (New-Object System.Drawing.Rectangle 0, 0, $screen.Width, 40)

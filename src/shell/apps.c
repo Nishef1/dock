@@ -222,8 +222,8 @@ static bool app_window_visible(HWND h, bool any_desktop)
     if (!(ex & WS_EX_APPWINDOW) && GetWindowTextLengthW(h) == 0) return false;
     wchar_t cls[64];
     if (GetClassNameW(h, cls, 64)) {
-        if (!wcscmp(cls, L"Progman") || !wcscmp(cls, L"WorkerW") ||
-            !wcscmp(cls, L"Shell_TrayWnd") || !wcscmp(cls, L"Shell_SecondaryTrayWnd"))
+        if (!_wcsicmp(cls, L"Progman") || !_wcsicmp(cls, L"WorkerW") ||
+            !_wcsicmp(cls, L"Shell_TrayWnd") || !_wcsicmp(cls, L"Shell_SecondaryTrayWnd"))
             return false;
     }
     return true;

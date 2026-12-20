@@ -33,11 +33,11 @@ bool is_recycle_bin(const wchar_t *path)
            !_wcsicmp(path, L"::{645FF040-5081-101B-9F08-00AA002F954E}");
 }
 
-bool recycle_bin_empty(void)
+int recycle_bin_state(void)
 {
     SHQUERYRBINFO q;
     q.cbSize = sizeof q;
-    if (FAILED(SHQueryRecycleBinW(NULL, &q))) return true;
+    if (FAILED(SHQueryRecycleBinW(NULL, &q))) return -1;
     return q.i64NumItems == 0;
 }
 

@@ -275,6 +275,8 @@ app = shell:RecycleBinFolder
   out of that copy, it switches to the Windows blur style by itself.
 - The blur and acrylic styles use a long-stable but undocumented Windows API
   (`SetWindowCompositionAttribute`); so does the dark-mode switch in the Control Center.
+- When pinned, the Recycle Bin refreshes on Windows shell changes, with an occasional fallback check. Its contents are queried off the drawing and application-scanning paths. A right-click tray request checks the original item and pointer; the context menu stays where Windows or the owning app places it.
+
 - Only one copy runs at a time; starting `dock.exe` again opens the settings
   (`dock.exe --launchpad` opens Launchpad and `dock.exe --search` opens Spotlight,
   handy for your own keyboard shortcuts).

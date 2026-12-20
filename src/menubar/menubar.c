@@ -182,7 +182,7 @@ static bool is_desktop(HWND h)
     wchar_t cls[64] = L"";
     if (!h) return true;
     GetClassNameW(h, cls, 64);
-    return h == GetShellWindow() || !wcscmp(cls, L"Progman") || !wcscmp(cls, L"WorkerW");
+    return h == GetShellWindow() || !_wcsicmp(cls, L"Progman") || !_wcsicmp(cls, L"WorkerW");
 }
 
 static void refresh_app_icon(const wchar_t *path)
@@ -2315,7 +2315,7 @@ void menubar_foreground_changed(HWND fg)
     if (!fg || app_owns(fg)) return;
     wchar_t cls[64] = L"";
     GetClassNameW(fg, cls, 64);
-    if (!wcscmp(cls, L"Shell_TrayWnd") || !wcscmp(cls, L"Windows.UI.Core.CoreWindow")) return;
+    if (!_wcsicmp(cls, L"Shell_TrayWnd") || !_wcsicmp(cls, L"Windows.UI.Core.CoreWindow")) return;
     b.fg = fg;
     if (b.shown && cfg()->mb_workspaces && !app.fullscreen) workspace_request(b.hwnd, true);
     wchar_t exe[MAX_PATH] = L"";

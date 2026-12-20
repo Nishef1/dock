@@ -1,3 +1,4 @@
+#include "dock/bin_model.h"
 #include "dock/hide_policy.h"
 #ifdef NDEBUG
 #undef NDEBUG
@@ -53,5 +54,19 @@ int main(void)
     assert(!hide_edge_hit(shelf, monitor, HIDE_EDGE_BOTTOM, 50, 1079, 4));
     assert(hide_edge_hit((HideRect){-1900,300,-1810,700}, monitor, HIDE_EDGE_LEFT, -1920,500,4));
     assert(hide_edge_hit((HideRect){-120,300,-40,700}, monitor, HIDE_EDGE_RIGHT, -41,500,4));
+    BinProbe bin = {0};
+    uint32_t generation;
+    assert(bin_probe_request(&bin));
+    assert(!bin_probe_request(&bin));
+    assert(bin_probe_start(&bin, &generation) && generation == 2);
+    assert(!bin_probe_request(&bin) && bin.pending);
+    assert(!bin_probe_start(&bin, &generation));
+    assert(!bin_probe_finish(&bin, generation));
+    assert(bin_probe_start(&bin, &generation) && generation == 3);
+    assert(bin_probe_finish(&bin, generation));
+    assert(bin_probe_request(&bin));
+    assert(bin_probe_start(&bin, &generation));
+    bin_probe_cancel(&bin);
+    assert(!bin_probe_finish(&bin, generation) && !bin.pending);
     return 0;
 }

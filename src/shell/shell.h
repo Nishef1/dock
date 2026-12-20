@@ -60,6 +60,6 @@ bool vscode_local_path(const char *uri, wchar_t path[MAX_PATH]);
 int vscode_recent(bool insiders, ProjectPath *out, int cap);
 bool folder_path(const wchar_t *path, wchar_t *out, int cap);
 bool is_recycle_bin(const wchar_t *path);
-bool recycle_bin_empty(void);
+int recycle_bin_state(void);
 
 #endif

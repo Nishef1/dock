@@ -35,6 +35,14 @@ int main(void)
     assert(tray_pointer_stayed(-1918, 1024, -1920, 1024, 30));
     assert(!tray_pointer_stayed(-1890, 1024, -1920, 1024, 30));
     assert(!tray_pointer_stayed(-1920, 1024, -1920, 1024, 1101));
+    assert(tray_context_matches(7, 7, true));
+    assert(!tray_context_matches(7, 7, false));
+    assert(!tray_context_matches(7, 8, true));
+    assert(!tray_context_matches(0, 0, true));
+    assert(tray_context_retry(false, false, true));
+    assert(!tray_context_retry(true, false, true));
+    assert(!tray_context_retry(false, true, true));
+    assert(!tray_context_retry(false, false, false));
     assert(tray_absolute_axis(-960, -1920, 3840) == 16392);
     assert(tray_absolute_axis(1600, -1920, 5760) < 65536);
     assert(tray_axis_matches(-1025, -1008, -1024, -1008));

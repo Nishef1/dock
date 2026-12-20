@@ -1,6 +1,7 @@
 #include "dock.h"
 #include "system/system.h"
 #include "hide_policy.h"
+#include "bin_model.h"
 #include <dwmapi.h>
 #include "core/platform.h"
 #include "core/motion.h"
@@ -24,10 +25,17 @@
 
 #define WM_APP_APPBAR   (WM_APP + 1)
 #define WM_APP_SCALE    (WM_APP + 3)
+#define WM_BIN_CHANGED  (WM_APP + 65)
+#define WM_BIN_RESULT   (WM_APP + 66)
 #define TIMER_SCAN      1
 #define TIMER_HIDE      2
 #define TIMER_AUTOHIDE0 3
 #define TIMER_PREVIEW   4
+#define TIMER_BIN_QUERY 5
+#define TIMER_BIN_POLL  6
+#define BIN_POLL_MS 45000
+#define BIN_DEBOUNCE_MS 180
+#define BIN_MIN_QUERY_MS 1200
 
 #define LAUNCHPAD_PATH  L"litedock:launchpad"
 
@@ -102,7 +110,10 @@ static struct {
     Mask    label;
     wchar_t label_text[128];
 
-    bool  bin_empty;
+    bool  bin_empty, bin_known, bin_alert, bin_wanted;
+    ULONG bin_subscription;
+    uint64_t bin_next_query;
+    BinProbe bin_probe;
     int   preview_wait;
     ULONGLONG preview_due;
     bool preview_label_logged;
@@ -531,20 +542,98 @@ static void reload_all_icons(void)
     load_missing_icons();
 }
 
-static void check_recycle_bin(void)
+typedef struct BinRequest {
+    HWND window;
+    uint32_t generation;
+} BinRequest;
+
+static DWORD WINAPI query_bin(void *context)
 {
-    bool empty = recycle_bin_empty();
-    if (empty == d.bin_empty) return;
-    d.bin_empty = empty;
-    for (int i = 0; i < d.count; i++)
-        if (is_recycle_bin(d.items[i].path)) {
-            icon_free(&d.items[i].icon);
-            d.items[i].has_icon = false;
-        }
-    load_missing_icons();
-    d.dirty = true;
+    BinRequest request = *(BinRequest *)context;
+    free(context);
+    HRESULT apartment = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    int state = recycle_bin_state();
+    if (SUCCEEDED(apartment)) CoUninitialize();
+    PostMessageW(request.window, WM_BIN_RESULT, (WPARAM)request.generation, (LPARAM)state);
+    return 0;
 }
 
+static void arm_bin_query(void)
+{
+    uint64_t now = GetTickCount64();
+    uint64_t delay = d.bin_next_query > now ? d.bin_next_query-now : 0;
+    SetTimer(d.hwnd, TIMER_BIN_QUERY, (UINT)(delay > BIN_DEBOUNCE_MS ? delay : BIN_DEBOUNCE_MS), NULL);
+}
+
+static void schedule_bin_query(void)
+{
+    if (d.bin_wanted && bin_probe_request(&d.bin_probe)) arm_bin_query();
+}
+
+static void start_bin_query(void)
+{
+    uint32_t generation;
+    if (!d.bin_wanted || !bin_probe_start(&d.bin_probe, &generation)) return;
+    d.bin_next_query = GetTickCount64()+BIN_MIN_QUERY_MS;
+    BinRequest *request = malloc(sizeof *request);
+    if (request) {
+        *request = (BinRequest){d.hwnd, generation};
+        if (QueueUserWorkItem(query_bin, request, WT_EXECUTELONGFUNCTION)) return;
+        free(request);
+    }
+    bin_probe_finish(&d.bin_probe, generation);
+}
+
+static void finish_bin_query(uint32_t generation, int state)
+{
+    bool current = bin_probe_finish(&d.bin_probe, generation);
+    if (!d.bin_wanted) return;
+    if (current && state >= 0) {
+        trace("dock: recycle state=%d", state);
+        bool empty = state != 0;
+        if (!d.bin_known || empty != d.bin_empty) {
+            d.bin_known = true;
+            d.bin_empty = empty;
+            for (int i = 0; i < d.count; i++)
+                if (d.items[i].recycle_bin) {
+                    icon_free(&d.items[i].icon);
+                    d.items[i].has_icon = false;
+                }
+            load_missing_icons();
+            d.dirty = true;
+            app_wake();
+        }
+        if (d.bin_alert && empty) audio_bin_emptied();
+        d.bin_alert = false;
+    }
+    if (d.bin_probe.pending) arm_bin_query();
+}
+
+static void watch_bin(bool want)
+{
+    if (want == d.bin_wanted) return;
+    d.bin_wanted = want;
+    if (!want) {
+        if (d.bin_subscription) SHChangeNotifyDeregister(d.bin_subscription);
+        d.bin_subscription = 0;
+        KillTimer(d.hwnd, TIMER_BIN_QUERY);
+        KillTimer(d.hwnd, TIMER_BIN_POLL);
+        bin_probe_cancel(&d.bin_probe);
+        d.bin_known = d.bin_alert = false;
+        return;
+    }
+    PIDLIST_ABSOLUTE pidl = NULL;
+    if (SUCCEEDED(SHGetKnownFolderIDList(&FOLDERID_RecycleBinFolder, KF_FLAG_DEFAULT, NULL, &pidl)) && pidl) {
+        SHChangeNotifyEntry entry = {pidl, TRUE};
+        d.bin_subscription = SHChangeNotifyRegister(d.hwnd, SHCNRF_ShellLevel | SHCNRF_NewDelivery,
+            SHCNE_CREATE | SHCNE_DELETE | SHCNE_MKDIR | SHCNE_RMDIR | SHCNE_UPDATEITEM | SHCNE_UPDATEDIR,
+            WM_BIN_CHANGED, 1, &entry);
+        CoTaskMemFree(pidl);
+    }
+    trace("dock: recycle shell subscription=%d", d.bin_subscription != 0);
+    SetTimer(d.hwnd, TIMER_BIN_POLL, BIN_POLL_MS, NULL);
+    schedule_bin_query();
+}
 
 static void appbar_remove(void)
 {
@@ -967,8 +1056,8 @@ static bool foreground_overlaps(HWND fg)
         !IsWindowVisible(fg) || IsIconic(fg) || d.rest_w <= 0.f) return false;
     wchar_t cls[32] = L"";
     GetClassNameW(fg, cls, ARRAYSIZE(cls));
-    if (!wcscmp(cls, L"Progman") || !wcscmp(cls, L"WorkerW") ||
-        !wcscmp(cls, L"Shell_TrayWnd") || !wcscmp(cls, L"Shell_SecondaryTrayWnd")) return false;
+    if (!_wcsicmp(cls, L"Progman") || !_wcsicmp(cls, L"WorkerW") ||
+        !_wcsicmp(cls, L"Shell_TrayWnd") || !_wcsicmp(cls, L"Shell_SecondaryTrayWnd")) return false;
     DWORD cloaked = 0;
     if (SUCCEEDED(DwmGetWindowAttribute(fg, DWMWA_CLOAKED, &cloaked, sizeof cloaked)) && cloaked) return false;
     RECT r;
@@ -1083,7 +1172,6 @@ static void scan_apps(bool animate_in)
         d.settings_listed = listed;
         trace("dock: settings listed=%d", (int)listed);
     }
-    check_recycle_bin();
     app_wake();
 }
 
@@ -1189,6 +1277,9 @@ static void rebuild_items(void)
     for (int j = 0; j < oldn; j++)
         if (old[j].has_icon) icon_free(&old[j].icon);
     d.count = n;
+    bool has_bin = false;
+    for (int i = 0; i < n && !has_bin; i++) has_bin = d.items[i].recycle_bin;
+    watch_bin(has_bin);
 }
 
 
@@ -1753,7 +1844,7 @@ static void show_menu(int idx)
         }
         if (bin) {
             AppendMenuW(m, MF_SEPARATOR, 0, NULL);
-            AppendMenuW(m, MF_STRING | (d.bin_empty ? MF_GRAYED : 0), ID_EMPTY_BIN, L"Empty Recycle Bin");
+            AppendMenuW(m, MF_STRING | (d.bin_known && d.bin_empty ? MF_GRAYED : 0), ID_EMPTY_BIN, L"Empty Recycle Bin");
         }
     }
     int separator = idx >= 0 && idx < d.count && d.items[idx].kind == ITEM_SEPARATOR
@@ -1866,15 +1957,15 @@ static void show_menu(int idx)
     case ID_EMPTY_BIN: {
         if (!it || !is_recycle_bin(it->path)) break;
         SHQUERYRBINFO bin = {sizeof bin, 0, 0};
-        if (FAILED(SHQueryRecycleBinW(NULL, &bin)) || bin.i64NumItems <= 0) { check_recycle_bin(); break; }
+        if (FAILED(SHQueryRecycleBinW(NULL, &bin)) || bin.i64NumItems <= 0) { schedule_bin_query(); break; }
         wchar_t detail[96];
         swprintf(detail, ARRAYSIZE(detail), bin.i64NumItems == 1
                  ? L"%lld item will be permanently deleted."
                  : L"%lld items will be permanently deleted.", (long long)bin.i64NumItems);
         if (!menu_confirm(d.hwnd, NULL, GL_TRASH, L"Empty the Recycle Bin?", detail, L"Empty Bin")) break;
         HRESULT emptied = SHEmptyRecycleBinW(d.hwnd, NULL, SHERB_NOSOUND | SHERB_NOCONFIRMATION);
-        check_recycle_bin();
-        if (emptied == S_OK && d.bin_empty) audio_bin_emptied();
+        if (emptied == S_OK) d.bin_alert = true;
+        schedule_bin_query();
         break;
     }
     case ID_PIN:
@@ -1954,7 +2045,7 @@ static void on_drop(HDROP drop)
             op.pFrom = from;
             op.fFlags = FOF_ALLOWUNDO;
             SHFileOperationW(&op);
-            check_recycle_bin();
+            schedule_bin_query();
         } else if (wcslen(file)) {
             config_pin(app.cfg_path, file);
             pinned_any = true;
@@ -2243,6 +2334,20 @@ static LRESULT CALLBACK dock_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     }
 
+    case WM_BIN_CHANGED: {
+        PIDLIST_ABSOLUTE *items = NULL;
+        LONG event = 0;
+        HANDLE change = SHChangeNotification_Lock((HANDLE)wp, (DWORD)lp, &items, &event);
+        if (change) {
+            SHChangeNotification_Unlock(change);
+            trace("dock: recycle shell event");
+            schedule_bin_query();
+        }
+        return 0;
+    }
+    case WM_BIN_RESULT:
+        finish_bin_query((uint32_t)wp, (int)lp);
+        return 0;
     case WM_TIMER:
         KillTimer(h, wp);
         if (wp == TIMER_PREVIEW) {
@@ -2263,6 +2368,11 @@ static LRESULT CALLBACK dock_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             preview_cancel_wait();
         } else if (wp == TIMER_SCAN) {
             scan_apps(true);
+        } else if (wp == TIMER_BIN_QUERY) {
+            start_bin_query();
+        } else if (wp == TIMER_BIN_POLL && d.bin_wanted) {
+            SetTimer(h, TIMER_BIN_POLL, BIN_POLL_MS, NULL);
+            schedule_bin_query();
         } else if (wp == TIMER_HIDE || wp == TIMER_AUTOHIDE0) {
             if (wants_hide() && !dock_interacting()) set_hide_target(1.f);
         }
@@ -2406,7 +2516,6 @@ bool dock_create(void)
     int cx = (mon.left + mon.right) / 2, cy = mon.bottom - 40;
     d.hot = d.pressed = d.drag_item = d.preview_wait = -1;
     d.bd_kind = -1;
-    d.bin_empty = recycle_bin_empty();
     d.backdrop = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
                                  L"LiteDockBackdrop", L"", WS_POPUP, cx, cy, 1, 1, NULL, NULL, app.inst, NULL);
     d.hwnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_ACCEPTFILES,
@@ -2436,6 +2545,7 @@ bool dock_create(void)
 void dock_destroy(void)
 {
     if (!d.hwnd) return;
+    watch_bin(false);
     appbar_remove();
     DeregisterShellHookWindow(d.hwnd);
     for (int i = 0; i < d.count; i++) icon_free(&d.items[i].icon);

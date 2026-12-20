@@ -13,6 +13,16 @@ static inline bool tray_pointer_stayed(long x, long y, long old_x, long old_y, u
     return age <= 1100 && x >= old_x-8 && x <= old_x+8 && y >= old_y-8 && y <= old_y+8;
 }
 
+static inline bool tray_context_matches(uint64_t requested, uint64_t actual, bool caption_matches)
+{
+    return requested && requested == actual && caption_matches;
+}
+
+static inline bool tray_context_retry(bool issued, bool shell_visible, bool current)
+{
+    return !issued && !shell_visible && current;
+}
+
 static inline long tray_absolute_axis(long spot, long origin, long span)
 {
     if (span < 1) return 0;
