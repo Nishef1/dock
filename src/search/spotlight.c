@@ -16,6 +16,7 @@
 
 #define MAX_APPS  8
 #define MAX_FILES 8
+#define MAX_RESULTS (MAX_APPS + MAX_FILES)
 
 enum { SP_MODE_ALL, SP_MODE_APPS, SP_MODE_FILES, SP_MODE_ACTIONS };
 enum { SP_OPEN = 1, SP_PIN, SP_HIDE, SP_REVEAL, SP_ADMIN, SP_WINDOWS };
@@ -27,7 +28,7 @@ typedef struct Row {
 } Row;
 
 static struct {
-    bool     open, show_hidden, context_pending, grid_requested, searching_files;
+    bool     open, show_hidden, context_pending, grid_requested, searching_files, all_apps;
     POINT    context_at;
     Row      context_row;
     unsigned home_icon_rows;
@@ -36,13 +37,13 @@ static struct {
     wchar_t  query[128];
     wchar_t  asked[128];
     wchar_t  pressed_path[300];
-    Row      rows[MAX_APPS + MAX_FILES];
+    Row      rows[MAX_RESULTS];
     int      nrows, napps;
     int      sel, mode, asked_mode, page, total_apps;
     ULONGLONG file_query_after;
     bool     files_current;
-    float    hover_y;
-    int      max_rows;
+    float    hover_x, hover_y;
+    int      max_rows, home_columns, home_cap;
 } S;
 
 static bool match_action(const wchar_t *name, const wchar_t *query)
@@ -53,7 +54,22 @@ static bool match_action(const wchar_t *name, const wchar_t *query)
     return false;
 }
 
-static bool browse_apps(void) { return S.mode == SP_MODE_APPS && !S.query[0]; }
+static bool browse_apps(void) { return S.mode == SP_MODE_APPS && S.all_apps && !S.query[0]; }
+static bool home_view(void)
+{
+    return !S.query[0] && !browse_apps() && (S.mode == SP_MODE_ALL || S.mode == SP_MODE_APPS);
+}
+
+static void select_scope(int mode)
+{
+    if (S.mode == mode && (mode != SP_MODE_APPS || S.all_apps)) return;
+    S.mode = mode;
+    S.all_apps = mode == SP_MODE_APPS;
+    S.show_hidden = false;
+    S.sel = S.page = 0;
+    S.pressed_path[0] = 0;
+    S.home_icon_rows = 0;
+}
 
 static int app_page_size(void)
 {
@@ -63,8 +79,9 @@ static int app_page_size(void)
 static void refresh_rows(void)
 {
     S.nrows = 0;
-    AppHit apps[MAX_APPS];
-    int app_cap = app_page_size();
+    AppHit apps[MAX_RESULTS];
+    bool home = home_view() && !S.show_hidden;
+    int app_cap = home ? S.home_cap : app_page_size();
     if (S.query[0] && S.mode == SP_MODE_ALL && app_cap > 4) app_cap = 4;
     int na = 0;
     if (browse_apps())
@@ -88,7 +105,7 @@ static void refresh_rows(void)
     int nh = files ? index_results(hits, HIT_MAX, for_q, 128) : 0;
     S.files_current = !files || !wcscmp(for_q, S.query);
     if (!S.files_current) nh = 0;
-    int cap = S.max_rows > 0 ? S.max_rows : MAX_APPS + MAX_FILES;
+    int cap = home ? S.home_cap : S.max_rows;
     if (S.nrows > cap) S.nrows = S.napps = cap;
     for (int priority = 1; priority >= 0 && S.nrows < cap; --priority) for (int i = 0; i < nh && S.nrows < cap; i++) {
         int policy = launchpad_result_policy(hits[i].path);
@@ -239,6 +256,90 @@ static void request_actions(Popup *p, const Row *r, POINT pt)
     S.context_pending = p->dirty = true;
 }
 
+static void row_input(Popup *p, Ui *u, const Row *r, bool inside, bool reveal)
+{
+    if (!inside) return;
+    if (u->context_click) {
+        request_actions(p, r, (POINT){(LONG)u->mx, (LONG)u->my});
+        u->again = true;
+    }
+    if (u->pressed && !u->consumed) wcscpy(S.pressed_path, r->path);
+    if (u->released && !u->consumed) {
+        u->consumed = true;
+        if (spotlight_same_target(S.pressed_path, r->path) && open_row(r, reveal)) p->done = true;
+    }
+}
+
+static void log_home_icon(const Row *r, int index, const Image *image)
+{
+    unsigned flag = 1u << index;
+    if (!image || (S.home_icon_rows & flag) || !GetEnvironmentVariableW(L"LITEDOCK_TRACE", NULL, 0)) return;
+    trace("spotlight: home %s %ls native-icon", r->pinned ? "pinned" : "frequent", r->name);
+    S.home_icon_rows |= flag;
+}
+
+static void draw_home_label(Ui *u, const wchar_t *name, float cx, float cy, float width, int weight)
+{
+    float s = u->s;
+    int px = (int)lroundf(12.f*s);
+    const wchar_t *split = NULL;
+    if (ui_text_w(name, px, weight) > width) {
+        const wchar_t *middle = name+wcslen(name)/2;
+        const wchar_t *after = wcschr(middle, L' ');
+        const wchar_t *before = middle;
+        while (before > name && *before != L' ') before--;
+        if (before > name) split = before;
+        if (after && after[1] && (!split || after-middle < middle-split)) split = after;
+    }
+    if (!split) {
+        ui_draw_text(u->c, name, cx, cy, px, weight, u->th.text, UI_CENTER, width);
+        return;
+    }
+    wchar_t first[ARRAYSIZE(((Row *)0)->name)];
+    size_t length = (size_t)(split-name);
+    wmemcpy(first, name, length);
+    first[length] = 0;
+    ui_draw_text(u->c, first, cx, cy-5.f*s, px, weight, u->th.text, UI_CENTER, width);
+    ui_draw_text(u->c, split+1, cx, cy+9.f*s, px, weight, u->th.text, UI_CENTER, width);
+}
+
+static float draw_home_grid(Popup *p, Ui *u, float y, bool moved, bool ctrl)
+{
+    float s = u->s, left = p->ox+12.f*s, top = p->oy+(y+SP_SECTION_DIP)*s;
+    float cell = (p->w-24.f)*s/(float)S.home_columns, height = SP_TILE_DIP*s;
+    if (!S.nrows) {
+        ui_draw_text(u->c, L"Pin apps to keep them here", left, top, (int)lroundf(13.f*s),
+                     FW_NORMAL, u->th.text2, UI_LEFT, (p->w-24.f)*s);
+        return y+40.f;
+    }
+    ui_draw_text(u->c, L"Pinned and most used", left, p->oy+(y+9.f)*s,
+                 (int)lroundf(12.f*s), FW_SEMIBOLD, u->th.text, UI_LEFT, 0.f);
+    if (moved && u->mx >= left && u->my >= top) {
+        int col = (int)((u->mx-left)/cell), row = (int)((u->my-top)/height);
+        if (col < S.home_columns && row*S.home_columns+col < S.nrows)
+            S.sel = row*S.home_columns+col;
+    }
+    int budget = S.nrows;
+    for (int i = 0; i < S.nrows; i++) {
+        const Row *r = &S.rows[i];
+        float x = left+(i%S.home_columns)*cell, tile_y = top+(i/S.home_columns)*height;
+        float cx = x+cell*.5f, size = fminf(32.f*s, cell-12.f*s);
+        bool inside = ui_inside(u, x+2.f*s, tile_y, cell-4.f*s, height-4.f*s);
+        if (i == S.sel)
+            canvas_rrect(u->c, x+2.f*s, tile_y, cell-4.f*s, height-4.f*s, 10.f*s,
+                         u->th.tile, u->th.accent, 1.f*s);
+        const Image *image = launchpad_app_icon(r->path, r->artwork, size, &budget);
+        log_home_icon(r, i, image);
+        if (image) canvas_image(u->c, image, cx-size*.5f, tile_y+22.f*s-size*.5f, size, 1.f, 1.f);
+        else ui_draw_glyph(u->c, GL_APPWINDOW, cx, tile_y+22.f*s, (int)lroundf(24.f*s), u->th.accent);
+        if (r->pinned && cell >= 56.f*s)
+            ui_draw_glyph(u->c, GL_PIN, x+cell-14.f*s, tile_y+12.f*s, (int)lroundf(11.f*s), u->th.text2);
+        draw_home_label(u, r->name, cx, tile_y+52.f*s, cell-10.f*s, i == S.sel ? FW_SEMIBOLD : FW_MEDIUM);
+        row_input(p, u, r, inside, ctrl);
+    }
+    return y+SP_SECTION_DIP+SP_TILE_DIP*((S.nrows+S.home_columns-1)/S.home_columns);
+}
+
 static void result_menu(Popup *p)
 {
     S.context_pending = false;
@@ -292,10 +393,10 @@ static void draw(Popup *p, Ui *u)
 
     bool enter = u->key == VK_RETURN;
     bool ctrl = u->key_control || (GetKeyState(VK_CONTROL) & 0x8000) != 0;
-    if (ctrl && u->key >= '0' && u->key <= '3') S.mode = u->key - '0';
+    if (ctrl && u->key >= '0' && u->key <= '3') select_scope(u->key - '0');
     if (u->key == VK_TAB) {
         int step = (GetKeyState(VK_SHIFT) & 0x8000) ? 3 : 1;
-        S.mode = (S.mode + step) % 4;
+        select_scope((S.mode + step) % 4);
     }
     for (int i = 0; i < u->nchars; i++) {
         wchar_t ch = u->chars[i];
@@ -330,13 +431,20 @@ static void draw(Popup *p, Ui *u)
         S.searching_files = true;
         S.file_query_after = 0;
     }
-    bool empty = !S.query[0] && S.mode == SP_MODE_ALL;
+    bool empty = home_view();
+    bool grid = empty && !S.show_hidden;
     refresh_rows();
     bool action_key = (ctrl && u->key == 'K') || u->key == VK_APPS ||
                       (u->key == VK_F10 && (GetKeyState(VK_SHIFT) & 0x8000));
     if (ctrl && u->key == 'P' && S.nrows && !S.rows[S.sel].action) result_option(p, &S.rows[S.sel], LP_RESULT_PIN);
-    if (u->key == VK_DOWN) move_selection(1);
-    if (u->key == VK_UP) move_selection(-1);
+    if (grid) {
+        int dx = (u->key == VK_RIGHT) - (u->key == VK_LEFT);
+        int dy = (u->key == VK_DOWN) - (u->key == VK_UP);
+        if (dx || dy) S.sel = spotlight_grid_move(S.sel, S.nrows, S.home_columns, dx, dy);
+    } else {
+        if (u->key == VK_DOWN) move_selection(1);
+        if (u->key == VK_UP) move_selection(-1);
+    }
     if (browse_apps()) {
         if (u->key == VK_NEXT || u->key == VK_RIGHT || u->wheel < -.5f) move_app_page(1);
         if (u->key == VK_PRIOR || u->key == VK_LEFT || u->wheel > .5f) move_app_page(-1);
@@ -345,8 +453,7 @@ static void draw(Popup *p, Ui *u)
     float fy = oy, fh = SP_FIELD_DIP * s;
     ui_draw_glyph(c, GL_SEARCH, ox + 30.f * s, fy + fh * 0.5f, (int)lroundf(21.f * s), u->th.text2);
     float tx = ox + 54.f * s, avail = (W - 54.f - (S.query[0] ? 54.f : 22.f)) * s;
-    if (S.query[0] && ui_row(u, 690, ox + (W - 42.f)*s, fy + 14.f*s, 30.f*s, 30.f*s,
-                            NULL, L"×", NULL, false, true, false)) {
+    if (S.query[0] && ui_round_button(u, 690, ox+(W-24.f)*s, fy+fh*.5f, 12.f*s, GL_CLOSE, false, true)) {
         S.query[0] = 0;
         S.sel = 0;
         u->again = true;
@@ -371,7 +478,7 @@ static void draw(Popup *p, Ui *u)
         canvas_fill_rect(c, tx + tw + 1.5f * s, fy + fh * 0.5f - 12.f * s, fmaxf(1.f, 1.5f * s), 24.f * s, u->th.accent);
 
     float y = SP_FIELD_DIP;
-    bool filters = spotlight_filters(S.query[0] != 0, S.mode);
+    bool filters = !empty && spotlight_filters(S.query[0] != 0, S.mode);
     static const wchar_t *const modes[] = {L"All", L"Apps", L"Files", L"Actions"};
     float chip = (W - 16.f) * 0.25f;
     int mode_px = (int)lroundf(13.f * s);
@@ -381,7 +488,7 @@ static void draw(Popup *p, Ui *u)
         wchar_t key[16]; swprintf(key, ARRAYSIZE(key), L"Ctrl+%d", i);
         if (ui_row(u, 701+i, ox + (10.f + chip*i)*s, oy + (y+4.f)*s, (chip-4.f)*s, 28.f*s,
                    NULL, modes[i], shortcuts ? key : NULL, false, true, i == S.mode)) {
-            S.mode = i;
+            select_scope(i);
             u->again = true;
         }
     }
@@ -392,15 +499,15 @@ static void draw(Popup *p, Ui *u)
     }
 
     if (u->pressed) S.pressed_path[0] = 0;
-    bool moved = fabsf(u->my - S.hover_y) > 0.5f;
+    bool moved = fabsf(u->my - S.hover_y) > 0.5f || fabsf(u->mx - S.hover_x) > 0.5f;
+    S.hover_x = u->mx;
     S.hover_y = u->my;
     int budget = 24;
-    bool log_home = empty && GetEnvironmentVariableW(L"LITEDOCK_TRACE", NULL, 0) != 0;
-    for (int i = 0; i < S.nrows; i++) {
+    if (grid) y = draw_home_grid(p, u, y, moved, ctrl);
+    for (int i = 0; !grid && i < S.nrows; i++) {
         const Row *r = &S.rows[i];
-        if (i == 0 || (i == S.napps && S.napps) ||
-            (empty && !S.show_hidden && r->app && i > 0 && S.rows[i - 1].pinned != r->pinned)) {
-            const wchar_t *head = r->action ? L"Actions" : r->app ? (empty ? (S.show_hidden ? L"Removed apps" : (r->pinned ? L"Pinned" : L"Recent apps")) : L"Applications") : L"Files and Folders";
+        if (i == 0 || (i == S.napps && S.napps)) {
+            const wchar_t *head = r->action ? L"Actions" : r->app ? (empty ? L"Removed apps" : L"Applications") : L"Files and Folders";
             ui_draw_text(c, head, ox + 18.f * s, oy + (y + 12.f) * s, (int)lroundf(11.f * s), FW_SEMIBOLD, u->th.text2, UI_LEFT, 0.f);
             y += SP_SECTION_DIP;
         }
@@ -426,10 +533,6 @@ static void draw(Popup *p, Ui *u)
         if (has_shell_icon(r)) {
             im = launchpad_app_icon(r->path, r->artwork, isz, &budget);
         }
-        if (log_home && r->app && im && !(S.home_icon_rows & (1u << i))) {
-            trace("spotlight: home %s %ls native-icon", r->pinned ? "pinned" : "recent", r->name);
-            S.home_icon_rows |= 1u << i;
-        }
         if (im) canvas_image(c, im, icx - isz * 0.5f, icy - isz * 0.5f, isz, 1.f, 1.f);
         else ui_draw_glyph(c, r->action ? GL_SETTINGS : r->app ? GL_APPWINDOW : file_glyph(r), icx, icy, (int)lroundf(20.f * s), sel ? t1 : u->th.accent);
         float nx = rx + 12.f * s + isz + 12.f * s;
@@ -446,17 +549,7 @@ static void draw(Popup *p, Ui *u)
         float room = rx + rw - 12.f*s - (nx + nw + 18.f*s);
         if (show_type && room > 40.f*s)
             ui_draw_text(c, where, rx + rw - 12.f*s, icy, (int)lroundf(11.f*s), FW_NORMAL, t2, UI_RIGHT, room);
-        if (inside && u->context_click) {
-            request_actions(p, r, (POINT){(LONG)u->mx, (LONG)u->my});
-            u->again = true;
-        }
-        if (inside && u->pressed && !u->consumed)
-            wcscpy(S.pressed_path, r->path);
-        if (inside && u->released && !u->consumed) {
-            u->consumed = true;
-            if (spotlight_same_target(S.pressed_path, r->path) && open_row(r, ctrl))
-                p->done = true;
-        }
+        row_input(p, u, r, inside, ctrl);
         y += SP_ROW_DIP;
     }
 
@@ -476,22 +569,22 @@ static void draw(Popup *p, Ui *u)
     }
     if (S.nrows) y += 6.f;
     ui_separator(u, ox + 12.f*s, oy + y*s, (W-24.f)*s);
-    if (empty && S.mode == SP_MODE_ALL) {
-        if (ui_row(u, 710, ox + 10.f*s, oy + (y+3.f)*s, 110.f*s, 27.f*s, NULL,
-                   S.show_hidden ? L"Hide removed" : L"Show removed", NULL, false, true, S.show_hidden)) {
+    if (empty) {
+        int footer_px = (int)lroundf(11.f*s);
+        if (ui_link(u, 711, ox+10.f*s, oy+(y+17.f)*s, L"All apps", footer_px, UI_LEFT)) {
+            select_scope(SP_MODE_APPS);
+            u->again = true;
+        }
+        if (ui_link(u, 710, ox+72.f*s, oy+(y+17.f)*s,
+                    S.show_hidden ? L"Hide removed" : L"Show removed", footer_px, UI_LEFT)) {
             S.show_hidden = !S.show_hidden;
             S.sel = 0;
             S.home_icon_rows = 0;
             u->again = true;
         }
-        if (W >= 350.f && ui_row(u, 711, ox + 120.f*s, oy + (y+3.f)*s, 76.f*s, 27.f*s,
-                                 NULL, L"All apps", NULL, false, true, false)) {
-            S.mode = SP_MODE_APPS;
-            u->again = true;
-        }
     } else if (S.mode == SP_MODE_APPS) {
         if (ui_row(u, 712, ox + 10.f*s, oy + (y+3.f)*s, 98.f*s, 27.f*s,
-                   NULL, L"App grid", NULL, false, true, false) || (ctrl && u->key == 'G'))
+                   NULL, L"App grid", NULL, false, true, false))
             S.grid_requested = p->done = true;
         if (browse_apps() && S.total_apps > app_page_size() && W >= 450.f) {
             wchar_t count[40];
@@ -503,6 +596,8 @@ static void draw(Popup *p, Ui *u)
         ui_draw_text(c, L"Esc Close", ox + 17.f*s, oy + (y+17.f)*s, (int)lroundf(11.f*s),
                      FW_NORMAL, u->th.text2, UI_LEFT, (W-34.f)*s);
     }
+    if (ctrl && u->key == 'G' && (empty || S.mode == SP_MODE_APPS))
+        S.grid_requested = p->done = true;
     if (S.nrows) {
         const wchar_t *actions = L"Actions  Ctrl+K";
         int footer_px = (int)lroundf(11.f*s);
@@ -539,7 +634,7 @@ static void show_launcher(int mode)
         return;
     }
     S.open = true;
-    S.show_hidden = S.context_pending = S.grid_requested = S.searching_files = false;
+    S.show_hidden = S.context_pending = S.grid_requested = S.searching_files = S.all_apps = false;
     S.file_query_after = 0;
     S.home_icon_rows = 0;
     static ULONGLONG last_refresh;
@@ -553,7 +648,7 @@ static void show_launcher(int mode)
     S.pressed_path[0] = 0;
     S.nrows = S.napps = S.sel = S.page = S.total_apps = 0;
     S.mode = S.asked_mode = mode;
-    S.hover_y = -1e9f;
+    S.hover_x = S.hover_y = -1e9f;
     POINT pt;
     GetCursorPos(&pt);
     HMONITOR hm = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
@@ -566,8 +661,12 @@ static void show_launcher(int mode)
     int bw = (int)lroundf(width * s);
     int cx = (mi.rcMonitor.left + mi.rcMonitor.right) / 2;
     int top = mi.rcMonitor.top + (mi.rcMonitor.bottom - mi.rcMonitor.top) * 22 / 100;
-    S.max_rows = spotlight_row_cap((float)(mi.rcWork.bottom - top) / s);
-    if (S.max_rows > MAX_APPS + MAX_FILES) S.max_rows = MAX_APPS + MAX_FILES;
+    float height = (float)(mi.rcWork.bottom - top) / s;
+    S.max_rows = spotlight_row_cap(height);
+    if (S.max_rows > MAX_RESULTS) S.max_rows = MAX_RESULTS;
+    S.home_columns = spotlight_home_columns(width);
+    int rows = (int)((height - SP_FIELD_DIP - SP_FOOTER_DIP - SP_SECTION_DIP - 18.f) / SP_TILE_DIP);
+    S.home_cap = S.home_columns * (rows < 1 ? 1 : rows > 3 ? 3 : rows);
     refresh_rows();
     Popup p;
     memset(&p, 0, sizeof p);

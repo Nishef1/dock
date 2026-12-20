@@ -9,6 +9,7 @@
 #define SP_ROW_DIP 38.f
 #define SP_SECTION_DIP 22.f
 #define SP_FOOTER_DIP 34.f
+#define SP_TILE_DIP 74.f
 
 static inline bool spotlight_same_target(const wchar_t *pressed, const wchar_t *shown)
 {
@@ -36,6 +37,20 @@ static inline float spotlight_home_height(bool has_rows)
     return SP_FIELD_DIP + SP_FOOTER_DIP + (has_rows ? SP_SECTION_DIP + SP_ROW_DIP + 12.f : 0.f);
 }
 
+static inline int spotlight_home_columns(float width)
+{
+    int columns = (int)((width - 24.f) / 96.f);
+    return columns < 1 ? 1 : columns > 5 ? 5 : columns;
+}
+
+static inline int spotlight_grid_move(int selected, int count, int columns, int dx, int dy)
+{
+    if (count <= 0) return 0;
+    int row = selected / columns + dy;
+    if (row < 0 || row > (count - 1) / columns) return selected;
+    int next = selected + dy*columns + dx;
+    return next < 0 ? 0 : next >= count ? count - 1 : next;
+}
 static inline int spotlight_row_cap(float height)
 {
     float chrome = SP_FIELD_DIP + SP_FILTER_DIP + SP_SECTION_DIP * 2.f + SP_FOOTER_DIP + 18.f;

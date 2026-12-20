@@ -3,6 +3,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #define MEDIA_SECOND INT64_C(10000000)
+enum { MEDIA_STATUS_STOPPED = 3, MEDIA_STATUS_PLAYING = 4, MEDIA_STATUS_PAUSED = 5 };
 
 typedef struct MediaCandidate {
     uint64_t started;
@@ -49,6 +50,12 @@ static inline int64_t media_seek(int64_t start, int64_t end, int64_t left, int64
     if (pos <= (double)left) return left;
     if (pos >= (double)right) return right;
     return (int64_t)pos;
+}
+
+static inline bool media_bar_visible(int status, bool ended, uint64_t last_playing, uint64_t now)
+{
+    return !ended && (status == MEDIA_STATUS_PLAYING ||
+                      (status == MEDIA_STATUS_PAUSED && last_playing && now - last_playing < 6000));
 }
 static inline int media_timeline_interval(bool playing, bool have_time, int64_t duration, int64_t elapsed,
                                           double rate, float track_px)

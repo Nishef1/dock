@@ -667,6 +667,8 @@ static LpUsage app_recent_usage(const LpApp *a, bool tracking)
     for (int i = 0; i < LP_SESSION_RECENT; i++)
         if (!strcmp(L.session_recent[i].key, key)) {
             usage.last = lp_recent_last(usage, L.session_recent[i].usage.last, true);
+            if (L.session_recent[i].usage.launches > usage.launches)
+                usage.launches = L.session_recent[i].usage.launches;
             break;
         }
     return usage;
@@ -778,7 +780,7 @@ int launchpad_find(const wchar_t *query, AppHit *out, int cap, bool include_hidd
         bool pinned = (policy & LP_RESULT_PIN) != 0;
         bool hidden = (policy & LP_RESULT_HIDE) != 0;
         LpUsage usage = home ? app_recent_usage(a, tracking) : a->usage;
-        if (!lp_search_visible(home, include_hidden, hidden, pinned, usage.last)) continue;
+        if (!lp_search_visible(home, include_hidden, hidden, pinned, usage.last || usage.launches)) continue;
         AppHit h = app_hit(a, policy);
         h.score = score;
         h.launches = usage.launches;
@@ -912,11 +914,17 @@ void launchpad_note_launch(const wchar_t *path)
     uint64_t now = ((uint64_t)ft.dwHighDateTime << 32) | ft.dwLowDateTime;
     UsageEntry recent = {0};
     recent.usage.last = now;
+    recent.usage.launches = 1;
     lp_category_key(path, recent.key);
     EnterCriticalSection(&L.lock);
     int slot = 0;
     for (int i = 0; i < LP_SESSION_RECENT; i++) {
-        if (!strcmp(L.session_recent[i].key, recent.key)) { slot = i; break; }
+        if (!strcmp(L.session_recent[i].key, recent.key)) {
+            slot = i;
+            uint32_t launches = L.session_recent[i].usage.launches;
+            recent.usage.launches = launches < UINT32_MAX ? launches + 1 : launches;
+            break;
+        }
         if (L.session_recent[i].usage.last < L.session_recent[slot].usage.last) slot = i;
     }
     L.session_recent[slot] = recent;

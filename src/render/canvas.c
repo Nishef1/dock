@@ -500,7 +500,7 @@ void image_blur(Image *img, int r)
 }
 
 
-static bool text_reads_rtl(const wchar_t *text)
+bool text_reads_rtl(const wchar_t *text)
 {
     for (; *text; text++) {
         wchar_t ch = *text;
@@ -596,18 +596,26 @@ bool text_mask(const wchar_t *text, const wchar_t *face, int px_height, int weig
     return text_mask_fit(text, face, px_height, weight, 0, out);
 }
 
-void canvas_mask(Canvas *c, const Mask *m, int x, int y, Rgba col)
+void canvas_mask_hclip(Canvas *c, const Mask *m, int x, int y, int left, int right, Rgba col)
 {
     if (!m || !m->a) return;
+    if (left < 0) left = 0;
+    if (right > c->w) right = c->w;
+    int first = left > x ? left - x : 0;
+    int end = right - x < m->w ? right - x : m->w;
+    if (first >= end) return;
     for (int j = 0; j < m->h; j++) {
         int py = y + j;
         if (py < 0 || py >= c->h) continue;
         uint32_t *row = c->px + (size_t)py * (size_t)c->w;
         const uint8_t *mr = m->a + (size_t)j * (size_t)m->w;
-        for (int i = 0; i < m->w; i++) {
-            int px = x + i;
-            if (px < 0 || px >= c->w || !mr[i]) continue;
-            blend_col(&row[px], col, (float)mr[i] * (1.f / 255.f));
+        for (int i = first; i < end; i++) {
+            if (mr[i]) blend_col(&row[x + i], col, (float)mr[i] * (1.f / 255.f));
         }
     }
+}
+
+void canvas_mask(Canvas *c, const Mask *m, int x, int y, Rgba col)
+{
+    canvas_mask_hclip(c, m, x, y, 0, c->w, col);
 }

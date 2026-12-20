@@ -69,7 +69,7 @@ const wchar_t *ui_icon_font(void) { resolve_fonts(); return g_icon[0] ? g_icon :
 
 
 #define CACHE_N   384
-#define KEY_CAP   160
+#define KEY_CAP   200
 
 typedef struct TextEntry {
     wchar_t   key[KEY_CAP];

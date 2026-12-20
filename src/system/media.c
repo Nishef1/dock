@@ -176,15 +176,15 @@ static void media_snapshot(MediaObject *session, MediaState *s, MediaObject **th
 {
     s->title[0] = s->artist[0] = s->source[0] = 0;
     s->controls = 0;
+    s->status = 0;
     s->playing = s->have_time = false;
     s->rate = 1.0;
     s->position = s->start = s->end = s->left = s->right = s->updated = 0;
     read_string(session, ABI_SOURCE, s->source, ARRAYSIZE(s->source));
     MediaObject *playback = NULL, *controls = NULL, *time = NULL, *op = NULL, *props = NULL, *rate = NULL;
     if (SUCCEEDED(out(session, ABI_PLAYBACK, &playback)) && playback) {
-        int state = 0;
-        out(playback, 7, &state);
-        s->playing = state == 4;
+        out(playback, 7, &s->status);
+        s->playing = s->status == MEDIA_STATUS_PLAYING;
         s->rate = 1.0;
         if (SUCCEEDED(out(playback, 10, &rate)) && rate) out(rate, 6, &s->rate);
         out(playback, 6, &controls);
@@ -239,7 +239,7 @@ static void observe_sessions(MediaObject **sessions, unsigned count, MediaHistor
                 break;
             }
         }
-        bool playing = state == 4;
+        bool playing = state == MEDIA_STATUS_PLAYING;
         if (previous && playing && !observed.playing) observed.started = ++*sequence;
         observed.playing = playing;
         candidates[i] = observed;
@@ -281,7 +281,8 @@ static MediaObject *connect_manager(RoFactory factory, MakeString make)
 
 static bool visible_change(const MediaState *a, const MediaState *b)
 {
-    return a->token != b->token || a->ready != b->ready || a->connected != b->connected ||
+    return a->token != b->token || a->track != b->track || a->bar_visible != b->bar_visible ||
+           a->ready != b->ready || a->connected != b->connected ||
            a->playing != b->playing || a->controls != b->controls || a->have_time != b->have_time ||
            a->have_art != b->have_art ||
            a->count != b->count || a->index != b->index || a->rejected != b->rejected ||
@@ -306,7 +307,8 @@ static DWORD WINAPI worker(void *arg)
     MediaHistory history[24];
     unsigned history_count = 0;
     bool pinned = false, rejected = false, art_ready = false;
-    uint64_t artwork_token = 0, art_retry = 0;
+    uint64_t artwork_token = 0, art_retry = 0, track = 0, last_playing = 0;
+    bool last_visible = false;
     wchar_t art_title[200] = L"", art_artist[120] = L"";
     uint32_t artwork[MEDIA_ART_SIDE * MEDIA_ART_SIDE];
     for (;;) {
@@ -398,13 +400,23 @@ static DWORD WINAPI worker(void *arg)
                 }
             }
             next.rejected = rejected;
-            if (artwork_token != token || wcscmp(art_title, next.title) || wcscmp(art_artist, next.artist)) {
+            bool new_item = artwork_token != token || wcscmp(art_title, next.title) || wcscmp(art_artist, next.artist);
+            if (new_item) {
                 artwork_token = token;
                 wcscpy(art_title, next.title);
                 wcscpy(art_artist, next.artist);
                 art_ready = false;
                 art_retry = 0;
+                last_playing = 0;
             }
+            int64_t age = next.updated > 0 ? media_now() - next.updated : 0;
+            bool ended = next.have_time && next.end > next.start &&
+                         media_elapsed(next.position, next.start, next.end, age, next.rate, next.playing) >= next.end - next.start;
+            if (next.playing && !ended) last_playing = now;
+            next.bar_visible = media_bar_visible(next.status, ended, last_playing, now);
+            if (new_item || (next.bar_visible && !last_visible)) track = ++m.serial;
+            next.track = track;
+            last_visible = next.bar_visible;
             if (!art_ready && thumbnail && now >= art_retry) {
                 art_ready = read_artwork(thumbnail, artwork);
                 art_retry = now + 2500;
@@ -418,6 +430,8 @@ static DWORD WINAPI worker(void *arg)
             history_count = 0;
             pinned = rejected = false;
             token = 0;
+            last_playing = 0;
+            last_visible = false;
         }
         for (unsigned i = 0; i < n; i++) drop(items[i]);
         drop(list); drop(current);

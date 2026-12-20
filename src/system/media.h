@@ -10,11 +10,12 @@ enum { MEDIA_PLAY = 1, MEDIA_PAUSE, MEDIA_TOGGLE, MEDIA_PREVIOUS, MEDIA_NEXT, ME
 #define WM_MEDIA_CHANGED (WM_APP + 57)
 typedef struct {
     wchar_t title[200], artist[120], source[96];
-    uint64_t token;
+    uint64_t token, track;
     int64_t position, start, end, left, right, updated;
     double rate;
     unsigned controls, count, index;
-    bool ready, connected, playing, have_time, rejected, have_art;
+    int status;
+    bool ready, connected, playing, have_time, rejected, have_art, bar_visible;
     uint32_t artwork[MEDIA_ART_SIDE * MEDIA_ART_SIDE];
 } MediaState;
 

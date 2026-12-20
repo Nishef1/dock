@@ -41,6 +41,7 @@
 #define TIMER_WORKSPACE_MOVE 5
 #define TIMER_TRAY_CHANGE 6
 #define TIMER_AI_USAGE 7
+#define TIMER_MEDIA_TITLE 8
 #define MAX_EL        64
 #define WORKSPACE_BUTTONS 6
 #ifndef DWM_CLOAKED_SHELL
@@ -111,6 +112,8 @@ static struct {
     AiUsage ai;
     MediaState media;
     bool   media_want;
+    uint64_t media_dismissed, media_title_since;
+    bool   media_title_timer;
     float  media_amount, media_velocity;
     TrayMirrorEntry tray[TRAY_MIRROR_MAX];
     int    tray_n;
@@ -1208,12 +1211,53 @@ static void draw_control_icon(Canvas *c, float cx, float cy, Rgba col)
     canvas_rrect(c, x + w - h + 1.5f * s, y2 + 1.5f * s, h - 3.f * s, h - 3.f * s, (h - 3.f * s) * 0.5f, col, col, 0.f);
 }
 
+static UINT draw_media_title(Canvas *c, float left, float right, float cy, Rgba color)
+{
+    if (right <= left) return 0;
+    const wchar_t *title = b.media.title[0] ? b.media.title : L"Now Playing";
+    int px = bar_text_size(EL_MENU);
+    const Mask *mask = ui_text(title, px, FW_SEMIBOLD, false);
+    if (!mask) return 0;
+    float over = (float)mask->w - (right-left);
+    if (over <= 0.f || popup_anim_seconds() <= 0.f) {
+        ui_draw_text(c, title, left, cy, px, FW_SEMIBOLD, color, UI_LEFT, right-left);
+        return 0;
+    }
+    UINT delay, travel = (UINT)ceilf(over*1000.f/(32.f*b.s)), hold = 1100;
+    float shift = 0.f;
+    UINT phase = (UINT)((GetTickCount64()-b.media_title_since) % (2u*(hold+travel)));
+    if (phase < hold) delay = hold-phase;
+    else if (phase < hold+travel) { shift = over*(phase-hold)/travel; delay = 50; }
+    else if (phase < 2u*hold+travel) { shift = over; delay = 2u*hold+travel-phase; }
+    else { shift = over*(2u*(hold+travel)-phase)/travel; delay = 50; }
+    if (text_reads_rtl(title)) shift = over-shift;
+    canvas_mask_hclip(c, mask, (int)lroundf(left-shift), (int)lroundf(cy-mask->h*.5f),
+                      (int)ceilf(left), (int)floorf(right), color);
+    return b.media_want ? delay : 0;
+}
+
+static float media_close_x(const El *e)
+{
+    return e->x + e->w - 14.f*b.s - e->w*.12f*(1.f-clampf(b.media_amount, 0.f, 1.f));
+}
+
+static void dismiss_media(void)
+{
+    if (!b.media_want) return;
+    b.media_dismissed = b.media.track;
+    b.media_want = false;
+    b.dirty = true;
+    trace("media: dismissed current item from menu bar");
+    app_wake();
+}
+
 static void render(void)
 {
     Canvas *c = &b.cv;
     if (!c->px || !b.shown) return;
     canvas_clear(c);
     float s = b.s, W = (float)b.win_w, H = (float)b.win_h;
+    UINT media_delay = 0;
     int st = app_surface_style(cfg()->mb_style);
     bool grouped = captured_style(st);
     bool dark = band_dark(false, 0.f, 0.f);
@@ -1280,7 +1324,7 @@ static void render(void)
             float amount = clampf(b.media_amount, 0.f, 1.f);
             if (amount <= 0.f) continue;
             float inset = e->w*0.12f*(1.f-amount);
-            float art_size = fminf(18.f*s, H-8.f*s), art_x = e->x+inset+10.f*s, hint = e->x+e->w-inset-14.f*s;
+            float art_size = fminf(18.f*s, H-8.f*s), art_x = e->x+inset+10.f*s, close_x = media_close_x(e);
             float ph = fminf(24.f*s, H-6.f*s);
             Rgba plate = light_text ? (Rgba){0.f, 0.f, 0.f, 0.21f} : (Rgba){1.f, 1.f, 1.f, 0.45f};
             Rgba edge = light_text ? (Rgba){1.f, 1.f, 1.f, 0.18f} : (Rgba){0.f, 0.f, 0.f, 0.12f};
@@ -1292,12 +1336,8 @@ static void render(void)
                 Image art = { MEDIA_ART_SIDE, MEDIA_ART_SIDE, b.media.artwork };
                 canvas_image(c, &art, art_x, cy-art_size*.5f, art_size, amount, 1.f);
             } else ui_draw_glyph(c, GL_MUSIC_NOTE, art_x+art_size*.5f, cy, (int)lroundf(art_size), text);
-            float x = art_x+art_size+7.f*s;
-            float room = hint-x-11.f*s;
-            if (room > 0.f)
-                ui_draw_text(c, b.media.title[0] ? b.media.title : L"Now Playing", x, cy,
-                             bar_text_size(EL_MENU), FW_SEMIBOLD, text, UI_LEFT, room);
-            ui_draw_glyph(c, b.open == i ? GL_UPDOWN : GL_DOWN, hint, cy, (int)lroundf(9.f*s), text);
+            media_delay = draw_media_title(c, art_x+art_size+7.f*s, close_x-11.f*s, cy, text);
+            ui_draw_glyph(c, GL_CLOSE, close_x, cy, (int)lroundf(10.f*s), text);
             continue;
         }
         if (e->kind == EL_ACCESSORY) {
@@ -1386,6 +1426,12 @@ static void render(void)
             canvas_mask(c, &e->mask, (int)lroundf(tx), (int)lroundf((H - (float)e->mask.h) * 0.5f), tc);
     }
     canvas_present(c, b.hwnd, b.win_x, b.y_now);
+    if (media_delay && !b.media_title_timer)
+        b.media_title_timer = SetTimer(b.hwnd, TIMER_MEDIA_TITLE, media_delay, NULL) != 0;
+    else if (!media_delay && b.media_title_timer) {
+        KillTimer(b.hwnd, TIMER_MEDIA_TITLE);
+        b.media_title_timer = false;
+    }
     b.dirty = false;
 }
 
@@ -2100,8 +2146,9 @@ static LRESULT CALLBACK bar_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         break;
     }
     case WM_LBUTTONDOWN: {
-        int i = hit(GET_X_LPARAM(lp));
-        if (i >= 0 && b.el[i].kind == EL_TRAY_APP) tray_mirror_invoke(&b.tray[b.el[i].index]);
+        int x = GET_X_LPARAM(lp), i = hit(x);
+        if (i >= 0 && b.el[i].kind == EL_MEDIA && x >= media_close_x(&b.el[i])-10.f*b.s) dismiss_media();
+        else if (i >= 0 && b.el[i].kind == EL_TRAY_APP) tray_mirror_invoke(&b.tray[b.el[i].index]);
         else if (i >= 0 && b.el[i].kind == EL_TRAY_OVERFLOW) tray_mirror_open_overflow();
         else if (i >= 0 && (b.el[i].kind == EL_WORKSPACE || b.el[i].kind == EL_WORKSPACE_ADD)) workspace_click(&b.el[i], (POINT){GET_X_LPARAM(lp), GET_Y_LPARAM(lp)});
         else open_element(i);
@@ -2109,7 +2156,8 @@ static LRESULT CALLBACK bar_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     }
     case WM_RBUTTONUP: {
         int index = hit(GET_X_LPARAM(lp));
-        if (index >= 0 && b.el[index].kind == EL_STATS) stats_context_menu(index);
+        if (index >= 0 && b.el[index].kind == EL_MEDIA) dismiss_media();
+        else if (index >= 0 && b.el[index].kind == EL_STATS) stats_context_menu(index);
         else if (index >= 0 && b.el[index].kind == EL_TRAY_APP) tray_context_menu(index);
         else if (index >= 0 && b.el[index].kind == EL_TRAY_OVERFLOW) return 0;
         else if (index >= 0 && b.el[index].kind == EL_WORKSPACE) workspace_context(b.el[index].index);
@@ -2139,8 +2187,12 @@ static LRESULT CALLBACK bar_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             MediaState next;
             media_state(&next);
             bool had_media = b.media_want;
-            b.media_want = next.token && (next.title[0] || next.playing);
-            if (b.media_want) b.media = next;
+            b.media_want = next.bar_visible && next.track && next.track != b.media_dismissed;
+            if (b.media_want) {
+                if (next.track != b.media.track) b.media_title_since = GetTickCount64();
+                b.media = next;
+            }
+            if (had_media != b.media_want) trace("media: menu bar item %s", b.media_want ? "shown" : "hidden");
             if (!had_media && b.media_want) { b.log_layout = true; rebuild(); }
             else if (had_media || b.media_want) b.dirty = true;
             if (b.dirty) app_wake();
@@ -2182,7 +2234,11 @@ static LRESULT CALLBACK bar_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     }
     case WM_TIMER:
-        if (wp == TIMER_AI_USAGE) {
+        if (wp == TIMER_MEDIA_TITLE) {
+            KillTimer(h, TIMER_MEDIA_TITLE);
+            b.media_title_timer = false;
+            if (b.media_want) { b.dirty = true; app_wake(); }
+        } else if (wp == TIMER_AI_USAGE) {
             ai_usage_request(false);
             b.dirty = true;
             app_wake();

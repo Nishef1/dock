@@ -23,6 +23,12 @@ int main(void)
     assert(media_seek(10*s, 40*s, 14*s, 35*s, 0.5) == 25*s);
     assert(media_seek(0, 0, 0, 0, 0.5) == -1);
     assert(media_seek(0, 40*s, 14*s, 14*s, 0.5) == -1);
+    assert(media_bar_visible(MEDIA_STATUS_PLAYING, false, 0, 7000));
+    assert(!media_bar_visible(MEDIA_STATUS_PLAYING, true, 6000, 7000));
+    assert(!media_bar_visible(MEDIA_STATUS_STOPPED, false, 6000, 7000));
+    assert(!media_bar_visible(MEDIA_STATUS_PAUSED, false, 0, 7000));
+    assert(media_bar_visible(MEDIA_STATUS_PAUSED, false, 1000, 6999));
+    assert(!media_bar_visible(MEDIA_STATUS_PAUSED, false, 1000, 7000));
     assert(media_timeline_interval(true, true, 15*s, 13*s, 1.0, 300) == 40);
     assert(media_timeline_interval(false, true, 15*s, 13*s, 1.0, 300) == 0);
     assert(media_timeline_interval(true, true, 15*s, 15*s, 1.0, 300) == 0);

@@ -39,8 +39,9 @@ int main(void)
     LpUsage older = {20, 700}, newer = {2, 900}, never = {0};
     assert(lp_recent_order(newer, older) < 0);
     assert(lp_home_order(true, never, false, newer) < 0);
-    assert(lp_home_order(false, newer, false, older) < 0);
-    assert(lp_home_order(false, older, false, newer) > 0);
+    assert(lp_home_order(false, newer, false, older) > 0);
+    assert(lp_home_order(false, older, false, newer) < 0);
+    assert(lp_home_order(false, (LpUsage){20, 900}, false, older) < 0);
     assert(lp_recent_last(older, 1000, true) == 1000);
     assert(lp_recent_last(older, 1000, false) == 0);
     assert(lp_recent_last(older, 600, true) == older.last);

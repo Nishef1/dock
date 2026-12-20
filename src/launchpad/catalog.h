@@ -97,7 +97,7 @@ static inline uint64_t lp_recent_last(LpUsage usage, uint64_t launched, bool tra
 static inline int lp_home_order(bool ap, LpUsage a, bool bp, LpUsage b)
 {
     if (ap != bp) return bp - ap;
-    return lp_recent_order(a, b);
+    return lp_usage_order(a, b);
 }
 
 static inline bool lp_search_visible(bool home, bool show_removed, bool hidden, bool pinned, uint64_t last)

@@ -1896,7 +1896,7 @@ static float draw_usage_provider(Popup *p, Ui *u, const AiUsage *usage, int inde
     }
     float s = u->s, x = p->ox + 12.f*s, top = p->oy + y*s, width = (p->w-24.f)*s;
     float height = provider->windows ? 43.f + 40.f*(float)provider->windows : 63.f;
-    if (index == 1) height += 25.f;
+    if (index == 1) height += provider->windows ? 25.f : 43.f;
     ui_card(u, x, top, width, height*s);
     int body = (int)lroundf(13.f*s), caption_px = (int)lroundf(10.5f*s);
     float left = x + 14.f*s, right = x + width - 14.f*s;
@@ -1908,12 +1908,15 @@ static float draw_usage_provider(Popup *p, Ui *u, const AiUsage *usage, int inde
             draw_usage_window(u, &provider->window[i], provider->observed_at, now, left, top+(41.f+40.f*(float)i)*s, right-left);
     } else {
         const wchar_t *message;
-        if (index == 1) message = L"Waiting for a Claude Code account reading";
+        if (index == 1) message = L"Claude Code hasn’t sent quota data yet";
         else if (usage->codex == AI_CODEX_MANUAL) message = L"Press refresh to connect the installed CLI";
         else if (usage->codex == AI_CODEX_MISSING) message = L"Codex CLI unavailable";
         else if (usage->busy) message = L"Reading account limits…";
         else message = L"Account limits unavailable";
         ui_draw_text(u->c, message, left, top+42.f*s, body, FW_NORMAL, u->th.text2, UI_LEFT, right-left);
+        if (index == 1)
+            ui_draw_text(u->c, L"Use a signed-in Claude Code session to get a reading.",
+                         left, top+60.f*s, caption_px, FW_NORMAL, u->th.text2, UI_LEFT, right-left);
     }
     if (index == 1) {
         float link_y = top + (height-16.f)*s;

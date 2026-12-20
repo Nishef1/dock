@@ -32,6 +32,13 @@ int main(void)
     assert(spotlight_filters(false, 2));
     assert(spotlight_home_height(false) < spotlight_home_height(true));
     assert(spotlight_row_cap(180.f) < spotlight_row_cap(600.f));
+    assert(spotlight_home_columns(600.f) == 5);
+    assert(spotlight_home_columns(288.f) == 2);
+    assert(spotlight_grid_move(1, 8, 5, 0, 1) == 6);
+    assert(spotlight_grid_move(4, 8, 5, 0, 1) == 7);
+    assert(spotlight_grid_move(7, 8, 5, 0, 1) == 7);
+    assert(spotlight_grid_move(6, 8, 5, 0, -1) == 1);
+    assert(spotlight_grid_move(4, 8, 5, 1, 0) == 5);
     assert(spotlight_result_name_width(250.f, false) > spotlight_result_name_width(250.f, true));
     assert(!appearance_dark(THEME_LIGHT, true));
     assert(appearance_dark(THEME_DARK, false));

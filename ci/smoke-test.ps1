@@ -708,7 +708,7 @@ SetIni "launchpad_game_folders" $gameDir
 Start-Sleep -Seconds 2
 
 Start-Process -FilePath $exe -ArgumentList "--launchpad" | Out-Null
-if (-not (WaitNoticeTrace "launcher: opened mode=1")) { Diagnose "The Launcher shortcut did not open the Apps view" }
+    if (-not (WaitNoticeTrace "launcher: opened mode=1")) { Diagnose "The Launcher shortcut did not open the app home" }
 Start-Sleep -Milliseconds 650
 [System.Windows.Forms.SendKeys]::SendWait("LiteDockArrow")
 if (-not (WaitNoticeTrace "spotlight: first result LiteDockArrowA at")) {
@@ -864,7 +864,7 @@ if ($pt) {
     Start-Sleep -Milliseconds 600
     if (WinRect "LiteDockPopup") { Diagnose "Spotlight did not open the selected app" }
     [W]::Click($pt[0], $pt[1])
-    if (-not (WaitNoticeTrace 'spotlight: home recent LiteDockFixtureGame native-icon')) {
+    if (-not (WaitNoticeTrace 'spotlight: home frequent LiteDockFixtureGame native-icon')) {
         Diagnose "Spotlight did not show the launched application with its full name and icon"
     }
     [System.Windows.Forms.SendKeys]::SendWait("LiteDockFixtureG")
