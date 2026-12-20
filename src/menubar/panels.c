@@ -1825,7 +1825,7 @@ static void draw_stats(Popup *p, Ui *u)
         y += 82.f;
     }
     if (footer_link(u, p, 1700, y, L"Task Manager\x2026")) {
-        ShellExecuteW(NULL, L"open", L"taskmgr.exe", NULL, NULL, SW_SHOWNORMAL);
+        open_task_manager();
         p->done = true;
     }
     p->h = y + 38.f;

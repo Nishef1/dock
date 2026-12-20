@@ -77,7 +77,7 @@ typedef struct El {
 
 enum {
     ID_ABOUT = 100, ID_SYSSETTINGS, ID_DOCKSETTINGS, ID_TASKMGR, ID_SLEEP, ID_RESTART, ID_SHUTDOWN,
-    ID_LOCK, ID_SIGNOUT, ID_QUIT_LITEDOCK, ID_RESTORE_TASKBAR, ID_FORCEQUIT, ID_LAUNCHPAD, ID_HIBERNATE,
+    ID_LOCK, ID_SIGNOUT, ID_QUIT_LITEDOCK, ID_RESTORE_TASKBAR, ID_LAUNCHPAD, ID_HIBERNATE,
     ID_MINIMIZE, ID_ZOOM, ID_CLOSEWIN, ID_QUITAPP, ID_HIDE, ID_HIDEOTHERS,
     ID_CHROME_NEW, ID_CHROME_PRIVATE, ID_CHROME_DOWNLOADS,
     ID_APP_WINDOW = 1000,
@@ -1597,12 +1597,11 @@ static HMENU system_menu(void)
 {
     HMENU m = CreatePopupMenu();
     AppendMenuW(m, MF_STRING, ID_ABOUT, L"About This PC");
+    AppendMenuW(m, MF_STRING, ID_TASKMGR, L"Task Manager\tCtrl+Shift+Esc");
     AppendMenuW(m, MF_SEPARATOR, 0, NULL);
     AppendMenuW(m, MF_STRING, ID_SYSSETTINGS, L"System Settings\x2026");
     AppendMenuW(m, MF_STRING, ID_DOCKSETTINGS, APP_NAME L" Settings\x2026");
     AppendMenuW(m, MF_STRING, ID_LAUNCHPAD, L"Launchpad");
-    AppendMenuW(m, MF_SEPARATOR, 0, NULL);
-    AppendMenuW(m, MF_STRING, ID_FORCEQUIT, L"Force Quit\x2026\tCtrl+Shift+Esc");
     AppendMenuW(m, MF_SEPARATOR, 0, NULL);
     append_power(m);
     AppendMenuW(m, MF_SEPARATOR, 0, NULL);
@@ -1658,8 +1657,7 @@ static void do_command(int cmd, HWND target)
     case ID_SYSSETTINGS:  ShellExecuteW(NULL, L"open", L"ms-settings:", NULL, NULL, SW_SHOWNORMAL); break;
     case ID_DOCKSETTINGS: app_open_settings(); break;
     case ID_LAUNCHPAD:    launchpad_show(false); break;
-    case ID_FORCEQUIT:
-    case ID_TASKMGR:      ShellExecuteW(NULL, L"open", L"taskmgr.exe", NULL, NULL, SW_SHOWNORMAL); break;
+    case ID_TASKMGR:      open_task_manager(); break;
     case ID_SLEEP: case ID_HIBERNATE: case ID_RESTART: case ID_SHUTDOWN: case ID_LOCK: case ID_SIGNOUT: power(cmd, NULL); break;
     case ID_RESTORE_TASKBAR: app_restore_taskbar(); break;
     case ID_QUIT_LITEDOCK: app_quit(); break;

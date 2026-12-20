@@ -16,6 +16,7 @@ void  set_window_backdrop(HWND h, int kind, bool dark);
 void  set_window_plain(HWND h);
 void  set_window_dark_title(HWND h, bool dark);
 
+void  open_task_manager(void);
 void  send_chord(WORD mod1, WORD mod2, WORD key);
 
 bool  animate(float *v, float *vel, float target, float dt, float duration, bool spring);

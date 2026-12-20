@@ -2,6 +2,7 @@
 #include "motion.h"
 #include <dwmapi.h>
 #include <shlobj.h>
+#include <shellapi.h>
 #include <math.h>
 #include <string.h>
 #include <wchar.h>
@@ -15,6 +16,17 @@ bool app_data_path(const wchar_t *relative, wchar_t out[PATH_CAP])
     int n = swprintf(out, PATH_CAP, L"%ls\\LiteDock%ls%ls", local, relative ? L"\\" : L"", relative ? relative : L"");
     CoTaskMemFree(local);
     return n > 0 && n < PATH_CAP;
+}
+
+void open_task_manager(void)
+{
+    wchar_t path[MAX_PATH];
+    static const wchar_t exe[] = L"\\taskmgr.exe";
+    UINT length = GetSystemDirectoryW(path, ARRAYSIZE(path));
+    if (!length || length > ARRAYSIZE(path) - ARRAYSIZE(exe)) return;
+    memcpy(path + length, exe, sizeof exe);
+    INT_PTR result = (INT_PTR)ShellExecuteW(NULL, L"open", path, NULL, NULL, SW_SHOWNORMAL);
+    trace("task manager: system launch %s", result > 32 ? "accepted" : "failed");
 }
 
 UINT win_dpi(HWND h)

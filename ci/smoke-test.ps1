@@ -527,6 +527,22 @@ Shot "10-menubar-notepad" (New-Object System.Drawing.Rectangle 0, 0, $screen.Wid
 OpenBar "menu" "11-app-menu" 420 420
 OpenBar "system" "12-system-menu" 420 520
 $systemItem = BarItem "system"
+if (-not $systemItem) { Diagnose "System menu was not available for the Task Manager test" }
+[W]::Click($systemItem[0], $systemItem[1])
+Start-Sleep -Milliseconds 450
+if (-not (WinRect "LiteDockPopup")) { Diagnose "System menu did not reopen" }
+[System.Windows.Forms.SendKeys]::SendWait("{DOWN 2}{ENTER}")
+$taskManagerLaunched = $false
+for ($attempt = 0; $attempt -lt 20; $attempt++) {
+    if (Select-String -Path $env:LITEDOCK_TRACE -SimpleMatch "task manager: system launch accepted" -Quiet) {
+        $taskManagerLaunched = $true
+        break
+    }
+    Start-Sleep -Milliseconds 125
+}
+if (-not $taskManagerLaunched) { Diagnose "System menu did not launch Windows Task Manager" }
+"System menu Task Manager action accepted by Windows."
+[Microsoft.VisualBasic.Interaction]::AppActivate($np2.Id) | Out-Null
 $trayItem = BarItem "tray-app"
 if ($systemItem -and $trayItem) {
     [W]::Click($systemItem[0], $systemItem[1])
