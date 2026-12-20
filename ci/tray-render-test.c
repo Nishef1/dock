@@ -49,6 +49,10 @@ int main(void)
     unsigned count = 0;
     for (int i = 0; i < size * size; i++) count += px[i] == 0xff3456abu;
     assert(count == 12u * 17u);
+    assert(!tray_overflow_available(false, 4));
+    assert(!tray_overflow_available(true, 0));
+    assert(!tray_overflow_available(true, -1));
+    assert(tray_overflow_available(true, 1));
     TrayShrink shrink = {0};
     assert(!tray_accept_snapshot(&shrink, false, 5, 0, 0));
     assert(!tray_accept_snapshot(&shrink, true, 5, 4, 1));

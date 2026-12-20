@@ -105,6 +105,7 @@ static struct {
     bool   volume_ready;
     TrayMirrorEntry tray[TRAY_MIRROR_MAX];
     int    tray_n;
+    bool   tray_overflow;
     HWND   tray_shell;
     HWINEVENTHOOK tray_watch;
     bool   tray_change_pending;
@@ -733,7 +734,7 @@ static void rebuild(void)
     if (cfg()->mb_input) add(EL_INPUT, b.lang, true, 0, false);
     if (cfg()->mb_tray_apps) {
         for (int i = b.tray_n - 1; i >= 0; i--) add(EL_TRAY_APP, L"", true, i, false);
-        add(EL_TRAY_OVERFLOW, GL_UP, true, 0, true);
+        if (b.tray_overflow) add(EL_TRAY_OVERFLOW, GL_DOWN, true, 0, true);
     }
 
     float s = b.s, gap = bar_gap();
@@ -1636,7 +1637,8 @@ static void CALLBACK tray_native_changed(HWINEVENTHOOK hook, DWORD event, HWND w
     (void)child; (void)thread; (void)time;
     if (hook != b.tray_watch || !wnd || !b.tray_shell ||
         (wnd != b.tray_shell && !IsChild(b.tray_shell, wnd)) ||
-        !tray_should_refresh() || !IsWindowVisible(b.tray_shell)) return;
+        !tray_should_refresh() ||
+        (!IsWindowVisible(b.tray_shell) && !(event == EVENT_OBJECT_HIDE && wnd == b.tray_shell && object == OBJID_WINDOW))) return;
     if (event != EVENT_OBJECT_SHOW && event != EVENT_OBJECT_HIDE &&
         event != EVENT_OBJECT_REORDER && event != EVENT_OBJECT_STATECHANGE &&
         event != EVENT_OBJECT_NAMECHANGE && event != EVENT_OBJECT_VALUECHANGE) return;
@@ -1686,6 +1688,7 @@ static void tray_schedule(void)
         tray_watch_stop();
         bool clear = !cfg()->mb_tray_apps;
         tray_mirror_stop(clear);
+        b.tray_overflow = false;
         if (clear) b.tray_n = 0;
     }
 }
@@ -1833,8 +1836,10 @@ static LRESULT CALLBACK bar_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     case WM_TRAY_MIRROR:
         if (wp && b.shown && cfg()->mb_tray_apps && !app.fullscreen) {
             TrayMirrorEntry next[TRAY_MIRROR_MAX];
-            int n = tray_mirror_snapshot(next);
-            bool layout_changed = n != b.tray_n;
+            bool has_overflow = false;
+            int n = tray_mirror_snapshot(next, &has_overflow);
+            bool layout_changed = n != b.tray_n || has_overflow != b.tray_overflow;
+            b.tray_overflow = has_overflow;
             for (int i = 0; i < n && !layout_changed; i++) layout_changed = b.tray[i].id != next[i].id;
             memcpy(b.tray, next, (size_t)n * sizeof next[0]);
             b.tray_n = n;
@@ -1871,7 +1876,7 @@ static LRESULT CALLBACK bar_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         } else if (wp == TIMER_TRAY_CHANGE) {
             KillTimer(h, TIMER_TRAY_CHANGE);
             b.tray_change_pending = false;
-            if (tray_should_refresh() && b.tray_shell && IsWindowVisible(b.tray_shell)) {
+            if (tray_should_refresh() && b.tray_shell) {
                 b.tray_changed_at = GetTickCount64();
                 tray_mirror_request(b.hwnd, (int)cfg()->mb_tray_limit);
             }

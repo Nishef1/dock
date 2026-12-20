@@ -14,6 +14,11 @@ static inline TrayContextRoute tray_native_route(bool uia_accepted, bool input_c
     return onscreen ? TRAY_CONTEXT_POINTER : TRAY_CONTEXT_UNAVAILABLE;
 }
 
+static inline bool tray_overflow_available(bool control_available, int hidden_items)
+{
+    return control_available && hidden_items > 0;
+}
+
 static inline bool tray_pointer_stayed(long x, long y, long old_x, long old_y, uint64_t age)
 {
     return age <= 1100 && x >= old_x-8 && x <= old_x+8 && y >= old_y-8 && y <= old_y+8;
