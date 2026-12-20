@@ -10,6 +10,7 @@
 #include "ui/ui.h"
 #include "render/glass.h"
 #include "shell/shell.h"
+#include "shell/app_task.h"
 #include "settings/settings.h"
 #include "ui/menu.h"
 #include "preview.h"
@@ -43,7 +44,7 @@ enum {
     ID_OPEN = 100, ID_SHOWFOLDER, ID_PIN, ID_UNPIN, ID_QUIT_APP, ID_EMPTY_BIN,
     ID_AUTOHIDE, ID_INTELLIHIDE, ID_MAGNIFY, ID_POS_LEFT, ID_POS_BOTTOM, ID_POS_RIGHT,
     ID_SETTINGS, ID_EXIT, ID_RESTORE_TASKBAR, ID_ADD_SEPARATOR, ID_REMOVE_SEPARATOR,
-    ID_PICK_APP, ID_EDIT_ICON, ID_RESET_ICON, ID_RUN_AS_ADMIN, ID_VSCODE_PROJECTS, ID_APP_RECENT,
+    ID_PICK_APP, ID_EDIT_ICON, ID_RESET_ICON, ID_RUN_AS_ADMIN, ID_VSCODE_PROJECTS, ID_APP_RECENT, ID_END_TASK,
     ID_VSCODE_ROOT, ID_VSCODE_NEW, ID_PROJECT_PREV, ID_PROJECT_NEXT, ID_SHORTCUT0 = 200,
     ID_WINDOW0 = 300,
     ID_FILE0 = 400, ID_PROJECT0 = 1000
@@ -1775,6 +1776,7 @@ static void show_menu(int idx)
     Item *it = (idx >= 0 && idx < d.count && d.items[idx].kind == ITEM_APP) ? &d.items[idx] : NULL;
     if (!m) return;
     Item selected = {0};
+    AppTaskTarget end_task = {0};
     if (it) selected = *it;
     int source = it ? project_recent_source(&selected) : -1;
     bool editor = source == 0 || source == 1;
@@ -1829,6 +1831,8 @@ static void show_menu(int idx)
             AppendMenuW(m, MF_STRING, ID_SHOWFOLDER, L"Show in File Explorer");
         if (selected.nwin) AppendMenuW(m, MF_STRING, ID_QUIT_APP,
                                       selected.nwin == 1 ? L"Close Window" : L"Close App Windows");
+        if (!bin && apps_task_target(&selected, &end_task))
+            AppendMenuW(m, MF_STRING, ID_END_TASK, L"End Task");
         if (selected.pinned || (selected.path[0] && app.napps < APP_MAX_ITEMS)) {
             AppendMenuW(m, MF_SEPARATOR, 0, NULL);
             if (selected.pinned) {
@@ -1977,6 +1981,20 @@ static void show_menu(int idx)
     case ID_QUIT_APP:
         if (it) apps_close(it);
         break;
+    case ID_END_TASK: {
+        HANDLE process = apps_task_open(&end_task);
+        if (!process) break;
+        wchar_t title[176];
+        swprintf(title, ARRAYSIZE(title), L"End task for %ls?", selected.label);
+        if (menu_confirm(d.hwnd, NULL, GL_FORCE_QUIT, title,
+                         L"This immediately stops the app. Unsaved work may be lost.", L"End Task")) {
+            if (apps_task_terminate(process, &end_task)) dock_windows_changed();
+            else MessageBoxW(d.hwnd, L"The selected task is no longer available or could not be ended.",
+                             L"End Task", MB_OK | MB_ICONWARNING);
+        }
+        CloseHandle(process);
+        break;
+    }
     case ID_ADD_SEPARATOR:
         if (config_separator(app.cfg_path, at, false)) app_reload();
         break;

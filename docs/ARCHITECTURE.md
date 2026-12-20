@@ -181,3 +181,13 @@ does not count as an installation. Grok and Google Antigravity are identified
 by matching Windows Start entries or corresponding launchers on PATH. This does not
 run the CLI, read browser sessions, or imply access to account quotas.
 Without a valid reading the indicator shows a dash.
+
+### Ending an app task
+
+The Dock context menu separates graceful window closure from End Task.
+End Task is offered only when the live windows map unambiguously to one
+eligible process owned by the same user and session. The shell, known
+shared Windows hosts, critical processes and the Dock itself are excluded.
+The process identity is checked against the window, PID and creation time,
+and the same process handle is kept through the default-Cancel dialog. The
+action does not request elevated privileges or kill descendant processes.

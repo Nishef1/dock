@@ -111,6 +111,7 @@ set(LITEDOCK_SOURCES
   src/render/glass.c
   src/render/icon_source.c
   src/shell/apps.c
+  src/shell/app_task.c
   src/shell/folders.c
   src/shell/icons.c
   src/shell/icon_worker.c
@@ -221,6 +222,10 @@ if(BUILD_TESTING)
   add_executable(launchpad-queue-test ci/launchpad-queue-test.c)
   target_include_directories(launchpad-queue-test PRIVATE src)
   add_test(NAME launchpad-queue COMMAND launchpad-queue-test)
+  add_executable(app-task-test ci/app-task-test.c src/shell/app_task.c)
+  target_include_directories(app-task-test PRIVATE src)
+  target_link_libraries(app-task-test PRIVATE user32 advapi32)
+  add_test(NAME app-task COMMAND app-task-test)
   add_executable(menu-geometry-test ci/menu-geometry-test.c)
   target_include_directories(menu-geometry-test PRIVATE src)
   add_test(NAME menu-geometry COMMAND menu-geometry-test)
