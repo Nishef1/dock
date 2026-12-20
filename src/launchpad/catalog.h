@@ -6,7 +6,7 @@
 #include <wchar.h>
 
 enum { LP_ALL, LP_GAMES, LP_WORK, LP_WEB, LP_MEDIA, LP_SYSTEM, LP_OTHER,
-       LP_CUSTOM_1, LP_CUSTOM_2, LP_GROUPS, LP_RECENT = LP_GROUPS, LP_FREQUENT, LP_VIEWS };
+       LP_CUSTOM_1, LP_CUSTOM_2, LP_GROUPS, LP_RECENT = LP_GROUPS, LP_FREQUENT, LP_PINNED, LP_VIEWS };
 
 static inline int lp_grid_fit(float space, float cell)
 {
@@ -86,6 +86,18 @@ static inline int lp_usage_order(LpUsage a, LpUsage b)
 static inline int lp_recent_order(LpUsage a, LpUsage b)
 {
     return a.last == b.last ? lp_usage_order(a, b) : a.last > b.last ? -1 : 1;
+}
+
+static inline uint64_t lp_recent_last(LpUsage usage, uint64_t launched, bool tracking)
+{
+    if (!tracking) return 0;
+    return launched > usage.last ? launched : usage.last;
+}
+
+static inline int lp_home_order(bool ap, LpUsage a, bool bp, LpUsage b)
+{
+    if (ap != bp) return bp - ap;
+    return lp_recent_order(a, b);
 }
 
 static inline bool lp_rank_match(int view, LpUsage usage)

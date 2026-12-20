@@ -728,6 +728,26 @@ if ($pt) {
     Start-Sleep -Seconds 1
     $area = New-Object System.Drawing.Rectangle ([int]($screen.Width / 2 - 420)), ([int]($screen.Height * 0.18)), 840, 700
     Shot "27-spotlight-empty" $area
+    [System.Windows.Forms.SendKeys]::SendWait("LiteDockFixtureG")
+    Start-Sleep -Milliseconds 500
+    [System.Windows.Forms.SendKeys]::SendWait("{ENTER}")
+    Start-Sleep -Milliseconds 600
+    if (WinRect "LiteDockPopup") { Diagnose "Spotlight did not open the selected app" }
+    [W]::Click($pt[0], $pt[1])
+    if (-not (WaitNoticeTrace 'spotlight: home recent LiteDockFixtureGame native-icon')) {
+        Diagnose "Spotlight did not show the launched application with its full name and icon"
+    }
+    [System.Windows.Forms.SendKeys]::SendWait("LiteDockFixtureG")
+    Start-Sleep -Milliseconds 350
+    [System.Windows.Forms.SendKeys]::SendWait("^p")
+    Start-Sleep -Milliseconds 350
+    [System.Windows.Forms.SendKeys]::SendWait("{ESC}")
+    Start-Sleep -Milliseconds 500
+    [W]::Click($pt[0], $pt[1])
+    if (-not (WaitNoticeTrace 'spotlight: home pinned LiteDockFixtureGame native-icon')) {
+        Diagnose "Spotlight did not preserve the pinned application and its icon"
+    }
+    "Spotlight reopened with the launched app name and native icon, then displayed the same pinned app."
     [System.Windows.Forms.SendKeys]::SendWait("note")
     Start-Sleep -Seconds 2
     Shot "28-spotlight-note" $area

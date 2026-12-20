@@ -49,7 +49,7 @@ static struct {
     volatile LONG busy;
     ScanFolders *pending;
     CategoryOverride overrides[LP_MAX];
-    unsigned catalog_stamp, policy_stamp;
+    unsigned catalog_stamp, policy_stamp, usage_stamp;
     int override_count;
     CategoryOverride policies[LP_MAX];
     int policy_count;
@@ -401,6 +401,7 @@ static DWORD WINAPI scan_thread(void *arg)
 
 void launchpad_refresh(void)
 {
+    L.usage_tracking = usage_tracking_enabled();
     if (!L.lock_ok) {
         InitializeCriticalSection(&L.lock);
         L.lock_ok = true;
@@ -653,6 +654,28 @@ static int word_start(const wchar_t *name, const wchar_t *q)
     return contains_i(name, q) ? 1 : 0;
 }
 
+static LpUsage app_recent_usage(const LpApp *a, bool tracking)
+{
+    if (!tracking) return (LpUsage){0};
+    char key[17];
+    lp_category_key(a->path, key);
+    LpUsage usage = a->usage;
+    for (int i = 0; i < LP_SESSION_RECENT; i++)
+        if (!strcmp(L.session_recent[i].key, key)) {
+            usage.last = lp_recent_last(usage, L.session_recent[i].usage.last, true);
+            break;
+        }
+    return usage;
+}
+
+static int by_home_hit(const void *a, const void *b)
+{
+    const AppHit *x = a, *y = b;
+    int order = lp_home_order(x->pinned, (LpUsage){x->launches, x->last},
+                             y->pinned, (LpUsage){y->launches, y->last});
+    return order ? order : _wcsicmp(x->name, y->name);
+}
+
 static int by_hit(const void *a, const void *b)
 {
     const AppHit *x = a, *y = b;
@@ -670,16 +693,19 @@ int launchpad_find(const wchar_t *query, AppHit *out, int cap, bool include_hidd
     static struct {
         AppHit best[16];
         wchar_t query[128];
-        unsigned catalog, policy;
+        unsigned catalog, policy, usage;
         int n, cap;
-        bool hidden, valid;
+        bool hidden, valid, tracking;
     } cache;
+    const bool home = !*query;
+    const bool tracking = L.usage_tracking;
+    int (*compare)(const void *, const void *) = home ? by_home_hit : by_hit;
     AppHit *best = cache.best;
     if (cap > (int)ARRAYSIZE(cache.best)) cap = ARRAYSIZE(cache.best);
     int n = 0;
     EnterCriticalSection(&L.lock);
     if (cache.valid && cache.catalog == L.catalog_stamp && cache.policy == L.policy_stamp && cache.cap == cap &&
-        cache.hidden == include_hidden && !wcscmp(cache.query, query)) {
+        cache.usage == L.usage_stamp && cache.tracking == tracking && cache.hidden == include_hidden && !wcscmp(cache.query, query)) {
         n = cache.n;
         memcpy(out, best, (size_t)n * sizeof *out);
         LeaveCriticalSection(&L.lock);
@@ -687,6 +713,8 @@ int launchpad_find(const wchar_t *query, AppHit *out, int cap, bool include_hidd
     }
     cache.catalog = L.catalog_stamp;
     cache.policy = L.policy_stamp;
+    cache.usage = L.usage_stamp;
+    cache.tracking = tracking;
     for (int i = 0; i < L.n; i++) {
         const LpApp *a = &L.list[i];
         int score = word_start(a->name, query);
@@ -694,7 +722,8 @@ int launchpad_find(const wchar_t *query, AppHit *out, int cap, bool include_hidd
         int policy = launchpad_result_policy(a->path);
         bool pinned = (policy & LP_RESULT_PIN) != 0;
         bool hidden = (policy & LP_RESULT_HIDE) != 0;
-        if ((!include_hidden && hidden) || (!*query && !pinned && !a->usage.launches && !hidden)) continue;
+        LpUsage usage = home ? app_recent_usage(a, tracking) : a->usage;
+        if ((!include_hidden && hidden) || (home && !pinned && !usage.last && !hidden)) continue;
         AppHit h = {0};
         wcscpy(h.name, a->name);
         wcscpy(h.path, a->path);
@@ -702,17 +731,17 @@ int launchpad_find(const wchar_t *query, AppHit *out, int cap, bool include_hidd
         h.score = score;
         h.pinned = pinned;
         h.hidden = hidden;
-        h.launches = a->usage.launches;
-        h.last = a->usage.last;
+        h.launches = usage.launches;
+        h.last = usage.last;
         if (n < cap) best[n++] = h;
         else {
             int worst = 0;
-            for (int k = 1; k < n; k++) if (by_hit(&best[k], &best[worst]) > 0) worst = k;
-            if (by_hit(&h, &best[worst]) < 0) best[worst] = h;
+            for (int k = 1; k < n; k++) if (compare(&best[k], &best[worst]) > 0) worst = k;
+            if (compare(&h, &best[worst]) < 0) best[worst] = h;
         }
     }
     LeaveCriticalSection(&L.lock);
-    qsort(best, (size_t)n, sizeof best[0], by_hit);
+    qsort(best, (size_t)n, sizeof best[0], compare);
     cache.valid = wcslen(query) < ARRAYSIZE(cache.query);
     if (cache.valid) wcscpy(cache.query, query);
     cache.hidden = include_hidden;
@@ -730,11 +759,17 @@ const Image *launchpad_icon(const wchar_t *path, float px, int *budget, bool *pe
 }
 
 
+const Image *launchpad_app_icon(const wchar_t *path, const wchar_t *artwork, float px, int *budget)
+{
+    const Image *im = artwork[0] ? launchpad_icon(artwork, px, budget, NULL) : NULL;
+    return im ? im : launchpad_icon(path, px, budget, NULL);
+}
+
 static const wchar_t *category_label(int category)
 {
     static const wchar_t *const labels[] = {L"All apps", L"Games", L"Work & development", L"Web browsers",
                                             L"Media", L"System tools", L"Other apps", L"Projects", L"Favorites",
-                                            L"Recent", L"Most used"};
+                                            L"Recent apps", L"Most used", L"Pinned"};
     if (category >= LP_CUSTOM_1 && category < LP_GROUPS) {
         const wchar_t *name = app.cfg.lp_group_names[category - LP_CUSTOM_1];
         if (*name) return name;
@@ -778,15 +813,7 @@ static int app_category(const LpApp *a)
 static LpUsage ranking_usage(const LpApp *a)
 {
     if (!L.usage_tracking) return (LpUsage){0};
-    LpUsage usage = a->usage;
-    char key[17];
-    if (L.float_category == LP_RECENT) {
-        lp_category_key(a->path, key);
-        for (int i = 0; i < LP_SESSION_RECENT; i++)
-            if (!strcmp(L.session_recent[i].key, key) && L.session_recent[i].usage.last > usage.last)
-                usage.last = L.session_recent[i].usage.last;
-    }
-    return usage;
+    return L.float_category == LP_RECENT ? app_recent_usage(a, true) : a->usage;
 }
 
 static int by_recent_index(const void *left, const void *right)
@@ -799,6 +826,12 @@ static int by_recent_index(const void *left, const void *right)
 static void filter(void)
 {
     L.nf = 0;
+    if (L.float_category == LP_PINNED) {
+        for (int i = 0; i < L.n; i++)
+            if ((launchpad_result_policy(L.list[i].path) & LP_RESULT_PIN) &&
+                contains_i(L.list[i].name, L.query)) L.filtered[L.nf++] = i;
+        return;
+    }
     if (L.float_category == LP_RECENT || L.float_category == LP_FREQUENT) {
         for (int i = 0; i < L.n; i++) {
             LpApp *a = &L.list[i];
@@ -818,9 +851,9 @@ static void filter(void)
         }
 }
 
-static void record_launch(const wchar_t *path)
+void launchpad_note_launch(const wchar_t *path)
 {
-    if (!usage_tracking_enabled()) return;
+    if (!L.lock_ok || !usage_tracking_enabled()) return;
     FILETIME ft;
     GetSystemTimeAsFileTime(&ft);
     uint64_t now = ((uint64_t)ft.dwHighDateTime << 32) | ft.dwLowDateTime;
@@ -834,13 +867,16 @@ static void record_launch(const wchar_t *path)
         if (L.session_recent[i].usage.last < L.session_recent[slot].usage.last) slot = i;
     }
     L.session_recent[slot] = recent;
+    ++L.usage_stamp;
     LeaveCriticalSection(&L.lock);
+    popup_invalidate();
 }
 
 static const wchar_t *empty_message(void)
 {
     if (!L.n) return L"Finding your apps…";
     if (*L.query) return L"No matching apps";
+    if (L.float_category == LP_PINNED) return L"No pinned apps yet";
     if (L.float_category == LP_RECENT || L.float_category == LP_FREQUENT)
         return L.usage_tracking ? L"No app history yet" : L"App tracking is off in Windows";
     return L"No apps in this category";
@@ -886,7 +922,7 @@ static DWORD WINAPI launch_worker(void *arg)
         if (slash) { slash[slash == dir + 2] = 0; sei.lpDirectory = dir; }
     }
     sei.nShow = SW_SHOWNORMAL;
-    if (ShellExecuteExW(&sei)) record_launch(path);
+    if (ShellExecuteExW(&sei)) launchpad_note_launch(path);
     else trace("launchpad: could not open %ls (%lu)", path, GetLastError());
     free(path);
     if (SUCCEEDED(co)) CoUninitialize();
@@ -955,7 +991,7 @@ static void context_menu(Popup *p)
     DestroyMenu(m);
     if (choice == LP_OPEN) p->done = launch(&a);
     else if (choice == LP_ADMIN) {
-        if (apps_run_as_admin(&target, p->hwnd)) { record_launch(a.path); p->done = true; }
+        if (apps_run_as_admin(&target, p->hwnd)) { launchpad_note_launch(a.path); p->done = true; }
     } else if (choice == LP_WINDOWS) {
         if (!apps_windows_menu(&target, p->hwnd, pt))
             MessageBoxW(p->hwnd, L"Windows does not provide a shortcut menu for this item.", L"Launchpad", MB_OK | MB_ICONINFORMATION);
@@ -1277,11 +1313,11 @@ static void draw(Popup *p, Ui *u)
     wchar_t before[96];
     wcscpy(before, L.query);
     bool enter = ui_text_field(u, 1, fx, fy, fw, fh, L.query, 96, L"Search", GL_SEARCH, false);
-    const int views[] = { LP_ALL, LP_RECENT, LP_FREQUENT };
+    const int views[] = { LP_ALL, LP_PINNED, LP_RECENT, LP_FREQUENT };
     bool view_changed = false;
     for (int i = 0; i < (int)ARRAYSIZE(views); i++) {
         int view = views[i];
-        if (ui_row(u, 70 + i, fx + (float)i*fw/3.f, fy + fh + 6.f*s, fw/3.f, 28.f*s,
+        if (ui_row(u, 70 + i, fx + (float)i*fw/4.f, fy + fh + 6.f*s, fw/4.f, 28.f*s,
                    NULL, category_label(view), NULL, false, true, L.float_category == view)) {
             L.float_category = view;
             view_changed = true;
@@ -1446,7 +1482,7 @@ static void draw_floating(Popup *p, Ui *u)
     float rail = fminf(w * 0.34f, 172.f*s), start = x + rail + 16.f*s, usable = w - rail - 28.f*s;
     ui_draw_text(u->c, L"Library", x + 19.f*s, y + 74.f*s,
                  (int)lroundf(11.f*s), FW_SEMIBOLD, u->th.text2, UI_LEFT, rail - 20.f*s);
-    static const int views[] = {LP_ALL, LP_RECENT, LP_FREQUENT, LP_GAMES, LP_WORK, LP_WEB, LP_MEDIA,
+    static const int views[] = {LP_ALL, LP_PINNED, LP_RECENT, LP_FREQUENT, LP_GAMES, LP_WORK, LP_WEB, LP_MEDIA,
                                 LP_SYSTEM, LP_OTHER, LP_CUSTOM_1, LP_CUSTOM_2};
     int visible_groups = (int)fmaxf(1.f, fminf((float)LP_VIEWS, floorf((h / s - 133.f) / 29.f)));
     if (ui_inside(u, x, y + 80.f*s, rail, h - 80.f*s) && u->wheel != 0.f) {
@@ -1520,7 +1556,7 @@ static void draw_floating(Popup *p, Ui *u)
             p->done = launch(a);
         }
         if (u->context_click && ui_inside(u, left + 2.f*s, top, cell - 4.f*s, 76.f*s)) context_app = a;
-        const Image *im = launchpad_icon(a->artwork[0] ? a->artwork : a->path, sz, &budget, NULL);
+        const Image *im = launchpad_app_icon(a->path, a->artwork, sz, &budget);
         if (im) canvas_image(u->c, im, cx - sz*0.5f, top + 4.f*s, sz, 1.f, 1.f);
         else ui_draw_glyph(u->c, GL_APPWINDOW, cx, top + 28.f*s, (int)lroundf(24.f*s),
                            highlighted ? u->th.on_accent : u->th.text2);
@@ -1556,7 +1592,6 @@ void launchpad_show(bool search)
     read_categories();
     reload_policy();
     L.context_pending = L.pick_game_folder = L.power_pending = false;
-    L.usage_tracking = usage_tracking_enabled();
     L.filter_dirty = true;
     L.query[0] = 0;
     L.page = L.float_category = L.float_selected = L.category_scroll = 0;

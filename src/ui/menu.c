@@ -104,7 +104,7 @@ typedef struct SymbolRule {
 static const SymbolRule kSymbolRules[] = {
     {L"Open in File Explorer", false, GL_FOLDER}, {L"Open", true, GL_OPEN_APP},
     {L"Run as administrator", false, GL_SHIELD}, {L"Show in File Explorer", false, GL_FOLDER},
-    {L"Close", true, GL_CLOSE_CIRCLE}, {L"Quit ", true, GL_EXIT}, {L"Task Manager", false, GL_FORCE_QUIT},
+    {L"Close", true, GL_CLOSE_CIRCLE}, {L"Quit ", true, GL_EXIT}, {L"Task Manager", false, GL_CPU},
     {L"Pin to Dock", false, GL_PIN}, {L"Remove ", true, GL_REMOVE_CIRCLE}, {L"Dock Options", false, GL_SLIDERS},
     {L"Choose Icon", true, GL_IMAGE}, {L"Use Default Icon", false, GL_UNDO},
     {L"Add App or File", true, GL_ADD_WINDOW}, {L"Add System Shortcut", false, GL_COMMAND},
