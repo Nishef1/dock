@@ -467,6 +467,21 @@ function WaitNoticeTrace($pattern) {
     return $false
 }
 
+function CloseNoticeCenter {
+    $popup = [W]::FindWindow("LiteDockPopup", [IntPtr]::Zero)
+    [uint32]$owner = 0
+    [void][W]::GetWindowThreadProcessId($popup, [ref]$owner)
+    if ($owner -ne $p.Id -or -not [W]::IsWindowVisible($popup) -or
+        -not [W]::PostMessage($popup, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)) {
+        Diagnose "Could not close the visible Dock notification center"
+    }
+    for ($i = 0; $i -lt 32; $i++) {
+        if (-not [W]::IsWindowVisible($popup)) { return }
+        Start-Sleep -Milliseconds 125
+    }
+    Diagnose "The Dock notification center stayed open"
+}
+
 $pt = BarItem "notifications"
 if (-not $pt) { Diagnose "The top-right bell is missing" }
 [W]::Click($pt[0], $pt[1])
@@ -479,8 +494,7 @@ Start-Sleep -Milliseconds 450
 if (-not (WaitNoticeTrace "notice: center opened local=\d+ windows=0 connected=0")) {
     Diagnose "The bell did not distinguish disconnected Windows history from an empty connected list"
 }
-[System.Windows.Forms.SendKeys]::SendWait("{ESC}")
-Start-Sleep -Milliseconds 450
+CloseNoticeCenter
 $pipe = [System.IO.Pipes.NamedPipeServerStream]::new(
     "LiteDock.NotificationCenter.$((Get-Process -Id $PID).SessionId)",
     [System.IO.Pipes.PipeDirection]::Out, 1, [System.IO.Pipes.PipeTransmissionMode]::Byte,
@@ -501,8 +515,7 @@ try {
         Diagnose "The bell did not show the pre-existing Windows notification history"
     }
     if (WinRect "LiteDockNotice") { Diagnose "Existing Windows notifications replayed a banner" }
-    [System.Windows.Forms.SendKeys]::SendWait("{ESC}")
-    Start-Sleep -Milliseconds 450
+    CloseNoticeCenter
     "The bell displayed two pre-existing Windows notices without replaying a banner."
     SendNoticeSnapshot $writer 102 0
     if (-not (WaitNoticeTrace "notice: new Windows notification marked unread")) {
@@ -527,8 +540,7 @@ try {
     $center = WinRect "LiteDockPopup"
     if (-not $center) { Diagnose "The notification center was not visible" }
     Shot "09d-notification-center" (Pad $center 8)
-    [System.Windows.Forms.SendKeys]::SendWait("{ESC}")
-    Start-Sleep -Milliseconds 500
+    CloseNoticeCenter
 } finally {
     $pipe.Dispose()
 }
