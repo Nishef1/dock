@@ -287,6 +287,24 @@ app = shell:RecycleBinFolder
 
 **Now Playing** shows the current Windows media session in the center of the menu bar. Click the artwork and title to open its player beneath the bar. The player and Control Center share the same artwork, track controls and timeline. **Menu bar items → Show Now Playing in the center** controls the shortcut.
 
+**AI subscriptions** opens from **AI** in the menu bar. Each available limit shows the percentage left and the time until it resets. The refresh button checks again, and **Menu bar items → Show AI subscription usage** controls the shortcut.
+
+- **Codex** reads the signed-in CLI's account limits through [Codex App Server](https://learn.chatgpt.com/docs/app-server). Dock checks while the panel is in use.
+- **Claude Code** can send its [status line](https://code.claude.com/docs/en/statusline) JSON to `dock.exe --claude-usage-status`. Set that executable and argument as the status line command, with an absolute path and forward slashes on Windows. If you already use a status line, pipe a copy of its input to the Dock command and keep the original output. Claude Code supplies the limits after an API response on an eligible plan. The Dock command saves only the time and quota numbers.
+- **Other services** can be added with a UTF-8 `ai-usage.json` in the folder opened by **Open usage folder**. Include up to two providers and up to three windows per provider. `observedAt` and `resetsAt` are Unix seconds. Replace the example timestamps with the time of your reading and its next reset.
+
+```json
+{
+  "providers": [
+    {
+      "name": "Gemini",
+      "observedAt": 1800000000,
+      "windows": [{ "usedPercent": 25, "windowDurationMins": 1440, "resetsAt": 1800086400 }]
+    }
+  ]
+}
+```
+
 **What Windows does not let a separate program do** (so these are not in Dock):
 - Turn Focus / Do Not Disturb, airplane mode or the built-in Night light on and off.
   The Control Center's Night Shift is Dock's own colour filter instead.

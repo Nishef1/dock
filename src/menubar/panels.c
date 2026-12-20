@@ -1,6 +1,7 @@
 #include "core/calendar.h"
 #include "panels.h"
 #include "app/app.h"
+#include "system/ai_usage.h"
 #include "system/system.h"
 #include "system/media.h"
 #include "system/sound_motion.h"
@@ -136,7 +137,7 @@ static void go(int view)
     media_watch(view == PANEL_CONTROL || view == PANEL_MEDIA);
     S.pass_for = -1;
     S.first_read_pending = false;
-    S.read_at = view == PANEL_CALENDAR || view == PANEL_WEATHER || view == PANEL_MEDIA ||
+    S.read_at = view == PANEL_CALENDAR || view == PANEL_WEATHER || view == PANEL_MEDIA || view == PANEL_AI_USAGE ||
                 view >= PANEL_STATS ? GetTickCount64() : 0;
     if (S.p) { S.p->dirty = true; S.p->ui.again = true; }
 }
@@ -697,7 +698,7 @@ static float panel_width(int view)
     case PANEL_KEYBOARD: return 260.f;
     case PANEL_CPU: case PANEL_MEMORY: case PANEL_GPU: case PANEL_DISK: return 330.f;
     case PANEL_SOUND: return 340.f;
-    case PANEL_MEDIA: return 356.f;
+    case PANEL_MEDIA: case PANEL_AI_USAGE: return 356.f;
     default: return 300.f;
     }
 }
@@ -1655,6 +1656,103 @@ static void draw_stats(Popup *p, Ui *u)
 }
 
 
+static void usage_window_title(const AiUsageWindow *window, wchar_t out[32])
+{
+    int minutes = window->minutes;
+    if (!minutes) wcscpy(out, L"Usage limit");
+    else if (minutes % 1440 == 0) swprintf(out, 32, L"%d-day limit", minutes / 1440);
+    else if (minutes % 60 == 0) swprintf(out, 32, L"%d-hour limit", minutes / 60);
+    else swprintf(out, 32, L"%d-minute limit", minutes);
+}
+
+static void usage_reset_text(int64_t seconds, wchar_t out[48])
+{
+    long long minutes = (seconds + 59) / 60;
+    if (minutes >= 1440) swprintf(out, 48, L"Resets in %lldd %lldh", minutes / 1440, minutes % 1440 / 60);
+    else if (minutes >= 60) swprintf(out, 48, L"Resets in %lldh %lldm", minutes / 60, minutes % 60);
+    else swprintf(out, 48, L"Resets in %lldm", minutes);
+}
+
+static void draw_usage_window(Ui *u, const AiUsageWindow *window, int64_t now, float x, float y, float width)
+{
+    float s = u->s, right = x + width;
+    int caption_px = (int)lroundf(10.5f*s), body = (int)lroundf(12.f*s);
+    bool expired = window->reset_at && window->reset_at <= now;
+    wchar_t title[32], usage[24], reset[48];
+    usage_window_title(window, title);
+    double remaining = 100.0 - window->used;
+    if (expired) {
+        wcscpy(usage, L"—");
+        wcscpy(reset, L"Waiting for a new reading");
+    } else {
+        if (remaining > 0.0 && remaining < 1.0) wcscpy(usage, L"<1% left");
+        else swprintf(usage, ARRAYSIZE(usage), L"%ld%% left", lround(remaining));
+        if (window->reset_at) usage_reset_text(window->reset_at - now, reset);
+        else wcscpy(reset, L"Reset time unavailable");
+    }
+    Rgba fill = panel_load_color((float)window->used, u->th.accent);
+    ui_draw_text(u->c, title, x, y, body, FW_MEDIUM, u->th.text, UI_LEFT, width*0.6f);
+    ui_draw_text(u->c, usage, right, y, body, FW_SEMIBOLD, expired ? u->th.text3 : u->th.text, UI_RIGHT, width*0.4f);
+    canvas_rrect(u->c, x, y+10.f*s, width, 4.f*s, 2.f*s, u->th.track, u->th.track, 0.f);
+    float bar = width*(float)(remaining/100.0);
+    if (!expired && bar >= 1.f)
+        canvas_rrect(u->c, x, y+10.f*s, bar, 4.f*s, fminf(2.f*s, bar*0.5f), fill, fill, 0.f);
+    ui_draw_text(u->c, reset, x, y+23.f*s, caption_px, FW_NORMAL, u->th.text2, UI_LEFT, width);
+}
+
+static float draw_usage_provider(Popup *p, Ui *u, const AiUsage *usage, int index, int64_t now, float y)
+{
+    const AiUsageProvider *provider = &usage->provider[index];
+    const wchar_t *source = L"Imported";
+    if (index == 0) source = usage->codex == AI_CODEX_READY ? L"Live account" : L"Last reading";
+    if (index == 1) source = now - provider->observed_at >= 1800 ? L"Last reading" : L"Status line";
+    float s = u->s, x = p->ox + 12.f*s, top = p->oy + y*s, width = (p->w-24.f)*s;
+    float height = provider->windows ? 43.f + 40.f*(float)provider->windows : 63.f;
+    ui_card(u, x, top, width, height*s);
+    int body = (int)lroundf(13.f*s), caption_px = (int)lroundf(10.5f*s);
+    float left = x + 14.f*s, right = x + width - 14.f*s;
+    ui_draw_text(u->c, provider->name, left, top+19.f*s, body, FW_SEMIBOLD, u->th.text, UI_LEFT, width-128.f*s);
+    if (provider->windows) {
+        ui_draw_text(u->c, source, right, top+19.f*s, caption_px, FW_MEDIUM, u->th.text2, UI_RIGHT, 0.f);
+        for (int i = 0; i < provider->windows; i++)
+            draw_usage_window(u, &provider->window[i], now, left, top+(41.f+40.f*(float)i)*s, right-left);
+    } else {
+        const wchar_t *message;
+        if (index == 1) message = L"Waiting for Claude Code’s next response";
+        else if (usage->codex == AI_CODEX_MISSING) message = L"Codex CLI unavailable";
+        else if (usage->busy) message = L"Reading account limits…";
+        else message = L"Account limits unavailable";
+        ui_draw_text(u->c, message, left, top+42.f*s, body, FW_NORMAL, u->th.text2, UI_LEFT, right-left);
+        if (index == 1 && ui_link(u, 4402, right, top+18.f*s, L"Setup", caption_px, UI_RIGHT))
+            open_uri(L"https://code.claude.com/docs/en/statusline");
+    }
+    return y + height + 8.f;
+}
+
+static void draw_ai_usage(Popup *p, Ui *u)
+{
+    if (!p->painted) SetWindowTextW(p->hwnd, L"AI subscriptions");
+    ai_usage_request(false);
+    AiUsage usage;
+    ai_usage_snapshot(&usage);
+    float s = u->s, x = p->ox, y = p->oy;
+    int64_t now = ai_usage_now();
+    ui_draw_glyph(u->c, GL_SPARKLE, x+26.f*s, y+24.f*s, (int)lroundf(15.f*s), u->th.accent);
+    ui_draw_text(u->c, L"AI subscriptions", x+41.f*s, y+24.f*s, (int)lroundf(16.f*s),
+                 FW_SEMIBOLD, u->th.text, UI_LEFT, (p->w-108.f)*s);
+    if (ui_round_button(u, 4400, x+(p->w-26.f)*s, y+24.f*s, 13.f*s, GL_REFRESH, false, !usage.busy))
+        ai_usage_request(true);
+    float bottom = 48.f;
+    for (int i = 0; i < usage.count; i++) bottom = draw_usage_provider(p, u, &usage, i, now, bottom);
+    if (footer_link(u, p, 4401, bottom-2.f, L"Open usage folder…")) {
+        wchar_t path[PATH_CAP];
+        if (ai_usage_path(NULL, path) && (CreateDirectoryW(path, NULL) || GetLastError() == ERROR_ALREADY_EXISTS))
+            open_uri(path);
+        p->done = true;
+    }
+    p->h = bottom+35.f;
+}
+
 static void draw(Popup *p, Ui *u)
 {
     S.p = p;
@@ -1677,6 +1775,7 @@ static void draw(Popup *p, Ui *u)
     switch (S.view) {
     case PANEL_CONTROL:   draw_control(p, u); break;
     case PANEL_MEDIA:     draw_media(p, u, 9.f, p->w); break;
+    case PANEL_AI_USAGE:  draw_ai_usage(p, u); break;
     case PANEL_WIFI:      draw_wifi(p, u); break;
     case PANEL_SOUND:     draw_sound(p, u); break;
     case PANEL_BLUETOOTH: draw_bluetooth(p, u); break;
@@ -1728,7 +1827,7 @@ int panel_show(int which, const PanelHost *h)
     p.w = panel_width(which);
     p.h = which == PANEL_MEDIA ? 169.f : which == PANEL_KEYBOARD ? 123.f + 27.f * (float)S.nkb : which == PANEL_SOUND
         ? 206.f + (S.have_audio ? 34.f : 0.f) + (S.nouts ? 29.f * (float)S.nouts : 28.f) : 200.f;
-    p.radius = which == PANEL_MEDIA ? 23.f : 16.f;
+    p.radius = which == PANEL_MEDIA || which == PANEL_AI_USAGE ? 23.f : 16.f;
     p.tick_ms = which == PANEL_SOUND ? 250 : 1000;
     p.first_glass = which != PANEL_MEDIA;
     p.menubar_surface = h->bar != NULL;

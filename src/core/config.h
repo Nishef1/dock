@@ -33,7 +33,7 @@ typedef struct Config {
     int   mb_clock_position, mb_weather_position;
     bool  mb_workspaces;
     bool  mb_clock, mb_weekday, mb_system, mb_app_name, mb_input, mb_input_name, mb_wifi, mb_volume, mb_search, mb_control;
-    bool  mb_volume_feedback, mb_solar_words, mb_reserve_space, mb_now_playing;
+    bool  mb_volume_feedback, mb_solar_words, mb_reserve_space, mb_now_playing, mb_ai_usage;
     bool  mb_tray_apps;
     float mb_gap, mb_tray_limit, mb_tray_gap;
     wchar_t mb_order[192];

@@ -1,4 +1,5 @@
 #include "ui/notice.h"
+#include "system/ai_usage.h"
 #include "ui/ui.h"
 #include "render/font.h"
 #include "app.h"
@@ -738,6 +739,7 @@ static bool pump(void)
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
 {
     (void)prev; (void)show;
+    if (cmd && !wcscmp(cmd, L"--claude-usage-status")) return ai_usage_claude_status();
     if (cmd && !wcsncmp(cmd, L"--taskbar-guard ", 16)) return taskbar_guard_run(inst, cmd + 16);
     bool want_settings = cmd && wcsstr(cmd, L"--settings");
     m.msg_open_settings = RegisterWindowMessageW(L"LiteDock.OpenSettings");

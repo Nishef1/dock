@@ -48,7 +48,7 @@
 typedef enum {
     EL_SYSTEM, EL_APPNAME, EL_MENU, EL_INPUT, EL_WEATHER, EL_BATTERY, EL_WIFI, EL_VOLUME,
     EL_SEARCH, EL_CONTROL, EL_CLOCK, EL_STATS, EL_DATE, EL_DATE_SOLAR, EL_TRAY_APP, EL_TRAY_OVERFLOW,
-    EL_WORKSPACE, EL_WORKSPACE_ADD, EL_MEDIA
+    EL_WORKSPACE, EL_WORKSPACE_ADD, EL_MEDIA, EL_AI_USAGE
 } ElKind;
 
 typedef WorkspaceApps WorkspaceSnapshot;
@@ -535,6 +535,7 @@ static int order_key(ElKind kind)
     case EL_DATE: case EL_DATE_SOLAR: return 8;
     case EL_CLOCK: return 9;
     case EL_TRAY_APP: case EL_TRAY_OVERFLOW: return 10;
+    case EL_AI_USAGE: return 11;
     default: return -1;
     }
 }
@@ -544,7 +545,7 @@ static ElKind bar_group(ElKind kind)
     switch (kind) {
     case EL_DATE: case EL_DATE_SOLAR: case EL_CLOCK: return EL_CLOCK;
     case EL_BATTERY: case EL_WIFI: case EL_VOLUME: return EL_VOLUME;
-    case EL_SEARCH: case EL_CONTROL: return EL_CONTROL;
+    case EL_SEARCH: case EL_CONTROL: case EL_AI_USAGE: return EL_CONTROL;
     case EL_SYSTEM: case EL_APPNAME: return EL_APPNAME;
     case EL_TRAY_OVERFLOW: return EL_TRAY_APP;
     case EL_WORKSPACE: case EL_WORKSPACE_ADD: return EL_WORKSPACE;
@@ -557,7 +558,7 @@ static BarFamily bar_family(ElKind kind)
     switch (kind) {
     case EL_TRAY_APP: case EL_TRAY_OVERFLOW: return BAR_FAMILY_TRAY;
     case EL_STATS: return BAR_FAMILY_STATS;
-    case EL_BATTERY: case EL_WIFI: case EL_VOLUME: case EL_SEARCH: case EL_CONTROL: return BAR_FAMILY_ICONS;
+    case EL_BATTERY: case EL_WIFI: case EL_VOLUME: case EL_SEARCH: case EL_CONTROL: case EL_AI_USAGE: return BAR_FAMILY_ICONS;
     default: return BAR_FAMILY_NONE;
     }
 }
@@ -565,7 +566,7 @@ static BarFamily bar_family(ElKind kind)
 static void layout_status_items(float *right, float floor, float gap)
 {
     static const wchar_t *names[] = {
-        L"input", L"stats", L"weather", L"battery", L"wifi", L"volume", L"search", L"control", L"date", L"clock", L"tray"
+        L"input", L"stats", L"weather", L"battery", L"wifi", L"volume", L"search", L"control", L"date", L"clock", L"tray", L"ai"
     };
     int order[ARRAYSIZE(names)], count = 0;
     bool seen[ARRAYSIZE(names)] = {false};
@@ -824,12 +825,14 @@ static void rebuild(void)
     }
     if (cfg()->mb_now_playing && (b.media_want || b.media_amount > 0.f))
         add(EL_MEDIA, L"", true, 0, false);
+    if (cfg()->mb_ai_usage) add(EL_AI_USAGE, L"AI", true, 0, false);
 
     float s = b.s, gap = bar_gap();
     for (int i = 0; i < b.nel; i++) {
         El *e = &b.el[i];
         e->pad = gap;
         if (e->kind == EL_MEDIA) { e->w = fminf(216.f*s, b.win_w*0.24f); continue; }
+        if (e->kind == EL_AI_USAGE) { e->w = 43.f*s; continue; }
         if (e->kind == EL_SYSTEM) { e->w = roundf(px * 1.25f) + gap; continue; }
         if (status_control(e->kind)) {
             e->w = menu_bar_control_width(status_icon_size(), gap, s);
@@ -889,7 +892,7 @@ static void rebuild(void)
     if (b.log_layout) {
         static const char *names[] = { "system", "appname", "menu", "input", "weather", "battery", "wifi", "volume",
                                        "search", "control", "clock", "stats", "date", "persian-date", "tray-app", "tray-overflow",
-                                       "workspace", "workspace-add", "now-playing" };
+                                       "workspace", "workspace-add", "now-playing", "ai-usage" };
         b.log_layout = false;
         trace("menubar layout begin");
         for (int i = 0; i < b.nel; i++)
@@ -1200,6 +1203,15 @@ static void render(void)
                          pill_h * 0.5f, col, col, 0.f);
         }
         float cy = H * 0.5f;
+        if (e->kind == EL_AI_USAGE) {
+            Rgba tile = text;
+            tile.a *= 0.12f;
+            float ph = fminf(22.f*s, H-4.f*s);
+            canvas_rrect(c, e->x+2.f*s, cy-ph*.5f, e->w-4.f*s, ph, ph*.5f, tile, tile, 0.f);
+            ui_draw_glyph(c, GL_SPARKLE, e->x+12.f*s, cy, (int)lroundf(13.f*s), text);
+            ui_draw_text(c, L"AI", e->x+22.f*s, cy, (int)lroundf(11.f*s), FW_SEMIBOLD, text, UI_LEFT, 16.f*s);
+            continue;
+        }
         if (e->kind == EL_SYSTEM) {
             float r = roundf(font_px() * 0.48f), cx = e->x + e->w * 0.5f;
             Rgba none = { 0, 0, 0, 0 };
@@ -1704,6 +1716,7 @@ static int open_one(int i, HWND target)
     case EL_VOLUME:  next = panel_show(PANEL_SOUND, &ph); break;
     case EL_CONTROL: next = panel_show(PANEL_CONTROL, &ph); break;
     case EL_MEDIA:   if (b.media_want) next = panel_show(PANEL_MEDIA, &ph); break;
+    case EL_AI_USAGE: next = panel_show(PANEL_AI_USAGE, &ph); break;
     case EL_CLOCK:
     case EL_DATE:
     case EL_DATE_SOLAR: next = panel_show(PANEL_CALENDAR, &ph); break;

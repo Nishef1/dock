@@ -1,0 +1,343 @@
+#include "ai_usage.h"
+#include "core/platform.h"
+#include "ui/popup.h"
+#include <cJSON.h>
+#include <shlobj.h>
+#include <shlwapi.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <wchar.h>
+
+#define AI_REFRESH_MS 120000
+#define AI_INPUT_LIMIT (64 * 1024)
+#define AI_EPOCH_OFFSET INT64_C(11644473600)
+#define AI_CLAUDE_FILE L"claude-usage.json"
+#define AI_IMPORT_FILE L"ai-usage.json"
+
+static SRWLOCK usage_lock = SRWLOCK_INIT;
+static AiUsage snapshot = { .provider = {{ .name = L"Codex" }, { .name = L"Claude Code" }}, .count = 2 };
+static ULONGLONG last_request;
+
+int64_t ai_usage_now(void)
+{
+    FILETIME ft;
+    GetSystemTimeAsFileTime(&ft);
+    uint64_t ticks = ((uint64_t)ft.dwHighDateTime << 32) | ft.dwLowDateTime;
+    return (int64_t)(ticks / UINT64_C(10000000)) - AI_EPOCH_OFFSET;
+}
+
+bool ai_usage_path(const wchar_t *name, wchar_t out[PATH_CAP])
+{
+    PWSTR local = NULL;
+    if (FAILED(SHGetKnownFolderPath(&FOLDERID_LocalAppData, KF_FLAG_DEFAULT, NULL, &local)) || !local) return false;
+    int n = swprintf(out, PATH_CAP, L"%ls\\LiteDock%ls%ls", local, name ? L"\\" : L"", name ? name : L"");
+    CoTaskMemFree(local);
+    return n > 0 && n < PATH_CAP;
+}
+
+static const cJSON *field(const cJSON *item, const char *name)
+{
+    return cJSON_GetObjectItemCaseSensitive(item, name);
+}
+
+static int64_t timestamp(const cJSON *value)
+{
+    if (!cJSON_IsNumber(value) || value->valuedouble <= 0 || value->valuedouble > 4102444800.0) return 0;
+    return (int64_t)value->valuedouble;
+}
+
+static void window_add(AiUsageProvider *provider, const cJSON *object, bool claude, int duration)
+{
+    if (provider->windows >= AI_USAGE_WINDOWS) return;
+    const cJSON *used = field(object, claude ? "used_percentage" : "usedPercent");
+    if (!cJSON_IsNumber(used) || !isfinite(used->valuedouble) || used->valuedouble < 0.0 ||
+        (used->valuedouble > 100.0 && (!claude || duration))) return;
+    const cJSON *minutes = field(object, "windowDurationMins");
+    if (cJSON_IsNumber(minutes) && minutes->valueint > 0 && minutes->valueint <= 525600)
+        duration = minutes->valueint;
+    provider->window[provider->windows++] = (AiUsageWindow){
+        fmin(100.0, used->valuedouble), duration, timestamp(field(object, claude ? "resets_at" : "resetsAt"))
+    };
+}
+
+static cJSON *read_json_file(const wchar_t *name)
+{
+    wchar_t path[PATH_CAP];
+    if (!ai_usage_path(name, path)) return NULL;
+    HANDLE file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                              NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (file == INVALID_HANDLE_VALUE) return NULL;
+    LARGE_INTEGER size;
+    cJSON *json = NULL;
+    if (GetFileSizeEx(file, &size) && size.QuadPart > 0 && size.QuadPart <= AI_INPUT_LIMIT) {
+        DWORD bytes = (DWORD)size.QuadPart, got = 0;
+        char *buf = malloc((size_t)bytes + 1);
+        if (buf && ReadFile(file, buf, bytes, &got, NULL) && got == bytes) {
+            buf[got] = 0;
+            json = cJSON_ParseWithLengthOpts(buf, (size_t)got + 1, NULL, TRUE);
+        }
+        free(buf);
+    }
+    CloseHandle(file);
+    return json;
+}
+
+static void read_windows(AiUsageProvider *provider, const cJSON *object)
+{
+    provider->observed_at = timestamp(field(object, "observedAt"));
+    if (!provider->observed_at || provider->observed_at > ai_usage_now() + 60) return;
+    const cJSON *windows = field(object, "windows"), *window;
+    if (!cJSON_IsArray(windows)) return;
+    cJSON_ArrayForEach(window, windows) window_add(provider, window, false, 0);
+}
+
+static void read_imports(AiUsage *out)
+{
+    cJSON *claude = read_json_file(AI_CLAUDE_FILE);
+    read_windows(&out->provider[1], claude);
+    cJSON_Delete(claude);
+    cJSON *imports = read_json_file(AI_IMPORT_FILE);
+    const cJSON *providers = field(imports, "providers"), *entry;
+    if (cJSON_IsArray(providers)) cJSON_ArrayForEach(entry, providers) {
+        if (out->count >= AI_USAGE_PROVIDERS) break;
+        const cJSON *name = field(entry, "name");
+        if (!cJSON_IsString(name) || !name->valuestring) continue;
+        AiUsageProvider next = {0};
+        if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, name->valuestring, -1, next.name, ARRAYSIZE(next.name)) ||
+            !next.name[0] || wcspbrk(next.name, L"\r\n\t")) continue;
+        bool duplicate = false;
+        for (int i = 0; i < out->count; i++)
+            if (!_wcsicmp(next.name, out->provider[i].name)) duplicate = true;
+        if (duplicate) continue;
+        read_windows(&next, entry);
+        if (next.windows) out->provider[out->count++] = next;
+    }
+    cJSON_Delete(imports);
+}
+
+static bool codex_executable(wchar_t exe[PATH_CAP])
+{
+    PWSTR local = NULL;
+    if (SUCCEEDED(SHGetKnownFolderPath(&FOLDERID_LocalAppData, KF_FLAG_DEFAULT, NULL, &local)) && local) {
+        int n = swprintf(exe, PATH_CAP, L"%ls\\Programs\\OpenAI\\Codex\\bin\\codex.exe", local);
+        CoTaskMemFree(local);
+        DWORD attrs = n > 0 && n < PATH_CAP ? GetFileAttributesW(exe) : INVALID_FILE_ATTRIBUTES;
+        if (attrs != INVALID_FILE_ATTRIBUTES && !(attrs & FILE_ATTRIBUTE_DIRECTORY)) return true;
+    }
+    wchar_t path[32768];
+    DWORD size = GetEnvironmentVariableW(L"PATH", path, ARRAYSIZE(path));
+    if (!size || size >= ARRAYSIZE(path)) return false;
+    wchar_t *context = NULL;
+    for (wchar_t *entry = wcstok_s(path, L";", &context); entry; entry = wcstok_s(NULL, L";", &context)) {
+        if (!PathIsRelativeW(entry) && entry[0] != L'"') {
+            int n = swprintf(exe, PATH_CAP, L"%ls\\codex.exe", entry);
+            DWORD attrs = n > 0 && n < PATH_CAP ? GetFileAttributesW(exe) : INVALID_FILE_ATTRIBUTES;
+            if (attrs != INVALID_FILE_ATTRIBUTES && !(attrs & FILE_ATTRIBUTE_DIRECTORY)) return true;
+        }
+    }
+    return false;
+}
+
+static bool codex_response(const char *line, AiUsageProvider *out)
+{
+    cJSON *response = cJSON_Parse(line);
+    const cJSON *id = field(response, "id");
+    bool matching = cJSON_IsNumber(id) && id->valuedouble == 2.0;
+    if (matching) {
+        const cJSON *result = field(response, "result");
+        const cJSON *limits = field(field(result, "rateLimitsByLimitId"), "codex");
+        if (!limits) limits = field(result, "rateLimits");
+        window_add(out, field(limits, "primary"), false, 0);
+        window_add(out, field(limits, "secondary"), false, 0);
+        if (out->windows) out->observed_at = ai_usage_now();
+    }
+    cJSON_Delete(response);
+    return matching;
+}
+
+static void codex_exchange(HANDLE input, HANDLE output, HANDLE process, AiUsageProvider *provider)
+{
+    static const char request[] =
+        "{\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"litedock\",\"version\":\"1.0.0\"}}}\n"
+        "{\"method\":\"initialized\",\"params\":{}}\n"
+        "{\"id\":2,\"method\":\"account/rateLimits/read\"}\n";
+    DWORD bytes;
+    if (!WriteFile(input, request, sizeof request - 1, &bytes, NULL) || bytes != sizeof request - 1) return;
+    char *line = malloc(AI_INPUT_LIMIT + 1);
+    if (!line) return;
+    DWORD filled = 0;
+    ULONGLONG until = GetTickCount64() + 12000;
+    while (GetTickCount64() < until && filled < AI_INPUT_LIMIT) {
+        DWORD ready = 0;
+        if (!PeekNamedPipe(output, NULL, 0, NULL, &ready, NULL)) break;
+        if (!ready) {
+            if (WaitForSingleObject(process, 30) == WAIT_OBJECT_0) break;
+            continue;
+        }
+        DWORD space = AI_INPUT_LIMIT - filled;
+        if (!ReadFile(output, line + filled, ready < space ? ready : space, &bytes, NULL) || !bytes) break;
+        filled += bytes;
+        line[filled] = 0;
+        char *start = line, *end;
+        bool done = false;
+        while ((end = strchr(start, '\n'))) {
+            *end = 0;
+            done = codex_response(start, provider);
+            start = end + 1;
+            if (done) break;
+        }
+        if (done) break;
+        filled -= (DWORD)(start - line);
+        if (start != line) memmove(line, start, filled);
+    }
+    free(line);
+}
+
+static AiCodexState read_codex(AiUsageProvider *provider)
+{
+    wchar_t exe[PATH_CAP], command[PATH_CAP + 48];
+    if (!codex_executable(exe)) return AI_CODEX_MISSING;
+    swprintf(command, ARRAYSIZE(command), L"\"%ls\" app-server --listen stdio://", exe);
+    SECURITY_ATTRIBUTES security = {sizeof security, NULL, TRUE};
+    HANDLE child_in = NULL, input = NULL, output = NULL, child_out = NULL;
+    HANDLE errors = CreateFileW(L"NUL", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                &security, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    STARTUPINFOEXW si = {0};
+    si.StartupInfo.cb = sizeof si;
+    PROCESS_INFORMATION child = {0};
+    SIZE_T size = 0;
+    InitializeProcThreadAttributeList(NULL, 1, 0, &size);
+    if (size) si.lpAttributeList = malloc(size);
+    bool initialized = si.lpAttributeList && InitializeProcThreadAttributeList(si.lpAttributeList, 1, 0, &size);
+    if (initialized && errors != INVALID_HANDLE_VALUE &&
+        CreatePipe(&child_in, &input, &security, 0) && CreatePipe(&output, &child_out, &security, 0) &&
+        SetHandleInformation(input, HANDLE_FLAG_INHERIT, 0) &&
+        SetHandleInformation(output, HANDLE_FLAG_INHERIT, 0)) {
+        HANDLE inherit[] = {child_in, child_out, errors};
+        si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+        si.StartupInfo.hStdInput = child_in;
+        si.StartupInfo.hStdOutput = child_out;
+        si.StartupInfo.hStdError = errors;
+        if (UpdateProcThreadAttribute(si.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+                                     inherit, sizeof inherit, NULL, NULL) &&
+            CreateProcessW(exe, command, NULL, NULL, TRUE, CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT,
+                           NULL, NULL, &si.StartupInfo, &child)) {
+            CloseHandle(child_in); child_in = NULL;
+            CloseHandle(child_out); child_out = NULL;
+            CloseHandle(child.hThread);
+            codex_exchange(input, output, child.hProcess, provider);
+            CloseHandle(input); input = NULL;
+            if (WaitForSingleObject(child.hProcess, 350) == WAIT_TIMEOUT) TerminateProcess(child.hProcess, 1);
+            CloseHandle(child.hProcess);
+        }
+    }
+    if (initialized) DeleteProcThreadAttributeList(si.lpAttributeList);
+    free(si.lpAttributeList);
+    if (child_in) CloseHandle(child_in);
+    if (child_out) CloseHandle(child_out);
+    if (input) CloseHandle(input);
+    if (output) CloseHandle(output);
+    if (errors != INVALID_HANDLE_VALUE) CloseHandle(errors);
+    return provider->windows ? AI_CODEX_READY : AI_CODEX_UNAVAILABLE;
+}
+
+static DWORD WINAPI refresh_usage(void *unused)
+{
+    (void)unused;
+    AiUsage next = { .provider = {{ .name = L"Codex" }, { .name = L"Claude Code" }}, .count = 2 };
+    read_imports(&next);
+    next.codex = read_codex(&next.provider[0]);
+    AcquireSRWLockExclusive(&usage_lock);
+    if (next.codex == AI_CODEX_UNAVAILABLE && snapshot.provider[0].windows)
+        next.provider[0] = snapshot.provider[0];
+    snapshot = next;
+    ReleaseSRWLockExclusive(&usage_lock);
+    trace("ai usage: Codex state=%d windows=%d, Claude windows=%d, imported=%d",
+          next.codex, next.provider[0].windows, next.provider[1].windows, next.count - 2);
+    popup_invalidate();
+    return 0;
+}
+
+void ai_usage_request(bool force)
+{
+    ULONGLONG now = GetTickCount64();
+    AcquireSRWLockExclusive(&usage_lock);
+    if (!snapshot.busy && (!last_request || force || now - last_request >= AI_REFRESH_MS)) {
+        HANDLE thread = CreateThread(NULL, 0, refresh_usage, NULL, 0, NULL);
+        last_request = now;
+        if (thread) {
+            snapshot.busy = true;
+            CloseHandle(thread);
+        } else snapshot.codex = AI_CODEX_UNAVAILABLE;
+    }
+    ReleaseSRWLockExclusive(&usage_lock);
+}
+
+void ai_usage_snapshot(AiUsage *out)
+{
+    AcquireSRWLockShared(&usage_lock);
+    *out = snapshot;
+    ReleaseSRWLockShared(&usage_lock);
+}
+
+static bool save_claude(const AiUsageProvider *provider)
+{
+    wchar_t folder[PATH_CAP], path[PATH_CAP], tmp[PATH_CAP];
+    if (!ai_usage_path(NULL, folder) || !ai_usage_path(AI_CLAUDE_FILE, path)) return false;
+    if (!CreateDirectoryW(folder, NULL) && GetLastError() != ERROR_ALREADY_EXISTS) return false;
+    int length = swprintf(tmp, PATH_CAP, L"%ls.%lu.tmp", path, (unsigned long)GetCurrentProcessId());
+    if (length < 0 || length >= PATH_CAP) return false;
+    char json[416];
+    int n = snprintf(json, sizeof json, "{\"observedAt\":%lld,\"windows\":[", (long long)ai_usage_now());
+    for (int i = 0; i < provider->windows; i++) {
+        AiUsageWindow w = provider->window[i];
+        int wrote = snprintf(json+n, sizeof json-(size_t)n, "%s{\"windowDurationMins\":%d,\"usedPercent\":%.3f,\"resetsAt\":%lld}",
+                             i ? "," : "", w.minutes, w.used, (long long)w.reset_at);
+        if (wrote < 0 || (size_t)wrote >= sizeof json-(size_t)n) return false;
+        n += wrote;
+    }
+    memcpy(json+n, "]}", 2);
+    HANDLE file = CreateFileW(tmp, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (file == INVALID_HANDLE_VALUE) return false;
+    DWORD wrote;
+    bool ok = WriteFile(file, json, (DWORD)(n+2), &wrote, NULL) && wrote == (DWORD)(n+2);
+    CloseHandle(file);
+    ok = ok && MoveFileExW(tmp, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+    if (!ok) DeleteFileW(tmp);
+    return ok;
+}
+
+int ai_usage_claude_status(void)
+{
+    HANDLE input = GetStdHandle(STD_INPUT_HANDLE), output = GetStdHandle(STD_OUTPUT_HANDLE);
+    if (!input || input == INVALID_HANDLE_VALUE) return 1;
+    char *buf = malloc(AI_INPUT_LIMIT + 1);
+    if (!buf) return 1;
+    DWORD used = 0, bytes;
+    while (used < AI_INPUT_LIMIT && ReadFile(input, buf+used, AI_INPUT_LIMIT-used, &bytes, NULL) && bytes) used += bytes;
+    buf[used] = 0;
+    cJSON *json = cJSON_ParseWithLengthOpts(buf, (size_t)used+1, NULL, TRUE);
+    free(buf);
+    const cJSON *limits = field(json, "rate_limits");
+    AiUsageProvider provider = {0};
+    window_add(&provider, field(limits, "five_hour"), true, 300);
+    window_add(&provider, field(limits, "seven_day"), true, 10080);
+    window_add(&provider, field(limits, "spend_limit"), true, 0);
+    cJSON_Delete(json);
+    if (!provider.windows) return 0;
+    if (!save_claude(&provider)) return 1;
+    char line[128] = "Claude Code";
+    size_t len = strlen(line);
+    for (int i = 0; i < provider.windows; i++) {
+        AiUsageWindow w = provider.window[i];
+        const char *label = w.minutes == 300 ? "5h" : w.minutes == 10080 ? "7d" : "spend";
+        int n = snprintf(line+len, sizeof line-len, " | %s %d%% left", label, (int)lround(100.0-w.used));
+        if (n < 0 || (size_t)n >= sizeof line-len) break;
+        len += (size_t)n;
+    }
+    line[len++] = '\n';
+    if (output && output != INVALID_HANDLE_VALUE) WriteFile(output, line, (DWORD)len, &bytes, NULL);
+    return 0;
+}

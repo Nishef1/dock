@@ -129,6 +129,7 @@ set(LITEDOCK_SOURCES
   src/ui/menu.c
   src/system/audio.c
   src/system/media.c
+  src/system/ai_usage.c
   src/system/radios.c
   src/system/wifi.c
   src/system/display.c
