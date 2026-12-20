@@ -462,6 +462,32 @@ static unsigned icon_workers, announced_demand, icon_batch_loaded, icon_batch_pe
 static ULONGLONG icon_batch_start;
 static IconLoadTiming icon_batch_timing;
 
+bool launchpad_trim_idle_icons(void)
+{
+    size_t bytes = 0;
+    unsigned released = 0;
+    AcquireSRWLockExclusive(&icon_lock);
+    if (icon_workers) {
+        ReleaseSRWLockExclusive(&icon_lock);
+        return false;
+    }
+    for (int i = 0; i < ICON_CACHE; i++) {
+        IconSlot *slot = &icon_cache[i];
+        if (slot->state != ICON_READY || lp_icon_keep_idle(icon_clock, slot->touched)) continue;
+        for (int j = 0; j < slot->mips.levels; j++) {
+            const Image *im = &slot->mips.lv[j];
+            bytes += (size_t)im->w * (size_t)im->h * sizeof *im->px;
+        }
+        icon_free(&slot->mips);
+        slot->state = ICON_EMPTY;
+        released++;
+    }
+    if (released) ++icon_revision;
+    ReleaseSRWLockExclusive(&icon_lock);
+    if (released) trace("launchpad: released %u idle icon entries (%llu pixel bytes)", released, (unsigned long long)bytes);
+    return true;
+}
+
 static unsigned icons_version(void)
 {
     AcquireSRWLockShared(&icon_lock);
@@ -1726,6 +1752,7 @@ void launchpad_grid(void)
         }
     }
     layers_free(false);
+    app_launcher_closed();
     dock_background_changed();
     menubar_background_changed();
     open = false;

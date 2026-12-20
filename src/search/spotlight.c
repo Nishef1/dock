@@ -694,6 +694,7 @@ static void show_launcher(int mode)
     S.p = NULL;
     S.open = false;
     if (S.grid_requested) launchpad_grid();
+    else app_launcher_closed();
     app_wake();
 }
 

@@ -142,3 +142,17 @@ its maximum catalog capacity during discovery and compacts the final array
 before publishing it to readers. If compaction fails, it keeps the complete
 catalog. Neither optimization changes capture cadence, icon resolution, or UI
 settings.
+
+### Idle memory budget
+
+The idle target is less than 20 MiB of resident private memory for the dock
+and its own helper. The Windows smoke test also reports total working set
+and private commit separately; those numbers are not interchangeable.
+Measure both a cold launch and idle after using the launcher, preview, and
+settings. The target is not a limit on live glass or open panels, and the
+test does not discard Windows working-set pages to meet it.
+
+The preview releases its off-screen canvas and native Peek windows on close.
+Once the launcher or search has closed, the shared icon cache keeps the
+recently used entries for quick reopening and frees old decoded images.
+Neither cleanup changes the pixels, layout, or animation settings.

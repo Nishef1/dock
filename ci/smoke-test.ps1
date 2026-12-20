@@ -146,6 +146,17 @@ function WaitTaskbarVisibility([bool]$visible) {
     return $false
 }
 
+function MeasureDockMemory($phase) {
+    $helpers = @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $($p.Id) AND Name = 'dock.exe'" -ErrorAction SilentlyContinue)
+    $ids = @($p.Id) + @($helpers | ForEach-Object ProcessId)
+    $filter = ($ids | ForEach-Object { "IDProcess = $_" }) -join ' OR '
+    $rows = @(Get-CimInstance Win32_PerfRawData_PerfProc_Process -Filter $filter -ErrorAction SilentlyContinue)
+    $private = if ($rows.Count -eq $ids.Count) { ($rows | Measure-Object -Property WorkingSetPrivate -Sum).Sum } else { $null }
+    $p.Refresh()
+    $resident = if ($null -ne $private) { "{0:N2} MiB" -f ($private / 1MB) } else { "unavailable" }
+    "Memory budget ${phase}: family private working set ${resident}; dock total working set {0:N2} MiB; dock private commit {1:N2} MiB; helpers {2}" -f ($p.WorkingSet64 / 1MB), ($p.PrivateMemorySize64 / 1MB), $helpers.Count
+}
+
 function Diagnose($why) {
     "---- $why"
     if (Test-Path $env:LITEDOCK_TRACE) { "trace:"; Get-Content $env:LITEDOCK_TRACE }
@@ -323,6 +334,8 @@ $idle = $p.TotalProcessorTime.TotalMilliseconds - $cpu
 "Working set: {0:N1} MB, private memory: {1:N1} MB, CPU while idle for 3 s: {2:N0} ms" -f ($p.WorkingSet64 / 1MB), ($p.PrivateMemorySize64 / 1MB), $idle
 
 
+MeasureDockMemory "cold"
+
 if (Test-Path $ini) { SetIni "scope" "folders" }
 
 $np1 = Start-Process notepad.exe -PassThru
@@ -363,7 +376,9 @@ if ($preview) {
         $newX = [int]$handoff.Matches[0].Groups[1].Value
         [W]::SetCursorPos($newX, $previewY) | Out-Null
         Start-Sleep -Milliseconds 220
-        if (WinRect "LiteDockPreview") { Diagnose "The old preview stayed open over the Launchpad icon" }
+        if ([W]::FindWindow("LiteDockPreview", [IntPtr]::Zero) -ne [IntPtr]::Zero) {
+            Diagnose "The old preview window and its surface stayed allocated over the Launchpad icon"
+        }
         "Dock closed the old preview when hovering a different icon without windows."
         [W]::SetCursorPos($previewTileX, $previewY) | Out-Null
         Start-Sleep -Milliseconds 1700
@@ -393,8 +408,9 @@ if ($preview) {
         Shot "09b-window-spotlight" $null
         [W]::SetCursorPos(400, 300) | Out-Null
         Start-Sleep -Milliseconds 650
-        if ((WinRect "LiteDockWindowSpotlight") -or (WinRect "LiteDockPeekDesktop")) {
-            Diagnose "Window Peek did not hide both layers when the pointer left"
+        if ([W]::FindWindow("LiteDockWindowSpotlight", [IntPtr]::Zero) -ne [IntPtr]::Zero -or
+            [W]::FindWindow("LiteDockPeekDesktop", [IntPtr]::Zero) -ne [IntPtr]::Zero) {
+            Diagnose "Window Peek did not release both native windows after the preview closed"
         }
     } else { "Window spotlight unavailable on this runner" }
 
@@ -992,6 +1008,7 @@ Start-Sleep -Seconds 1
 if ((WinRect "LiteDockSettings") -or -not (Select-String -Path $env:LITEDOCK_TRACE -Pattern "dock: settings listed=0" -Quiet)) {
     Diagnose "Closing Settings did not remove its Dock entry"
 }
+MeasureDockMemory "warm-idle"
 $app = [W]::FindWindow("LiteDockApp", [IntPtr]::Zero)
 if ($app -eq [IntPtr]::Zero -or -not [W]::PostMessage($app, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)) {
     Diagnose "Could not close LiteDock normally"

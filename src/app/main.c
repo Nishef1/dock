@@ -14,6 +14,7 @@
 #include "edges.h"
 #include "search/index.h"
 #include "search/spotlight.h"
+#include "launchpad/launchpad.h"
 #include <shellapi.h>
 #include <shlobj.h>
 #include <dwmapi.h>
@@ -24,7 +25,7 @@
 
 App app;
 
-enum { T_SAVE = 1, T_RELOAD, T_BACKGROUND, T_GLASS, T_FULLSCREEN };
+enum { T_SAVE = 1, T_RELOAD, T_BACKGROUND, T_GLASS, T_FULLSCREEN, T_LAUNCHER_IDLE };
 #define HOTKEY_AUTOHIDE 1
 #define HOTKEY_SEARCH   2
 #define WM_OPEN_SEARCH  (WM_APP + 52)
@@ -45,6 +46,11 @@ static struct {
 } m;
 
 void app_wake(void) { m.wake = true; }
+
+void app_launcher_closed(void)
+{
+    if (m.wnd && !m.quitting) SetTimer(m.wnd, T_LAUNCHER_IDLE, 8000, NULL);
+}
 
 #define WM_SYSTEM_CHANGED (WM_APP + 50)
 #define WM_USAGE_CHANGED  (WM_APP + 51)
@@ -633,6 +639,9 @@ static LRESULT CALLBACK app_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         if (wp != T_GLASS) KillTimer(h, wp);
         if (wp == T_SAVE) save_now();
         else if (wp == T_RELOAD) app_reload();
+        else if (wp == T_LAUNCHER_IDLE) {
+            if (popup_any_open() || !launchpad_trim_idle_icons()) app_launcher_closed();
+        }
         else if (wp == T_FULLSCREEN) {
             m.overlap_pending = false;
             check_fullscreen();

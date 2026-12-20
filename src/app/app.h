@@ -20,6 +20,7 @@ typedef struct App {
 extern App app;
 
 void app_wake(void);
+void app_launcher_closed(void);
 void app_set_config(const Config *c);
 void app_reload(void);
 bool app_set_pin_icon(int entry, const wchar_t *path, const wchar_t *icon);

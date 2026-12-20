@@ -7,6 +7,11 @@
 
 int main(void)
 {
+    assert(lp_icon_keep_idle(200, 200));
+    assert(lp_icon_keep_idle(200, 177));
+    assert(!lp_icon_keep_idle(200, 176));
+    assert(lp_icon_keep_idle(3, ~0u - 3u));
+    assert(!lp_icon_keep_idle(3, ~0u - 21u));
     assert(lp_icon_start(0, 0, false));
     assert(!lp_icon_start(1, 1, true));
     assert(lp_icon_start(1, 2, true));

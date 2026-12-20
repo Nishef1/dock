@@ -213,15 +213,21 @@ static void unregister_thumbs(void)
 void preview_hide(void)
 {
     stop_peek();
-    if (!P.visible) return;
-    P.visible = false;
-    KillTimer(P.hwnd, TIMER_WATCH);
+    bool visible = P.visible;
+    P.visible = P.tracking = false;
+    HWND preview = P.hwnd, peek = P.peek, desktop = P.peek_desktop;
+    P.hwnd = P.peek = P.peek_desktop = NULL;
     unregister_thumbs();
-    ShowWindow(P.hwnd, SW_HIDE);
-    glass_free(&P.glass);
     P.n = 0;
-    dock_preview_closed();
-    app_wake();
+    if (preview) DestroyWindow(preview);
+    if (peek) DestroyWindow(peek);
+    if (desktop) DestroyWindow(desktop);
+    canvas_free(&P.cv);
+    glass_free(&P.glass);
+    if (visible) {
+        dock_preview_closed();
+        app_wake();
+    }
 }
 
 
