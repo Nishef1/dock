@@ -54,7 +54,10 @@ static void refresh_rows(void)
 {
     S.nrows = 0;
     AppHit apps[MAX_APPS];
-    int na = S.mode == SP_MODE_FILES || S.mode == SP_MODE_ACTIONS ? 0 : launchpad_find(S.query, apps, *S.query ? 4 : MAX_APPS, S.show_hidden);
+    int app_cap = S.query[0] ? 4 : MAX_APPS;
+    if (S.max_rows > 0 && app_cap > S.max_rows) app_cap = S.max_rows;
+    int na = S.mode == SP_MODE_FILES || S.mode == SP_MODE_ACTIONS ? 0 :
+             launchpad_find(S.query, apps, app_cap, S.show_hidden);
     for (int i = 0; i < na; i++) {
         Row *r = &S.rows[S.nrows++];
         memset(r, 0, sizeof *r);
@@ -334,8 +337,8 @@ static void draw(Popup *p, Ui *u)
     for (int i = 0; i < S.nrows; i++) {
         const Row *r = &S.rows[i];
         if (i == 0 || (i == S.napps && S.napps) ||
-            (empty && r->app && i > 0 && S.rows[i - 1].pinned != r->pinned)) {
-            const wchar_t *head = r->action ? L"Actions" : r->app ? (empty ? (r->pinned ? L"Pinned" : L"Recent apps") : L"Applications") : L"Files and Folders";
+            (empty && !S.show_hidden && r->app && i > 0 && S.rows[i - 1].pinned != r->pinned)) {
+            const wchar_t *head = r->action ? L"Actions" : r->app ? (empty ? (S.show_hidden ? L"Removed apps" : (r->pinned ? L"Pinned" : L"Recent apps")) : L"Applications") : L"Files and Folders";
             ui_draw_text(c, head, ox + 18.f * s, oy + (y + 12.f) * s, (int)lroundf(11.f * s), FW_SEMIBOLD, u->th.text2, UI_LEFT, 0.f);
             y += SP_SECTION_DIP;
         }
@@ -392,6 +395,11 @@ static void draw(Popup *p, Ui *u)
         ui_draw_text(c, message, ox + W*0.5f*s, oy + (y+20.f)*s,
                      (int)lroundf(13.f*s), FW_MEDIUM, u->th.text2, UI_CENTER, (W-32.f)*s);
         y += 40.f;
+    }
+    if (empty && S.show_hidden && !S.nrows) {
+        ui_draw_text(c, L"No removed apps", ox + W*0.5f*s, oy + (y+16.f)*s,
+                     (int)lroundf(13.f*s), FW_MEDIUM, u->th.text2, UI_CENTER, (W-28.f)*s);
+        y += 32.f;
     }
     if (S.nrows) y += 6.f;
     ui_separator(u, ox + 12.f*s, oy + y*s, (W-24.f)*s);

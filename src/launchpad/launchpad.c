@@ -685,6 +685,16 @@ static int by_hit(const void *a, const void *b)
     return usage ? usage : _wcsicmp(x->name, y->name);
 }
 
+static void keep_hit(AppHit *hits, int *count, int cap, const AppHit *candidate,
+                     int (*compare)(const void *, const void *))
+{
+    if (*count < cap) { hits[(*count)++] = *candidate; return; }
+    int worst = 0;
+    for (int i = 1; i < cap; i++)
+        if (compare(&hits[i], &hits[worst]) > 0) worst = i;
+    if (compare(candidate, &hits[worst]) < 0) hits[worst] = *candidate;
+}
+
 int launchpad_find(const wchar_t *query, AppHit *out, int cap, bool include_hidden)
 {
     if (cap <= 0) return 0;
@@ -701,8 +711,9 @@ int launchpad_find(const wchar_t *query, AppHit *out, int cap, bool include_hidd
     const bool tracking = L.usage_tracking;
     int (*compare)(const void *, const void *) = home ? by_home_hit : by_hit;
     AppHit *best = cache.best;
+    AppHit recent[ARRAYSIZE(cache.best)];
     if (cap > (int)ARRAYSIZE(cache.best)) cap = ARRAYSIZE(cache.best);
-    int n = 0;
+    int n = 0, nr = 0;
     EnterCriticalSection(&L.lock);
     if (cache.valid && cache.catalog == L.catalog_stamp && cache.policy == L.policy_stamp && cache.cap == cap &&
         cache.usage == L.usage_stamp && cache.tracking == tracking && cache.hidden == include_hidden && !wcscmp(cache.query, query)) {
@@ -723,7 +734,7 @@ int launchpad_find(const wchar_t *query, AppHit *out, int cap, bool include_hidd
         bool pinned = (policy & LP_RESULT_PIN) != 0;
         bool hidden = (policy & LP_RESULT_HIDE) != 0;
         LpUsage usage = home ? app_recent_usage(a, tracking) : a->usage;
-        if ((!include_hidden && hidden) || (home && !pinned && !usage.last && !hidden)) continue;
+        if (!lp_search_visible(home, include_hidden, hidden, pinned, usage.last)) continue;
         AppHit h = {0};
         wcscpy(h.name, a->name);
         wcscpy(h.path, a->path);
@@ -733,15 +744,18 @@ int launchpad_find(const wchar_t *query, AppHit *out, int cap, bool include_hidd
         h.hidden = hidden;
         h.launches = usage.launches;
         h.last = usage.last;
-        if (n < cap) best[n++] = h;
-        else {
-            int worst = 0;
-            for (int k = 1; k < n; k++) if (compare(&best[k], &best[worst]) > 0) worst = k;
-            if (compare(&h, &best[worst]) < 0) best[worst] = h;
-        }
+        if (home && !pinned) keep_hit(recent, &nr, cap, &h, compare);
+        else keep_hit(best, &n, cap, &h, compare);
     }
     LeaveCriticalSection(&L.lock);
     qsort(best, (size_t)n, sizeof best[0], compare);
+    if (home && nr) {
+        qsort(recent, (size_t)nr, sizeof recent[0], compare);
+        n = lp_home_pins(cap, n, nr);
+        if (nr > cap - n) nr = cap - n;
+        memcpy(best + n, recent, (size_t)nr * sizeof recent[0]);
+        n += nr;
+    }
     cache.valid = wcslen(query) < ARRAYSIZE(cache.query);
     if (cache.valid) wcscpy(cache.query, query);
     cache.hidden = include_hidden;

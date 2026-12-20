@@ -49,6 +49,18 @@ int main(void)
     assert(!lp_rank_match(LP_RECENT, never));
     assert(lp_rank_match(LP_FREQUENT, older));
     assert(!lp_rank_match(LP_FREQUENT, never));
+    assert(!lp_search_visible(true, true, false, true, 2));
+    assert(lp_search_visible(true, true, true, false, 0));
+    assert(!lp_search_visible(true, false, true, true, 0));
+    assert(!lp_search_visible(true, false, false, false, 0));
+    assert(lp_search_visible(false, true, false, false, 0));
+    assert(lp_home_pins(8, 12, 20) == 5);
+    assert(lp_home_pins(8, 12, 1) == 7);
+    assert(lp_home_pins(8, 0, 5) == 0);
+    assert(lp_home_pins(8, 3, 2) == 3);
+    assert(lp_home_pins(3, 6, 6) == 2);
+    assert(lp_home_pins(1, 1, 1) == 1);
+    assert(lp_home_pins(8, 12, 0) == 8);
     assert(lp_grid_fit(590, 91) == 6);
     assert(lp_grid_fit(800, 91) == 8);
     assert(lp_grid_fit(560, 84) == 6);
