@@ -743,6 +743,35 @@ if ($pt) {
     Start-Sleep -Milliseconds 550
     if (-not (WinRect "LiteDockPopup")) { Diagnose "Escape closed Spotlight instead of only its action menu" }
     "Spotlight Ctrl+K opened contextual app actions and Escape returned to Search."
+    $firstResult = Select-String -Path $env:LITEDOCK_TRACE -Pattern 'spotlight: first result LiteDockFixtureGame at (-?\d+) (-?\d+)' |
+        Select-Object -Last 1
+    if (-not $firstResult) { Diagnose "Spotlight did not locate the native-menu test result" }
+    $menuStart = @(Get-Content $env:LITEDOCK_TRACE).Count
+    [W]::RightClick([int]$firstResult.Matches[0].Groups[1].Value, [int]$firstResult.Matches[0].Groups[2].Value)
+    Start-Sleep -Milliseconds 550
+    $rightClickTrace = Get-Content $env:LITEDOCK_TRACE | Select-Object -Skip $menuStart
+    if (-not ($rightClickTrace -match 'spotlight: action menu for LiteDockFixtureGame')) {
+        Diagnose "Spotlight right-click did not open contextual actions for the selected app"
+    }
+    [System.Windows.Forms.SendKeys]::SendWait("w")
+    Start-Sleep -Milliseconds 200
+    [System.Windows.Forms.SendKeys]::SendWait("{ENTER}")
+    $nativeShown = $false
+    for ($attempt = 0; $attempt -lt 30; $attempt++) {
+        $native = [W]::FindWindow("#32768", [IntPtr]::Zero)
+        $nativeTrace = Get-Content $env:LITEDOCK_TRACE | Select-Object -Skip $menuStart
+        if ($native -ne [IntPtr]::Zero -and [W]::IsWindowVisible($native) -and
+            ($nativeTrace -match 'shell: native Windows options available')) {
+            $nativeShown = $true
+            break
+        }
+        Start-Sleep -Milliseconds 125
+    }
+    if (-not $nativeShown) { Diagnose "Spotlight right-click could not open live Windows shell options" }
+    Shot "27c-spotlight-windows-options" $area
+    [System.Windows.Forms.SendKeys]::SendWait("{ESC}")
+    Start-Sleep -Milliseconds 500
+    "Spotlight right-click opened the real Windows shell menu without selecting a native action."
     [System.Windows.Forms.SendKeys]::SendWait("{ENTER}")
     Start-Sleep -Milliseconds 600
     if (WinRect "LiteDockPopup") { Diagnose "Spotlight did not open the selected app" }

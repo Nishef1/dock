@@ -18,7 +18,7 @@
 #define MAX_FILES 8
 
 enum { SP_MODE_ALL, SP_MODE_APPS, SP_MODE_FILES, SP_MODE_ACTIONS };
-enum { SP_OPEN = 1, SP_PIN, SP_HIDE, SP_REVEAL, SP_ADMIN };
+enum { SP_OPEN = 1, SP_PIN, SP_HIDE, SP_REVEAL, SP_ADMIN, SP_WINDOWS };
 
 typedef struct Row {
     bool    app, dir, action, pinned, hidden;
@@ -31,6 +31,7 @@ static struct {
     POINT    context_at;
     Row      context_row;
     unsigned home_icon_rows;
+    bool row_position_logged;
     Popup   *p;
     wchar_t  query[128];
     wchar_t  asked[128];
@@ -209,13 +210,15 @@ static void result_menu(Popup *p)
     if (!m) return;
     Row *r = &S.context_row;
     Item target = {0};
-    if (r->app) {
-        target.kind = ITEM_APP;
+    if (!r->action) {
+        if (r->app) target.kind = ITEM_APP;
         wcsncpy(target.path, r->path, ARRAYSIZE(target.path) - 1);
         wcsncpy(target.label, r->name, ARRAYSIZE(target.label) - 1);
-        item_resolve(&target);
+        if (r->app) item_resolve(&target);
     }
     AppendMenuW(m, MF_STRING, SP_OPEN, L"Open\tEnter");
+    if (spotlight_windows_options(r->action, target.path))
+        AppendMenuW(m, MF_STRING, SP_WINDOWS, L"Windows options…");
     if (r->app && apps_can_run_as_admin(&target))
         AppendMenuW(m, MF_STRING, SP_ADMIN, L"Run as administrator");
     if (!r->app && !r->action)
@@ -233,6 +236,11 @@ static void result_menu(Popup *p)
     DestroyMenu(m);
     if (choice == SP_OPEN && open_row(r, false)) p->done = true;
     else if (choice == SP_REVEAL && open_row(r, true)) p->done = true;
+    else if (choice == SP_WINDOWS) {
+        if (!apps_windows_menu(&target, p->hwnd, pt))
+            MessageBoxW(p->hwnd, L"Windows does not provide a shortcut menu for this item.",
+                        L"Search", MB_OK | MB_ICONINFORMATION);
+    }
     else if (choice == SP_ADMIN && apps_run_as_admin(&target, p->hwnd)) {
         launchpad_note_launch(r->path);
         p->done = true;
@@ -267,6 +275,7 @@ static void draw(Popup *p, Ui *u)
     u->nchars = 0;
     if (wcscmp(S.query, S.asked) || previous_mode != S.mode) {
         wcscpy(S.asked, S.query);
+        S.row_position_logged = false;
         S.home_icon_rows = 0;
         S.sel = 0;
         if (S.query[0] && app.cfg.sr_enabled && (S.mode == SP_MODE_ALL || S.mode == SP_MODE_FILES)) index_query(S.query);
@@ -343,6 +352,13 @@ static void draw(Popup *p, Ui *u)
             y += SP_SECTION_DIP;
         }
         float rx = ox + 8.f * s, ry = oy + y * s, rw = (W - 16.f) * s, rh = SP_ROW_DIP * s;
+        if (i == 0 && S.query[0] && !S.row_position_logged &&
+            GetEnvironmentVariableW(L"LITEDOCK_TRACE", NULL, 0)) {
+            POINT center = {(LONG)(rx + rw*0.25f), (LONG)(ry + rh*0.5f)};
+            ClientToScreen(p->hwnd, &center);
+            trace("spotlight: first result %ls at %ld %ld", r->name, center.x, center.y);
+            S.row_position_logged = true;
+        }
         bool inside = ui_inside(u, rx, ry, rw, rh);
         if (inside && moved) S.sel = i;
         bool sel = i == S.sel;

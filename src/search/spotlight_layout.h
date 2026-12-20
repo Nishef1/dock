@@ -2,12 +2,18 @@
 #define LITEDOCK_SPOTLIGHT_LAYOUT_H
 
 #include <stdbool.h>
+#include <wchar.h>
 
 #define SP_FIELD_DIP 56.f
 #define SP_FILTER_DIP 32.f
 #define SP_ROW_DIP 38.f
 #define SP_SECTION_DIP 22.f
 #define SP_FOOTER_DIP 34.f
+
+static inline bool spotlight_windows_options(bool internal_action, const wchar_t *path)
+{
+    return !internal_action && path && path[0] && !wcsstr(path, L"://");
+}
 
 static inline float spotlight_width(float work)
 {

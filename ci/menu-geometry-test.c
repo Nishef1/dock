@@ -15,6 +15,11 @@
 
 int main(void)
 {
+    assert(spotlight_windows_options(false, L"C:\\Apps\\Telegram.lnk"));
+    assert(spotlight_windows_options(false, L"shell:AppsFolder\\WindowsTerminal"));
+    assert(!spotlight_windows_options(false, L"steam://run/420"));
+    assert(!spotlight_windows_options(true, L"ms-settings:sound"));
+    assert(!spotlight_windows_options(false, L""));
     assert(spotlight_width(1920.f) == 600.f);
     assert(spotlight_width(640.f) == 600.f);
     assert(spotlight_width(320.f) == 288.f);

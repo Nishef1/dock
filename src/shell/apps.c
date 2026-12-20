@@ -661,6 +661,7 @@ bool apps_windows_menu(const Item *it, HWND owner, POINT pt)
         bool subclassed = (handler.extended || handler.base) &&
                           SetWindowSubclass(owner, shell_menu_messages, 1, (DWORD_PTR)&handler);
         SetForegroundWindow(owner);
+        trace("shell: native Windows options available (%d items)", GetMenuItemCount(menu));
         UINT cmd = (UINT)TrackPopupMenuEx(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, owner, NULL);
         if (subclassed) RemoveWindowSubclass(owner, shell_menu_messages, 1);
         if (cmd > 0 && cmd <= (UINT)HRESULT_CODE(queried)) invoke_shell_verb(verbs, cmd - 1, owner, NULL);
