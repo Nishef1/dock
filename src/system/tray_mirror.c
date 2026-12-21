@@ -44,6 +44,7 @@ static struct {
     uint64_t request_id;
     bool right_click;
     POINT click_from;
+    POINT overflow_anchor;
     ULONGLONG click_at;
     wchar_t request_name[96];
     TrayMirrorEntry snapshot[TRAY_MIRROR_MAX];
@@ -374,7 +375,7 @@ static bool overflow_control(IUIAutomation *u, bool invoke_control, const wchar_
     return false;
 }
 
-static int overflow_count(IUIAutomation *u, HWND shell)
+static int overflow_count(IUIAutomation *u, HWND shell, HWND *popup)
 {
     DWORD explorer = 0;
     GetWindowThreadProcessId(shell, &explorer);
@@ -394,19 +395,39 @@ static int overflow_count(IUIAutomation *u, HWND shell)
             list = notify_items(u, bridge ? bridge : w, &n);
         }
         if (list) IUIAutomationElementArray_Release(list);
-        if (n > 0) return n;
+        if (n > 0) {
+            if (popup) *popup = w;
+            return n;
+        }
     }
     return 0;
 }
 
-static bool invoke_overflow(IUIAutomation *u, const wchar_t **status)
+static bool invoke_overflow(IUIAutomation *u, POINT anchor, const wchar_t **status)
 {
     HWND shell = FindWindowW(L"Shell_TrayWnd", NULL);
-    if (!u || !shell || overflow_count(u, shell) <= 0) {
+    HWND popup = NULL;
+    if (!u || !shell || overflow_count(u, shell, &popup) <= 0) {
         *status = L"No accessible hidden tray icons";
         return false;
     }
-    return overflow_control(u, true, status);
+    bool closing = IsWindowVisible(popup) != 0;
+    if (!overflow_control(u, true, status)) return false;
+    if (closing) return true;
+    for (int i = 0; i < 50 && !IsWindowVisible(popup); i++) Sleep(5);
+    RECT box;
+    MONITORINFO monitor = {.cbSize = sizeof monitor};
+    if (IsWindowVisible(popup) && GetWindowRect(popup, &box) &&
+        GetMonitorInfoW(MonitorFromPoint(anchor, MONITOR_DEFAULTTONEAREST), &monitor)) {
+        LONG width = box.right - box.left;
+        LONG x = anchor.x - width / 2;
+        if (x + width > monitor.rcMonitor.right) x = monitor.rcMonitor.right - width;
+        if (x < monitor.rcMonitor.left) x = monitor.rcMonitor.left;
+        if (SetWindowPos(popup, NULL, x, anchor.y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE))
+            return true;
+    }
+    *status = L"Could not position hidden icons below the menu bar";
+    return false;
 }
 
 static bool context_input_current(POINT from, ULONGLONG at)
@@ -577,7 +598,7 @@ static int scan_items(IUIAutomation *u, HWND shell, TrayMirrorEntry *out, int li
     if (!u) return 0;
     report->dpi = win_dpi(shell);
     if (refresh) {
-        int hidden = overflow_count(u, shell);
+        int hidden = overflow_count(u, shell, NULL);
         const wchar_t *status;
         report->has_overflow = tray_overflow_available(hidden > 0 && overflow_control(u, false, &status), hidden);
     }
@@ -727,6 +748,7 @@ static DWORD WINAPI work(void *unused)
         wchar_t name[96];
         wcscpy(name, T.request_name);
         bool overflow = T.open_overflow;
+        POINT anchor = T.overflow_anchor;
         bool refresh = T.refresh && !click && !overflow;
         if (refresh) T.refresh = false;
         T.open_overflow = false;
@@ -745,7 +767,7 @@ static DWORD WINAPI work(void *unused)
         bool clicked = false;
         TrayDiagnostics report = {0};
         if (click && right_click) report.context = CONTEXT_NO_ITEM;
-        bool opened = !overflow || invoke_overflow(u, &report.overflow);
+        bool opened = !overflow || invoke_overflow(u, anchor, &report.overflow);
         int n = refresh || click
             ? scan(u, shell, view, limit, refresh, click, name, right_click, from, at, &clicked, &report) : 0;
         if (overflow) trace("tray mirror: Explorer overflow invoked %d", (int)opened);
@@ -842,11 +864,12 @@ static void request_click(const TrayMirrorEntry *item, bool right)
 void tray_mirror_invoke(const TrayMirrorEntry *item) { request_click(item, false); }
 void tray_mirror_open_context(const TrayMirrorEntry *item) { request_click(item, true); }
 
-void tray_mirror_open_overflow(void)
+void tray_mirror_open_overflow(POINT anchor)
 {
     AcquireSRWLockExclusive(&lock);
     if (T.notify && T.has_overflow) {
         T.open_overflow = true;
+        T.overflow_anchor = anchor;
         wake_locked();
     }
     ReleaseSRWLockExclusive(&lock);

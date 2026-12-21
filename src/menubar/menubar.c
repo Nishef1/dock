@@ -2155,7 +2155,10 @@ static LRESULT CALLBACK bar_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         int x = GET_X_LPARAM(lp), i = hit(x);
         if (i >= 0 && b.el[i].kind == EL_MEDIA && x >= media_close_x(&b.el[i])-10.f*b.s) dismiss_media();
         else if (i >= 0 && b.el[i].kind == EL_TRAY_APP) tray_mirror_invoke(&b.tray[b.el[i].index]);
-        else if (i >= 0 && b.el[i].kind == EL_TRAY_OVERFLOW) tray_mirror_open_overflow();
+        else if (i >= 0 && b.el[i].kind == EL_TRAY_OVERFLOW) {
+            POINT anchor = {(LONG)lroundf(b.el[i].x + b.el[i].w * .5f), b.win_h + (LONG)lroundf(4.f * b.s)};
+            if (ClientToScreen(h, &anchor)) tray_mirror_open_overflow(anchor);
+        }
         else if (i >= 0 && (b.el[i].kind == EL_WORKSPACE || b.el[i].kind == EL_WORKSPACE_ADD)) workspace_click(&b.el[i], (POINT){GET_X_LPARAM(lp), GET_Y_LPARAM(lp)});
         else open_element(i);
         return 0;
