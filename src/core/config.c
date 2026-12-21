@@ -208,7 +208,7 @@ const Setting kSettings[] = {
     METRIC_COLOR(5, "temperature", L"Temperature colour"),
     { "stats", "interval",          NULL,            SET_FLOAT, OFF(st_interval),        1000, 500,  5000, 100, "ms", NULL, NULL, L"Read every", GROUP_STATS },
     { "search", "enabled",          NULL,            SET_BOOL,  OFF(sr_enabled),         1,    0,    1,    1,  "",   NULL, NULL, L"Search files and apps", GROUP_SEARCH },
-    { "search", "windows_key",      NULL,            SET_BOOL,  OFF(sr_windows_key),     0,    0,    1,    1,  "",   NULL, NULL, L"Open Launcher with the Windows key", GROUP_SEARCH },
+    { "search", "windows_key",      NULL,            SET_BOOL,  OFF(sr_windows_key),     1,    0,    1,    1,  "",   NULL, NULL, L"Open Launcher with the Windows key", GROUP_SEARCH },
     { "search", "hotkey",           NULL,            SET_ENUM,  OFF(sr_hotkey),          0,    0,    3,    1,  "",
       "alt+space|ctrl+space|ctrl+alt+space|none", L"Alt+Space|Ctrl+Space|Ctrl+Alt+Space|None", L"Keyboard shortcut", GROUP_SEARCH },
     { "search", "scope",            NULL,            SET_ENUM,  OFF(sr_scope),           0,    0,    1,    1,  "",

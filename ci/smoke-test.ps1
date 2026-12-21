@@ -62,6 +62,7 @@ public static class W {
   [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr h);
   [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr other, int x, int y, int w, int hgt, uint flags);
   [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, int d, IntPtr e);
+  [DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, IntPtr extra);
   public static void Click(int x, int y) { SetCursorPos(x, y); System.Threading.Thread.Sleep(80); mouse_event(2, 0, 0, 0, IntPtr.Zero); mouse_event(4, 0, 0, 0, IntPtr.Zero); }
   public static void RightClick(int x, int y) { SetCursorPos(x, y); System.Threading.Thread.Sleep(80); mouse_event(8, 0, 0, 0, IntPtr.Zero); mouse_event(16, 0, 0, 0, IntPtr.Zero); }
   public static bool TrayOverflowVisible() {
@@ -801,8 +802,376 @@ MeasureDockMemory "before-launcher-home"
 
 $launcherHomePattern = "launcher: opened mode=0$"
 $previousLauncherOpens = @(Select-String -Path $env:LITEDOCK_TRACE -Pattern $launcherHomePattern).Count
+if (-not (Select-String -Path $ini -Pattern '^\s*windows_key\s*=\s*1\s*
+Start-Sleep -Milliseconds 650
+[System.Windows.Forms.SendKeys]::SendWait("LiteDockArrow")
+if (-not (WaitNoticeTrace "spotlight: first result LiteDockArrowA at")) {
+    Diagnose "Launcher did not find its keyboard test applications"
+}
+[System.Windows.Forms.SendKeys]::SendWait("{DOWN}{ENTER}")
+if (-not (WaitNoticeTrace "spotlight: opened LiteDockArrowB")) {
+    Diagnose "Arrow Down and Enter did not launch the second application"
+}
+Start-Sleep -Milliseconds 500
+MeasureDockMemory "after-launcher-home"
 Start-Process -FilePath $exe -ArgumentList "--launchpad" | Out-Null
-if (-not (WaitNoticeTrace $launcherHomePattern $previousLauncherOpens)) { Diagnose "The Launcher shortcut did not open the app home" }
+Start-Sleep -Milliseconds 650
+[System.Windows.Forms.SendKeys]::SendWait("^g")
+Start-Sleep -Seconds 4
+$launchPanel = WinRect "LiteDockPopup"
+if (-not $launchPanel) { Diagnose "Floating Launchpad did not open" }
+if ($launchPanel -and (($launchPanel.Right - $launchPanel.Left) -ge $screen.Width -or
+                     ($launchPanel.Bottom - $launchPanel.Top) -ge $screen.Height)) {
+    Diagnose "Floating Launchpad unexpectedly covered the full monitor"
+}
+Shot "20-launchpad" $null
+[System.Windows.Forms.SendKeys]::SendWait("{PGDN}{PGUP}")
+Start-Sleep -Milliseconds 600
+if ($p.HasExited) { throw "dock.exe crashed while switching Launchpad pages" }
+[System.Windows.Forms.SendKeys]::SendWait("note")
+Start-Sleep -Seconds 1
+Shot "21-launchpad-search" $null
+[System.Windows.Forms.SendKeys]::SendWait("{BACKSPACE 4}LiteDockFixtureGame")
+Start-Sleep -Seconds 1
+$launchHandle = [W]::FindWindow("LiteDockPopup", [IntPtr]::Zero)
+$launchScale = [W]::GetDpiForWindow($launchHandle) / 96.0
+[W]::RightClick([int]($launchPanel.Left + 260 * $launchScale),
+                [int]($launchPanel.Top + 126 * $launchScale))
+$fixtureMenu = $false
+for ($i = 0; $i -lt 30; $i++) {
+    $popups = [regex]::Matches([W]::Windows([uint32]$p.Id), "LiteDockPopup visible=True").Count
+    if ($popups -ge 2 -and
+        (Select-String -Path $env:LITEDOCK_TRACE -SimpleMatch "launchpad: context for LiteDockFixtureGame (category=Games)" -Quiet)) {
+        $fixtureMenu = $true
+        break
+    }
+    Start-Sleep -Milliseconds 130
+}
+if (-not $fixtureMenu) { Diagnose "Launchpad did not open a context menu for a game discovered in a custom folder" }
+"Launchpad showed a separate right-click menu for a game in a configured folder."
+[System.Windows.Forms.SendKeys]::SendWait("{ESC}")
+Start-Sleep -Milliseconds 450
+$beforeDrag = WinRect "LiteDockPopup"
+if (-not $beforeDrag) { Diagnose "The launcher closed when its app menu was dismissed" }
+$oldSpan = $beforeDrag.Right - $beforeDrag.Left
+$afterDrag = $null
+if ($oldSpan -gt 660 * $launchScale) {
+    $edgeX = [int]($beforeDrag.Right - 34 * $launchScale)
+    $edgeY = [int](($beforeDrag.Top + $beforeDrag.Bottom) / 2)
+    [W]::SetCursorPos($edgeX, $edgeY) | Out-Null
+    Start-Sleep -Milliseconds 160
+    [W]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero)
+    try {
+        if (-not (WaitNoticeTrace 'popup: resize captured axes=1,0')) {
+            Diagnose "Launcher did not capture the pointer on its right edge"
+        }
+        [W]::SetCursorPos([int]($edgeX - 38 * $launchScale), $edgeY) | Out-Null
+        for ($attempt = 0; $attempt -lt 24; $attempt++) {
+            $afterDrag = WinRect "LiteDockPopup"
+            if ($afterDrag -and ($afterDrag.Right - $afterDrag.Left) -le ($oldSpan - 40 * $launchScale)) { break }
+            Start-Sleep -Milliseconds 100
+        }
+    } finally {
+        [W]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero)
+    }
+    Start-Sleep -Milliseconds 380
+    $afterDrag = WinRect "LiteDockPopup"
+    if (-not $afterDrag -or ($afterDrag.Right - $afterDrag.Left) -gt ($oldSpan - 40 * $launchScale)) {
+        Diagnose "Dragging the floating launcher edge did not resize it"
+    }
+    "Launcher resized from an edge without closing."
+}
+$powerPanel = WinRect "LiteDockPopup"
+[W]::Click([int]($powerPanel.Right - 89 * $launchScale), [int]($powerPanel.Top + 61 * $launchScale))
+$powerOpen = $false
+for ($i = 0; $i -lt 20; $i++) {
+    if ([regex]::Matches([W]::Windows([uint32]$p.Id), "LiteDockPopup visible=True").Count -ge 2) {
+        $powerOpen = $true
+        break
+    }
+    Start-Sleep -Milliseconds 120
+}
+if (-not $powerOpen) { Diagnose "Launchpad Power menu did not open" }
+"Launchpad Power menu opened; no power action was selected."
+[System.Windows.Forms.SendKeys]::SendWait("{ESC}")
+Start-Sleep -Milliseconds 350
+[System.Windows.Forms.SendKeys]::SendWait("{ESC}")
+Start-Sleep -Milliseconds 600
+if ($p.HasExited) { throw "dock.exe crashed in Launchpad (code $($p.ExitCode))" }
+if ($afterDrag) {
+    Start-Process -FilePath $exe -ArgumentList "--launchpad" | Out-Null
+    Start-Sleep -Milliseconds 650
+    [System.Windows.Forms.SendKeys]::SendWait("^g")
+    Start-Sleep -Seconds 2
+    $reopenedLaunchpad = WinRect "LiteDockPopup"
+    if (-not $reopenedLaunchpad -or [Math]::Abs(($reopenedLaunchpad.Right - $reopenedLaunchpad.Left) -
+                                               ($afterDrag.Right - $afterDrag.Left)) -gt 3 * $launchScale) {
+        Diagnose "Launchpad did not retain its manually resized width"
+    }
+    "Launcher retained its resized width after closing and reopening."
+    [System.Windows.Forms.SendKeys]::SendWait("{ESC}")
+    Start-Sleep -Milliseconds 500
+}
+
+
+MeasureDockMemory "after-launcher-grid"
+Start-Sleep -Seconds 9
+if (-not (WaitNoticeTrace 'launchpad: isolated icon worker delivered [1-9][0-9]* icons and exited')) {
+    Diagnose "Launcher did not receive icons from the isolated Windows decoder"
+}
+$iconChildren = @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $($p.Id) AND Name = 'dock.exe'" |
+    Where-Object { $_.CommandLine -like '*--launcher-icon-worker*' })
+if ($iconChildren.Count) { Diagnose "An icon decoder stayed running after the launcher closed" }
+MeasureDockMemory "after-launcher-grid-idle"
+$pt = BarItem "search"
+if ($pt) {
+    [W]::Click($pt[0], $pt[1])
+    Start-Sleep -Seconds 1
+    $area = New-Object System.Drawing.Rectangle ([int]($screen.Width / 2 - 420)), ([int]($screen.Height * 0.18)), 840, 700
+    Shot "27-spotlight-empty" $area
+    $launcherRequest = [W]::RegisterWindowMessage("LiteDock.OpenSettings")
+    $launcherOwner = [W]::FindWindow("LiteDockApp", [IntPtr]::Zero)
+    foreach ($request in 1, 2, 1, 2) {
+        if (-not [W]::PostMessage($launcherOwner, $launcherRequest, [IntPtr]$request, [IntPtr]::Zero)) {
+            Diagnose "Could not repeat the launcher request"
+        }
+    }
+    [System.Windows.Forms.SendKeys]::SendWait("LiteDockFixtureG")
+    Start-Sleep -Milliseconds 500
+    $searchBounds = WinRect "LiteDockPopup"
+    if (-not $searchBounds -or ($searchBounds.Right - $searchBounds.Left) -ge $screen.Width) {
+        Diagnose "Spotlight did not fit the monitor"
+    }
+    [System.Windows.Forms.SendKeys]::SendWait("^k")
+    if (-not (WaitNoticeTrace 'spotlight: action menu for LiteDockFixtureGame')) {
+        Diagnose "Spotlight Ctrl+K did not open actions for the selected app"
+    }
+    Shot "27b-spotlight-actions" $area
+    [System.Windows.Forms.SendKeys]::SendWait("{ESC}")
+    Start-Sleep -Milliseconds 550
+    if (-not (WinRect "LiteDockPopup")) { Diagnose "Escape closed Spotlight instead of only its action menu" }
+    "Spotlight Ctrl+K opened contextual app actions and Escape returned to Search."
+    $firstResult = Select-String -Path $env:LITEDOCK_TRACE -Pattern 'spotlight: first result LiteDockFixtureGame at (-?\d+) (-?\d+)' |
+        Select-Object -Last 1
+    if (-not $firstResult) { Diagnose "Spotlight did not locate the native-menu test result" }
+    $menuStart = @(Get-Content $env:LITEDOCK_TRACE).Count
+    [W]::RightClick([int]$firstResult.Matches[0].Groups[1].Value, [int]$firstResult.Matches[0].Groups[2].Value)
+    Start-Sleep -Milliseconds 550
+    $rightClickTrace = Get-Content $env:LITEDOCK_TRACE | Select-Object -Skip $menuStart
+    if (-not ($rightClickTrace -match 'spotlight: action menu for LiteDockFixtureGame')) {
+        Diagnose "Spotlight right-click did not open contextual actions for the selected app"
+    }
+    MeasureDockMemory "before-native-menu"
+    [System.Windows.Forms.SendKeys]::SendWait("w")
+    Start-Sleep -Milliseconds 200
+    [System.Windows.Forms.SendKeys]::SendWait("{ENTER}")
+    $nativeShown = $false
+    for ($attempt = 0; $attempt -lt 30; $attempt++) {
+        $native = [W]::FindWindow("#32768", [IntPtr]::Zero)
+        $nativeTrace = Get-Content $env:LITEDOCK_TRACE | Select-Object -Skip $menuStart
+        if ($native -ne [IntPtr]::Zero -and [W]::IsWindowVisible($native) -and
+            ($nativeTrace -match 'shell: native Windows options available')) {
+            $nativeShown = $true
+            break
+        }
+        Start-Sleep -Milliseconds 125
+    }
+    if (-not $nativeShown) { Diagnose "Spotlight right-click could not open live Windows shell options" }
+    Shot "27c-spotlight-windows-options" $area
+    [System.Windows.Forms.SendKeys]::SendWait("{ESC}")
+    Start-Sleep -Milliseconds 500
+    MeasureDockMemory "after-native-menu"
+    "Spotlight right-click opened the real Windows shell menu without selecting a native action."
+    [System.Windows.Forms.SendKeys]::SendWait("{ENTER}")
+    Start-Sleep -Milliseconds 600
+    if (WinRect "LiteDockPopup") { Diagnose "Spotlight did not open the selected app" }
+    [W]::Click($pt[0], $pt[1])
+    if (-not (WaitNoticeTrace 'spotlight: home frequent LiteDockFixtureGame native-icon')) {
+        Diagnose "Spotlight did not show the launched application with its full name and icon"
+    }
+    [System.Windows.Forms.SendKeys]::SendWait("LiteDockFixtureG")
+    Start-Sleep -Milliseconds 350
+    [System.Windows.Forms.SendKeys]::SendWait("^p")
+    Start-Sleep -Milliseconds 350
+    [System.Windows.Forms.SendKeys]::SendWait("{ESC}")
+    Start-Sleep -Milliseconds 500
+    [W]::Click($pt[0], $pt[1])
+    if (-not (WaitNoticeTrace 'spotlight: home pinned LiteDockFixtureGame native-icon')) {
+        Diagnose "Spotlight did not preserve the pinned application and its icon"
+    }
+    "Spotlight reopened with the launched app name and native icon, then displayed the same pinned app."
+    [System.Windows.Forms.SendKeys]::SendWait("note")
+    Start-Sleep -Seconds 2
+    Shot "28-spotlight-note" $area
+    [System.Windows.Forms.SendKeys]::SendWait("{DOWN}")
+    Start-Sleep -Milliseconds 400
+    Shot "29-spotlight-down" $area
+    [System.Windows.Forms.SendKeys]::SendWait("^3")
+    Start-Sleep -Milliseconds 300
+    if (-not (Select-String -Path $env:LITEDOCK_TRACE -Pattern 'spotlight: browse mode=3' -Quiet)) {
+        Diagnose "Spotlight Ctrl+3 did not switch to Actions"
+    }
+    [System.Windows.Forms.SendKeys]::SendWait("{ESC}")
+    Start-Sleep -Milliseconds 600
+    if ($p.HasExited) { throw "dock.exe crashed in Spotlight (code $($p.ExitCode))" }
+}
+[System.Windows.Forms.SendKeys]::SendWait("% ")
+Start-Sleep -Seconds 1
+[System.Windows.Forms.SendKeys]::SendWait("readme")
+Start-Sleep -Seconds 2
+Shot "30-spotlight-hotkey" (New-Object System.Drawing.Rectangle ([int]($screen.Width / 2 - 420)), ([int]($screen.Height * 0.18)), 840, 700)
+[System.Windows.Forms.SendKeys]::SendWait("{ESC}")
+Start-Sleep -Milliseconds 600
+Get-Content $env:LITEDOCK_TRACE | Where-Object { $_ -match "launchpad|preview|weather|edges|index|search|spotlight|stats|tray" }
+Stop-Process -Id $np1.Id, $np2.Id -Force -ErrorAction SilentlyContinue
+
+MeasureDockMemory "after-search"
+SetIni "show_unpinned_windows" "0"
+Start-Sleep -Milliseconds 800
+Start-Process -FilePath $exe -ArgumentList "--settings" | Out-Null
+Start-Sleep -Seconds 2
+$set = WinRect "LiteDockSettings"
+if (-not $set) { Diagnose "Settings window did not open" }
+if (-not (Select-String -Path $env:LITEDOCK_TRACE -Pattern "dock: settings listed=1" -Quiet)) {
+    Diagnose "Settings window was not shown in Dock with unpinned apps disabled"
+}
+MeasureDockMemory "settings-open"
+Shot "05-settings" (Pad $set 8)
+$settingsWindow = [W]::FindWindow("LiteDockSettings", [IntPtr]::Zero)
+[W]::SetForegroundWindow($settingsWindow) | Out-Null
+[System.Windows.Forms.SendKeys]::SendWait("^fspace between dock icons")
+Start-Sleep -Milliseconds 600
+Shot "32-settings-search" (Pad $set 8)
+$spacingPattern = '(?ms)^\[dock\](?:(?!^\[).)*?^[ \t]*spacing[ \t]*=[ \t]*([0-9]+(?:\.[0-9]+)?)[ \t]*\r?$'
+$invariant = [System.Globalization.CultureInfo]::InvariantCulture
+$spacingBefore = [regex]::Match((Get-Content -Raw $ini), $spacingPattern)
+if (-not $spacingBefore.Success) { Diagnose "Could not read the starting Dock icon spacing" }
+$spacingExpected = [double]::Parse($spacingBefore.Groups[1].Value, $invariant) + 1
+[System.Windows.Forms.SendKeys]::SendWait("{TAB}{RIGHT}")
+Start-Sleep -Milliseconds 1600
+$spacingAfter = [regex]::Match((Get-Content -Raw $ini), $spacingPattern)
+if (-not $spacingAfter.Success -or
+    [math]::Abs([double]::Parse($spacingAfter.Groups[1].Value, $invariant) - $spacingExpected) -gt 0.001) {
+    Diagnose "Keyboard did not adjust Dock icon spacing after settings search"
+}
+[System.Windows.Forms.SendKeys]::SendWait("{ESC}")
+$dpiScale = [Math]::Max(1.0, ([W]::GetDpiForWindow($settingsWindow) / 96.0))
+[W]::SetWindowPos($settingsWindow, [IntPtr]::Zero, 0, 0, [int](500*$dpiScale), [int](410*$dpiScale), 0x16) | Out-Null
+Start-Sleep -Milliseconds 500
+$smallSettings = WinRect "LiteDockSettings"
+if (-not $smallSettings) { Diagnose "Settings disappeared during resize" }
+Shot "33-settings-compact" (Pad $smallSettings 8)
+SetIni "notice_position" "bottom-right"
+SetIni "notice_direction" "left"
+Start-Sleep -Milliseconds 700
+[System.Windows.Forms.SendKeys]::SendWait("^fpreview notification")
+Start-Sleep -Milliseconds 300
+[System.Windows.Forms.SendKeys]::SendWait("{TAB}{ENTER}")
+Start-Sleep -Milliseconds 400
+$notice = WinRect "LiteDockNotice"
+if (-not $notice) { Diagnose "Notification preview did not open from Settings" }
+if ($notice.Top -lt $screen.Height / 2 -or $notice.Left -lt $screen.Width / 2) {
+    Diagnose "Notification preview did not use the saved bottom-right position"
+}
+if ([W]::GetForegroundWindow() -ne $settingsWindow) { Diagnose "Notification banner took keyboard focus" }
+Shot "34-notification-preview" (Pad $notice 10)
+[System.Windows.Forms.SendKeys]::SendWait("{ESC}")
+[System.Windows.Forms.SendKeys]::SendWait("^fcopy tray diagnostics")
+Start-Sleep -Milliseconds 300
+[System.Windows.Forms.SendKeys]::SendWait("{TAB}{ENTER}")
+Start-Sleep -Milliseconds 250
+$trayReport = Get-Clipboard -Raw
+if ($trayReport -notmatch '^Dock tray diagnostics' -or $trayReport -notmatch 'Artwork:' -or
+    $trayReport -notmatch 'Right-click:') { Diagnose "Copy Tray Diagnostics did not copy a report" }
+[System.Windows.Forms.SendKeys]::SendWait("{ESC}")
+
+
+if (Test-Path $ini) {
+    SetIni "theme" "dark"
+    SetIni "position" "left"
+    Start-Sleep -Seconds 3
+    Shot "22-left-dark" (New-Object System.Drawing.Rectangle 0, 0, 300, $screen.Height)
+    Shot "23-menubar-dark" (New-Object System.Drawing.Rectangle 0, 0, $screen.Width, 60)
+    SetIni "position" "bottom"
+    SetIni "style" "frosted"
+    Start-Sleep -Seconds 3
+    Shot "24-frosted-dark" $bottom
+    $set = WinRect "LiteDockSettings"
+    if ($set) { Shot "31-settings-dark" (Pad $set 8) }
+    if ($p.HasExited) { throw "dock.exe exited after a settings change (code $($p.ExitCode))" }
+}
+
+[W]::SetCursorPos(400, 300) | Out-Null
+Start-Sleep -Seconds 2
+$p.Refresh()
+$cpu = $p.TotalProcessorTime.TotalMilliseconds
+Start-Sleep -Seconds 10
+$p.Refresh()
+$idle = $p.TotalProcessorTime.TotalMilliseconds - $cpu
+"Later: working set {0:N1} MB, private memory {1:N1} MB, CPU while idle for 10 s: {2:N0} ms ({3:N2}% of one core)" -f ($p.WorkingSet64 / 1MB), ($p.PrivateMemorySize64 / 1MB), $idle, ($idle / 100)
+
+[W]::SetForegroundWindow($settingsWindow) | Out-Null
+[System.Windows.Forms.SendKeys]::SendWait("%{F4}")
+Start-Sleep -Seconds 1
+if ((WinRect "LiteDockSettings") -or -not (Select-String -Path $env:LITEDOCK_TRACE -Pattern "dock: settings listed=0" -Quiet)) {
+    Diagnose "Closing Settings did not remove its Dock entry"
+}
+MeasureDockMemory "warm-idle"
+$app = [W]::FindWindow("LiteDockApp", [IntPtr]::Zero)
+if ($app -eq [IntPtr]::Zero -or -not [W]::PostMessage($app, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)) {
+    Diagnose "Could not close LiteDock normally"
+}
+if (-not $p.WaitForExit(8000)) { Diagnose "LiteDock did not exit after WM_CLOSE" }
+if ($p.ExitCode -ne 0) { throw "LiteDock exited with code $($p.ExitCode)" }
+if ($taskbarPresent) {
+    if ([W]::TaskbarAutoHide() -ne $taskbarWasAutoHidden) { throw "LiteDock did not restore Windows taskbar auto-hide" }
+    "Windows taskbar auto-hide enabled while LiteDock ran and restored on normal exit (prior=$taskbarWasAutoHidden)"
+}
+if (Test-Path $ini) { "dock.ini was created:"; Get-Content $ini | Select-Object -First 12 }
+
+if ($taskbarPresent -and [W]::IsWindowVisible([W]::FindWindow("Shell_TrayWnd", [IntPtr]::Zero))) {
+    $guardBaseline = [W]::TaskbarAutoHide()
+    SetIni "monitor" "primary"
+    SetIni "windows_taskbar_hide" "1"
+    try {
+        foreach ($force in @($false, $true)) {
+            $p = Start-Process -FilePath $exe -PassThru
+            if (-not (WaitTaskbarVisibility $false) -or $p.HasExited) {
+                Diagnose "Complete taskbar hide did not hide the Explorer taskbar"
+            }
+            [W]::SetCursorPos(($screen.Width / 2), ($screen.Height - 1)) | Out-Null
+            Start-Sleep -Milliseconds 700
+            if ([W]::IsWindowVisible([W]::FindWindow("Shell_TrayWnd", [IntPtr]::Zero))) {
+                Diagnose "Complete taskbar hide revealed the taskbar at the screen edge"
+            }
+            if ($force) {
+                Stop-Process -Id $p.Id -Force
+            } else {
+                $app = [W]::FindWindow("LiteDockApp", [IntPtr]::Zero)
+                if ($app -eq [IntPtr]::Zero -or -not [W]::PostMessage($app, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)) {
+                    Diagnose "Could not close LiteDock during taskbar guard verification"
+                }
+            }
+            if (-not $p.WaitForExit(8000) -or -not (WaitTaskbarVisibility $true) -or
+                [W]::TaskbarAutoHide() -ne $guardBaseline) {
+                Diagnose "Taskbar guard did not restore visibility and native auto-hide"
+            }
+            "Taskbar guard hid the taskbar at the screen edge and restored it after exit (forced=$force)"
+        }
+    } finally {
+        if ($p -and -not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+        SetIni "windows_taskbar_hide" "0"
+    }
+} else {
+    "Native taskbar was not visible; complete taskbar hide smoke test skipped."
+}
+ -Quiet)) {
+    Diagnose "The Windows key is not enabled by default"
+}
+[W]::keybd_event(0x5B, 0, 1, [IntPtr]::Zero)
+Start-Sleep -Milliseconds 80
+[W]::keybd_event(0x5B, 0, 3, [IntPtr]::Zero)
+if (-not (WaitNoticeTrace $launcherHomePattern $previousLauncherOpens)) { Diagnose "A standalone Windows key press did not open the Launcher" }
 Start-Sleep -Milliseconds 650
 [System.Windows.Forms.SendKeys]::SendWait("LiteDockArrow")
 if (-not (WaitNoticeTrace "spotlight: first result LiteDockArrowA at")) {
