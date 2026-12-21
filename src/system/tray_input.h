@@ -2,6 +2,7 @@
 #define LITEDOCK_TRAY_INPUT_H
 #include <stdint.h>
 #include <stdbool.h>
+#include <wchar.h>
 
 static inline bool tray_overflow_available(bool control_available, int hidden_items)
 {
@@ -16,6 +17,33 @@ static inline bool tray_pointer_stayed(long x, long y, long old_x, long old_y, u
 static inline bool tray_context_matches(uint64_t requested, uint64_t actual, bool caption_matches)
 {
     return requested && requested == actual && caption_matches;
+}
+
+typedef struct TrayArtworkKey {
+    uint64_t id;
+    const wchar_t *name;
+    long bounds[4];
+} TrayArtworkKey;
+
+static inline int tray_artwork_previous(const TrayArtworkKey *items, int count, int index,
+                                        const TrayArtworkKey *previous, int previous_count)
+{
+    const TrayArtworkKey *item = &items[index];
+    int candidate = -1;
+    int matching_names = 0;
+    for (int j = 0; j < previous_count; j++) {
+        if (wcscmp(item->name, previous[j].name)) continue;
+        if (item->id && item->id == previous[j].id) return j;
+        candidate = j;
+        matching_names++;
+    }
+    if (matching_names != 1 || !*item->name || !wcscmp(item->name, L"Windows tray app")) return -1;
+    const TrayArtworkKey *old = &previous[candidate];
+    for (int j = 0; j < count; j++)
+        if (j != index && (items[j].id == old->id || !wcscmp(items[j].name, item->name))) return -1;
+    for (int axis = 0; axis < 4; axis++)
+        if (item->bounds[axis] != old->bounds[axis]) return -1;
+    return candidate;
 }
 
 static inline bool tray_context_retry(bool issued, bool shell_visible, bool current)

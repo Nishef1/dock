@@ -50,6 +50,29 @@ static struct {
     TrayShrink shrink;
 } T;
 
+static TrayArtworkKey artwork_key(const TrayMirrorEntry *entry)
+{
+    RECT b = entry->bounds;
+    return (TrayArtworkKey){entry->id, entry->name, {b.left, b.top, b.right, b.bottom}};
+}
+
+static void restore_artwork(TrayMirrorEntry *view, int count, const TrayMirrorEntry *previous, int previous_count)
+{
+    TrayArtworkKey keys[TRAY_MIRROR_MAX], old[TRAY_MIRROR_MAX];
+    for (int i = 0; i < count; i++) keys[i] = artwork_key(&view[i]);
+    for (int j = 0; j < previous_count; j++) old[j] = artwork_key(&previous[j]);
+    for (int i = 0; i < count; i++) {
+        if (view[i].has_pixels) continue;
+        int j = tray_artwork_previous(keys, count, i, old, previous_count);
+        if (j < 0 || !previous[j].has_pixels || previous[j].size < 2) continue;
+        const TrayMirrorEntry *entry = &previous[j];
+        view[i].has_pixels = true;
+        view[i].size = entry->size;
+        view[i].lightness = entry->lightness;
+        memcpy(view[i].px, entry->px, sizeof view[i].px);
+    }
+}
+
 typedef struct Shot {
     HDC screen, dc;
     HBITMAP bmp;
@@ -739,19 +762,8 @@ static DWORD WINAPI work(void *unused)
             for (int i = 0; i < n; i++) signature = (signature ^ view[i].id) * UINT64_C(1099511628211);
             bool accept = tray_accept_snapshot(&T.shrink, report.authoritative,
                                                same_shell ? T.count : 0, n, signature);
-            if (accept && same_shell) for (int i = 0; i < n; i++) {
-                if (view[i].has_pixels) continue;
-                for (int j = 0; j < T.count; j++) {
-                    const TrayMirrorEntry *prev = &T.snapshot[j];
-                    if (prev->has_pixels && view[i].id == prev->id && !wcscmp(view[i].name, prev->name)) {
-                        view[i].has_pixels = true;
-                        view[i].size = prev->size;
-                        view[i].lightness = prev->lightness;
-                        memcpy(view[i].px, prev->px, sizeof view[i].px);
-                        break;
-                    }
-                }
-            }
+            if (accept && same_shell)
+                restore_artwork(view, n, T.snapshot, T.count);
             if (accept || !same_shell) {
                 if (!accept) n = 0;
                 bool has_overflow = accept && report.has_overflow;

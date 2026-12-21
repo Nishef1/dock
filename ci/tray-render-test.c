@@ -39,6 +39,29 @@ int main(void)
     assert(!tray_context_matches(7, 7, false));
     assert(!tray_context_matches(7, 8, true));
     assert(!tray_context_matches(0, 0, true));
+    const TrayArtworkKey reappeared[] = {
+        {24, L"NVIDIA", {100, 10, 125, 34}},
+        {34, L"Sound", {126, 10, 149, 34}}
+    };
+    TrayArtworkKey old[] = {
+        {12, L"NVIDIA", {100, 10, 125, 34}},
+        {34, L"Sound", {126, 10, 149, 34}},
+        {47, L"Backup", {150, 10, 174, 34}}
+    };
+    assert(tray_artwork_previous(reappeared, 2, 0, old, 3) == 0);
+    assert(tray_artwork_previous(reappeared, 2, 1, old, 3) == 1);
+    old[0].bounds[0]++;
+    assert(tray_artwork_previous(reappeared, 2, 0, old, 3) == -1);
+    old[0].bounds[0]--;
+    old[2].name = L"NVIDIA";
+    assert(tray_artwork_previous(reappeared, 2, 0, old, 3) == -1);
+    old[0].id = reappeared[0].id;
+    assert(tray_artwork_previous(reappeared, 2, 0, old, 3) == 0);
+    old[0].name = L"Different program";
+    assert(tray_artwork_previous(reappeared, 2, 0, old, 3) == -1);
+    const TrayArtworkKey unnamed[] = {{1, L"Windows tray app", {100, 10, 125, 34}}};
+    const TrayArtworkKey previous_unnamed[] = {{2, L"Windows tray app", {100, 10, 125, 34}}};
+    assert(tray_artwork_previous(unnamed, 1, 0, previous_unnamed, 1) == -1);
     assert(tray_context_retry(false, false, true));
     assert(!tray_context_retry(true, false, true));
     assert(!tray_context_retry(false, true, true));
