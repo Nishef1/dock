@@ -367,13 +367,59 @@ static bool mac_slider(int id, float x, float cy, float ww, float *t)
 }
 
 
-static float row_height(const Setting *s)
+static float row_control_width(const Setting *s)
 {
-    if (is_wide(s)) return 76.f;
-    if (w.compact && s->offset == offsetof(Config, weather_place)) return 94.f;
-    if (w.compact) return 67.f;
-    if (s->offset == offsetof(Config, weather_place)) return 64.f;
-    return 40.f;
+    if (is_wide(s)) return 0.f;
+    if (is_edit(s)) return s->type == SET_TEXT ? 220.f : 140.f;
+    if (is_font(s) || is_color(s) || is_display(s) || s->type == SET_ENUM) return 240.f;
+    if (s->type == SET_BOOL) return 36.f;
+    return 264.f;
+}
+
+static bool row_stacked(const Setting *s, float bw)
+{
+    return w.compact || is_wide(s) || s->offset == offsetof(Config, weather_place) ||
+           ui_text_w(s->title, px13(), FW_NORMAL) > bw - S(42.f + row_control_width(s));
+}
+
+static int row_title(const Setting *s, float x, float y, float available, bool paint)
+{
+    const wchar_t *text = s->title;
+    if (ui_text_w(text, px13(), FW_NORMAL) <= available) {
+        if (paint) ui_draw_text(w.u.c, text, x, y, px13(), FW_NORMAL,
+                                w.u.th.text, UI_LEFT, available);
+        return 1;
+    }
+    int lines = 0;
+    while (*text) {
+        wchar_t line[160];
+        size_t n = 0, last_space = 0;
+        while (text[n] && n + 1 < ARRAYSIZE(line)) {
+            if (text[n] == L' ') last_space = n;
+            line[n] = text[n];
+            line[n + 1] = 0;
+            if (n && ui_text_w(line, px13(), FW_NORMAL) > available) {
+                if (last_space) n = last_space;
+                break;
+            }
+            n++;
+        }
+        line[n] = 0;
+        if (paint) ui_draw_text(w.u.c, line, x, y + S(17.f * lines), px13(), FW_NORMAL,
+                                w.u.th.text, UI_LEFT, available);
+        lines++;
+        text += n;
+        while (*text == L' ') text++;
+    }
+    return lines;
+}
+
+static float row_height(const Setting *s, float bw)
+{
+    if (!row_stacked(s, bw)) return 40.f;
+    float wraps = 17.f * (row_title(s, 0.f, 0.f, bw - S(28.f), false) - 1);
+    if (s->offset == offsetof(Config, weather_place)) return 94.f + wraps;
+    return (is_wide(s) ? 76.f : 67.f) + wraps;
 }
 
 static void draw_row(int i, float bx, float y, float bw)
@@ -381,13 +427,13 @@ static void draw_row(int i, float bx, float y, float bw)
     Ui *u = &w.u;
     const Setting *s = &kSettings[i];
     float xl = bx + S(14), xr = bx + bw - S(14);
-    float cy = y + S(w.compact && !is_wide(s) ? 47.f : 20.f);
+    bool stacked = row_stacked(s, bw);
+    float label_width = stacked ? xr - xl : xr - xl - S(14.f + row_control_width(s));
+    int lines = row_title(s, xl, y + S(20.f), label_width, true);
+    float cy = y + S(stacked ? 47.f + 17.f * (lines - 1) : 20.f);
     int px = px13();
     Config cfg = app.cfg;
     float v = setting_get(&cfg, s);
-
-    ui_draw_text(u->c, s->title, xl, y + S(20), px, FW_NORMAL, u->th.text, UI_LEFT,
-                 is_wide(s) || w.compact ? xr - xl : (xr - xl) * 0.49f);
 
     if (is_font(s)) {
         const wchar_t *value = setting_text(&cfg, s);
@@ -443,9 +489,9 @@ static void draw_row(int i, float bx, float y, float bw)
         sync_field(i, slot);
         bool place = s->offset == offsetof(Config, weather_place);
         float fw, fx, fy;
-        if (is_wide(s)) { fx = xl; fw = xr - xl; fy = y + S(38); }
-        else if (place) { fw = S(220); fx = xr - fw - S(60); fy = cy - S(12); }
-        else { fw = s->type == SET_TEXT ? S(220) : S(140); fx = xr - fw; fy = cy - S(12); }
+        if (is_wide(s)) { fx = xl; fw = xr - xl; fy = cy - S(12); }
+        else if (place) { fx = xl; fw = xr - xl - S(60); fy = cy - S(12); }
+        else { fw = fminf(xr - xl, s->type == SET_TEXT ? S(220) : S(140)); fx = xr - fw; fy = cy - S(12); }
         if (s->offset == offsetof(Config, lp_folders) || s->offset == offsetof(Config, lp_game_folders)) {
             float bwid = button_w(L"Add Folder\x2026", GL_FOLDER, 0.f);
             fw -= bwid + S(8);
@@ -467,12 +513,12 @@ static void draw_row(int i, float bx, float y, float bw)
             if (mac_button(ID_FIND, xr - S(52), cy, L"Find", NULL, false, S(52))) w.act = ACT_FIND;
             const wchar_t *msg = w.place_msg[0] ? w.place_msg
                                  : L"Type a city and press Find, or enter latitude and longitude.";
-            ui_draw_text(u->c, msg, xl, y + S(w.compact ? 76.f : 47.f), (int)lroundf(S(11.5f)), FW_NORMAL, u->th.text2, UI_LEFT, xr - xl);
+            ui_draw_text(u->c, msg, xl, cy + S(25.f), (int)lroundf(S(11.5f)), FW_NORMAL, u->th.text2, UI_LEFT, xr - xl);
         }
     } else {
         wchar_t val[64];
         format_value(s, v, val, 64);
-        float vw = S(74), sw = w.compact ? fmaxf(S(90), (xr-xl) - S(90)) : S(180), sx = xr - vw - sw - S(10);
+        float vw = S(74), sw = stacked ? fmaxf(S(50), (xr-xl) - S(90)) : S(180), sx = xr - vw - sw - S(10);
         ui_draw_text(u->c, val, xr, cy, px, FW_NORMAL, u->th.text2, UI_RIGHT, 0.f);
         float t = (s->hi > s->lo) ? (v - s->lo) / (s->hi - s->lo) : 0.f;
         if (mac_slider(ID_CTRL0 + i, sx, cy, sw, &t)) {
@@ -518,7 +564,7 @@ static float draw_settings_box(float bx, float y, float bw, int part, const wcha
         y += S(23);
     }
     float h = 0.f;
-    for (int k = 0; k < n; k++) h += S(row_height(&kSettings[rows[k]]));
+    for (int k = 0; k < n; k++) h += S(row_height(&kSettings[rows[k]], bw));
     if (startup) h += S(40);
     if (sample) h += S(40);
     if (tray_copy || icons) h += S(40);
@@ -527,7 +573,7 @@ static float draw_settings_box(float bx, float y, float bw, int part, const wcha
     for (int k = 0; k < n; k++) {
         if (k) ui_separator(&w.u, bx + S(14), ry, bw - S(28));
         draw_row(rows[k], bx, ry, bw);
-        ry += S(row_height(&kSettings[rows[k]]));
+        ry += S(row_height(&kSettings[rows[k]], bw));
     }
     if (startup) {
         if (n) ui_separator(&w.u, bx + S(14), ry, bw - S(28));
@@ -1307,7 +1353,9 @@ void settings_open_group(int page)
 void settings_open(void)
 {
     if (w.wnd) {
-        ShowWindow(w.wnd, SW_RESTORE);
+        if (IsIconic(w.wnd)) ShowWindow(w.wnd, SW_RESTORE);
+        SetWindowPos(w.wnd, HWND_TOPMOST, 0, 0, 0, 0,
+                     SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
         SetForegroundWindow(w.wnd);
         return;
     }
@@ -1333,7 +1381,7 @@ void settings_open(void)
     DWORD style = WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_THICKFRAME | WS_CLIPCHILDREN;
     w.u.mx = w.u.my = -1e6f;
     w.app_sel = 0;
-    w.wnd = CreateWindowExW(WS_EX_APPWINDOW, L"LiteDockSettings", APP_NAME L" Settings", style,
+    w.wnd = CreateWindowExW(WS_EX_APPWINDOW | WS_EX_TOPMOST, L"LiteDockSettings", APP_NAME L" Settings", style,
                             (work.left + work.right - ww) / 2, (work.top + work.bottom - wh) / 2, ww, wh,
                             NULL, NULL, app.inst, NULL);
     if (!w.wnd) return;

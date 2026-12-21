@@ -36,8 +36,10 @@ static bool test_settings(const wchar_t *path)
     CHECK(config_load(path, &cfg, apps, &n, 4) && n == 3 && apps[1].separator);
     CHECK(cfg.sr_windows_key);
     CHECK(config_set(path, "search", "windows_key", L"0"));
+    CHECK(config_load(path, &cfg, apps, &n, 4) && cfg.sr_windows_key);
+    CHECK(config_set(path, "search", "launcher_windows_key", L"0"));
     CHECK(config_load(path, &cfg, apps, &n, 4) && !cfg.sr_windows_key);
-    CHECK(config_set(path, "search", "windows_key", L"1"));
+    CHECK(config_set(path, "search", "launcher_windows_key", L"1"));
     CHECK(config_load(path, &cfg, apps, &n, 4) && cfg.sr_windows_key && cfg.sr_hotkey == 0);
     CHECK(cfg.show_running);
     CHECK(config_set(path, "dock", "vscode_projects", L"D:\\Data"));
@@ -88,9 +90,9 @@ static bool test_settings(const wchar_t *path)
     CHECK(config_load(path, &cfg, apps, &n, 4) && cfg.mb_clock_position == 0);
     CHECK(config_set(path, "menubar", "clock_position", L"right"));
     CHECK(config_load(path, &cfg, apps, &n, 4) && cfg.mb_clock_position == 2);
-    CHECK((int)cfg.preview_delay == 800);
-    CHECK(cfg.bounce_height == 65.f && cfg.bounce_duration == 1050.f && cfg.bounce_count == 3.f);
-    CHECK(cfg.icon_size == 36.f && cfg.max_size == 43.f && cfg.tint == 14.f);
+    CHECK((int)cfg.preview_delay == 500);
+    CHECK(cfg.bounce_height == 80.f && cfg.bounce_duration == 1050.f && cfg.bounce_count == 4.f);
+    CHECK(cfg.icon_size == 36.f && cfg.max_size == 43.f && cfg.tint == 0.f && cfg.blur == 0.f && cfg.refraction == 60.f);
     CHECK(cfg.windows_taskbar_hide);
     CHECK(config_set(path, "dock", "icon_size", L"40"));
     CHECK(config_set(path, "dock", "windows_taskbar_hide", L"0"));

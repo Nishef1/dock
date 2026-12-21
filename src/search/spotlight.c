@@ -40,10 +40,10 @@ static struct {
     Popup   *p;
     wchar_t  query[128];
     wchar_t  asked[128];
-    wchar_t  pressed_path[300];
+    wchar_t  pressed_path[300], action_path[300];
     Row      rows[MAX_RESULTS];
     int      nrows, napps;
-    int      sel, mode, asked_mode, page, total_apps;
+    int      sel, mode, asked_mode, page, total_apps, action_focus;
     ULONGLONG file_query_after;
     bool     files_current;
     float    hover_x, hover_y;
@@ -457,7 +457,7 @@ static void file_time_text(FILETIME time, wchar_t text[48])
              date.wHour, date.wMinute, date.wSecond);
 }
 
-static void file_preview(Popup *p, Ui *u, const Row *r, float x, float y, float w, float height, int *budget)
+static void file_preview(Popup *p, Ui *u, const Row *r, float x, float y, float w, float height, int *budget, bool *enter)
 {
     float s = u->s;
     int px = (int)lroundf(12.f*s);
@@ -521,10 +521,13 @@ static void file_preview(Popup *p, Ui *u, const Row *r, float x, float y, float 
     float bw = (w-8.f*s)*.5f;
     for (int i = 0; i < rows*2; i++) {
         float bx = x+(i%2)*(bw+8.f*s), by = buttons+(i/2)*34.f*s;
-        canvas_rrect(u->c, bx, by, bw, 29.f*s, 8.f*s, u->th.tile, u->th.sep, s);
+        bool focused = i == S.action_focus;
+        canvas_rrect(u->c, bx, by, bw, 29.f*s, 8.f*s, focused ? u->th.tile_on : u->th.tile,
+                     focused ? u->th.accent : u->th.sep, s);
         if (u->pressed && ui_inside(u, bx, by, bw, 29.f*s)) wcscpy(S.pressed_path, r->path);
-        if (ui_row(u, 730+i, bx, by, bw, 29.f*s, NULL, names[i], NULL, false, true, false) &&
-            spotlight_same_target(S.pressed_path, r->path)) {
+        bool clicked = ui_row(u, 730+i, bx, by, bw, 29.f*s, NULL, names[i], NULL, false, true, false);
+        if ((clicked && spotlight_same_target(S.pressed_path, r->path)) || (focused && *enter)) {
+            *enter = false;
             result_command(p, r, commands[i], (POINT){(LONG)bx, (LONG)(by+29.f*s)});
             u->again = true;
         }
@@ -566,6 +569,7 @@ static void draw(Popup *p, Ui *u)
         S.pressed_path[0] = 0;
         S.home_icon_rows = 0;
         S.sel = S.page = 0;
+        S.action_focus = -1;
         bool files = S.query[0] && app.cfg.sr_enabled && (S.mode == SP_MODE_ALL || S.mode == SP_MODE_FILES);
         if (S.searching_files) index_query(L"");
         S.searching_files = false;
@@ -584,14 +588,31 @@ static void draw(Popup *p, Ui *u)
     bool action_key = (ctrl && u->key == 'K') || u->key == VK_APPS ||
                       (u->key == VK_F10 && (GetKeyState(VK_SHIFT) & 0x8000));
     if (ctrl && u->key == 'P' && S.nrows && !S.rows[S.sel].action) result_option(p, &S.rows[S.sel], LP_RESULT_PIN);
+    float results_height = S.max_rows*SP_ROW_DIP + 3.f*SP_SECTION_DIP;
+    bool show_actions = S.query[0] && S.nrows && W >= 540.f && results_height >= 175.f &&
+                        !S.rows[S.sel].app && !S.rows[S.sel].action;
+    int dx = (u->key == VK_RIGHT) - (u->key == VK_LEFT);
+    int dy = (u->key == VK_DOWN) - (u->key == VK_UP);
+    bool in_actions = show_actions && S.action_focus >= 0 &&
+                      spotlight_same_target(S.action_path, S.rows[S.sel].path);
+    if (!in_actions && S.action_focus >= 0) {
+        S.action_focus = -1;
+        enter = false;
+    }
+    if (show_actions && (in_actions || dx > 0)) {
+        int focus = spotlight_action_move(S.action_focus, results_height >= 240.f ? 6 : 2, dx, dy);
+        if (focus != S.action_focus) {
+            S.action_focus = focus;
+            if (focus >= 0) wcscpy(S.action_path, S.rows[S.sel].path);
+            trace("spotlight: file actions focus=%d", focus);
+        }
+    }
     if (grid) {
-        int dx = (u->key == VK_RIGHT) - (u->key == VK_LEFT);
-        int dy = (u->key == VK_DOWN) - (u->key == VK_UP);
         if (dx || dy) {
             int current = S.page*S.home_cap + S.sel;
             move_selection(spotlight_grid_move(current, S.total_apps, S.home_columns, dx, dy) - current);
         }
-    } else {
+    } else if (!in_actions) {
         if (u->key == VK_DOWN) move_selection(1);
         if (u->key == VK_UP) move_selection(-1);
     }
@@ -680,7 +701,10 @@ static void draw(Popup *p, Ui *u)
             S.row_position_logged = true;
         }
         bool inside = ui_inside(u, rx, ry, rw, rh);
-        if (inside && moved) S.sel = i;
+        if (inside && moved) {
+            S.sel = i;
+            S.action_focus = -1;
+        }
         bool sel = i == S.sel;
         if (sel) {
             canvas_rrect(c, rx, ry + 1.f*s, rw, rh - 2.f*s, 11.f*s, u->th.tile_on, rim, s);
@@ -712,7 +736,6 @@ static void draw(Popup *p, Ui *u)
         y += SP_ROW_DIP;
     }
 
-    float results_height = S.max_rows*SP_ROW_DIP + 3.f*SP_SECTION_DIP;
     if (preview) {
         const Row *r = &S.rows[S.sel];
         float height = results_height;
@@ -721,7 +744,7 @@ static void draw(Popup *p, Ui *u)
         float width = (W-list-32.f)*s, cx = x+(W-list)*.5f*s;
         canvas_fill_rect(c, x, oy+start*s, 1.f, (y-start)*s, u->th.sep);
         if (!r->app && !r->action && height >= 175.f) {
-            file_preview(p, u, r, x+16.f*s, oy+start*s, width, height, &budget);
+            file_preview(p, u, r, x+16.f*s, oy+start*s, width, height, &budget, &enter);
         } else {
             float size = fminf(96.f, height*.35f)*s;
             float center = cy-46.f*s;
@@ -802,7 +825,7 @@ static void draw(Popup *p, Ui *u)
         float action_right = ox + (W-10.f)*s;
         float action_left = action_right - ui_text_w(actions, footer_px, FW_MEDIUM) - 14.f*s;
         if (W >= (empty ? 410.f : 288.f))
-            ui_draw_text(c, L"Enter to open", action_left - 10.f*s, oy + (y+19.f)*s, footer_px,
+            ui_draw_text(c, S.action_focus >= 0 ? L"Enter to run" : L"Enter to open", action_left - 10.f*s, oy + (y+19.f)*s, footer_px,
                          FW_NORMAL, u->th.text2, UI_RIGHT, 105.f*s);
         bool tapped = ui_link(u, 713, action_right, oy + (y+19.f)*s, actions, footer_px, UI_RIGHT);
         if (!S.context_pending && (action_key || tapped)) {
@@ -846,6 +869,7 @@ static void show_launcher(void)
     memset(S.asked, 0, sizeof S.asked);
     S.pressed_path[0] = 0;
     S.nrows = S.napps = S.sel = S.page = S.total_apps = 0;
+    S.action_focus = -1;
     S.mode = S.asked_mode = SP_MODE_ALL;
     S.hover_x = S.hover_y = -1e9f;
     POINT pt;

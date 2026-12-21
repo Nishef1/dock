@@ -64,4 +64,14 @@ static inline float spotlight_result_name_width(float width, bool detail)
     return detail ? available * 0.59f : available;
 }
 
+static inline int spotlight_action_move(int focus, int count, int dx, int dy)
+{
+    if (count < 1 || focus >= count) return -1;
+    if (focus < 0) return dx > 0 ? 0 : -1;
+    if (dx < 0) return focus % 2 ? focus - 1 : -1;
+    if (dx > 0) return focus % 2 || focus + 1 >= count ? focus : focus + 1;
+    int next = focus + 2 * dy;
+    return next >= 0 && next < count ? next : focus;
+}
+
 #endif

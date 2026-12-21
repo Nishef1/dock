@@ -43,6 +43,7 @@ public static class W {
     return (SHAppBarMessage(4, ref data).ToUInt64() & 1) != 0;
   }
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll", EntryPoint="GetWindowLongW")] public static extern int GetWindowStyle(IntPtr h, int index);
   [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint direction);
   public static bool Above(IntPtr above, IntPtr below) {
     if (above == IntPtr.Zero || below == IntPtr.Zero) return false;
@@ -408,8 +409,8 @@ for ($x = $dock.Right - 20; $x -gt $dock.Left + 12 -and -not $preview; $x -= 17)
     [W]::SetCursorPos(400, 300) | Out-Null
     Start-Sleep -Milliseconds 150
     [W]::SetCursorPos($x, $previewY) | Out-Null
-    Start-Sleep -Milliseconds 570
-    if (WinRect "LiteDockPreview") { Diagnose "Window preview appeared before its 800 ms delay" }
+    Start-Sleep -Milliseconds 325
+    if (WinRect "LiteDockPreview") { Diagnose "Window preview appeared before its 500 ms delay" }
     Start-Sleep -Milliseconds 500
     $preview = WinRect "LiteDockPreview"
     if ($preview) { $previewTileX = $x }
@@ -802,7 +803,7 @@ MeasureDockMemory "before-launcher-home"
 
 $launcherHomePattern = "launcher: opened mode=0$"
 $previousLauncherOpens = @(Select-String -Path $env:LITEDOCK_TRACE -Pattern $launcherHomePattern).Count
-if (-not (Select-String -Path $ini -Pattern '^\s*windows_key\s*=\s*1\s*$' -Quiet)) {
+if (-not (Select-String -Path $ini -Pattern '^\s*launcher_windows_key\s*=\s*1\s*$' -Quiet)) {
     Diagnose "The Windows key is not enabled by default"
 }
 [W]::keybd_event(0x5B, 0, 1, [IntPtr]::Zero)
@@ -1044,6 +1045,9 @@ if (-not (Select-String -Path $env:LITEDOCK_TRACE -Pattern "dock: settings liste
 MeasureDockMemory "settings-open"
 Shot "05-settings" (Pad $set 8)
 $settingsWindow = [W]::FindWindow("LiteDockSettings", [IntPtr]::Zero)
+if (([W]::GetWindowStyle($settingsWindow, -20) -band 8) -eq 0) {
+    Diagnose "Dock Settings was not kept above ordinary windows"
+}
 [W]::SetForegroundWindow($settingsWindow) | Out-Null
 [System.Windows.Forms.SendKeys]::SendWait("^fspace between dock icons")
 Start-Sleep -Milliseconds 600

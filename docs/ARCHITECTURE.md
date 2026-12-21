@@ -228,3 +228,17 @@ federal holidays, including observed dates, follow
 [OPM's federal calendar](https://www.opm.gov/policy-data-oversight/pay-leave/federal-holidays/).
 U.S. federal and selected cultural occasions appear only in the text; state
 and local holidays are not included.
+
+
+### Settings and file actions
+
+The Dock Settings window stays above ordinary windows until closed or
+minimized. Rows allocate control width before laying out labels and
+move controls below long titles when necessary. File Search uses Right
+to enter the selected file's action grid, Left from its first column
+to return to results, and Enter to invoke the focused action.
+
+Liquid Glass honors a zero blur and tint with edge refraction intact.
+Text-bearing surfaces keep adaptive contrast. The current Windows
+key preference is `[search] launcher_windows_key` and defaults to on;
+the old `windows_key` entry no longer overrides that initial choice.

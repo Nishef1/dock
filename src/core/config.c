@@ -46,9 +46,9 @@ const Setting kSettings[] = {
     { "dock", "labels",             NULL,            SET_BOOL,  OFF(labels),             1,    0,    1,    1,  "",   NULL, NULL, L"App name above the hovered icon", GROUP_LOOK },
     { "dock", "indicators",         NULL,            SET_BOOL,  OFF(indicators),         1,    0,    1,    1,  "",   NULL, NULL, L"Dots under open apps", GROUP_LOOK },
 
-    { "dock", "tint",               NULL,            SET_FLOAT, OFF(tint),               14,   0,    100,  1,  "%",  NULL, NULL, L"Tint (how milky)", GROUP_GLASS },
-    { "dock", "blur",               NULL,            SET_FLOAT, OFF(blur),               6,    0,    40,   1,  "px", NULL, NULL, L"Blur", GROUP_GLASS },
-    { "dock", "refraction",         NULL,            SET_FLOAT, OFF(refraction),         80,   0,    100,  1,  "%",  NULL, NULL, L"Refraction at the edges", GROUP_GLASS },
+    { "dock", "tint",               NULL,            SET_FLOAT, OFF(tint),               0,   0,    100,  1,  "%",  NULL, NULL, L"Tint (how milky)", GROUP_GLASS },
+    { "dock", "blur",               NULL,            SET_FLOAT, OFF(blur),               0,    0,    40,   1,  "px", NULL, NULL, L"Blur", GROUP_GLASS },
+    { "dock", "refraction",         NULL,            SET_FLOAT, OFF(refraction),         60,   0,    100,  1,  "%",  NULL, NULL, L"Refraction at the edges", GROUP_GLASS },
     { "dock", "highlight",          NULL,            SET_FLOAT, OFF(highlight),          85,   0,    100,  1,  "%",  NULL, NULL, L"Specular highlights", GROUP_GLASS },
     { "dock", "glass_refresh",      NULL,            SET_FLOAT, OFF(glass_refresh),      400,  0,    3000, 50, "ms", NULL, NULL, L"Refresh what is behind the glass every", GROUP_GLASS },
 
@@ -65,9 +65,9 @@ const Setting kSettings[] = {
       "hover|click", L"Hover|Click", L"Zoom trigger", GROUP_MAGNIFY },
     { "dock", "fast_popups", NULL, SET_BOOL, OFF(fast_popups), 1, 0, 1, 1, "", NULL, NULL, L"Open menus before capturing glass", GROUP_ANIM },
     { "dock", "bounce",             NULL,            SET_BOOL,  OFF(bounce),             1,    0,    1,    1,  "",   NULL, NULL, L"Bounce while an app opens", GROUP_ANIM },
-    { "dock", "bounce_height",      NULL,            SET_FLOAT, OFF(bounce_height),      65,   0,    150,  5,  "%",  NULL, NULL, L"Bounce height", GROUP_ANIM },
+    { "dock", "bounce_height",      NULL,            SET_FLOAT, OFF(bounce_height),      80,   0,    150,  5,  "%",  NULL, NULL, L"Bounce height", GROUP_ANIM },
     { "dock", "bounce_duration",    NULL,            SET_FLOAT, OFF(bounce_duration),    1050,  200,  3000, 50, "ms", NULL, NULL, L"Bounce duration", GROUP_ANIM },
-    { "dock", "bounce_count",       NULL,            SET_FLOAT, OFF(bounce_count),       3,    1,    5,    1,  "",   NULL, NULL, L"Bounces", GROUP_ANIM },
+    { "dock", "bounce_count",       NULL,            SET_FLOAT, OFF(bounce_count),       4,    1,    5,    1,  "",   NULL, NULL, L"Bounces", GROUP_ANIM },
     { "dock", "fade_speed",         NULL,            SET_FLOAT, OFF(fade_speed),         320,  40,  1500, 10,  "ms", NULL, NULL, L"Icons appear and leave in", GROUP_ANIM },
     { "dock", "hide_speed",         NULL,            SET_FLOAT, OFF(hide_speed),         320,  40,  1500, 10,  "ms", NULL, NULL, L"Auto-hide slides in", GROUP_ANIM },
 
@@ -165,7 +165,7 @@ const Setting kSettings[] = {
 
     { "dock", "previews",           NULL,            SET_BOOL,  OFF(previews),           1,    0,    1,    1,  "",   NULL, NULL, L"Window previews on hover", GROUP_BEHAVIOUR },
     { "dock", "preview_peek", NULL, SET_BOOL, OFF(preview_peek), 1, 0, 1, 1, "", NULL, NULL, L"Spotlight a hovered window preview", GROUP_BEHAVIOUR },
-    { "dock", "preview_hover_delay",      "preview_delay",            SET_FLOAT, OFF(preview_delay),      800,  0,    5000, 50, "ms", NULL, NULL, L"Preview hover delay", GROUP_BEHAVIOUR },
+    { "dock", "preview_hover_delay",      "preview_delay",            SET_FLOAT, OFF(preview_delay),      500,  0,    5000, 50, "ms", NULL, NULL, L"Preview hover delay", GROUP_BEHAVIOUR },
     { "dock", "scroll_cycle",       NULL,            SET_BOOL,  OFF(scroll_cycle),       1,    0,    1,    1,  "",   NULL, NULL, L"Scroll over an icon to cycle its windows", GROUP_BEHAVIOUR },
     { "dock", "launchpad_icon",     NULL,            SET_BOOL,  OFF(launchpad_icon),     1,    0,    1,    1,  "",   NULL, NULL, L"Launchpad icon in the dock", GROUP_LAUNCHPAD },
     { "dock", "launchpad_width", NULL, SET_FLOAT, OFF(lp_width), 790, 540, 1160, 10, "px", NULL, NULL, L"Floating width", GROUP_LAUNCHPAD },
@@ -208,7 +208,7 @@ const Setting kSettings[] = {
     METRIC_COLOR(5, "temperature", L"Temperature colour"),
     { "stats", "interval",          NULL,            SET_FLOAT, OFF(st_interval),        1000, 500,  5000, 100, "ms", NULL, NULL, L"Read every", GROUP_STATS },
     { "search", "enabled",          NULL,            SET_BOOL,  OFF(sr_enabled),         1,    0,    1,    1,  "",   NULL, NULL, L"Search files and apps", GROUP_SEARCH },
-    { "search", "windows_key",      NULL,            SET_BOOL,  OFF(sr_windows_key),     1,    0,    1,    1,  "",   NULL, NULL, L"Open Launcher with the Windows key", GROUP_SEARCH },
+    { "search", "launcher_windows_key",      NULL,            SET_BOOL,  OFF(sr_windows_key),     1,    0,    1,    1,  "",   NULL, NULL, L"Open Launcher with the Windows key", GROUP_SEARCH },
     { "search", "hotkey",           NULL,            SET_ENUM,  OFF(sr_hotkey),          0,    0,    3,    1,  "",
       "alt+space|ctrl+space|ctrl+alt+space|none", L"Alt+Space|Ctrl+Space|Ctrl+Alt+Space|None", L"Keyboard shortcut", GROUP_SEARCH },
     { "search", "scope",            NULL,            SET_ENUM,  OFF(sr_scope),           0,    0,    1,    1,  "",
