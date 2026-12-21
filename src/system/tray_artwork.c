@@ -89,7 +89,7 @@ static const wchar_t *normal_path(const wchar_t *path)
     return !wcsncmp(path, L"\\\\?\\", 4) || !wcsncmp(path, L"\\??\\", 4) ? path + 4 : path;
 }
 
-static bool icon_location(HKEY key, TrayOwners *owners, RECT *rect)
+static bool icon_location(HKEY key, TrayOwners *owners, const wchar_t *path, RECT *rect)
 {
     NOTIFYICONIDENTIFIER icon = {.cbSize = sizeof icon};
     wchar_t guid[40];
@@ -99,9 +99,8 @@ static bool icon_location(HKEY key, TrayOwners *owners, RECT *rect)
         return Shell_NotifyIconGetRect(&icon, rect) == S_OK;
     icon.guidItem = GUID_NULL;
     bytes = sizeof icon.uID;
-    wchar_t path[PATH_CAP];
     if (RegGetValueW(key, NULL, L"UID", RRF_RT_REG_DWORD, NULL, &icon.uID, &bytes) != ERROR_SUCCESS ||
-        !registry_path(key, path)) return false;
+        !path[0]) return false;
     if (!owners->ready) collect_paths(owners);
     bool found = false;
     for (int i = 0; i < owners->count; i++) {
@@ -172,8 +171,9 @@ int tray_cached_artwork(TrayMirrorEntry *entries, int count)
         return 0;
     TrayOwners *owners = calloc(1, sizeof *owners);
     unsigned matches[TRAY_MIRROR_MAX] = {0};
-    wchar_t keys[TRAY_MIRROR_MAX][64] = {0};
     int loaded = 0;
+    bool hidden = false;
+    for (int i = 0; i < count; i++) hidden |= entries[i].hidden;
     if (owners) for (DWORD i = 0; i < 512; i++) {
         wchar_t key_name[64];
         DWORD chars = ARRAYSIZE(key_name);
@@ -181,31 +181,41 @@ int tray_cached_artwork(TrayMirrorEntry *entries, int count)
         HKEY key;
         if (RegOpenKeyExW(root, key_name, 0, KEY_QUERY_VALUE, &key) != ERROR_SUCCESS) continue;
         RECT rect;
-        bool found = icon_location(key, owners, &rect);
+        wchar_t path[PATH_CAP], tip[96] = {0};
+        DWORD bytes = sizeof tip;
+        if (hidden) RegGetValueW(key, NULL, L"InitialTooltip", RRF_RT_REG_SZ | RRF_ZEROONFAILURE, NULL, tip, &bytes);
+        if (!registry_path(key, path)) path[0] = 0;
+        bool found = icon_location(key, owners, path, &rect);
         RegCloseKey(key);
-        if (!found) continue;
+        wchar_t *base = PathFindFileNameW(path);
+        PathRemoveExtensionW(base);
         int match = -1;
         for (int j = 0; j < count; j++) {
             RECT b = entries[j].bounds;
-            if (!tray_axis_matches(rect.left, rect.right, b.left, b.right) ||
-                !tray_axis_matches(rect.top, rect.bottom, b.top, b.bottom)) continue;
+            if (entries[j].hidden) {
+                if (!entries[j].name[0] || (_wcsicmp(entries[j].name, tip) && _wcsicmp(entries[j].name, base))) continue;
+            } else if (!found || !tray_axis_matches(rect.left, rect.right, b.left, b.right) ||
+                       !tray_axis_matches(rect.top, rect.bottom, b.top, b.bottom)) continue;
             if (match >= 0) { match = -1; break; }
             match = j;
         }
-        if (match >= 0 && ++matches[match] == 1) wcscpy(keys[match], key_name);
+        if (match >= 0) {
+            if (++matches[match] == 1) wcscpy(entries[match].key, key_name);
+            else entries[match].key[0] = 0;
+        }
     }
     free(owners);
     IWICImagingFactory *wic = NULL;
     for (int i = 0; i < count; i++) {
         if (entries[i].has_pixels || matches[i] != 1) continue;
         DWORD bytes;
-        if (RegGetValueW(root, keys[i], L"IconSnapshot", RRF_RT_REG_BINARY, NULL, NULL, &bytes) != ERROR_SUCCESS ||
+        if (RegGetValueW(root, entries[i].key, L"IconSnapshot", RRF_RT_REG_BINARY, NULL, NULL, &bytes) != ERROR_SUCCESS ||
             !bytes || bytes > MAX_ICON_PNG) continue;
         if (!wic && FAILED(CoCreateInstance(&CLSID_WICImagingFactory, NULL, CLSCTX_INPROC_SERVER,
                                             &IID_IWICImagingFactory, (void **)&wic))) break;
         BYTE *png = malloc(bytes);
         if (!png) break;
-        if (RegGetValueW(root, keys[i], L"IconSnapshot", RRF_RT_REG_BINARY, NULL, png, &bytes) == ERROR_SUCCESS &&
+        if (RegGetValueW(root, entries[i].key, L"IconSnapshot", RRF_RT_REG_BINARY, NULL, png, &bytes) == ERROR_SUCCESS &&
             decode_icon(wic, png, bytes, &entries[i])) loaded++;
         free(png);
     }

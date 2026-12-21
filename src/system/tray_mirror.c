@@ -14,7 +14,6 @@ static const IID kAutomationIID = {0x30cbe57d,0xd9d0,0x452a,{0xab,0x13,0x7a,0xc5
 static const IID kAutomation2IID = {0x34723aff,0x0c9d,0x49d0,{0x98,0x96,0x7a,0xb5,0x2d,0xf8,0xcd,0x8a}};
 static const IID kElement3IID = {0x8471df34,0xaee0,0x4a01,{0xa7,0xde,0x7d,0xb9,0xaf,0x12,0xc2,0x96}};
 static const IID kInvokeIID = {0xfb377fbe,0x8ea6,0x46d5,{0x9c,0x73,0x64,0x99,0x64,0x2d,0x30,0x59}};
-static const IID kExpandIID = {0x619be086,0x1f4e,0x4ee4,{0xba,0xfa,0x21,0x01,0x28,0x73,0x87,0x30}};
 static const IID kLegacyIID = {0x828055ad,0x355b,0x4435,{0x86,0xd5,0x3b,0x51,0xc1,0x4a,0x9b,0x1b}};
 
 typedef enum ShotResult {
@@ -29,22 +28,22 @@ typedef enum ContextResult {
 typedef struct TrayDiagnostics {
     unsigned scans, dpi;
     int listed, visible, attempted, cached, outcomes[SHOT_COUNT];
-    const wchar_t *source, *overflow;
+    const wchar_t *source;
+    int hidden;
     ContextResult context;
-    bool authoritative, has_overflow;
+    bool authoritative;
 } TrayDiagnostics;
 
 static SRWLOCK lock = SRWLOCK_INIT;
 static struct {
     HWND notify, snapshot_shell;
     DWORD snapshot_pid;
-    int limit, count;
+    int count;
     unsigned epoch;
-    bool busy, refresh, has_overflow, open_overflow;
+    bool busy, refresh;
     uint64_t request_id;
     bool right_click;
     POINT click_from;
-    POINT overflow_anchor;
     ULONGLONG click_at;
     wchar_t request_name[96];
     TrayMirrorEntry snapshot[TRAY_MIRROR_MAX];
@@ -64,9 +63,11 @@ static void restore_artwork(TrayMirrorEntry *view, int count, const TrayMirrorEn
     for (int i = 0; i < count; i++) keys[i] = artwork_key(&view[i]);
     for (int j = 0; j < previous_count; j++) old[j] = artwork_key(&previous[j]);
     for (int i = 0; i < count; i++) {
-        if (view[i].has_pixels) continue;
+        if (view[i].has_pixels && view[i].key[0]) continue;
         int j = tray_artwork_previous(keys, count, i, old, previous_count);
-        if (j < 0 || !previous[j].has_pixels || previous[j].size < 2) continue;
+        if (j < 0) continue;
+        if (!view[i].key[0] && view[i].id == previous[j].id) wcscpy(view[i].key, previous[j].key);
+        if (view[i].has_pixels || !previous[j].has_pixels || previous[j].size < 2) continue;
         const TrayMirrorEntry *entry = &previous[j];
         view[i].has_pixels = true;
         view[i].size = entry->size;
@@ -183,6 +184,7 @@ static uint64_t runtime_id(IUIAutomationElement *e)
 }
 
 typedef struct Candidate {
+    bool hidden;
     RECT rect;
     IUIAutomationElement *element;
     uint64_t id;
@@ -192,6 +194,7 @@ typedef struct Candidate {
 static int by_position(const void *left, const void *right)
 {
     const Candidate *a = left, *b = right;
+    if (a->hidden != b->hidden) return a->hidden ? 1 : -1;
     if (a->rect.left != b->rect.left) return a->rect.left < b->rect.left ? -1 : 1;
     return a->rect.top < b->rect.top ? -1 : a->rect.top > b->rect.top;
 }
@@ -315,71 +318,12 @@ static bool invoke(IUIAutomationElement *e)
     return false;
 }
 
-static bool open_chevron(IUIAutomationElement *e)
+static IUIAutomationElementArray *overflow_items(IUIAutomation *u, HWND shell, int *count)
 {
-    IUIAutomationExpandCollapsePattern *p = NULL;
-    if (SUCCEEDED(IUIAutomationElement_GetCurrentPatternAs(e, UIA_ExpandCollapsePatternId, &kExpandIID, (void **)&p)) && p) {
-        enum ExpandCollapseState state;
-        HRESULT hr = IUIAutomationExpandCollapsePattern_get_CurrentExpandCollapseState(p, &state);
-        bool opened = SUCCEEDED(hr) && (state == ExpandCollapseState_Expanded ||
-                      (state != ExpandCollapseState_LeafNode && SUCCEEDED(IUIAutomationExpandCollapsePattern_Expand(p))));
-        IUIAutomationExpandCollapsePattern_Release(p);
-        if (opened) return true;
-    }
-    return invoke(e);
-}
-
-static bool overflow_control(IUIAutomation *u, bool invoke_control, const wchar_t **status)
-{
-    HWND shell = FindWindowW(L"Shell_TrayWnd", NULL);
-    *status = !u ? L"UI Automation unavailable" : L"Windows taskbar not found";
-    if (!u || !shell) return false;
-    HWND bridge = IsWindowVisible(shell) ? NULL : FindWindowExW(shell, NULL, bridge_class, NULL);
-    HWND root = bridge ? bridge : shell;
-    const struct {
-        PROPERTYID property;
-        const wchar_t *name;
-    } selectors[] = {
-        {UIA_NamePropertyId, L"Show Hidden Icons"},
-        {UIA_NamePropertyId, L"Show Hidden Icons Hide"},
-        {UIA_ClassNamePropertyId, L"SystemTray.ChevronIconView"},
-        {UIA_ClassNamePropertyId, L"ChevronIconView"},
-        {UIA_AutomationIdPropertyId, L"NotificationChevron"},
-    };
-    RECT area;
-    if (!GetWindowRect(shell, &area)) return false;
-    *status = L"Windows overflow button not available";
-    for (int i = 0; i < (int)ARRAYSIZE(selectors); i++) {
-        bool opened = false;
-        int count;
-        IUIAutomationElementArray *list = items(u, root, selectors[i].property, selectors[i].name, &count);
-        if (!list) continue;
-        for (int j = 0; j < count && !opened; j++) {
-            IUIAutomationElement *e = NULL;
-            if (FAILED(IUIAutomationElementArray_GetElement(list, j, &e)) || !e) continue;
-            BOOL enabled = FALSE, offscreen = TRUE;
-            RECT box, clip;
-            if (SUCCEEDED(IUIAutomationElement_get_CurrentIsEnabled(e, &enabled)) && enabled &&
-                SUCCEEDED(IUIAutomationElement_get_CurrentIsOffscreen(e, &offscreen)) && !offscreen &&
-                SUCCEEDED(IUIAutomationElement_get_CurrentBoundingRectangle(e, &box)) &&
-                IntersectRect(&clip, &box, &area) && EqualRect(&clip, &box)) {
-                opened = !invoke_control || open_chevron(e);
-                if (invoke_control)
-                    *status = opened ? L"Windows accepted the open request" : L"Windows did not accept the open request";
-            }
-            IUIAutomationElement_Release(e);
-        }
-        IUIAutomationElementArray_Release(list);
-        if (opened) return true;
-    }
-    return false;
-}
-
-static int overflow_count(IUIAutomation *u, HWND shell, HWND *popup)
-{
+    *count = 0;
     DWORD explorer = 0;
     GetWindowThreadProcessId(shell, &explorer);
-    if (!explorer) return 0;
+    if (!explorer) return NULL;
     const wchar_t *const classes[] = {L"TopLevelWindowForOverflowXamlIsland", L"NotifyIconOverflowWindow"};
     for (int i = 0; i < (int)ARRAYSIZE(classes); ++i) {
         HWND w = FindWindowW(classes[i], NULL);
@@ -394,40 +338,13 @@ static int overflow_count(IUIAutomation *u, HWND shell, HWND *popup)
             HWND bridge = FindWindowExW(w, NULL, bridge_class, NULL);
             list = notify_items(u, bridge ? bridge : w, &n);
         }
-        if (list) IUIAutomationElementArray_Release(list);
         if (n > 0) {
-            if (popup) *popup = w;
-            return n;
+            *count = n;
+            return list;
         }
+        if (list) IUIAutomationElementArray_Release(list);
     }
-    return 0;
-}
-
-static bool invoke_overflow(IUIAutomation *u, POINT anchor, const wchar_t **status)
-{
-    HWND shell = FindWindowW(L"Shell_TrayWnd", NULL);
-    HWND popup = NULL;
-    if (!u || !shell || overflow_count(u, shell, &popup) <= 0) {
-        *status = L"No accessible hidden tray icons";
-        return false;
-    }
-    bool closing = IsWindowVisible(popup) != 0;
-    if (!overflow_control(u, true, status)) return false;
-    if (closing) return true;
-    for (int i = 0; i < 50 && !IsWindowVisible(popup); i++) Sleep(5);
-    RECT box;
-    MONITORINFO monitor = {.cbSize = sizeof monitor};
-    if (IsWindowVisible(popup) && GetWindowRect(popup, &box) &&
-        GetMonitorInfoW(MonitorFromPoint(anchor, MONITOR_DEFAULTTONEAREST), &monitor)) {
-        LONG width = box.right - box.left;
-        LONG x = anchor.x - width / 2;
-        if (x + width > monitor.rcMonitor.right) x = monitor.rcMonitor.right - width;
-        if (x < monitor.rcMonitor.left) x = monitor.rcMonitor.left;
-        if (SetWindowPos(popup, NULL, x, anchor.y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE))
-            return true;
-    }
-    *status = L"Could not position hidden icons below the menu bar";
-    return false;
+    return NULL;
 }
 
 static bool context_input_current(POINT from, ULONGLONG at)
@@ -583,7 +500,7 @@ static void lease_end(TaskbarLease *lease)
     lease->active = false;
 }
 
-static int scan_items(IUIAutomation *u, HWND shell, TrayMirrorEntry *out, int limit, bool refresh, uint64_t click, const wchar_t *name, bool right_click, POINT from, ULONGLONG at, bool *clicked, TrayDiagnostics *report)
+static int scan_items(IUIAutomation *u, HWND shell, TrayMirrorEntry *out, bool refresh, uint64_t click, const wchar_t *name, bool right_click, POINT from, ULONGLONG at, bool *clicked, TrayDiagnostics *report)
 {
     RECT area = {0};
     if (!shell) {
@@ -597,33 +514,33 @@ static int scan_items(IUIAutomation *u, HWND shell, TrayMirrorEntry *out, int li
     report->source = u ? L"Incomplete Windows tray scan" : L"UI Automation unavailable";
     if (!u) return 0;
     report->dpi = win_dpi(shell);
-    if (refresh) {
-        int hidden = overflow_count(u, shell, NULL);
-        const wchar_t *status;
-        report->has_overflow = tray_overflow_available(hidden > 0 && overflow_control(u, false, &status), hidden);
-    }
     int total;
     IUIAutomationElementArray *list = taskbar_items(u, shell, on_display, &total);
     if (!list) {
         if (!shown) report->source = L"Hidden taskbar does not expose live tray buttons";
         return 0;
     }
-    report->listed = total;
+    int hidden;
+    IUIAutomationElementArray *extra = overflow_items(u, shell, &hidden);
+    report->listed = total + hidden;
+    report->hidden = hidden;
     bool complete = true;
-    Candidate found[32] = {0}, context_target = {0};
+    Candidate found[TRAY_MIRROR_MAX] = {0}, context_target = {0};
     bool context_onscreen = false;
     int n = 0;
-    for (int i = 0; i < total && (n < (int)ARRAYSIZE(found) || (right_click && !context_target.element)); i++) {
+    for (int i = 0; i < total + hidden && (n < (int)ARRAYSIZE(found) || (right_click && !context_target.element)); i++) {
         IUIAutomationElement *e = NULL;
-        if (FAILED(IUIAutomationElementArray_GetElement(list, i, &e)) || !e) {
+        bool overflow = i >= total;
+        IUIAutomationElementArray *source = overflow ? extra : list;
+        if (FAILED(IUIAutomationElementArray_GetElement(source, overflow ? i - total : i, &e)) || !e) {
             complete = false;
             continue;
         }
         BOOL off = TRUE;
         RECT b = {0}, clip;
-        bool readable = SUCCEEDED(IUIAutomationElement_get_CurrentIsOffscreen(e, &off)) &&
-                        (off || SUCCEEDED(IUIAutomationElement_get_CurrentBoundingRectangle(e, &b)));
-        bool in_tray = readable && !off && IntersectRect(&clip, &area, &b) && EqualRect(&clip, &b);
+        bool readable = overflow || (SUCCEEDED(IUIAutomationElement_get_CurrentIsOffscreen(e, &off)) &&
+                        (off || SUCCEEDED(IUIAutomationElement_get_CurrentBoundingRectangle(e, &b))));
+        bool in_tray = overflow || (readable && !off && IntersectRect(&clip, &area, &b) && EqualRect(&clip, &b));
         uint64_t id = (in_tray || (right_click && click)) ? runtime_id(e) : 0;
         if (!readable || (in_tray && !id)) complete = false;
         bool possible_context = right_click && click && click == id && !context_target.element;
@@ -634,6 +551,7 @@ static int scan_items(IUIAutomation *u, HWND shell, TrayMirrorEntry *out, int li
         BSTR caption = NULL;
         IUIAutomationElement_get_CurrentName(e, &caption);
         Candidate c = {0};
+        c.hidden = overflow;
         c.element = e;
         c.id = id;
         c.rect = b;
@@ -643,12 +561,13 @@ static int scan_items(IUIAutomation *u, HWND shell, TrayMirrorEntry *out, int li
             CompareStringOrdinal(name, -1, c.name, -1, TRUE) == CSTR_EQUAL)) {
             IUIAutomationElement_AddRef(e);
             context_target = c;
-            context_onscreen = on_display && in_tray;
+            context_onscreen = !overflow && on_display && in_tray;
         }
         if (in_tray && n < (int)ARRAYSIZE(found)) found[n++] = c;
         else IUIAutomationElement_Release(e);
     }
     IUIAutomationElementArray_Release(list);
+    if (extra) IUIAutomationElementArray_Release(extra);
     RECT current;
     report->authoritative = complete && shown == (IsWindowVisible(shell) != 0) &&
                             GetWindowRect(shell, &current) && EqualRect(&area, &current);
@@ -658,18 +577,20 @@ static int scan_items(IUIAutomation *u, HWND shell, TrayMirrorEntry *out, int li
     Shot shot = {0};
     bool use_shot = refresh && n > 0 && on_display && begin_shot(&shot);
     UINT dpi = report->dpi;
-    int result = refresh ? (n < limit ? n : limit) : 0;
-    report->visible = n;
+    int result = refresh ? n : 0;
+    report->visible = 0;
     report->attempted = result;
     int *shot_results = report->outcomes;
     for (int i = 0; i < n; i++) {
         Candidate *a = &found[i];
         if (i < result) {
             TrayMirrorEntry *x = &out[i];
+            x->hidden = a->hidden;
+            if (!a->hidden) report->visible++;
             x->id = a->id;
             x->bounds = a->rect;
             wcscpy(x->name, a->name);
-            if (use_shot) {
+            if (use_shot && !a->hidden) {
                 ShotResult shot_result = grab_icon(&shot, shell, a->rect, dpi, x);
                 shot_results[shot_result]++;
                 x->has_pixels = shot_result == SHOT_OK;
@@ -695,15 +616,15 @@ static int scan_items(IUIAutomation *u, HWND shell, TrayMirrorEntry *out, int li
     return result;
 }
 
-static int scan(IUIAutomation *u, HWND shell, TrayMirrorEntry *out, int limit, bool refresh, uint64_t click, const wchar_t *name, bool right_click, POINT from, ULONGLONG at, bool *clicked, TrayDiagnostics *report)
+static int scan(IUIAutomation *u, HWND shell, TrayMirrorEntry *out, bool refresh, uint64_t click, const wchar_t *name, bool right_click, POINT from, ULONGLONG at, bool *clicked, TrayDiagnostics *report)
 {
-    int result = scan_items(u, shell, out, limit, refresh, click, name, right_click, from, at, clicked, report);
+    int result = scan_items(u, shell, out, refresh, click, name, right_click, from, at, clicked, report);
     if (!click || !u || !shell ||
         !tray_context_retry(*clicked, shell_revealed(shell), !right_click || context_input_current(from, at))) return result;
     TaskbarLease lease = {0};
     lease_begin(&lease, shell, right_click, from, at);
     if (lease.active) {
-        result = scan_items(u, shell, out, limit, refresh, click, name, right_click, from, at, clicked, report);
+        result = scan_items(u, shell, out, refresh, click, name, right_click, from, at, clicked, report);
         if (!right_click && *clicked) Sleep(250);
         lease_end(&lease);
     }
@@ -733,25 +654,21 @@ static DWORD WINAPI work(void *unused)
     TrayMirrorEntry view[TRAY_MIRROR_MAX];
     for (;;) {
         AcquireSRWLockExclusive(&lock);
-        if (!T.notify || (!T.refresh && !T.request_id && !T.open_overflow)) {
+        if (!T.notify || (!T.refresh && !T.request_id)) {
             T.busy = false;
             ReleaseSRWLockExclusive(&lock);
             break;
         }
         HWND notify = T.notify;
         unsigned epoch = T.epoch;
-        int limit = T.limit;
         uint64_t click = T.request_id;
         bool right_click = T.right_click;
         POINT from = T.click_from;
         ULONGLONG at = T.click_at;
         wchar_t name[96];
         wcscpy(name, T.request_name);
-        bool overflow = T.open_overflow;
-        POINT anchor = T.overflow_anchor;
-        bool refresh = T.refresh && !click && !overflow;
+        bool refresh = T.refresh && !click;
         if (refresh) T.refresh = false;
-        T.open_overflow = false;
         T.request_id = 0;
         ReleaseSRWLockExclusive(&lock);
 
@@ -767,10 +684,8 @@ static DWORD WINAPI work(void *unused)
         bool clicked = false;
         TrayDiagnostics report = {0};
         if (click && right_click) report.context = CONTEXT_NO_ITEM;
-        bool opened = !overflow || invoke_overflow(u, anchor, &report.overflow);
         int n = refresh || click
-            ? scan(u, shell, view, limit, refresh, click, name, right_click, from, at, &clicked, &report) : 0;
-        if (overflow) trace("tray mirror: Explorer overflow invoked %d", (int)opened);
+            ? scan(u, shell, view, refresh, click, name, right_click, from, at, &clicked, &report) : 0;
         if (click) trace("tray mirror: click right=%d listed=%d visible=%d context=%d clicked=%d", (int)right_click, report.listed, report.visible, (int)report.context, (int)clicked);
         AcquireSRWLockExclusive(&lock);
         bool same_target = T.notify == notify && T.epoch == epoch;
@@ -779,11 +694,9 @@ static DWORD WINAPI work(void *unused)
             if (refresh) {
                 report.scans = T.report.scans + 1;
                 if (!report.context) report.context = T.report.context;
-                if (!report.overflow) report.overflow = T.report.overflow;
                 T.report = report;
             } else {
                 if (report.context) T.report.context = report.context;
-                if (report.overflow) T.report.overflow = report.overflow;
             }
         }
         if (refresh && same_target) {
@@ -799,10 +712,8 @@ static DWORD WINAPI work(void *unused)
                 restore_artwork(view, n, T.snapshot, T.count);
             if (accept || replaced) {
                 if (!accept) n = 0;
-                bool has_overflow = accept && report.has_overflow;
-                changed = T.has_overflow != has_overflow || T.count != n ||
+                changed = T.count != n ||
                           memcmp(view, T.snapshot, (size_t)n * sizeof view[0]) != 0;
-                T.has_overflow = has_overflow;
                 T.snapshot_shell = shell;
                 T.snapshot_pid = shell_pid;
                 T.count = n;
@@ -810,8 +721,8 @@ static DWORD WINAPI work(void *unused)
             }
         }
         ReleaseSRWLockExclusive(&lock);
-        if (same_target && (changed || click || overflow))
-            PostMessageW(notify, WM_TRAY_MIRROR, changed, (click && !clicked) || !opened);
+        if (same_target && (changed || click))
+            PostMessageW(notify, WM_TRAY_MIRROR, changed, click && !clicked);
     }
     if (u) IUIAutomation_Release(u);
     if (SUCCEEDED(co)) CoUninitialize();
@@ -828,17 +739,15 @@ static void wake_locked(void)
     }
 }
 
-void tray_mirror_request(HWND notify, int limit)
+void tray_mirror_request(HWND notify)
 {
-    if (!notify || limit <= 0) return;
+    if (!notify) return;
     AcquireSRWLockExclusive(&lock);
-    int max = limit < TRAY_MIRROR_MAX ? limit : TRAY_MIRROR_MAX;
-    if (T.notify != notify || T.limit != max) {
+    if (T.notify != notify) {
         T.epoch++;
         T.shrink.pending = false;
     }
     T.notify = notify;
-    T.limit = max;
     T.refresh = true;
     wake_locked();
     ReleaseSRWLockExclusive(&lock);
@@ -864,22 +773,14 @@ static void request_click(const TrayMirrorEntry *item, bool right)
 void tray_mirror_invoke(const TrayMirrorEntry *item) { request_click(item, false); }
 void tray_mirror_open_context(const TrayMirrorEntry *item) { request_click(item, true); }
 
-void tray_mirror_open_overflow(POINT anchor)
-{
-    AcquireSRWLockExclusive(&lock);
-    if (T.notify && T.has_overflow) {
-        T.open_overflow = true;
-        T.overflow_anchor = anchor;
-        wake_locked();
-    }
-    ReleaseSRWLockExclusive(&lock);
-}
-
-int tray_mirror_snapshot(TrayMirrorEntry *out, bool *has_overflow)
+int tray_mirror_snapshot(TrayMirrorEntry *out, int previous, bool *layout_changed)
 {
     AcquireSRWLockShared(&lock);
     int n = T.count;
-    *has_overflow = T.has_overflow;
+    *layout_changed = n != previous;
+    for (int i = 0; i < n && !*layout_changed; i++)
+        *layout_changed = out[i].id != T.snapshot[i].id || out[i].hidden != T.snapshot[i].hidden ||
+                          wcscmp(out[i].key, T.snapshot[i].key) != 0;
     memcpy(out, T.snapshot, (size_t)n * sizeof *out);
     ReleaseSRWLockShared(&lock);
     return n;
@@ -903,11 +804,11 @@ bool tray_mirror_copy_diagnostics(HWND owner)
     int n = swprintf(report, ARRAYSIZE(report),
                      L"Dock tray diagnostics\r\nSource: %ls; scans=%u; DPI=%u\r\n"
                      L"Items: listed=%d, visible=%d, mirrored=%d\r\n"
-                     L"Artwork: %d/%d live, %d from Explorer cache (bounds=%d, owner=%d, copy=%d, matte=%d)\r\nRight-click: %ls\r\nOverflow: %ls",
+                     L"Artwork: %d/%d live, %d from Explorer cache (bounds=%d, owner=%d, copy=%d, matte=%d)\r\nRight-click: %ls\r\nHidden: %d",
                      d.source ? d.source : L"No scan yet; check Show Windows tray apps", d.scans, d.dpi,
                      d.listed, d.visible, available, d.outcomes[SHOT_OK], d.attempted, d.cached, d.outcomes[SHOT_BOUNDS],
                      d.outcomes[SHOT_OWNER], d.outcomes[SHOT_COPY], d.outcomes[SHOT_MATTE], context[d.context],
-                     d.overflow ? d.overflow : L"Not attempted");
+                     d.hidden);
     if (n < 0) return false;
     return clipboard_set_text(owner, report);
 }
@@ -917,9 +818,8 @@ void tray_mirror_stop(bool clear)
     AcquireSRWLockExclusive(&lock);
     T.notify = NULL;
     T.epoch++;
-    T.refresh = T.open_overflow = false;
+    T.refresh = false;
     T.request_id = 0;
-    T.has_overflow = false;
     T.shrink.pending = false;
     if (clear) {
         T.count = 0;

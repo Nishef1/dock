@@ -79,10 +79,11 @@ int main(void)
     unsigned count = 0;
     for (int i = 0; i < size * size; i++) count += px[i] == 0xff3456abu;
     assert(count == 12u * 17u);
-    assert(!tray_overflow_available(false, 4));
-    assert(!tray_overflow_available(true, 0));
-    assert(!tray_overflow_available(true, -1));
-    assert(tray_overflow_available(true, 1));
+    assert(tray_on_bar(TRAY_AUTO, false, 0, 1));
+    assert(!tray_on_bar(TRAY_AUTO, true, 0, 1));
+    assert(!tray_on_bar(TRAY_AUTO, false, 1, 1));
+    assert(tray_on_bar(TRAY_BAR, true, 1, 1));
+    assert(!tray_on_bar(TRAY_PANEL, false, 0, 1));
     assert(!tray_shell_replaced(50, 21, 50, 21));
     assert(!tray_shell_replaced(50, 21, 0, 0));
     assert(!tray_shell_replaced(50, 21, 60, 0));

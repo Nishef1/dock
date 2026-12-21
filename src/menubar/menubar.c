@@ -18,6 +18,7 @@
 #include "shell/workspace_policy.h"
 #include "system/system.h"
 #include "system/tray_mirror.h"
+#include "system/tray_input.h"
 #include "ui/menu.h"
 #include "ui/notice.h"
 #include "ui/menu_geometry.h"
@@ -117,7 +118,10 @@ static struct {
     float  media_amount, media_velocity;
     TrayMirrorEntry tray[TRAY_MIRROR_MAX];
     int    tray_n;
-    bool   tray_overflow;
+    int    tray_hidden, tray_pref[TRAY_MIRROR_MAX];
+    bool   tray_panel[TRAY_MIRROR_MAX];
+    uint64_t tray_drag;
+    wchar_t tray_path[PATH_CAP];
     HWND   tray_shell;
     HWINEVENTHOOK tray_watch;
     bool   tray_change_pending;
@@ -772,6 +776,8 @@ static void draw_workspace(Canvas *c, const El *e, float h, Rgba ink, bool hot)
     }
 }
 
+static void tray_arrange(void);
+
 static void rebuild(void)
 {
     free_elements();
@@ -838,8 +844,10 @@ static void rebuild(void)
     }
     if (cfg()->mb_input) add(EL_INPUT, b.lang, true, 0, false);
     if (cfg()->mb_tray_apps) {
-        for (int i = b.tray_n - 1; i >= 0; i--) add(EL_TRAY_APP, L"", true, i, false);
-        if (b.tray_overflow) add(EL_TRAY_OVERFLOW, GL_DOWN, true, 0, true);
+        tray_arrange();
+        for (int i = b.tray_n - 1; i >= 0; i--)
+            if (!b.tray_panel[i]) add(EL_TRAY_APP, L"", true, i, false);
+        if (b.tray_hidden) add(EL_TRAY_OVERFLOW, GL_DOWN, true, 0, true);
     }
     if (cfg()->mb_now_playing && (b.media_want || b.media_amount > 0.f))
         add(EL_MEDIA, L"", true, 0, false);
@@ -1254,6 +1262,21 @@ static void dismiss_media(void)
     app_wake();
 }
 
+static void draw_tray_icon(Canvas *c, TrayMirrorEntry *item, float cx, float cy, float px, float s, bool light_text, Rgba text)
+{
+    if (item->has_pixels && item->size >= 2) {
+        bool low_contrast = light_text ? item->lightness < 55 : item->lightness > 200;
+        if (low_contrast) {
+            Rgba plate = light_text ? (Rgba){1.f, 1.f, 1.f, 0.32f}
+                                    : (Rgba){0.f, 0.f, 0.f, 0.29f};
+            float pad = 1.5f*s, size = px + 2.f*pad;
+            canvas_rrect(c, cx - size*0.5f, cy - size*0.5f, size, size, 4.f*s, plate, plate, 0.f);
+        }
+        Image icon = {item->size, item->size, item->px};
+        canvas_image(c, &icon, roundf(cx - px * 0.5f), roundf(cy - px * 0.5f), px, 1.f, 1.f);
+    } else ui_draw_glyph(c, GL_APPWINDOW, cx, cy, (int)px, text);
+}
+
 static void render(void)
 {
     Canvas *c = &b.cv;
@@ -1389,17 +1412,7 @@ static void render(void)
         if (e->kind == EL_TRAY_APP) {
             TrayMirrorEntry *item = &b.tray[e->index];
             float px = fminf(tray_icon_size(), H - 4.f*s), cx = e->x + e->w * 0.5f;
-            if (item->has_pixels && item->size >= 2) {
-                bool low_contrast = light_text ? item->lightness < 55 : item->lightness > 200;
-                if (low_contrast) {
-                    Rgba plate = light_text ? (Rgba){1.f, 1.f, 1.f, 0.32f}
-                                            : (Rgba){0.f, 0.f, 0.f, 0.29f};
-                    float pad = 1.5f*s, size = px + 2.f*pad;
-                    canvas_rrect(c, cx - size*0.5f, cy - size*0.5f, size, size, 4.f*s, plate, plate, 0.f);
-                }
-                Image icon = {item->size, item->size, item->px};
-                canvas_image(c, &icon, roundf(cx - px * 0.5f), roundf(cy - px * 0.5f), px, 1.f, 1.f);
-            } else ui_draw_glyph(c, GL_APPWINDOW, cx, cy, (int)px, text);
+            draw_tray_icon(c, item, cx, cy, px, s, light_text, text);
             continue;
         }
         if (e->kind == EL_WORKSPACE && e->index >= 0) { draw_workspace(c, e, H, text, i == b.hot); continue; }
@@ -1934,6 +1947,116 @@ static void stats_context_menu(int index)
     settings_sync();
 }
 
+static void tray_arrange(void)
+{
+    int used = 0;
+    b.tray_hidden = 0;
+    for (int i = 0; i < b.tray_n; i++)
+        if (b.tray_pref[i] == TRAY_BAR) used++;
+    for (int i = 0; i < b.tray_n; i++) {
+        b.tray_panel[i] = !tray_on_bar(b.tray_pref[i], b.tray[i].hidden, used, (int)cfg()->mb_tray_limit);
+        if (b.tray_panel[i]) b.tray_hidden++;
+        else if (b.tray_pref[i] != TRAY_BAR) used++;
+    }
+}
+
+static const wchar_t *tray_key(const TrayMirrorEntry *item, wchar_t fallback[32])
+{
+    if (item->key[0]) return item->key;
+    swprintf(fallback, 32, L"id-%llu", (unsigned long long)item->id);
+    return fallback;
+}
+
+static void tray_move(int index, bool to_bar)
+{
+    TrayMirrorEntry *entry = &b.tray[index];
+    int pref = to_bar ? TRAY_BAR : TRAY_PANEL;
+    wchar_t dir[PATH_CAP];
+    if (app_data_path(NULL, dir)) CreateDirectoryW(dir, NULL);
+    wchar_t fallback[32];
+    if (!b.tray_path[0] || !WritePrivateProfileStringW(L"Placement", tray_key(entry, fallback),
+                                                      to_bar ? L"1" : L"2", b.tray_path)) {
+        MessageBeep(MB_ICONWARNING);
+        return;
+    }
+    b.tray_pref[index] = pref;
+    b.hot = -1;
+    rebuild();
+    app_wake();
+}
+
+typedef struct TrayPanel {
+    int first, selected, rows, pressed;
+    uint64_t id;
+    bool pin, context;
+} TrayPanel;
+
+static void draw_tray_panel(Popup *p, Ui *u)
+{
+    TrayPanel *panel = p->ctx;
+    int indices[TRAY_MIRROR_MAX], count = 0;
+    for (int i = 0; i < b.tray_n; i++)
+        if (b.tray_panel[i]) indices[count++] = i;
+    if (!count) { p->done = true; return; }
+    float s = p->s, x = p->ox + 5.f*s, w = (p->w - 10.f)*s;
+    int step = u->key == VK_DOWN ? 1 : u->key == VK_UP ? -1 : 0;
+    panel->selected = (panel->selected + step + count) % count;
+    if (step || u->key == VK_RETURN) {
+        if (panel->selected < panel->first) panel->first = panel->selected;
+        if (panel->selected >= panel->first + panel->rows) panel->first = panel->selected - panel->rows + 1;
+    }
+    panel->first = (int)clampf((float)panel->first - u->wheel, 0.f, (float)(count > panel->rows ? count - panel->rows : 0));
+    for (int row = 0; row < panel->rows && row + panel->first < count; row++) {
+        int pos = row + panel->first;
+        TrayMirrorEntry *item = &b.tray[indices[pos]];
+        float y = p->oy + (5.f + row*34.f)*s, cy = y + 17.f*s;
+        bool hot = ui_inside(u, x, y, w, 34.f*s);
+        bool pin = hot && u->mx >= x + w - 32.f*s;
+        if (hot || (u->key && pos == panel->selected))
+            canvas_rrect(u->c, x, y, w, 34.f*s, 9.f*s, u->th.hover, u->th.hover, 0.f);
+        draw_tray_icon(u->c, item, x + 18.f*s, cy, 19.f*s, s, u->th.dark, u->th.text);
+        ui_draw_text(u->c, item->name, x + 36.f*s, cy, (int)lroundf(13.f*s), FW_NORMAL, u->th.text, UI_LEFT, w - 72.f*s);
+        ui_draw_glyph(u->c, GL_ARROW_UP, x + w - 16.f*s, cy, (int)lroundf(15.f*s), pin ? u->th.accent : u->th.text2);
+        if (hot && u->pressed) {
+            panel->id = item->id;
+            panel->pressed = pos + 1;
+            panel->pin = pin;
+        }
+        bool keyboard = pos == panel->selected && u->key == VK_RETURN;
+        bool released = u->released && panel->pressed == pos + 1 && panel->id == item->id;
+        bool drop = released && u->my < p->oy && u->my >= p->oy - b.win_h &&
+                    p->x + u->mx >= b.win_x && p->x + u->mx < b.win_x + b.cv.w;
+        if (keyboard || (hot && u->context_click) || drop || (released && hot && pin == panel->pin)) {
+            panel->id = item->id;
+            panel->context = u->context_click;
+            panel->pin = drop || (keyboard ? u->key_control : pin);
+            p->result = 1;
+            p->done = true;
+            return;
+        }
+    }
+    if (panel->pressed && u->down && u->my < p->oy)
+        SetCursor(LoadCursorW(NULL, (LPCWSTR)IDC_SIZEALL));
+    if (u->released) panel->pressed = 0;
+}
+
+static void tray_open_panel(int index)
+{
+    if (!b.tray_hidden || popup_any_open()) return;
+    TrayPanel panel = {.rows = b.tray_hidden < 8 ? b.tray_hidden : 8};
+    Popup p = {.draw = draw_tray_panel, .ctx = &panel, .anchor = item_rect(&b.el[index]),
+               .place = POP_BELOW_CENTER, .flush_anchor = true, .w = 214.f, .h = 10.f + 34.f*panel.rows,
+               .radius = 14.f, .first_glass = true, .menubar_surface = true, .separate_context_click = true};
+    if (popup_run(&p) != 1) return;
+    for (int i = 0; i < b.tray_n; i++) {
+        if (b.tray[i].id != panel.id || !b.tray_panel[i]) continue;
+        if (panel.context) tray_mirror_open_context(&b.tray[i]);
+        else if (panel.pin) tray_move(i, true);
+        else tray_mirror_invoke(&b.tray[i]);
+        break;
+    }
+}
+
 static void tray_context_menu(int index)
 {
     tray_mirror_open_context(&b.tray[b.el[index].index]);
@@ -1992,17 +2115,15 @@ static void tray_schedule(void)
 {
     bool want = b.shown && cfg()->mb_tray_apps && !app.fullscreen;
     if (want) {
-        int limit = (int)cfg()->mb_tray_limit;
-        if (b.tray_n > limit) b.tray_n = limit;
         tray_watch_sync();
-        tray_mirror_request(b.hwnd, limit);
+        tray_mirror_request(b.hwnd);
         SetTimer(b.hwnd, TIMER_TRAY, 4000, NULL);
     } else {
         KillTimer(b.hwnd, TIMER_TRAY);
         tray_watch_stop();
         bool clear = !cfg()->mb_tray_apps;
         tray_mirror_stop(clear);
-        b.tray_overflow = false;
+        b.tray_hidden = 0;
         if (clear) b.tray_n = 0;
     }
 }
@@ -2131,6 +2252,8 @@ static LRESULT CALLBACK bar_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             b.tracking = true;
         }
         int i = hit(GET_X_LPARAM(lp));
+        if (b.tray_drag && GET_Y_LPARAM(lp) >= b.win_h)
+            SetCursor(LoadCursorW(NULL, (LPCWSTR)IDC_SIZEALL));
         if (i != b.hot) { b.hot = i; b.dirty = true; app_wake(); }
         return 0;
     }
@@ -2154,13 +2277,32 @@ static LRESULT CALLBACK bar_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     case WM_LBUTTONDOWN: {
         int x = GET_X_LPARAM(lp), i = hit(x);
         if (i >= 0 && b.el[i].kind == EL_MEDIA && x >= media_close_x(&b.el[i])-10.f*b.s) dismiss_media();
-        else if (i >= 0 && b.el[i].kind == EL_TRAY_APP) tray_mirror_invoke(&b.tray[b.el[i].index]);
-        else if (i >= 0 && b.el[i].kind == EL_TRAY_OVERFLOW) {
-            POINT anchor = {(LONG)lroundf(b.el[i].x + b.el[i].w * .5f), b.win_h + (LONG)lroundf(4.f * b.s)};
-            if (ClientToScreen(h, &anchor)) tray_mirror_open_overflow(anchor);
-        }
+        else if (i >= 0 && b.el[i].kind == EL_TRAY_APP) {
+            b.tray_drag = b.tray[b.el[i].index].id;
+            SetCapture(h);
+        } else if (i >= 0 && b.el[i].kind == EL_TRAY_OVERFLOW) tray_open_panel(i);
         else if (i >= 0 && (b.el[i].kind == EL_WORKSPACE || b.el[i].kind == EL_WORKSPACE_ADD)) workspace_click(&b.el[i], (POINT){GET_X_LPARAM(lp), GET_Y_LPARAM(lp)});
         else open_element(i);
+        return 0;
+    }
+    case WM_CAPTURECHANGED:
+        b.tray_drag = 0;
+        return 0;
+    case WM_LBUTTONUP: {
+        uint64_t drag = b.tray_drag;
+        if (!drag) break;
+        b.tray_drag = 0;
+        if (GetCapture() == h) ReleaseCapture();
+        int x = GET_X_LPARAM(lp), y = GET_Y_LPARAM(lp), target = hit(x);
+        for (int i = 0; i < b.tray_n; i++) {
+            if (b.tray[i].id != drag || b.tray_panel[i]) continue;
+            bool same = target >= 0 && b.el[target].kind == EL_TRAY_APP && b.el[target].index == i;
+            if ((target >= 0 && b.el[target].kind == EL_TRAY_OVERFLOW && y >= 0 && y < b.win_h) ||
+                (y >= b.win_h && y < b.win_h + 96.f*b.s && x >= 0 && x < b.cv.w) ||
+                (same && (wp & MK_CONTROL))) tray_move(i, false);
+            else if (same && y >= 0 && y < b.win_h) tray_mirror_invoke(&b.tray[i]);
+            break;
+        }
         return 0;
     }
     case WM_RBUTTONUP: {
@@ -2209,15 +2351,16 @@ static LRESULT CALLBACK bar_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     case WM_TRAY_MIRROR:
         if (wp && b.shown && cfg()->mb_tray_apps && !app.fullscreen) {
-            TrayMirrorEntry next[TRAY_MIRROR_MAX];
-            bool has_overflow = false;
-            int n = tray_mirror_snapshot(next, &has_overflow);
-            bool layout_changed = n != b.tray_n || has_overflow != b.tray_overflow;
-            b.tray_overflow = has_overflow;
-            for (int i = 0; i < n && !layout_changed; i++) layout_changed = b.tray[i].id != next[i].id;
-            memcpy(b.tray, next, (size_t)n * sizeof next[0]);
-            b.tray_n = n;
+            bool layout_changed;
+            b.tray_n = tray_mirror_snapshot(b.tray, b.tray_n, &layout_changed);
             if (layout_changed) {
+                if (!b.tray_path[0]) app_data_path(L"tray.ini", b.tray_path);
+                for (int i = 0; i < b.tray_n; i++) {
+                    TrayMirrorEntry *item = &b.tray[i];
+                    wchar_t fallback[32];
+                    b.tray_pref[i] = (int)GetPrivateProfileIntW(L"Placement", tray_key(item, fallback),
+                                                                TRAY_AUTO, b.tray_path);
+                }
                 b.hot = -1;
                 b.log_layout = true;
                 rebuild();
@@ -2260,12 +2403,12 @@ static LRESULT CALLBACK bar_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             b.tray_change_pending = false;
             if (tray_should_refresh() && b.tray_shell) {
                 b.tray_changed_at = GetTickCount64();
-                tray_mirror_request(b.hwnd, (int)cfg()->mb_tray_limit);
+                tray_mirror_request(b.hwnd);
             }
         } else if (wp == TIMER_TRAY) {
             if (tray_should_refresh()) {
                 tray_watch_sync();
-                tray_mirror_request(b.hwnd, (int)cfg()->mb_tray_limit);
+                tray_mirror_request(b.hwnd);
             }
         } else if (wp == TIMER_TICK) {
             refresh_facts(false);

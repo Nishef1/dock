@@ -142,7 +142,7 @@ static void layout(Popup *p)
     mi.cbSize = sizeof mi;
     GetMonitorInfoW(hm, &mi);
     work = mi.rcWork;
-    int gap = (int)lroundf(5.f * s);
+    int gap = p->flush_anchor ? 0 : (int)lroundf(5.f * s);
     int bx, by;
     const RECT *a = &p->anchor;
     switch (p->place) {

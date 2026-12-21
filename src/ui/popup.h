@@ -38,7 +38,7 @@ struct Popup {
     bool      first_glass, menubar_surface, capture_requested;
     int       surface_style;
     unsigned  appearance_version;
-    bool      menu_surface;
+    bool      menu_surface, flush_anchor;
     bool      plain;
     void    (*body_draw)(Popup *p, Canvas *c);
     int       nclip;

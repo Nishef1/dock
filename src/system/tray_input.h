@@ -4,9 +4,12 @@
 #include <stdbool.h>
 #include <wchar.h>
 
-static inline bool tray_overflow_available(bool control_available, int hidden_items)
+enum { TRAY_AUTO, TRAY_BAR, TRAY_PANEL };
+
+static inline bool tray_on_bar(int preference, bool hidden, int used, int limit)
 {
-    return control_available && hidden_items > 0;
+    if (preference == TRAY_BAR) return true;
+    return preference != TRAY_PANEL && !hidden && used < limit;
 }
 
 static inline bool tray_pointer_stayed(long x, long y, long old_x, long old_y, uint64_t age)
