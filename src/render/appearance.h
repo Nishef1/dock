@@ -32,8 +32,8 @@ static inline int appearance_popup_style(bool menu, int dock_style, int bar_styl
 static inline float appearance_blur(AppearanceSurface surface, int style, float blur)
 {
     if (style == STYLE_GLASS) {
+        if (surface == SURFACE_POPUP) return 12.f + (blur < 4.f ? 4.f : blur);
         if (blur <= 0.f) return 0.f;
-        if (surface == SURFACE_POPUP) return 12.f + blur;
         float floor = surface == SURFACE_MENUBAR ? 8.f : 6.f;
         return blur < floor ? floor : blur;
     }
@@ -69,7 +69,10 @@ static inline GlassParams appearance_glass(AppearanceSurface surface, int style,
         bool bar = surface == SURFACE_MENUBAR;
         p.tint = (dark ? 0.60f : 0.53f) + milk * 0.35f;
         if (surface == SURFACE_DOCK) p.tint = dark ? 0.46f + milk * 0.50f : 0.24f + milk * 0.56f;
-        if (milk < .14f) p.tint *= milk / .14f;
+        if (milk < .14f) {
+            float floor = surface == SURFACE_POPUP ? (dark ? .28f : .22f) : 0.f;
+            p.tint = floor + (p.tint - floor) * (milk / .14f);
+        }
         p.refraction = bend * (bar ? 7.f : 13.f) * scale;
         p.highlight = shine * 1.6f;
         p.rim = shine * 0.58f;

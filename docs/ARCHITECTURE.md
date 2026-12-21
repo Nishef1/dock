@@ -238,7 +238,9 @@ move controls below long titles when necessary. File Search uses Right
 to enter the selected file's action grid, Left from its first column
 to return to results, and Enter to invoke the focused action.
 
-Liquid Glass honors a zero blur and tint with edge refraction intact.
-Text-bearing surfaces keep adaptive contrast. The current Windows
+Zero blur and tint keep the dock and menu bar clear. Open Liquid Glass
+panels keep a light blur and a subtle tint at zero, so background text
+does not compete with menu content. Clear surfaces and popups share
+edge refraction; text-bearing surfaces keep adaptive contrast. The current Windows
 key preference is `[search] launcher_windows_key` and defaults to on;
 the old `windows_key` entry no longer overrides that initial choice.

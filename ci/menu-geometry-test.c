@@ -53,9 +53,13 @@ int main(void)
     assert(appearance_popup_style(false, STYLE_FROSTED, STYLE_CLEAR) == STYLE_FROSTED);
     assert(appearance_blur(SURFACE_DOCK, STYLE_GLASS, 0.f) == 0.f);
     assert(appearance_blur(SURFACE_MENUBAR, STYLE_GLASS, 0.f) == 0.f);
-    assert(appearance_blur(SURFACE_POPUP, STYLE_GLASS, 0.f) == 0.f);
+    assert(appearance_blur(SURFACE_POPUP, STYLE_GLASS, 0.f) >= 16.f);
     GlassParams clear = appearance_glass(SURFACE_POPUP, STYLE_GLASS, false, 1.f, 0.f, 60.f, 85.f);
-    assert(clear.tint == 0.f && clear.refraction > 0.f && clear.rim > 0.f);
+    assert(clear.tint > 0.15f && clear.tint < 0.30f && clear.refraction > 0.f && clear.rim > 0.f);
+    GlassParams clear_dark = appearance_glass(SURFACE_POPUP, STYLE_GLASS, true, 1.f, 0.f, 60.f, 85.f);
+    assert(clear_dark.tint >= clear.tint && clear_dark.tint < 0.35f);
+    assert(appearance_glass(SURFACE_DOCK, STYLE_GLASS, false, 1.f, 0.f, 60.f, 85.f).tint == 0.f);
+    assert(appearance_glass(SURFACE_MENUBAR, STYLE_GLASS, false, 1.f, 0.f, 60.f, 85.f).tint == 0.f);
     assert(spotlight_action_move(-1, 6, 1, 0) == 0);
     assert(spotlight_action_move(0, 6, 1, 0) == 1);
     assert(spotlight_action_move(1, 6, 0, 1) == 3);
