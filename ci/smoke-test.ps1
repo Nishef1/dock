@@ -972,9 +972,15 @@ if ($pt) {
         Diagnose "Spotlight right-click did not open contextual actions for the selected app"
     }
     MeasureDockMemory "before-native-menu"
-    [System.Windows.Forms.SendKeys]::SendWait("w")
-    Start-Sleep -Milliseconds 200
-    [System.Windows.Forms.SendKeys]::SendWait("{ENTER}")
+    $windowsOptionsPattern = 'menu: Windows options at (-?\d+) (-?\d+)'
+    $windowsOptions = $null
+    for ($attempt = 0; $attempt -lt 24 -and -not $windowsOptions; $attempt++) {
+        $windowsOptions = Get-Content $env:LITEDOCK_TRACE | Select-Object -Skip $menuStart |
+            Select-String -Pattern $windowsOptionsPattern | Select-Object -Last 1
+        if (-not $windowsOptions) { Start-Sleep -Milliseconds 100 }
+    }
+    if (-not $windowsOptions) { Diagnose "Spotlight action menu did not expose the Windows options row" }
+    [W]::Click([int]$windowsOptions.Matches[0].Groups[1].Value, [int]$windowsOptions.Matches[0].Groups[2].Value)
     $nativeShown = $false
     for ($attempt = 0; $attempt -lt 30; $attempt++) {
         $native = [W]::FindWindow("#32768", [IntPtr]::Zero)

@@ -28,7 +28,7 @@ typedef struct MenuCtx {
     int        n;
     int        sel;
     int        want_sub;
-    bool       task_manager_logged;
+    bool       task_manager_logged, windows_options_logged;
     int        hover_row;
     ULONGLONG  hover_since;
     float      lmx, lmy;
@@ -265,6 +265,13 @@ static void draw_menu(Popup *p, Ui *u)
             ClientToScreen(p->hwnd, &center);
             trace("system menu: Task Manager at %ld %ld", center.x, center.y);
             m->task_manager_logged = true;
+        }
+        if (!m->windows_options_logged && !wcsncmp(it->text, L"Windows options", 15) &&
+            GetEnvironmentVariableW(L"LITEDOCK_TRACE", NULL, 0)) {
+            POINT center = {(LONG)(x + w*.5f), (LONG)(y + m->row_h*s*.5f)};
+            ClientToScreen(p->hwnd, &center);
+            trace("menu: Windows options at %ld %ld", center.x, center.y);
+            m->windows_options_logged = true;
         }
         if (it->sep) {
             ui_separator(u, x + 6.f * s, y + m->sep_h * s * 0.5f, w - 12.f * s);
