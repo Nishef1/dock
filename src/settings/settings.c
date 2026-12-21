@@ -8,6 +8,7 @@
 #include "system/system.h"
 #include "system/tray_mirror.h"
 #include "render/canvas.h"
+#include "render/icon_source.h"
 #include "render/font.h"
 #include "ui/menu_geometry.h"
 #include "ui/ui.h"
@@ -48,6 +49,7 @@ enum { ACT_NONE, ACT_ENUM, ACT_FONT, ACT_DISPLAY, ACT_COLOR, ACT_CATEGORY, ACT_N
 
 static struct {
     HWND    wnd;
+    Image   logo;
     Canvas  cv;
     Ui      u;
     float   s;
@@ -820,8 +822,13 @@ static void draw_sidebar(float H)
     traffic_light(ID_CLOSE, S(20), S(20), rgb(1.f, 0.37f, 0.34f), GL_CLOSE, hover, true);
     traffic_light(ID_MIN, S(40), S(20), rgb(1.f, 0.74f, 0.18f), GL_MINUS, hover, true);
 
-    ui_draw_text(u->c, L"Dock Settings", S(16), S(57), (int)lroundf(S(14)), FW_SEMIBOLD,
-                 u->th.text, UI_LEFT, SW - S(32));
+    float title_x = S(16);
+    if (w.logo.px) {
+        canvas_image(u->c, &w.logo, S(14), S(44), S(26), 1.f, 1.f);
+        title_x = S(47);
+    }
+    ui_draw_text(u->c, L"Dock Settings", title_x, S(57), (int)lroundf(S(14)), FW_SEMIBOLD,
+                 u->th.text, UI_LEFT, SW - title_x - S(16));
     float y = S(79), rh = S(30);
     for (int g = 0; g < GROUP_COUNT; g++) {
         float x = S(10), wdt = SW - S(20);
@@ -1404,6 +1411,7 @@ static LRESULT CALLBACK settings_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         DestroyWindow(h);
         return 0;
     case WM_DESTROY:
+        image_free(&w.logo);
         clear_visual(true);
         if (u->focus) commit_field(u->focus - ID_FIELD0, true);
         canvas_free(&w.cv);
@@ -1493,7 +1501,7 @@ void settings_open(void)
         wc.hInstance = app.inst;
         wc.lpfnWndProc = settings_proc;
         wc.hCursor = LoadCursorW(NULL, (LPCWSTR)IDC_ARROW);
-        wc.hIcon = LoadIconW(app.inst, MAKEINTRESOURCEW(1));
+        app_window_icons(&wc);
         wc.lpszClassName = L"LiteDockSettings";
         RegisterClassExW(&wc);
         registered = true;
@@ -1510,6 +1518,7 @@ void settings_open(void)
                             (work.left + work.right - ww) / 2, (work.top + work.bottom - wh) / 2, ww, wh,
                             NULL, NULL, app.inst, NULL);
     if (!w.wnd) return;
+    icon_render_hicon((HICON)GetClassLongPtrW(w.wnd, GCLP_HICON), &w.logo);
     float s2 = fit_scale((float)win_dpi(w.wnd) / 96.f, work);
     if (fabsf(s2 - w.s) > 0.01f) {
         w.s = s2;

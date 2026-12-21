@@ -19,6 +19,13 @@ typedef struct App {
 
 extern App app;
 
+static inline void app_window_icons(WNDCLASSEXW *wc)
+{
+    wc->hIcon = LoadIconW(wc->hInstance, MAKEINTRESOURCEW(1));
+    wc->hIconSm = (HICON)LoadImageW(wc->hInstance, MAKEINTRESOURCEW(1), IMAGE_ICON,
+                                   GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_SHARED);
+}
+
 void app_wake(void);
 void app_launcher_closed(void);
 void app_set_config(const Config *c);

@@ -910,6 +910,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
     wc.cbSize = sizeof wc;
     wc.hInstance = inst;
     wc.lpfnWndProc = app_proc;
+    app_window_icons(&wc);
     wc.lpszClassName = L"LiteDockApp";
     RegisterClassExW(&wc);
     m.wnd = CreateWindowExW(0, L"LiteDockApp", APP_NAME, WS_OVERLAPPED, 0, 0, 0, 0, NULL, NULL, inst, NULL);

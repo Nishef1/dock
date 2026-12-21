@@ -2545,6 +2545,7 @@ bool dock_create(void)
     wc.lpszClassName = L"LiteDockBackdrop";
     RegisterClassExW(&wc);
     wc.lpfnWndProc = dock_proc;
+    app_window_icons(&wc);
     wc.hbrBackground = NULL;
     wc.lpszClassName = L"LiteDock";
     RegisterClassExW(&wc);
