@@ -549,9 +549,9 @@ function SendNoticeSnapshot($writer, [uint32]$id, [uint32]$banner, [uint32]$coun
     $writer.Flush()
 }
 
-function WaitNoticeTrace($pattern) {
+function WaitNoticeTrace($pattern, $previousMatches = 0) {
     for ($i = 0; $i -lt 32; $i++) {
-        if (Select-String -Path $env:LITEDOCK_TRACE -Pattern $pattern -Quiet) { return $true }
+        if (@(Select-String -Path $env:LITEDOCK_TRACE -Pattern $pattern).Count -gt $previousMatches) { return $true }
         Start-Sleep -Milliseconds 125
     }
     return $false
@@ -799,8 +799,10 @@ SetIni "launchpad_game_folders" $gameDir
 Start-Sleep -Seconds 2
 MeasureDockMemory "before-launcher-home"
 
+$launcherHomePattern = "launcher: opened mode=0$"
+$previousLauncherOpens = @(Select-String -Path $env:LITEDOCK_TRACE -Pattern $launcherHomePattern).Count
 Start-Process -FilePath $exe -ArgumentList "--launchpad" | Out-Null
-    if (-not (WaitNoticeTrace "launcher: opened mode=1")) { Diagnose "The Launcher shortcut did not open the app home" }
+if (-not (WaitNoticeTrace $launcherHomePattern $previousLauncherOpens)) { Diagnose "The Launcher shortcut did not open the app home" }
 Start-Sleep -Milliseconds 650
 [System.Windows.Forms.SendKeys]::SendWait("LiteDockArrow")
 if (-not (WaitNoticeTrace "spotlight: first result LiteDockArrowA at")) {
