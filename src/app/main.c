@@ -44,6 +44,8 @@ static struct {
     wchar_t       cfg_dir[MAX_PATH];
     HANDLE        dir_change;
     HWINEVENTHOOK hook_fg, hook_loc;
+    HHOOK         windows_key_hook;
+    DWORD         windows_key;
     LARGE_INTEGER freq, last;
     bool          quitting;
 } m;
@@ -212,8 +214,53 @@ static void usage_apply(void)
                (int)app.cfg.st_interval);
 }
 
+static LRESULT CALLBACK launcher_key(int code, WPARAM wp, LPARAM lp)
+{
+    if (code == HC_ACTION) {
+        const KBDLLHOOKSTRUCT *event = (const KBDLLHOOKSTRUCT *)lp;
+        DWORD key = event->vkCode;
+        if (key != VK_LWIN && key != VK_RWIN) {
+            m.windows_key = 0;
+        } else if (event->flags & LLKHF_UP) {
+            bool tapped = m.windows_key == key;
+            m.windows_key = 0;
+            if (tapped) {
+                INPUT release[3] = {0};
+                for (int i = 0; i < 3; i++) {
+                    release[i].type = INPUT_KEYBOARD;
+                    release[i].ki.wVk = i == 2 ? (WORD)key : VK_NONAME;
+                    release[i].ki.dwFlags = i ? KEYEVENTF_KEYUP : 0;
+                }
+                release[2].ki.dwFlags |= KEYEVENTF_EXTENDEDKEY;
+                if (SendInput(3, release, sizeof(INPUT)) == 3) {
+                    PostMessageW(m.wnd, WM_HOTKEY, HOTKEY_SEARCH, 0);
+                    return 1;
+                }
+            }
+        } else if (!(GetAsyncKeyState((int)key) & 0x8000)) {
+            SHORT held = GetAsyncKeyState(VK_CONTROL) | GetAsyncKeyState(VK_MENU) |
+                         GetAsyncKeyState(VK_SHIFT) | GetAsyncKeyState(key == VK_LWIN ? VK_RWIN : VK_LWIN);
+            m.windows_key = held & 0x8000 ? 0 : key;
+        }
+    }
+    return CallNextHookEx(NULL, code, wp, lp);
+}
+
+static void windows_key_apply(bool enabled)
+{
+    if (enabled && !m.windows_key_hook) {
+        m.windows_key_hook = SetWindowsHookExW(WH_KEYBOARD_LL, launcher_key, app.inst, 0);
+        if (!m.windows_key_hook) trace("launcher: Windows key unavailable (%lu)", GetLastError());
+    } else if (!enabled && m.windows_key_hook) {
+        UnhookWindowsHookEx(m.windows_key_hook);
+        m.windows_key_hook = NULL;
+        m.windows_key = 0;
+    }
+}
+
 static void search_apply(void)
 {
+    windows_key_apply(app.cfg.sr_windows_key);
     static int registered = 3;
     int want = app.cfg.sr_hotkey;
     if (want != registered) {
@@ -557,6 +604,7 @@ void app_quit(void)
 {
     if (m.quitting) return;
     m.quitting = true;
+    windows_key_apply(false);
     taskbar_guard_stop();
     taskbar_autohide(false);
     save_now();

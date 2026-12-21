@@ -139,6 +139,8 @@ disk activity. Network shows either transfer rate or adapter totals. See
 [temperature and hardware support](docs/TELEMETRY.md).
 
 **File search in Launcher** (Alt+Space, or the magnifier in the menu bar)
+
+Enable **Open Launcher with the Windows key** in Search settings to toggle the launcher when you release either Windows key alone. Windows shortcuts and the configured keyboard shortcut stay available. Turn the option off to restore Start.
 - Finds apps and every file and folder on your drives as you type, ranked by how well
   the name matches. Dock loads its file index when a query settles in **All** or **Files**. It checks a fresh cache first and can refresh it if a file query has no matches. Browsing and searching in **Apps** works without loading the file index.
 - The first index is built in the background at low priority, then saved
