@@ -44,18 +44,19 @@ static inline float motion_panel_progress(float time)
 static inline float motion_panel_close_step(float progress, float dt, float seconds)
 {
     if (seconds <= 0.f) return 1.f;
-    return fminf(1.f, progress + fminf(0.025f, fmaxf(0.f, dt)) / seconds);
+    float max_step = fmaxf(0.025f, seconds / 6.f);
+    return fminf(1.f, progress + fminf(max_step, fmaxf(0.f, dt)) / seconds);
 }
 
 static inline float motion_panel_close_alpha(float progress)
 {
     float left = 1.f - progress;
-    return left * left * (3.f - 2.f * left);
+    return left * left * (1.f + 0.5f * progress);
 }
 
 static inline float motion_panel_close_travel(float progress)
 {
-    return 1.f - motion_panel_progress(1.f - progress);
+    return 1.f - motion_panel_close_alpha(progress);
 }
 
 static inline bool motion_tick_due(uint64_t now, unsigned interval, uint64_t *deadline)

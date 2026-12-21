@@ -1140,7 +1140,7 @@ static bool band_dark(bool captured, float left, float right)
 {
     if (!app.transparency) return app.dark;
     if (cfg()->mb_contrast) return cfg()->mb_contrast == 1;
-    if (!captured) return app.dark;
+    if (!captured || cfg()->theme != THEME_AUTO) return app.dark;
     const Image *im = &b.glass.src;
     float sx = glass_texel_scale(im->w, b.win_w), sum = 0.f;
     for (int y = 1; y <= 3; y++) {

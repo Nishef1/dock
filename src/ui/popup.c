@@ -284,8 +284,8 @@ void popup_close(Popup *p)
     if (GetCapture() == p->hwnd) ReleaseCapture();
     if (p->hwnd) {
         KillTimer(p->hwnd, TIMER_POPUP_GLASS);
-        bool fade = !p->parent && p->switch_to < 0 && p->shown_alpha > 0;
-        if (fade && GetForegroundWindow() == p->hwnd && g_depth == 0 && app.last_app && IsWindow(app.last_app))
+        bool fade = p->switch_to < 0 && p->shown_alpha > 0;
+        if (fade && !p->parent && GetForegroundWindow() == p->hwnd && g_depth == 0 && app.last_app && IsWindow(app.last_app))
             SetForegroundWindow(app.last_app);
         if (fade && p->on_alpha) p->on_alpha(p, -1);
         if (fade) {
@@ -429,7 +429,7 @@ void popup_fade_out(HWND h, Canvas *canvas, int from_alpha, float seconds, int d
     g_fade[g_nfade++] = (PopupFade){
         .h = h, .canvas = *canvas, .from = from_alpha, .last_alpha = from_alpha,
         .x = at.left, .y = at.top, .last_x = at.left, .last_y = at.top,
-        .drift_x = drift_x, .drift_y = drift_y, .seconds = seconds, .last_tick = now,
+        .drift_x = drift_x, .drift_y = drift_y, .seconds = seconds * 0.85f, .last_tick = now,
     };
     memset(canvas, 0, sizeof *canvas);
     app_wake();

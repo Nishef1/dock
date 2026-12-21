@@ -67,7 +67,7 @@ static inline GlassParams appearance_glass(AppearanceSurface surface, int style,
     if (style == STYLE_GLASS) {
         bool bar = surface == SURFACE_MENUBAR;
         p.tint = (dark ? 0.60f : 0.53f) + milk * 0.35f;
-        if (surface == SURFACE_DOCK) p.tint = 0.24f + milk * 0.56f;
+        if (surface == SURFACE_DOCK) p.tint = dark ? 0.46f + milk * 0.50f : 0.24f + milk * 0.56f;
         p.refraction = bend * (bar ? 7.f : 13.f) * scale;
         p.highlight = shine * 1.6f;
         p.rim = shine * 0.58f;

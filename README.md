@@ -14,7 +14,7 @@ One small executable, no runtime, no background CPU when you are not touching it
   at the edges, split slightly into colours at the rim and lit with a soft highlight.
   The shelf is a full capsule with no hard border. Also *Frosted glass*, *Windows
   blur*, *Windows acrylic* and *Solid*.
-- Light and dark themes, following Windows or set by hand.
+- In Control Center, choose **Dock theme → Light** or **Dark** to change Dock, its panels and the menu bar independently of Windows. **Auto** follows Windows. The separate **Windows** tile changes the system theme.
 - **Inter** is the automatic Latin font, loaded from the copy built into the exe. If it cannot load, Auto falls back to Segoe UI Variable Text, Segoe UI Variable or Segoe UI.
   Dock uses bundled **Vazirmatn** for Persian in Auto. Both use the same Windows shaping and rendering path. Custom font
   choices and **Phosphor** icons remain independent. **Appearance** also has global

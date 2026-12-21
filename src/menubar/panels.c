@@ -608,7 +608,7 @@ static void draw_control(Popup *p, Ui *u)
 
     float rx = 12.f + cw + 12.f;
     float th = (ch - 10.f) * 0.5f;
-    int t = ui_toggle_tile(u, 30, PX(rx), PY(start), cw * s, th * s, GL_MOON, L"Dark Mode", S.dark ? L"On" : L"Off", S.dark, true);
+    int t = ui_toggle_tile(u, 30, PX(rx), PY(start), cw * s, th * s, GL_MOON, L"Windows", S.dark ? L"Dark mode on" : L"Dark mode off", S.dark, true);
     if (t) { dark_mode_set(!S.dark); S.dark = !S.dark; }
     float ns = night_shift();
     t = ui_toggle_tile(u, 31, PX(rx), PY(start + th + 10), cw * s, th * s, GL_BRIGHTNESS, L"Night Shift", ns > 0 ? L"On" : L"Off", ns > 0, true);
@@ -640,7 +640,22 @@ static void draw_control(Popup *p, Ui *u)
     bool warm_row = night_shift() > 0;
     float dh = 34.f + (S.have_bright ? 32.f : 0.f) + (warm_row ? 32.f : 0.f) + (!S.have_bright && !warm_row ? 18.f : 0.f);
     ui_card(u, PX(12), PY(y), (W - 24.f) * s, dh * s);
-    ui_draw_text(u->c, L"Display", PX(26), PY(y + 18), (int)lroundf(12.5f * s), FW_SEMIBOLD, u->th.text, UI_LEFT, 0.f);
+    ui_draw_text(u->c, L"Dock theme", PX(26), PY(y + 18), (int)lroundf(12.5f * s), FW_SEMIBOLD, u->th.text, UI_LEFT, 0.f);
+    static const wchar_t *const themes[] = { L"Auto", L"Light", L"Dark" };
+    float segment = (W - 126.f) / 3.f;
+    for (int i = 0; i < (int)ARRAYSIZE(themes); i++) {
+        float cx = PX(108.f + (i + 0.5f) * segment);
+        if (app.cfg.theme == i)
+            canvas_rrect(u->c, cx - (segment * .5f - 1.f) * s, PY(y + 6.f), (segment - 2.f) * s, 24.f * s,
+                         12.f * s, u->th.tile_on, u->th.sep, s);
+        if (ui_link(u, 410 + i, cx, PY(y + 18.f), themes[i], (int)lroundf(12.f * s), UI_CENTER) && app.cfg.theme != i) {
+            Config next = app.cfg;
+            next.theme = i;
+            app_set_config(&next);
+            settings_sync();
+            u->again = true;
+        }
+    }
     float sy = y + 32.f;
     if (S.have_bright) {
         float sx = PX(54.f), sw = (W - 118.f)*s, sh = 22.f*s;
@@ -662,7 +677,7 @@ static void draw_control(Popup *p, Ui *u)
         sy += 32.f;
     }
     if (!S.have_bright && !warm_row)
-        ui_draw_text(u->c, L"This screen's brightness can't be set from Windows", PX(26), PY(y + 38), (int)lroundf(11.f * s),
+        ui_draw_text(u->c, L"Use the monitor controls to adjust brightness", PX(26), PY(y + 38), (int)lroundf(11.f * s),
                      FW_NORMAL, u->th.text2, UI_LEFT, (W - 52.f) * s);
     y += dh + 10.f;
 
