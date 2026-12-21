@@ -247,6 +247,7 @@ the old `windows_key` entry no longer overrides that initial choice.
 
 
 Settings sliders update their thumb and numeric label during mouse
-capture. They commit once on release, outside the draw pass, or discard
+capture. Visual settings also stage a coalesced Dock or menu bar preview
+that does not change the stored configuration or reload application icons. They commit once on release, outside the draw pass, or discard
 the pending change if capture is lost. Keyboard increments commit
 immediately without waiting for a pointer event.

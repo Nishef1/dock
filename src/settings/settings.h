@@ -3,6 +3,8 @@
 
 #include "app/app.h"
 
+const Config *settings_visual_config(void);
+bool settings_preview_magnification(void);
 void settings_open(void);
 void settings_open_group(int page);
 bool settings_pin_picker(HWND owner);

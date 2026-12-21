@@ -8,6 +8,7 @@
 bool dock_create(void);
 void dock_destroy(void);
 void dock_apply(bool apps_changed);
+void dock_preview_refresh(bool layout, bool blur);
 void dock_theme_changed(void);
 void dock_fullscreen_changed(void);
 void dock_foreground_changed(HWND active);

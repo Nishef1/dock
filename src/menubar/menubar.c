@@ -144,7 +144,7 @@ static struct {
 
 HWND menubar_hwnd(void) { return b.shown ? b.hwnd : NULL; }
 
-static const Config *cfg(void) { return &app.cfg; }
+static const Config *cfg(void) { return settings_visual_config(); }
 static bool hiding(void) { return cfg()->mb_autohide; }
 
 bool menubar_busy(void)
@@ -2331,6 +2331,15 @@ bool menubar_frame(float dt, bool dock_sliding)
     }
     if (b.dirty) render();
     return false;
+}
+
+void menubar_preview_refresh(bool layout, bool blur)
+{
+    if (!b.shown) return;
+    if (layout) rebuild();
+    if (blur && captured_style(app_surface_style(cfg()->mb_style))) b.need_capture = true;
+    b.dirty = true;
+    app_wake();
 }
 
 void menubar_system_changed(void)

@@ -6,6 +6,7 @@
 bool menubar_create(void);
 void menubar_destroy(void);
 void menubar_apply(void);
+void menubar_preview_refresh(bool layout, bool blur);
 void menubar_theme_changed(void);
 void menubar_fullscreen_changed(void);
 void menubar_foreground_changed(HWND fg);

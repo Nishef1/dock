@@ -1072,6 +1072,10 @@ $toX = [int]$track.Matches[0].Groups[2].Value
 $trackY = [int]$track.Matches[0].Groups[3].Value
 $sliderPattern = 'settings: slider applied spacing$'
 $beforeDragCount = @(Select-String -Path $env:LITEDOCK_TRACE -Pattern $sliderPattern).Count
+$previewSliderPattern = 'settings: slider preview spacing$'
+$beforeDragPreview = @(Select-String -Path $env:LITEDOCK_TRACE -Pattern $previewSliderPattern).Count
+$dockBeforeSlider = WinRect "LiteDock"
+
 [W]::SetCursorPos($fromX, $trackY) | Out-Null
 Start-Sleep -Milliseconds 100
 [W]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero)
@@ -1079,6 +1083,15 @@ try {
     [W]::Sweep($fromX, $trackY, $toX, $trackY, 650)
     [W]::SetCursorPos($toX, $trackY) | Out-Null
     Start-Sleep -Milliseconds 550
+    if (@(Select-String -Path $env:LITEDOCK_TRACE -Pattern $previewSliderPattern).Count -le $beforeDragPreview) {
+        Diagnose "The Dock did not receive a live slider preview before release"
+    }
+    $dockDuringSlider = WinRect "LiteDock"
+    if (-not $dockBeforeSlider -or -not $dockDuringSlider -or
+        ($dockDuringSlider.Right - $dockDuringSlider.Left) -le ($dockBeforeSlider.Right - $dockBeforeSlider.Left)) {
+        Diagnose "The live spacing slider did not widen the visible Dock before release"
+    }
+
     if (@(Select-String -Path $env:LITEDOCK_TRACE -Pattern $sliderPattern).Count -ne $beforeDragCount) {
         Diagnose "The slider applied system settings before mouse release"
     }

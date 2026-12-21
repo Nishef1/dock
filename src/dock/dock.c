@@ -145,7 +145,7 @@ static void from_canvas(int x, int y, float *u, float *v)
 }
 
 
-static const Config *cfg(void) { return &app.cfg; }
+static const Config *cfg(void) { return settings_visual_config(); }
 
 static float bounce_offset(float t)
 {
@@ -676,7 +676,7 @@ static void appbar_update(void)
 }
 
 
-static void update_geometry(void)
+static void update_geometry_mode(bool preview)
 {
     display_area(&d.mon, &d.work);
     d.pos = cfg()->position;
@@ -685,15 +685,16 @@ static void update_geometry(void)
     d.scale = scale;
     compute_metrics();
 
-    int want_px = (int)ceilf(d.M * 1.15f);
-    if (want_px != d.icon_px) {
-        d.icon_px = want_px;
-        reload_all_icons();
-    } else {
-        load_missing_icons();
+    if (!preview) {
+        int want_px = (int)ceilf(d.M * 1.15f);
+        if (want_px != d.icon_px) {
+            d.icon_px = want_px;
+            reload_all_icons();
+        } else {
+            load_missing_icons();
+        }
+        appbar_update();
     }
-
-    appbar_update();
     if (d.appbar) display_area(NULL, &d.work);
 
     float s = d.scale;
@@ -728,11 +729,24 @@ static void update_geometry(void)
     d.win_w = w;
     d.win_h = h;
     canvas_resize(&d.cv, w, h);
-    dock_foreground_changed(GetForegroundWindow());
-    d.need_capture = true;
+    if (!preview) {
+        dock_foreground_changed(GetForegroundWindow());
+        d.need_capture = true;
+    }
     d.dirty = true;
 }
 
+
+static void update_geometry(void) { update_geometry_mode(false); }
+
+void dock_preview_refresh(bool layout, bool blur)
+{
+    if (!d.hwnd) return;
+    if (layout) update_geometry_mode(true);
+    if (blur && dock_has_glass()) d.need_capture = true;
+    d.dirty = true;
+    app_wake();
+}
 
 static void place_backdrop(float x, float y, float w, float h, bool show)
 {
@@ -877,9 +891,11 @@ static void render(void)
     canvas_clear(c);
     build_slots();
 
-    float hover = clampf(d.hover_amt, 0.f, 1.06f);
+    bool magnification_preview = settings_preview_magnification();
+    float hover = magnification_preview ? 1.f : clampf(d.hover_amt, 0.f, 1.06f);
     float su, sw;
-    layout(d.along * 0.5f, hover, d.dragging ? d.mouse_u : d.wave_u, true, &su, &sw);
+    float wave = magnification_preview ? d.along * .5f : d.dragging ? d.mouse_u : d.wave_u;
+    layout(d.along * 0.5f, hover, wave, true, &su, &sw);
     d.shelf_u = su;
     d.shelf_w = sw;
 

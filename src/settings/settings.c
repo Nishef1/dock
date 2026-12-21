@@ -3,6 +3,7 @@
 #include "dock/dock.h"
 #include "ui/notice.h"
 #include "settings_model.h"
+#include "menubar/menubar.h"
 #include "core/platform.h"
 #include "system/system.h"
 #include "system/tray_mirror.h"
@@ -41,6 +42,8 @@ enum {
     ID_SIDE0 = 100, ID_APP0 = 300, ID_CTRL0 = 1000, ID_FIELD0 = 3000
 };
 
+enum { TIMER_VISUAL_PREVIEW = 2 };
+
 enum { ACT_NONE, ACT_ENUM, ACT_FONT, ACT_DISPLAY, ACT_COLOR, ACT_CATEGORY, ACT_NOTICE_PREVIEW, ACT_TRAY_COPY, ACT_ICON_FOLDER, ACT_ADD_APP, ACT_ADD_SEPARATOR, ACT_CHOOSE_ICON, ACT_RESET_ICON, ACT_ADD_FOLDER, ACT_DEFAULTS, ACT_EDITINI, ACT_FIND, ACT_CLOSE, ACT_MIN };
 
 static struct {
@@ -64,12 +67,78 @@ static struct {
     wchar_t place_msg[256];
     int     app_sel;
     int     tray_copy;
-    const Setting *slider_setting;
-    float   slider_value, slider_grab;
+    const Setting *slider_setting, *visual_request, *visual_active;
+    Config  visual_config;
+    float   slider_value, slider_grab, visual_value, visual_active_value;
+    bool    visual_timer;
 } w;
 
 HWND settings_hwnd(void) { return w.wnd; }
 
+
+const Config *settings_visual_config(void)
+{
+    return w.visual_active ? &w.visual_config : &app.cfg;
+}
+
+bool settings_preview_magnification(void)
+{
+    return w.visual_active && (w.visual_active->offset == offsetof(Config, max_size) ||
+                               w.visual_active->offset == offsetof(Config, magnify_range));
+}
+
+enum { PREVIEW_DOCK = 1, PREVIEW_BAR = 2, PREVIEW_LAYOUT = 4, PREVIEW_BLUR = 8 };
+
+static unsigned visual_targets(const Setting *s)
+{
+    if (!s) return 0;
+    switch (s->offset) {
+        case offsetof(Config, icon_size): case offsetof(Config, max_size): case offsetof(Config, spacing):
+        case offsetof(Config, margin): case offsetof(Config, roundness): case offsetof(Config, bounce_height):
+            return PREVIEW_DOCK | PREVIEW_LAYOUT;
+        case offsetof(Config, shadow): case offsetof(Config, magnify_range):
+            return PREVIEW_DOCK;
+        case offsetof(Config, blur):
+            return PREVIEW_DOCK | PREVIEW_BAR | PREVIEW_BLUR;
+        case offsetof(Config, tint): case offsetof(Config, refraction): case offsetof(Config, highlight):
+            return PREVIEW_DOCK | PREVIEW_BAR;
+        case offsetof(Config, mb_gap): case offsetof(Config, mb_tray_gap): case offsetof(Config, mb_text):
+            return PREVIEW_BAR | PREVIEW_LAYOUT;
+        default: return 0;
+    }
+}
+
+static void refresh_visual(unsigned targets)
+{
+    if (targets & PREVIEW_DOCK) dock_preview_refresh((targets & PREVIEW_LAYOUT) != 0, (targets & PREVIEW_BLUR) != 0);
+    if (targets & PREVIEW_BAR) menubar_preview_refresh((targets & PREVIEW_LAYOUT) != 0, (targets & PREVIEW_BLUR) != 0);
+}
+
+static void clear_visual(bool restore)
+{
+    if (w.visual_timer && w.wnd) KillTimer(w.wnd, TIMER_VISUAL_PREVIEW);
+    w.visual_timer = false;
+    unsigned targets = visual_targets(w.visual_active);
+    w.visual_request = w.visual_active = NULL;
+    if (restore) refresh_visual(targets);
+}
+
+static void flush_visual(void)
+{
+    const Setting *s = w.visual_request;
+    if (!w.u.down || !s) return;
+    unsigned targets = visual_targets(s);
+    if (!targets || (s == w.visual_active && w.visual_value == w.visual_active_value)) return;
+    targets |= visual_targets(w.visual_active);
+    w.visual_config = app.cfg;
+    setting_put(&w.visual_config, s, w.visual_value);
+    if (w.visual_config.max_size < w.visual_config.icon_size)
+        w.visual_config.max_size = w.visual_config.icon_size;
+    w.visual_active_value = w.visual_value;
+    w.visual_active = s;
+    refresh_visual(targets);
+    trace("settings: slider preview %s", s->key);
+}
 
 static Rgba rgba(float r, float g, float b, float a) { Rgba c = { r, g, b, a }; return c; }
 static Rgba rgb(float r, float g, float b) { return rgba(r, g, b, 1.f); }
@@ -536,6 +605,10 @@ static void draw_row(int i, float bx, float y, float bw)
         bool commit = mac_slider(ID_CTRL0 + i, sx, cy, sw, &t);
         float nv = s->lo + roundf(t * (s->hi - s->lo) / s->step) * s->step;
         nv = fminf(s->hi, fmaxf(s->lo, nv));
+        if (u->down && u->active == ID_CTRL0 + i && visual_targets(s)) {
+            w.visual_request = s;
+            w.visual_value = nv;
+        }
         format_value(s, nv, val, 64);
         ui_draw_text(u->c, val, xr, cy, px, FW_NORMAL, u->th.text2, UI_RIGHT, 0.f);
         if (commit && fabsf(nv - v) > s->step * .25f) {
@@ -799,6 +872,7 @@ static void frame(void)
     Rgba bg = u->th.dark ? rgb(0.105f, 0.112f, 0.13f) : rgb(0.969f, 0.974f, 0.984f);
     canvas_fill_rect(&w.cv, 0.f, 0.f, (float)W, (float)H, bg);
     w.act = ACT_NONE;
+    w.visual_request = NULL;
 
     w.compact = settings_compact((float)W/w.s, (float)H/w.s);
     w.nstop = 0;
@@ -1133,6 +1207,12 @@ static void run_action(void)
 static void step(void)
 {
     frame();
+    if (!w.u.down) clear_visual(!w.slider_setting);
+    else if (!w.visual_timer && w.visual_request &&
+             (w.visual_request != w.visual_active || w.visual_value != w.visual_active_value)) {
+        UINT delay = visual_targets(w.visual_request) & PREVIEW_BLUR ? 70 : 24;
+        w.visual_timer = SetTimer(w.wnd, TIMER_VISUAL_PREVIEW, delay, NULL) != 0;
+    }
     if (w.slider_setting) {
         const Setting *s = w.slider_setting;
         float value = w.slider_value;
@@ -1313,12 +1393,18 @@ static LRESULT CALLBACK settings_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     case WM_TIMER:
         KillTimer(h, wp);
+        if (wp == TIMER_VISUAL_PREVIEW) {
+            w.visual_timer = false;
+            flush_visual();
+            return 0;
+        }
         step();
         return 0;
     case WM_CLOSE:
         DestroyWindow(h);
         return 0;
     case WM_DESTROY:
+        clear_visual(true);
         if (u->focus) commit_field(u->focus - ID_FIELD0, true);
         canvas_free(&w.cv);
         memset(&w, 0, sizeof w);
