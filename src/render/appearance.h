@@ -10,7 +10,7 @@ typedef enum AppearanceSurface { SURFACE_DOCK, SURFACE_MENUBAR, SURFACE_POPUP } 
 
 typedef struct GlassParams {
     bool dark;
-    float tint, refraction, highlight, saturation, scale, background_limit;
+    float tint, refraction, highlight, saturation, scale, background_limit, rim;
 } GlassParams;
 
 static inline bool appearance_dark(int theme, bool system_dark)
@@ -31,6 +31,11 @@ static inline int appearance_popup_style(bool menu, int dock_style, int bar_styl
 
 static inline float appearance_blur(AppearanceSurface surface, int style, float blur)
 {
+    if (style == STYLE_GLASS) {
+        if (surface == SURFACE_POPUP) return 12.f + blur;
+        float floor = surface == SURFACE_MENUBAR ? 8.f : 6.f;
+        return blur < floor ? floor : blur;
+    }
     if (surface == SURFACE_POPUP) {
         if (style == STYLE_FROSTED) return 36.f + blur;
         if (style == STYLE_ACRYLIC) return 42.f + blur;
@@ -58,8 +63,17 @@ static inline GlassParams appearance_glass(AppearanceSurface surface, int style,
     float milk = appearance_fraction(tint), bend = appearance_fraction(refraction);
     float shine = appearance_fraction(highlight);
     bool frosted = style == STYLE_FROSTED;
-    GlassParams p = {dark, 0.f, 0.f, 0.f, 1.f, scale, 0.f};
-    if (surface == SURFACE_DOCK) {
+    GlassParams p = {dark, 0.f, 0.f, 0.f, 1.f, scale, 0.f, 0.f};
+    if (style == STYLE_GLASS) {
+        bool bar = surface == SURFACE_MENUBAR;
+        p.tint = (dark ? 0.60f : 0.53f) + milk * 0.35f;
+        if (surface == SURFACE_DOCK) p.tint = 0.24f + milk * 0.56f;
+        p.refraction = bend * (bar ? 7.f : 13.f) * scale;
+        p.highlight = shine * 1.6f;
+        p.rim = shine * 0.58f;
+        p.saturation = 1.65f;
+        if (surface != SURFACE_DOCK) p.background_limit = dark ? 0.40f : 0.60f;
+    } else if (surface == SURFACE_DOCK) {
         p.tint = milk * (frosted ? 1.6f : 0.80f) + (frosted ? 0.18f : 0.04f);
         p.refraction = bend * (frosted ? 3.f : 9.f) * scale;
         p.highlight = shine;
@@ -75,11 +89,7 @@ static inline GlassParams appearance_glass(AppearanceSurface surface, int style,
         p.refraction = bend * 7.f * scale;
         p.highlight = shine * 0.55f;
         p.saturation = 1.28f;
-        if (style == STYLE_GLASS) {
-            p.tint = (dark ? 0.16f : 0.20f) + milk * 0.52f;
-            p.saturation = 1.12f;
-            p.background_limit = dark ? 0.40f : 0.60f;
-        } else if (frosted) {
+        if (frosted) {
             p.tint += 0.12f;
             p.refraction *= 0.3f;
         } else if (style == STYLE_BLUR || style == STYLE_ACRYLIC) {

@@ -3,6 +3,7 @@
 #include "system/system.h"
 #include "core/platform.h"
 #include <match.h>
+#include <ctype.h>
 #include <shlobj.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -96,10 +97,15 @@ static void hash_put(Index *ix, int i)
     ix->hash[h] = i;
 }
 
+static int hash_limit(int capacity)
+{
+    return capacity - capacity / 3;
+}
+
 static bool hash_rebuild(Index *ix, int want)
 {
     int cap = 1024;
-    while (cap < want * 2) cap <<= 1;
+    while (want > hash_limit(cap)) cap <<= 1;
     int32_t *t = malloc((size_t)cap * sizeof *t);
     if (!t) return false;
     memset(t, 0xFF, (size_t)cap * sizeof *t);
@@ -153,7 +159,7 @@ static int add_node(Index *ix, int parent, const char *name, int len, int flags)
     ix->pool[ix->used + (size_t)len] = 0;
     ix->used += (size_t)len + 1;
     if (ix->hcap) {
-        if (ix->count * 2 > ix->hcap) hash_rebuild(ix, ix->count);
+        if (ix->count > hash_limit(ix->hcap)) hash_rebuild(ix, ix->count);
         else hash_put(ix, i);
     }
     return i;
@@ -615,6 +621,8 @@ static void run_query(const wchar_t *wq, LONG revision)
     if (!hits) return;
     int nh = 0;
     if (ql > 0) {
+        char upper[sizeof q];
+        for (int j = 0; j < ql; j++) upper[j] = (char)toupper((unsigned char)q[j]);
         Cand heap[HIT_MAX * 2];
         int hn = 0;
         AcquireSRWLockShared(&X.lock);
@@ -627,10 +635,13 @@ static void run_query(const wchar_t *wq, LONG revision)
         for (int i = 0; i < ix->count; i++) {
             if (!(i & 4095) && (X.stop || revision != X.query_revision)) break;
             const Node *nd = &ix->n[i];
-            if ((nd->flags & F_DEAD) || nd->parent < 0) continue;
+            if (nd->len < ql || (nd->flags & F_DEAD) || nd->parent < 0) continue;
             const char *nm = ix->pool + nd->name;
             if (ql <= 2 && _strnicmp(nm, q, (size_t)ql)) continue;
-            if (!has_match(q, nm)) continue;
+            int matched = 0;
+            for (int j = 0; j < nd->len && matched < ql; j++)
+                if (nm[j] == q[matched] || nm[j] == upper[matched]) matched++;
+            if (matched != ql) continue;
             double sc = match(q, nm);
             if (sc == SCORE_MIN) continue;
             if (sc == SCORE_MAX) sc = 1000.0;
@@ -700,7 +711,7 @@ void index_query(const wchar_t *query)
     X.done[0] = 0;
     X.nhits = 0;
     LeaveCriticalSection(&X.qlock);
-    SetEvent(X.qevent);
+    if (query[0]) SetEvent(X.qevent);
 }
 
 int index_results(SearchHit *out, int cap, wchar_t *for_query, int qcap)

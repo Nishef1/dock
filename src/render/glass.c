@@ -248,6 +248,11 @@ void glass_rrect(Canvas *c, const Glass *g, int ox, int oy,
             float rimk = clampf(1.f - t / rim, 0.f, 1.f);
             float spec = rimk * rimk * (0.16f + 0.48f * facing * facing) * p->highlight;
             float edge = facing >= 0.f ? 1.f : 0.10f;
+            if (rimk > 0.f && p->rim > 0.f) {
+                float glint = rimk * p->rim;
+                spec += (1.f - spec) * glint;
+                edge = 1.f;
+            }
             cr += (edge - cr) * spec;
             cg += (edge - cg) * spec;
             cb += (edge - cb) * spec;

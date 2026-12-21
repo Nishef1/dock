@@ -703,12 +703,11 @@ static int app_match(const wchar_t *name, const wchar_t *q, const char *fuzzy)
            has_match(fuzzy, utf8);
 }
 
-static LpUsage app_recent_usage(const LpApp *a, bool tracking)
+static LpUsage app_recent_usage(const LpApp *a)
 {
-    if (!tracking) return (LpUsage){0};
     char key[17];
     lp_category_key(a->path, key);
-    LpUsage usage = a->usage;
+    LpUsage usage = L.usage_tracking ? a->usage : (LpUsage){0};
     for (int i = 0; i < LP_SESSION_RECENT; i++)
         if (!strcmp(L.session_recent[i].key, key)) {
             usage.last = lp_recent_last(usage, L.session_recent[i].usage.last, true);
@@ -719,12 +718,16 @@ static LpUsage app_recent_usage(const LpApp *a, bool tracking)
     return usage;
 }
 
-static int by_home_hit(const void *a, const void *b)
+typedef struct BrowseEntry {
+    int index, policy;
+    LpUsage usage;
+} BrowseEntry;
+
+static int by_home_entry(const void *left, const void *right)
 {
-    const AppHit *x = a, *y = b;
-    int order = lp_home_order(x->pinned, (LpUsage){x->launches, x->last},
-                             y->pinned, (LpUsage){y->launches, y->last});
-    return order ? order : _wcsicmp(x->name, y->name);
+    const BrowseEntry *a = left, *b = right;
+    int order = lp_home_order(a->policy & LP_RESULT_PIN, a->usage, b->policy & LP_RESULT_PIN, b->usage);
+    return order ? order : a->index - b->index;
 }
 
 static int by_hit(const void *a, const void *b)
@@ -757,31 +760,7 @@ static AppHit app_hit(const LpApp *app, int policy)
     return hit;
 }
 
-int launchpad_browse(AppHit *out, int cap, bool include_hidden, int *page, int *total)
-{
-    *total = 0;
-    if (cap <= 0 || !L.lock_ok) return 0;
-    int visible[LP_MAX];
-    unsigned char policies[LP_MAX];
-    EnterCriticalSection(&L.lock);
-    for (int i = 0; i < L.n; i++) {
-        int policy = launchpad_result_policy(L.list[i].path);
-        if ((policy & LP_RESULT_HIDE) && !include_hidden) continue;
-        visible[*total] = i;
-        policies[(*total)++] = (unsigned char)policy;
-    }
-    int last = *total ? (*total - 1) / cap : 0;
-    if (*page < 0) *page = last;
-    if (*page > last) *page = 0;
-    int start = *page * cap, count = *total - start;
-    if (count > cap) count = cap;
-    for (int i = 0; i < count; i++)
-        out[i] = app_hit(&L.list[visible[start + i]], policies[start + i]);
-    LeaveCriticalSection(&L.lock);
-    return count;
-}
-
-int launchpad_find(const wchar_t *query, AppHit *out, int cap, bool include_hidden)
+int launchpad_find(const wchar_t *query, AppHit *out, int cap, bool include_hidden, int *page, int *total)
 {
     if (cap <= 0) return 0;
     if (!L.lock_ok) launchpad_refresh();
@@ -790,16 +769,11 @@ int launchpad_find(const wchar_t *query, AppHit *out, int cap, bool include_hidd
         AppHit best[16];
         wchar_t query[128];
         unsigned catalog, policy, usage;
-        int n, cap;
+        int n, cap, page, total;
         bool hidden, valid, tracking;
     } cache;
-    const bool home = !*query;
-    const bool tracking = L.usage_tracking;
-    int (*compare)(const void *, const void *) = home ? by_home_hit : by_hit;
     AppHit *best = cache.best;
-    AppHit recent[ARRAYSIZE(cache.best)];
-    if (cap > (int)ARRAYSIZE(cache.best)) cap = ARRAYSIZE(cache.best);
-    int n = 0, nr = 0;
+    int n = 0;
     char fuzzy[128] = "";
     size_t length = 0;
     while (query[length] && query[length] <= 0x7f && length < sizeof fuzzy - 1) length++;
@@ -807,7 +781,8 @@ int launchpad_find(const wchar_t *query, AppHit *out, int cap, bool include_hidd
         for (size_t i = 0; i < length; i++) fuzzy[i] = (char)query[i];
     EnterCriticalSection(&L.lock);
     if (cache.valid && cache.catalog == L.catalog_stamp && cache.policy == L.policy_stamp && cache.cap == cap &&
-        cache.usage == L.usage_stamp && cache.tracking == tracking && cache.hidden == include_hidden && !wcscmp(cache.query, query)) {
+        cache.usage == L.usage_stamp && cache.page == *page && cache.tracking == L.usage_tracking && cache.hidden == include_hidden && !wcscmp(cache.query, query)) {
+        *total = cache.total;
         n = cache.n;
         memcpy(out, best, (size_t)n * sizeof *out);
         LeaveCriticalSection(&L.lock);
@@ -816,32 +791,39 @@ int launchpad_find(const wchar_t *query, AppHit *out, int cap, bool include_hidd
     cache.catalog = L.catalog_stamp;
     cache.policy = L.policy_stamp;
     cache.usage = L.usage_stamp;
-    cache.tracking = tracking;
-    for (int i = 0; i < L.n; i++) {
-        const LpApp *a = &L.list[i];
-        int score = app_match(a->name, query, fuzzy);
-        if (*query && !score) continue;
-        int policy = launchpad_result_policy(a->path);
-        bool pinned = (policy & LP_RESULT_PIN) != 0;
-        bool hidden = (policy & LP_RESULT_HIDE) != 0;
-        LpUsage usage = home ? app_recent_usage(a, tracking) : a->usage;
-        if (!lp_search_visible(home, include_hidden, hidden, pinned, usage.last || usage.launches)) continue;
-        AppHit h = app_hit(a, policy);
-        h.score = score;
-        h.launches = usage.launches;
-        h.last = usage.last;
-        if (home && !pinned) keep_hit(recent, &nr, cap, &h, compare);
-        else keep_hit(best, &n, cap, &h, compare);
+    cache.tracking = L.usage_tracking;
+    *total = 0;
+    if (!*query) {
+        BrowseEntry visible[LP_MAX];
+        for (int i = 0; i < L.n; i++) {
+            int policy = launchpad_result_policy(L.list[i].path);
+            if (!lp_search_visible(true, include_hidden, policy & LP_RESULT_HIDE)) continue;
+            visible[(*total)++] = (BrowseEntry){i, policy, app_recent_usage(&L.list[i])};
+        }
+        qsort(visible, (size_t)*total, sizeof *visible, by_home_entry);
+        int last = *total ? (*total - 1) / cap : 0;
+        if (*page < 0) *page = last;
+        if (*page > last) *page = 0;
+        for (int i = *page * cap; i < *total && n < cap; i++)
+            best[n++] = app_hit(&L.list[visible[i].index], visible[i].policy);
+    } else {
+        for (int i = 0; i < L.n; i++) {
+            const LpApp *a = &L.list[i];
+            int score = app_match(a->name, query, fuzzy);
+            if (!score) continue;
+            int policy = launchpad_result_policy(a->path);
+            if (!lp_search_visible(false, include_hidden, policy & LP_RESULT_HIDE)) continue;
+            AppHit h = app_hit(a, policy);
+            h.score = score;
+            h.launches = a->usage.launches;
+            h.last = a->usage.last;
+            keep_hit(best, &n, cap, &h, by_hit);
+        }
+        qsort(best, (size_t)n, sizeof best[0], by_hit);
     }
     LeaveCriticalSection(&L.lock);
-    qsort(best, (size_t)n, sizeof best[0], compare);
-    if (home && nr) {
-        qsort(recent, (size_t)nr, sizeof recent[0], compare);
-        n = lp_home_pins(cap, n, nr);
-        if (nr > cap - n) nr = cap - n;
-        memcpy(best + n, recent, (size_t)nr * sizeof recent[0]);
-        n += nr;
-    }
+    cache.page = *page;
+    cache.total = *total;
     cache.valid = wcslen(query) < ARRAYSIZE(cache.query);
     if (cache.valid) wcscpy(cache.query, query);
     cache.hidden = include_hidden;
@@ -913,7 +895,7 @@ static int app_category(const LpApp *a)
 static LpUsage ranking_usage(const LpApp *a)
 {
     if (!L.usage_tracking) return (LpUsage){0};
-    return L.float_category == LP_RECENT ? app_recent_usage(a, true) : a->usage;
+    return L.float_category == LP_RECENT ? app_recent_usage(a) : a->usage;
 }
 
 static int by_recent_index(const void *left, const void *right)
@@ -953,7 +935,7 @@ static void filter(void)
 
 void launchpad_note_launch(const wchar_t *path)
 {
-    if (!L.lock_ok || !usage_tracking_enabled()) return;
+    if (!L.lock_ok) return;
     FILETIME ft;
     GetSystemTimeAsFileTime(&ft);
     uint64_t now = ((uint64_t)ft.dwHighDateTime << 32) | ft.dwLowDateTime;

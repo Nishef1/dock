@@ -4,12 +4,12 @@
 #include <stdbool.h>
 #include <wchar.h>
 
-#define SP_FIELD_DIP 56.f
+#define SP_FIELD_DIP 68.f
 #define SP_FILTER_DIP 32.f
 #define SP_ROW_DIP 38.f
 #define SP_SECTION_DIP 22.f
-#define SP_FOOTER_DIP 34.f
-#define SP_TILE_DIP 74.f
+#define SP_FOOTER_DIP 40.f
+#define SP_TILE_DIP 96.f
 
 static inline bool spotlight_same_target(const wchar_t *pressed, const wchar_t *shown)
 {
@@ -24,7 +24,7 @@ static inline bool spotlight_windows_options(bool internal_action, const wchar_t
 static inline float spotlight_width(float work)
 {
     float margin = work >= 256.f ? 32.f : 0.f;
-    return work - margin < 600.f ? work - margin : 600.f;
+    return work - margin < 680.f ? work - margin : 680.f;
 }
 
 static inline bool spotlight_filters(bool has_query, int mode)
@@ -32,9 +32,9 @@ static inline bool spotlight_filters(bool has_query, int mode)
     return has_query || mode != 0;
 }
 
-static inline float spotlight_home_height(bool has_rows)
+static inline float spotlight_home_height(int rows)
 {
-    return SP_FIELD_DIP + SP_FOOTER_DIP + (has_rows ? SP_SECTION_DIP + SP_ROW_DIP + 12.f : 0.f);
+    return SP_FIELD_DIP + SP_FOOTER_DIP + SP_SECTION_DIP + rows*SP_TILE_DIP + 12.f;
 }
 
 static inline int spotlight_home_columns(float width)

@@ -97,21 +97,12 @@ static inline uint64_t lp_recent_last(LpUsage usage, uint64_t launched, bool tra
 static inline int lp_home_order(bool ap, LpUsage a, bool bp, LpUsage b)
 {
     if (ap != bp) return bp - ap;
-    return lp_usage_order(a, b);
+    return lp_recent_order(a, b);
 }
 
-static inline bool lp_search_visible(bool home, bool show_removed, bool hidden, bool pinned, uint64_t last)
+static inline bool lp_search_visible(bool home, bool show_removed, bool hidden)
 {
-    if (home) return hidden == show_removed && (pinned || last || hidden);
-    return show_removed || !hidden;
-}
-
-static inline int lp_home_pins(int capacity, int pins, int recent)
-{
-    int reserve = capacity / 2;
-    if (reserve > 3) reserve = 3;
-    if (reserve > recent) reserve = recent;
-    return pins < capacity - reserve ? pins : capacity - reserve;
+    return home ? hidden == show_removed : show_removed || !hidden;
 }
 
 static inline bool lp_rank_match(int view, LpUsage usage)
