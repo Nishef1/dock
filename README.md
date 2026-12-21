@@ -9,6 +9,10 @@ Dock is a personal Windows project: a macOS-inspired dock and menu bar built in 
 
 See [Architecture](docs/ARCHITECTURE.md) for implementation details.
 
+## Portable icons
+
+The build embeds matching SVG aliases from `%LOCALAPPDATA%\LiteDock\Icons` into `build\dock.exe`. Phosphor supplies missing entries. Set `-DDOCK_ICON_DIR=path/to/icons` in CMake to choose another build folder or `-DDOCK_ICON_DIR=` to use only Phosphor. Local overrides on the destination still take priority.
+
 ## License
 
 All rights reserved. This is a personal project and is not licensed for use or redistribution without permission. See [LICENSE](LICENSE) and [Third-Party Notices](THIRD_PARTY_NOTICES.md).

@@ -1,4 +1,5 @@
 #include "ui/icons.h"
+#include "ui/icons_data.h"
 #include "core/platform.h"
 #include "render/icon_source.h"
 #include "render/font.h"
@@ -62,8 +63,21 @@ static void test_overrides(void)
     puts("Local icon filename aliases, numeric overrides and malformed-SVG fallback passed.");
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
+    if (argc == 2 && !strcmp(argv[1], "--embedded")) {
+        assert(kIconSvgCount > 0);
+        for (int i = 0; i < kIconSvgCount; i++) {
+            Mask m = {0};
+            assert(icon_mask(kIconSvgs[i].code, 32, &m));
+            int visible = 0;
+            for (int j = 0; j < 32 * 32; j++) visible |= m.a[j];
+            assert(visible);
+            free(m.a);
+        }
+        printf("Rendered %d embedded icons without local files.\n", kIconSvgCount);
+        return 0;
+    }
     test_overrides();
     BITMAPINFO bi = {0};
     bi.bmiHeader.biSize = sizeof bi.bmiHeader;
