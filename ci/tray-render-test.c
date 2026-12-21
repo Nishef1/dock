@@ -79,6 +79,10 @@ int main(void)
     unsigned count = 0;
     for (int i = 0; i < size * size; i++) count += px[i] == 0xff3456abu;
     assert(count == 12u * 17u);
+    assert(tray_connected_label(L" Connected to Example\n"));
+    assert(!tray_connected_label(L"Disconnected"));
+    assert(!tray_connected_label(L"Connecting to Example"));
+    assert(!tray_connected_label(L"Connected to "));
     assert(tray_on_bar(TRAY_AUTO, false, 0, 1));
     assert(!tray_on_bar(TRAY_AUTO, true, 0, 1));
     assert(!tray_on_bar(TRAY_AUTO, false, 1, 1));

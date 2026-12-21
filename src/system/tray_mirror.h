@@ -11,7 +11,7 @@ typedef struct TrayMirrorEntry {
     uint64_t id;
     RECT bounds;
     wchar_t name[96];
-    bool has_pixels, hidden;
+    bool has_pixels, hidden, windscribe_connected, cached;
     wchar_t key[64];
     uint8_t lightness;
     int size;

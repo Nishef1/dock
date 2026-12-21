@@ -63,13 +63,16 @@ static void restore_artwork(TrayMirrorEntry *view, int count, const TrayMirrorEn
     for (int i = 0; i < count; i++) keys[i] = artwork_key(&view[i]);
     for (int j = 0; j < previous_count; j++) old[j] = artwork_key(&previous[j]);
     for (int i = 0; i < count; i++) {
-        if (view[i].has_pixels && view[i].key[0]) continue;
+        bool prefer_live = view[i].cached && view[i].windscribe_connected;
+        if (!prefer_live && view[i].has_pixels && view[i].key[0]) continue;
         int j = tray_artwork_previous(keys, count, i, old, previous_count);
         if (j < 0) continue;
         if (!view[i].key[0] && view[i].id == previous[j].id) wcscpy(view[i].key, previous[j].key);
-        if (view[i].has_pixels || !previous[j].has_pixels || previous[j].size < 2) continue;
+        if (view[i].has_pixels && (!prefer_live || previous[j].cached || !previous[j].windscribe_connected)) continue;
+        if (!previous[j].has_pixels || previous[j].size < 2) continue;
         const TrayMirrorEntry *entry = &previous[j];
         view[i].has_pixels = true;
+        view[i].cached = entry->cached;
         view[i].size = entry->size;
         view[i].lightness = entry->lightness;
         memcpy(view[i].px, entry->px, sizeof view[i].px);
@@ -603,7 +606,9 @@ static int scan_items(IUIAutomation *u, HWND shell, TrayMirrorEntry *out, bool r
         IUIAutomationElement_Release(a->element);
     }
     end_shot(&shot);
-    if (result > shot_results[SHOT_OK]) report->cached = tray_cached_artwork(out, result);
+    bool need_artwork = result > shot_results[SHOT_OK];
+    for (int i = 0; !need_artwork && i < result; i++) need_artwork = tray_connected_label(out[i].name);
+    if (need_artwork) report->cached = tray_cached_artwork(out, result);
     if (context_target.element) {
         report->context = native_context(u, shell, &context_target, from, at, context_onscreen);
         *clicked = report->context == CONTEXT_SENT || report->context == CONTEXT_UIA;

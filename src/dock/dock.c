@@ -18,6 +18,7 @@
 #include <windowsx.h>
 #include <shellapi.h>
 #include <shlobj.h>
+#include <shlwapi.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -43,7 +44,7 @@
 enum {
     ID_OPEN = 100, ID_SHOWFOLDER, ID_PIN, ID_UNPIN, ID_QUIT_APP, ID_EMPTY_BIN,
     ID_AUTOHIDE, ID_INTELLIHIDE, ID_MAGNIFY, ID_POS_LEFT, ID_POS_BOTTOM, ID_POS_RIGHT,
-    ID_SETTINGS, ID_EXIT, ID_RESTORE_TASKBAR, ID_ADD_SEPARATOR, ID_REMOVE_SEPARATOR,
+    ID_SETTINGS, ID_EXIT, ID_TOGGLE_TASKBAR, ID_ADD_SEPARATOR, ID_REMOVE_SEPARATOR,
     ID_PICK_APP, ID_EDIT_ICON, ID_RESET_ICON, ID_RUN_AS_ADMIN, ID_VSCODE_PROJECTS, ID_APP_RECENT, ID_END_TASK,
     ID_VSCODE_ROOT, ID_VSCODE_NEW, ID_PROJECT_PREV, ID_PROJECT_NEXT, ID_SHORTCUT0 = 200,
     ID_WINDOW0 = 300,
@@ -66,6 +67,8 @@ typedef struct Theme {
 
 static struct {
     HWND   hwnd, backdrop;
+    IconMips windscribe;
+    Image windscribe_source;
     Item   items[APP_MAX_ITEMS];
     int    count;
     Canvas cv;
@@ -464,9 +467,8 @@ static bool load_windows_art(Item *it)
            load_windows_art_path(it->match_exe, &it->icon);
 }
 
-static void make_icon_tile(Item *it)
+static void make_icon_tile(IconMips *target, const Image *src)
 {
-    const Image *src = &it->icon.lv[0];
     if (!src->px || src->w != src->h) return;
     int left = src->w, top = src->h, right = 0, bottom = 0;
     for (int y = 0; y < src->h; y++) for (int x = 0; x < src->w; x++) {
@@ -495,8 +497,8 @@ static void make_icon_tile(Item *it)
     canvas_free(&cv);
     IconMips framed = {0};
     if (ok && icon_from_image(&image, &framed)) {
-        icon_free(&it->icon);
-        it->icon = framed;
+        icon_free(target);
+        *target = framed;
     }
     image_free(&image);
 }
@@ -529,7 +531,7 @@ static void load_missing_icons(void)
             it->has_icon = true;
         else {
             it->has_icon = (it->path[0] && load_windows_art(it)) || fallback_window_icon(it);
-            if (it->has_icon && cfg()->icon_tiles) make_icon_tile(it);
+            if (it->has_icon && cfg()->icon_tiles) make_icon_tile(&it->icon, &it->icon.lv[0]);
         }
     }
 }
@@ -827,12 +829,36 @@ static void icon_rect(const Slot *s, const Item *it, float v_base, float *x, flo
     to_canvas(u, v, s->size, s->size, x, y, &w, &h);
 }
 
+static void update_windscribe_icon(void)
+{
+    icon_free(&d.windscribe);
+    if (d.windscribe_source.px && cfg()->icon_tiles)
+        make_icon_tile(&d.windscribe, &d.windscribe_source);
+    d.dirty = true;
+}
+
+void dock_windscribe_changed(const Image *icon)
+{
+    Image *source = &d.windscribe_source;
+    if (!icon && !source->px) return;
+    if (icon && source->px && icon->w == source->w && icon->h == source->h &&
+        !memcmp(icon->px, source->px, (size_t)icon->w * icon->h * sizeof *icon->px)) return;
+    image_free(source);
+    if (icon && image_alloc(source, icon->w, icon->h))
+        memcpy(source->px, icon->px, (size_t)icon->w * icon->h * sizeof *icon->px);
+    update_windscribe_icon();
+}
+
 static void draw_icon(Canvas *c, const Item *it, float x, float y, float size, float alpha, float bright)
 {
-    const Image *img = it->has_icon ? icon_pick(&it->icon, size) : NULL;
-    if (img && cfg()->icon_shadow && it->icon.shadow.px) {
-        float pad = it->icon.shadow_pad * size;
-        canvas_image(c, &it->icon.shadow, x - pad, y - pad + size * 0.045f, size + 2.f * pad,
+    const IconMips *art = &it->icon;
+    if (d.windscribe_source.px && !it->icon_file[0] &&
+        !_wcsicmp(PathFindFileNameW(it->match_exe[0] ? it->match_exe : it->path), L"Windscribe.exe"))
+        art = &d.windscribe;
+    const Image *img = art == &d.windscribe && !art->levels ? &d.windscribe_source : icon_pick(art, size);
+    if (img && cfg()->icon_shadow && art->shadow.px) {
+        float pad = art->shadow_pad * size;
+        canvas_image(c, &art->shadow, x - pad, y - pad + size * 0.045f, size + 2.f * pad,
                      alpha * (app.dark ? 0.55f : 0.36f), 1.f);
     }
     if (img)
@@ -1903,7 +1929,7 @@ static void show_menu(int idx)
         AppendMenuW(m, MF_STRING | (cfg()->magnify ? MF_CHECKED : 0), ID_MAGNIFY, L"Magnification");
         AppendMenuW(m, MF_SEPARATOR, 0, NULL);
         AppendMenuW(m, MF_STRING, ID_SETTINGS, L"Dock Settings\x2026");
-        if (app_taskbar_can_restore()) AppendMenuW(m, MF_STRING, ID_RESTORE_TASKBAR, L"Show Windows taskbar");
+        AppendMenuW(m, MF_STRING, ID_TOGGLE_TASKBAR, app_taskbar_action());
         AppendMenuW(m, MF_STRING, ID_EXIT, L"Quit " APP_NAME);
     }
     ProjectMenu list = project_menu(recent, recent_count, source == 2);
@@ -2023,7 +2049,7 @@ static void show_menu(int idx)
     case ID_POS_LEFT:  c.position = POS_LEFT;    set_and_sync(&c); break;
     case ID_POS_BOTTOM:c.position = POS_BOTTOM;  set_and_sync(&c); break;
     case ID_POS_RIGHT: c.position = POS_RIGHT;   set_and_sync(&c); break;
-    case ID_RESTORE_TASKBAR: app_restore_taskbar(); break;
+    case ID_TOGGLE_TASKBAR: app_toggle_taskbar(); break;
     case ID_SETTINGS:  app_open_settings(); break;
     case ID_EXIT:      app_quit(); break;
     default: break;
@@ -2511,6 +2537,7 @@ void dock_apply(bool apps_changed)
     if (apps_changed) rebuild_items();
     if (last_tiles != (int)cfg()->icon_tiles) {
         last_tiles = (int)cfg()->icon_tiles;
+        update_windscribe_icon();
         d.icon_px = 0;
     }
     if (cfg()->style != last_style) {
@@ -2583,6 +2610,8 @@ bool dock_create(void)
 
 void dock_destroy(void)
 {
+    image_free(&d.windscribe_source);
+    icon_free(&d.windscribe);
     if (!d.hwnd) return;
     watch_bin(false);
     appbar_remove();

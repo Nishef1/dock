@@ -40,10 +40,15 @@ typedef enum BarFamily { BAR_FAMILY_NONE, BAR_FAMILY_TRAY, BAR_FAMILY_STATS, BAR
 static inline float menu_bar_item_gap(float unit, BarFamily previous, BarFamily next,
                                       float previous_pad, float next_pad, float extra, float remaining)
 {
-    float visual = 2.5f * unit;
+    float visual = 2.f * unit;
     if (previous != BAR_FAMILY_NONE && previous == next)
-        visual = previous == BAR_FAMILY_TRAY ? 1.25f * unit + extra : previous == BAR_FAMILY_STATS ? 2.5f * unit : 1.75f * unit;
+        visual = previous == BAR_FAMILY_TRAY ? 1.25f * unit + extra : 1.5f * unit;
     return menu_bound(visual - (previous_pad + next_pad) * 0.5f, 0.f, remaining > 0.f ? remaining : 0.f);
+}
+
+static inline float menu_bar_gap_scale(float available, float content, float gaps)
+{
+    return gaps > 0.f ? menu_bound((available - content) / gaps, 0.f, 1.f) : 1.f;
 }
 
 static inline float menu_bar_control_width(float icon, float gap, float scale)

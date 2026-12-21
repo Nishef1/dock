@@ -73,6 +73,7 @@ static const SymbolRule kSymbolRules[] = {
     {L"Add Separator", true, GL_MINUS}, {L"Position on Screen", false, GL_DOCK_POSITION},
     {L"Automatically Hide Dock", false, GL_HIDE}, {L"IntelliHide on Overlap", false, GL_OVERLAP},
     {L"Magnification", false, GL_ZOOM}, {L"Show Windows taskbar", false, GL_DESKTOP},
+    {L"Hide Windows taskbar", false, GL_DESKTOP},
     {L"Empty Recycle Bin", false, GL_TRASH}, {L"About This PC", false, GL_INFO},
     {L"Launchpad", false, GL_GRID}, {L"Lock Screen", false, GL_LOCK}, {L"Sign Out", true, GL_USER},
     {L"Sleep", false, GL_MOON_FILL}, {L"Restart", true, GL_REFRESH}, {L"Shut Down", true, GL_POWER},

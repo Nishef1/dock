@@ -1,5 +1,6 @@
 #include "menubar.h"
 #include "dock/hide_policy.h"
+#include "dock/dock.h"
 #include "ui/icons.h"
 #include "panels.h"
 #include "system/sound_motion.h"
@@ -78,7 +79,7 @@ typedef struct El {
 
 enum {
     ID_ABOUT = 100, ID_SYSSETTINGS, ID_DOCKSETTINGS, ID_TASKMGR, ID_SLEEP, ID_RESTART, ID_SHUTDOWN,
-    ID_LOCK, ID_SIGNOUT, ID_QUIT_LITEDOCK, ID_RESTORE_TASKBAR, ID_LAUNCHPAD, ID_HIBERNATE,
+    ID_LOCK, ID_SIGNOUT, ID_QUIT_LITEDOCK, ID_TOGGLE_TASKBAR, ID_LAUNCHPAD, ID_HIBERNATE,
     ID_MINIMIZE, ID_ZOOM, ID_CLOSEWIN, ID_QUITAPP, ID_HIDE, ID_HIDEOTHERS,
     ID_CHROME_NEW, ID_CHROME_PRIVATE, ID_CHROME_DOWNLOADS,
     ID_APP_WINDOW = 1000,
@@ -227,7 +228,7 @@ static void read_clock(wchar_t *time, wchar_t *date, wchar_t *solar, int cap)
         solar_bar_label(c->mb_solar_template, d, now.wDayOfWeek, c->mb_date_format,
                         c->mb_weekday, c->mb_date_digits != 1, solar, cap);
     }
-    if (c->mb_date_digits == 2 || (c->mb_date_digits == 0 && c->mb_calendar == 1)) solar_digits(time);
+    if (c->mb_date_digits == 2 || (c->mb_date_digits == 0 && c->mb_calendar != 0)) solar_digits(time);
     if (c->mb_date_digits == 2) solar_digits(date);
 }
 
@@ -352,16 +353,33 @@ static int bar_text_weight(ElKind kind)
 }
 
 static int stats_font(void) { return (int)roundf(font_px()); }
-static float stats_pct_w(void) { return ui_text_w(L"99%", stats_font(), FW_SEMIBOLD); }
-static float stats_amount_w(int k)
+static void stats_percent(int kind, wchar_t text[8])
 {
-    const wchar_t *v = k == STAT_CPU ? L"999.9 cores" : L"999.9 GB";
-    return ui_text_w(v, stats_font(), FW_SEMIBOLD);
+    float v = b.st.pct[kind];
+    if (b.st.valid && isfinite(v) && v >= 0.f) swprintf(text, 8, L"%.0f%%", fminf(v, 100.f));
+    else wcscpy(text, L"\x2014");
 }
-static float stats_net_w(bool upload)
+
+static void gpu_temperature(wchar_t text[16])
 {
-    const wchar_t *sample = upload ? L"\x2191 888.8 MB/s" : L"\x2193 888.8 MB/s";
-    return ui_text_w(sample, stats_font(), FW_SEMIBOLD);
+    if (b.st.valid && b.st.gpu_celsius >= 0) swprintf(text, 16, L"%d°C", b.st.gpu_celsius);
+    else wcscpy(text, L"\x2014");
+}
+
+static void network_label(bool upload, wchar_t text[32])
+{
+    wchar_t value[24] = L"\x2014";
+    if (b.st.valid && b.st.net_valid) {
+        if (cfg()->st_net_mode == 1)
+            stats_size_text(upload ? b.st.net_bytes_out : b.st.net_bytes_in, value, ARRAYSIZE(value));
+        else stats_rate_text(upload ? b.st.net_up : b.st.net_down, value, ARRAYSIZE(value));
+    }
+    swprintf(text, 32, upload ? L"\x2191 %ls" : L"\x2193 %ls", value);
+}
+
+static float metric_width(const wchar_t *text)
+{
+    return ceilf(ui_text_w(text, stats_font(), FW_SEMIBOLD));
 }
 
 static Rgba metric_color(int k, float value, Rgba fallback)
@@ -385,13 +403,17 @@ static void metric_amount(int k, wchar_t *out, int cap)
 
 static float gpu_percent_width(int style)
 {
-    return stats_pct_w() + ((style & USAGE_METER) ? 7.f*b.s : 0.f);
+    wchar_t text[8];
+    stats_percent(STAT_GPU, text);
+    return metric_width(text) + ((style & USAGE_METER) ? 7.f*b.s : 0.f);
 }
 
 static float gpu_metrics_width(int style, bool compact)
 {
     float percent = cfg()->st_gpu ? gpu_percent_width(style) : 0.f;
-    float temp = compact ? 0.f : ui_text_w(L"99°C", stats_font(), FW_SEMIBOLD);
+    wchar_t text[16];
+    gpu_temperature(text);
+    float temp = compact ? 0.f : metric_width(text);
     return menu_bar_pair_width(percent, temp, 6.f*b.s);
 }
 
@@ -420,13 +442,24 @@ static float stats_marker_width(int kind)
 static float stats_width(int kind, bool compact)
 {
     float s = b.s;
-    if (kind == ST_NETWORK) return menu_bar_pair_width(stats_net_w(false), compact ? 0.f : stats_net_w(true), 6.f*s);
+    wchar_t text[32];
+    if (kind == ST_NETWORK) {
+        network_label(false, text);
+        float down = metric_width(text);
+        if (!compact) network_label(true, text);
+        return menu_bar_pair_width(down, compact ? 0.f : metric_width(text), 6.f*s);
+    }
     float w = stats_marker_width(kind);
     int style = usage_style(kind);
     if (style & USAGE_BAR) w += 8.f * s;
-    if (!gpu_temp_on(kind) && (style & (USAGE_PCT | USAGE_METER)))
-        w += stats_pct_w() + (style == USAGE_METER ? 8.f : 1.f) * s;
-    if (style & USAGE_AMOUNT) w += stats_amount_w(kind) + 2.f * s;
+    if (!gpu_temp_on(kind) && (style & (USAGE_PCT | USAGE_METER))) {
+        stats_percent(kind, text);
+        w += metric_width(text) + (style == USAGE_METER ? 8.f : 1.f) * s;
+    }
+    if (style & USAGE_AMOUNT) {
+        metric_amount(kind, text, ARRAYSIZE(text));
+        w += metric_width(text) + 2.f * s;
+    }
     if (style & USAGE_GRAPH) w += 30.f * s;
     if (gpu_temp_on(kind)) w += gpu_metrics_width(style, compact);
     return w;
@@ -462,9 +495,8 @@ static void draw_stats_item(Canvas *c, const El *e, float H, Rgba text)
         }
         if (!gpu_temp_on(kind) && (style & (USAGE_PCT | USAGE_METER))) {
             wchar_t t[8];
-            if (known) swprintf(t, 8, L"%.0f%%", v);
-            else wcscpy(t, L"\x2014");
-            float tw = stats_pct_w();
+            stats_percent(kind, t);
+            float tw = metric_width(t);
             if (style == USAGE_METER) {
                 float mw = tw + 7.f * s;
                 Rgba track = text, fill = lc;
@@ -482,7 +514,7 @@ static void draw_stats_item(Canvas *c, const El *e, float H, Rgba text)
         if (style & USAGE_AMOUNT) {
             wchar_t amount[24];
             metric_amount(kind, amount, ARRAYSIZE(amount));
-            float w = stats_amount_w(kind);
+            float w = metric_width(amount);
             ui_draw_text(c, amount, x, cy, text_px, FW_SEMIBOLD, number, UI_LEFT, w);
             x += w + 2.f * s;
         }
@@ -491,9 +523,9 @@ static void draw_stats_item(Canvas *c, const El *e, float H, Rgba text)
             x += 30.f * s;
         }
         if (gpu_temp_on(kind)) {
-            wchar_t t[16] = L"\x2014", percent[12] = L"\x2014";
-            if (known) swprintf(percent, ARRAYSIZE(percent), L"%.0f%%", v);
-            if (b.st.valid && b.st.gpu_celsius >= 0) swprintf(t, ARRAYSIZE(t), L"%d°C", b.st.gpu_celsius);
+            wchar_t t[16], percent[8];
+            stats_percent(kind, percent);
+            gpu_temperature(t);
             int rendered_size = text_px, rendered_weight = FW_SEMIBOLD;
             font_render_style(&rendered_size, &rendered_weight);
             if (cfg()->st_gpu) {
@@ -512,23 +544,14 @@ static void draw_stats_item(Canvas *c, const El *e, float H, Rgba text)
                 ui_draw_text(c, t, x, cy, text_px, FW_SEMIBOLD, metric_color(5, -1.f, text), UI_LEFT, 0.f);
         }
     } else if (kind == ST_NETWORK) {
-        wchar_t d[24] = L"\x2014", u[24] = L"\x2014", l1[32], l2[32];
-        if (b.st.valid && b.st.net_valid) {
-            if (cfg()->st_net_mode == 1) {
-                stats_size_text(b.st.net_bytes_in, d, ARRAYSIZE(d));
-                stats_size_text(b.st.net_bytes_out, u, ARRAYSIZE(u));
-            } else {
-                stats_rate_text(b.st.net_down, d, ARRAYSIZE(d));
-                stats_rate_text(b.st.net_up, u, ARRAYSIZE(u));
-            }
-        }
-        swprintf(l1, 32, L"\x2191 %ls", u);
-        swprintf(l2, 32, L"\x2193 %ls", d);
-        float down_w = stats_net_w(false);
+        wchar_t l1[32], l2[32];
+        network_label(false, l2);
+        network_label(true, l1);
+        float down_w = metric_width(l2);
         Rgba cc = metric_color(4, -1.f, text);
         ui_draw_text(c, l2, x, cy, text_px, FW_SEMIBOLD, cc, UI_LEFT, down_w);
         if (!e->compact)
-            ui_draw_text(c, l1, x + down_w + 6.f*s, cy, text_px, FW_SEMIBOLD, cc, UI_LEFT, stats_net_w(true));
+            ui_draw_text(c, l1, x + down_w + 6.f*s, cy, text_px, FW_SEMIBOLD, cc, UI_LEFT, metric_width(l1));
 
     }
 }
@@ -606,28 +629,36 @@ static void layout_status_items(float *right, float floor, float gap)
     for (int j = 0; j < (int)ARRAYSIZE(names); j++)
         if (!seen[j]) order[count++] = j;
     float tray_extra = roundf(cfg()->mb_tray_gap * b.s);
-    const El *previous = NULL;
+    El *ordered[MAX_EL];
+    float gaps[MAX_EL], content = 0.f, spacing = 0.f;
+    int n = 0;
     for (int j = count - 1; j >= 0; j--) {
         for (int i = 0; i < b.nel; i++) {
             El *e = &b.el[i];
             if (!e->right || bar_group(e->kind) == EL_CLOCK || order_key(e->kind) != order[j] ||
                 (e->kind == EL_WEATHER && cfg()->mb_weather_position != BAR_POSITION_RIGHT)) continue;
-            if (*right - e->w < floor && e->kind == EL_STATS &&
-                (e->index == ST_NETWORK || (gpu_temp_on(e->index) && cfg()->st_gpu))) {
-                e->compact = true;
-                e->w = stats_width(e->index, true) + menu_bar_metric_padding(gap, b.s);
-            }
-            if (*right - e->w < floor) {
-                mask_free(&e->mask);
-                e->w = 0.f;
-            } else {
-                if (previous)
-                    *right -= menu_bar_item_gap(gap, bar_family(previous->kind), bar_family(e->kind),
-                                                previous->pad, e->pad, tray_extra, *right - e->w - floor);
-                *right -= e->w;
-                e->x = *right;
-                previous = e;
-            }
+            const El *previous = n ? ordered[n-1] : NULL;
+            gaps[n] = previous ? menu_bar_item_gap(gap, bar_family(previous->kind), bar_family(e->kind),
+                                                   previous->pad, e->pad, tray_extra, *right - floor) : 0.f;
+            content += e->w;
+            spacing += gaps[n];
+            ordered[n++] = e;
+        }
+    }
+    float scale = menu_bar_gap_scale(*right - floor, content, spacing);
+    for (int i = 0; i < n; i++) {
+        El *e = ordered[i];
+        if (*right - e->w < floor && e->kind == EL_STATS &&
+            (e->index == ST_NETWORK || (gpu_temp_on(e->index) && cfg()->st_gpu))) {
+            e->compact = true;
+            e->w = stats_width(e->index, true) + e->pad;
+        }
+        if (*right - e->w < floor) {
+            mask_free(&e->mask);
+            e->w = 0.f;
+        } else {
+            *right -= e->w + gaps[i] * scale;
+            e->x = *right;
         }
     }
 }
@@ -776,6 +807,11 @@ static void draw_workspace(Canvas *c, const El *e, float h, Rgba ink, bool hot)
     }
 }
 
+static const wchar_t *media_title(void)
+{
+    return b.media.title[0] ? b.media.title : L"Now Playing";
+}
+
 static void tray_arrange(void);
 
 static void rebuild(void)
@@ -862,9 +898,15 @@ static void rebuild(void)
     for (int i = 0; i < b.nel; i++) {
         El *e = &b.el[i];
         e->pad = gap;
-        if (e->kind == EL_MEDIA) { e->w = fminf(216.f*s, b.win_w*0.24f); continue; }
+        if (e->kind == EL_MEDIA) {
+            float title = ui_text_w(media_title(), bar_text_size(EL_MENU), FW_SEMIBOLD);
+            e->w = fminf(60.f*s + title, fminf(216.f*s, b.win_w*0.24f));
+            continue;
+        }
         if (e->kind == EL_AI_USAGE) {
-            e->w = 55.f*s + ui_text_w(L"100%", ai_text_px(), FW_SEMIBOLD);
+            wchar_t label[12];
+            ai_usage_percent(ai_usage_remaining(&b.ai.provider[e->index], ai_usage_now()), label, ARRAYSIZE(label));
+            e->w = 55.f*s + ui_text_w(label, ai_text_px(), FW_SEMIBOLD);
             continue;
         }
         if (e->kind == EL_SYSTEM) { e->w = roundf(px * 1.25f) + gap; continue; }
@@ -974,6 +1016,14 @@ void menubar_usage_changed(void)
     }
     if (sig != b.st_sig) {
         b.st_sig = sig;
+        for (int i = 0; i < b.nel; i++) {
+            El *e = &b.el[i];
+            if (e->kind == EL_STATS && e->w > 0.f &&
+                fabsf(e->w - e->pad - stats_width(e->index, e->compact)) >= .5f) {
+                rebuild();
+                break;
+            }
+        }
         b.dirty = true;
         app_wake();
     }
@@ -1225,7 +1275,7 @@ static void draw_control_icon(Canvas *c, float cx, float cy, Rgba col)
 static UINT draw_media_title(Canvas *c, float left, float right, float cy, Rgba color)
 {
     if (right <= left) return 0;
-    const wchar_t *title = b.media.title[0] ? b.media.title : L"Now Playing";
+    const wchar_t *title = media_title();
     int px = bar_text_size(EL_MENU);
     const Mask *mask = ui_text(title, px, FW_SEMIBOLD, false);
     if (!mask) return 0;
@@ -1671,7 +1721,7 @@ static HMENU system_menu(void)
     AppendMenuW(m, MF_SEPARATOR, 0, NULL);
     append_power(m);
     AppendMenuW(m, MF_SEPARATOR, 0, NULL);
-    if (app_taskbar_can_restore()) AppendMenuW(m, MF_STRING, ID_RESTORE_TASKBAR, L"Show Windows taskbar");
+    AppendMenuW(m, MF_STRING, ID_TOGGLE_TASKBAR, app_taskbar_action());
     AppendMenuW(m, MF_STRING, ID_QUIT_LITEDOCK, L"Quit " APP_NAME);
     return m;
 }
@@ -1725,7 +1775,7 @@ static void do_command(int cmd, HWND target)
     case ID_LAUNCHPAD:    spotlight_apps(); break;
     case ID_TASKMGR:      open_task_manager(); break;
     case ID_SLEEP: case ID_HIBERNATE: case ID_RESTART: case ID_SHUTDOWN: case ID_LOCK: case ID_SIGNOUT: power(cmd, NULL); break;
-    case ID_RESTORE_TASKBAR: app_restore_taskbar(); break;
+    case ID_TOGGLE_TASKBAR: app_toggle_taskbar(); break;
     case ID_QUIT_LITEDOCK: app_quit(); break;
     case ID_HIDE:         if (target) ShowWindowAsync(target, SW_MINIMIZE); break;
     case ID_HIDEOTHERS:
@@ -2124,7 +2174,10 @@ static void tray_schedule(void)
         bool clear = !cfg()->mb_tray_apps;
         tray_mirror_stop(clear);
         b.tray_hidden = 0;
-        if (clear) b.tray_n = 0;
+        if (clear) {
+            b.tray_n = 0;
+            dock_windscribe_changed(NULL);
+        }
     }
 }
 
@@ -2338,13 +2391,14 @@ static LRESULT CALLBACK bar_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             MediaState next;
             media_state(&next);
             bool had_media = b.media_want;
+            bool title_changed = wcscmp(b.media.title, next.title) != 0;
             b.media_want = next.bar_visible && next.track && next.track != b.media_dismissed;
             if (b.media_want) {
                 if (next.track != b.media.track) b.media_title_since = GetTickCount64();
                 b.media = next;
             }
             if (had_media != b.media_want) trace("media: menu bar item %s", b.media_want ? "shown" : "hidden");
-            if (!had_media && b.media_want) { b.log_layout = true; rebuild(); }
+            if ((!had_media || title_changed) && b.media_want) { b.log_layout = true; rebuild(); }
             else if (had_media || b.media_want) b.dirty = true;
             if (b.dirty) app_wake();
         }
@@ -2353,6 +2407,13 @@ static LRESULT CALLBACK bar_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         if (wp && b.shown && cfg()->mb_tray_apps && !app.fullscreen) {
             bool layout_changed;
             b.tray_n = tray_mirror_snapshot(b.tray, b.tray_n, &layout_changed);
+            Image windscribe = {0};
+            for (int i = 0; i < b.tray_n; i++) {
+                TrayMirrorEntry *entry = &b.tray[i];
+                if (entry->windscribe_connected && entry->has_pixels && !entry->cached)
+                    windscribe = (Image){entry->size, entry->size, entry->px};
+            }
+            dock_windscribe_changed(windscribe.px ? &windscribe : NULL);
             if (layout_changed) {
                 if (!b.tray_path[0]) app_data_path(L"tray.ini", b.tray_path);
                 for (int i = 0; i < b.tray_n; i++) {

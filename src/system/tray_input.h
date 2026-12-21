@@ -4,6 +4,12 @@
 #include <stdbool.h>
 #include <wchar.h>
 
+static inline bool tray_connected_label(const wchar_t *name)
+{
+    name += wcsspn(name, L" \t\r\n");
+    return !wcsncmp(name, L"Connected to ", 13) && name[13] && name[13] != L'\n';
+}
+
 enum { TRAY_AUTO, TRAY_BAR, TRAY_PANEL };
 
 static inline bool tray_on_bar(int preference, bool hidden, int used, int limit)

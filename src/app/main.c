@@ -37,7 +37,7 @@ static struct {
     HWND          wnd;
     bool          wake;
     UINT          msg_open_settings, msg_taskbar_created, msg_frame_probe;
-    bool          taskbar_owns_autohide, taskbar_restored;
+    bool          taskbar_owns_autohide, taskbar_override;
     HANDLE        taskbar_guard, taskbar_stop;
     bool          background_pending, overlap_pending;
     FILETIME      cfg_time;
@@ -500,26 +500,31 @@ static bool taskbar_guard_start(void)
     return true;
 }
 
+static bool taskbar_hidden(void)
+{
+    return app.cfg.windows_taskbar_hide != m.taskbar_override;
+}
+
 static void taskbar_apply(void)
 {
-    if (app.cfg.windows_taskbar_hide && !m.taskbar_restored) {
+    if (taskbar_hidden()) {
         if (m.taskbar_guard) return;
         taskbar_autohide(false);
         if (taskbar_guard_start()) return;
         trace("taskbar guard: start failed");
     }
     if (taskbar_guard_stop())
-        taskbar_autohide(app.cfg.windows_taskbar_autohide && !m.taskbar_restored);
+        taskbar_autohide(app.cfg.windows_taskbar_autohide && !m.taskbar_override);
 }
 
-bool app_taskbar_can_restore(void)
+const wchar_t *app_taskbar_action(void)
 {
-    return app.cfg.windows_taskbar_hide && !m.taskbar_restored;
+    return taskbar_hidden() ? L"Show Windows taskbar" : L"Hide Windows taskbar";
 }
 
-void app_restore_taskbar(void)
+void app_toggle_taskbar(void)
 {
-    m.taskbar_restored = true;
+    m.taskbar_override = !m.taskbar_override;
     taskbar_apply();
 }
 
@@ -529,7 +534,7 @@ void app_reload(void)
     wchar_t monitor[CCHDEVICENAME];
     wcscpy(monitor, app.cfg.monitor);
     if (!load_config()) return;
-    if (hide != app.cfg.windows_taskbar_hide) m.taskbar_restored = false;
+    if (hide != app.cfg.windows_taskbar_hide) m.taskbar_override = false;
     if (_wcsicmp(monitor, app.cfg.monitor)) taskbar_guard_stop();
     display_select(app.cfg.monitor);
     taskbar_apply();
@@ -551,7 +556,7 @@ void app_set_config(const Config *c)
 {
     bool theme = c->theme != app.cfg.theme;
     bool changed_display = _wcsicmp(c->monitor, app.cfg.monitor) != 0;
-    if (c->windows_taskbar_hide != app.cfg.windows_taskbar_hide) m.taskbar_restored = false;
+    if (c->windows_taskbar_hide != app.cfg.windows_taskbar_hide) m.taskbar_override = false;
     bool appearance_change = theme || c->style != app.cfg.style || c->mb_style != app.cfg.mb_style ||
                              c->blur != app.cfg.blur || c->tint != app.cfg.tint ||
                              c->highlight != app.cfg.highlight || c->refraction != app.cfg.refraction;

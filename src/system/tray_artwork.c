@@ -189,6 +189,7 @@ int tray_cached_artwork(TrayMirrorEntry *entries, int count)
         RegCloseKey(key);
         wchar_t *base = PathFindFileNameW(path);
         PathRemoveExtensionW(base);
+        bool windscribe = !_wcsicmp(base, L"Windscribe");
         int match = -1;
         for (int j = 0; j < count; j++) {
             RECT b = entries[j].bounds;
@@ -202,6 +203,8 @@ int tray_cached_artwork(TrayMirrorEntry *entries, int count)
         if (match >= 0) {
             if (++matches[match] == 1) wcscpy(entries[match].key, key_name);
             else entries[match].key[0] = 0;
+            entries[match].windscribe_connected = matches[match] == 1 && !entries[match].hidden && windscribe &&
+                                                  tray_connected_label(entries[match].name);
         }
     }
     free(owners);
@@ -216,7 +219,10 @@ int tray_cached_artwork(TrayMirrorEntry *entries, int count)
         BYTE *png = malloc(bytes);
         if (!png) break;
         if (RegGetValueW(root, entries[i].key, L"IconSnapshot", RRF_RT_REG_BINARY, NULL, png, &bytes) == ERROR_SUCCESS &&
-            decode_icon(wic, png, bytes, &entries[i])) loaded++;
+            decode_icon(wic, png, bytes, &entries[i])) {
+            entries[i].cached = true;
+            loaded++;
+        }
         free(png);
     }
     if (wic) IWICImagingFactory_Release(wic);
