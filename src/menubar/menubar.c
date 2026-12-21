@@ -846,7 +846,8 @@ static void rebuild(void)
     if (cfg()->mb_ai_usage && b.ai.count) {
         int64_t now = ai_usage_now();
         for (int i = b.ai.count-1; i >= 0; i--)
-            if (ai_usage_provider_visible(&b.ai.provider[i], now)) add(EL_AI_USAGE, L"", true, i, false);
+            if ((!cfg()->mb_ai_provider || i == cfg()->mb_ai_provider - 1) &&
+                ai_usage_provider_visible(&b.ai.provider[i], now)) add(EL_AI_USAGE, L"", true, i, false);
     }
 
     float s = b.s, gap = bar_gap();
@@ -855,7 +856,7 @@ static void rebuild(void)
         e->pad = gap;
         if (e->kind == EL_MEDIA) { e->w = fminf(216.f*s, b.win_w*0.24f); continue; }
         if (e->kind == EL_AI_USAGE) {
-            e->w = 49.f*s + ui_text_w(L"100%", ai_text_px(), FW_SEMIBOLD);
+            e->w = 55.f*s + ui_text_w(L"100%", ai_text_px(), FW_SEMIBOLD);
             continue;
         }
         if (e->kind == EL_SYSTEM) { e->w = roundf(px * 1.25f) + gap; continue; }
@@ -1306,12 +1307,15 @@ static void render(void)
             float ph = fminf(21.f*s, H-4.f*s), left = e->x+3.f*s;
             canvas_rrect(c, left, cy-ph*.5f, e->w-6.f*s, ph, ph*.5f, tile, tile, 0.f);
             panel_ai_icon(c, provider, e->index, e->x+15.f*s, cy, fminf(16.f*s, ph-3.f*s), tint);
-            float radius = fminf(6.f*s, (ph-4.f*s)*.5f);
-            float ring_x = e->x+e->w-13.f*s;
+            float radius = fminf(9.f*s, (ph-3.f*s)*.5f);
+            float ring_x = e->x+e->w-14.f*s;
             if (remaining >= 0 && remaining <= 15) tint = (Rgba){.98f,.35f,.31f,1.f};
             canvas_ring(c, ring_x, cy, radius, fmaxf(1.35f, 1.8f*s),
                         remaining < 0 ? 0.f : (float)(remaining*.01), track, tint);
             ui_draw_text(c, label, ring_x-radius-5.f*s, cy, ai_text_px(), FW_SEMIBOLD, text, UI_RIGHT, 0.f);
+            wchar_t reset[12];
+            ai_usage_reset_short(provider, ai_usage_now(), reset, ARRAYSIZE(reset));
+            ui_draw_text(c, reset, ring_x, cy, (int)lroundf(fmaxf(7.f, radius*.82f)), FW_SEMIBOLD, text, UI_CENTER, 0.f);
             continue;
         }
         if (e->kind == EL_SYSTEM) {

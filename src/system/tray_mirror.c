@@ -482,14 +482,7 @@ typedef struct TaskbarLease {
 
 static void reveal_tray_focus(void)
 {
-    INPUT keys[4] = {0};
-    const WORD codes[4] = {VK_LWIN, 'B', 'B', VK_LWIN};
-    for (int i = 0; i < 4; i++) {
-        keys[i].type = INPUT_KEYBOARD;
-        keys[i].ki.wVk = codes[i];
-        if (i >= 2) keys[i].ki.dwFlags = KEYEVENTF_KEYUP;
-    }
-    SendInput(ARRAYSIZE(keys), keys, sizeof keys[0]);
+    send_chord(VK_LWIN, 0, 'B');
 }
 
 static void lease_begin(TaskbarLease *lease, HWND shell, bool right_click, POINT from, ULONGLONG at)
@@ -869,18 +862,7 @@ bool tray_mirror_copy_diagnostics(HWND owner)
                      d.outcomes[SHOT_OWNER], d.outcomes[SHOT_COPY], d.outcomes[SHOT_MATTE], context[d.context],
                      d.overflow ? d.overflow : L"Not attempted");
     if (n < 0) return false;
-    SIZE_T bytes = ((SIZE_T)n + 1) * sizeof(wchar_t);
-    HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, bytes);
-    if (!memory) return false;
-    void *dst = GlobalLock(memory);
-    if (!dst) { GlobalFree(memory); return false; }
-    memcpy(dst, report, bytes);
-    GlobalUnlock(memory);
-    if (!OpenClipboard(owner)) { GlobalFree(memory); return false; }
-    bool ok = EmptyClipboard() && SetClipboardData(CF_UNICODETEXT, memory) != NULL;
-    CloseClipboard();
-    if (!ok) GlobalFree(memory);
-    return ok;
+    return clipboard_set_text(owner, report);
 }
 
 void tray_mirror_stop(bool clear)

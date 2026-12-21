@@ -1,4 +1,5 @@
 #include "system.h"
+#include "core/platform.h"
 #include <string.h>
 #include <wchar.h>
 #include <wctype.h>
@@ -39,13 +40,5 @@ void keyboard_activate(HWND fg, HKL hkl)
 
 void keyboard_emoji(void)
 {
-    INPUT in[4];
-    memset(in, 0, sizeof in);
-    for (int i = 0; i < 4; i++) {
-        in[i].type = INPUT_KEYBOARD;
-        in[i].ki.wVk = i == 0 || i == 3 ? VK_LWIN : VK_OEM_PERIOD;
-        in[i].ki.dwFlags = (i == 0 || i == 3 ? KEYEVENTF_EXTENDEDKEY : 0) |
-                           (i >= 2 ? KEYEVENTF_KEYUP : 0);
-    }
-    SendInput(4, in, sizeof(INPUT));
+    send_chord(VK_LWIN, 0, VK_OEM_PERIOD);
 }

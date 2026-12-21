@@ -211,7 +211,16 @@ void canvas_rrect_shadow(Canvas *c, float x, float y, float w, float h, float r,
     for (int py = y0; py < y1; py++) {
         uint32_t *row = c->px + (size_t)py * (size_t)c->w;
         float fy = (float)py + 0.5f;
+        int inner0 = x1, inner1 = x1;
+        if (r >= 0.5f && fabsf(fy - cy) <= hh - r) {
+            inner0 = (int)ceilf(cx - hw + 0.5f - 0.5f);
+            inner1 = (int)floorf(cx + hw - 0.5f - 0.5f) + 1;
+        }
         for (int px = x0; px < x1; px++) {
+            if (px >= inner0 && px < inner1) {
+                px = inner1 - 1;
+                continue;
+            }
             float fx = (float)px + 0.5f;
             float self = sd_rrect(fx, fy, cx, cy, hw, hh, r);
             float outside = clampf(self + 0.5f, 0.f, 1.f);

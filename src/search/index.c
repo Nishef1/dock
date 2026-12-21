@@ -16,6 +16,9 @@
 #define MAX_ROOTS 26
 #define MAGIC   0x5849444Cu
 #define VERSION 2u
+#define NODE_SLACK 1024
+#define POOL_SLACK 4096
+#define INDEX_IDLE_MS 30000ull
 
 typedef struct Node {
     int32_t  parent;
@@ -39,7 +42,8 @@ typedef struct Index {
 static struct {
     SRWLOCK  lock;
     Index    ix;
-    volatile LONG scanning, stop, booting, dirty, query_revision, check_on_miss;
+    volatile LONG scanning, stop, booting, dirty, saving, saved_for_release, query_revision, check_on_miss;
+    ULONGLONG last_used;
     uint32_t sig;
     bool     started;
     HANDLE   watch[MAX_ROOTS], watch_thread[MAX_ROOTS];
@@ -48,6 +52,9 @@ static struct {
     HANDLE   qevent, qthread;
     wchar_t  want[128];
     wchar_t  done[128];
+    wchar_t  selected[MAX_PATH];
+    WIN32_FILE_ATTRIBUTE_DATA details;
+    bool     details_ready, query_pending;
     SearchHit hits[HIT_MAX];
     int      nhits;
     wchar_t  exclude[1024];
@@ -57,10 +64,19 @@ static struct {
 
 static bool start_index(void);
 
+static void touch(void)
+{
+    X.last_used = GetTickCount64();
+    InterlockedExchange(&X.saved_for_release, 0);
+}
+
 static void refresh_query(void)
 {
     EnterCriticalSection(&X.qlock);
-    if (!X.stop && X.qevent && X.want[0]) SetEvent(X.qevent);
+    if (!X.stop && X.qevent && X.want[0]) {
+        X.query_pending = true;
+        SetEvent(X.qevent);
+    }
     LeaveCriticalSection(&X.qlock);
 }
 
@@ -70,6 +86,21 @@ static void ix_free(Index *ix)
     free(ix->pool);
     free(ix->hash);
     memset(ix, 0, sizeof *ix);
+}
+
+static void ix_trim(Index *ix)
+{
+    size_t nodes = (size_t)ix->count + NODE_SLACK, pool = ix->used + POOL_SLACK;
+    Node *n = realloc(ix->n, nodes * sizeof *n);
+    if (n) {
+        ix->n = n;
+        ix->cap = (int)nodes;
+    }
+    char *p = realloc(ix->pool, pool);
+    if (p) {
+        ix->pool = p;
+        ix->pcap = pool;
+    }
 }
 
 static uint32_t name_hash(int parent, const char *s, int len)
@@ -135,15 +166,15 @@ static int add_node(Index *ix, int parent, const char *name, int len, int flags)
 {
     if (len <= 0 || len > 1000) return -1;
     if (ix->count == ix->cap) {
-        int cap = ix->cap ? ix->cap * 2 : 65536;
+        int cap = ix->cap ? ix->cap + ix->cap / 2 : 65536;
         Node *g = realloc(ix->n, (size_t)cap * sizeof *g);
         if (!g) return -1;
         ix->n = g;
         ix->cap = cap;
     }
     if (ix->used + (size_t)len + 1 > ix->pcap) {
-        size_t cap = ix->pcap ? ix->pcap * 2 : (size_t)1 << 20;
-        while (cap < ix->used + (size_t)len + 1) cap *= 2;
+        size_t cap = ix->pcap ? ix->pcap + ix->pcap / 2 : (size_t)1 << 20;
+        while (cap < ix->used + (size_t)len + 1) cap += cap / 2;
         char *g = realloc(ix->pool, cap);
         if (!g) return -1;
         ix->pool = g;
@@ -303,8 +334,8 @@ static bool cache_load(Index *ix, uint32_t sig)
               h.sig == sig && h.count < 30000000u && h.used < ((uint64_t)1 << 30) && h.nroots <= MAX_ROOTS;
     if (ok) {
         memset(ix, 0, sizeof *ix);
-        ix->cap = (int)h.count + 1024;
-        ix->pcap = (size_t)h.used + 4096;
+        ix->cap = (int)h.count + NODE_SLACK;
+        ix->pcap = (size_t)h.used + POOL_SLACK;
         ix->n = malloc((size_t)ix->cap * sizeof(Node));
         ix->pool = malloc(ix->pcap);
         DWORD nb = (DWORD)(h.count * sizeof(Node));
@@ -404,7 +435,7 @@ static DWORD WINAPI scan_main(void *arg)
     FILETIME ft;
     GetSystemTimeAsFileTime(&ft);
     nx.scanned = ((uint64_t)ft.dwHighDateTime << 32) | ft.dwLowDateTime;
-    if (!X.stop && hash_rebuild(&nx, nx.count)) {
+    if (!X.stop && (ix_trim(&nx), hash_rebuild(&nx, nx.count))) {
         AcquireSRWLockExclusive(&X.lock);
         Index old = X.ix;
         X.ix = nx;
@@ -698,13 +729,27 @@ static DWORD WINAPI query_main(void *arg)
     (void)arg;
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
     while (WaitForSingleObject(X.qevent, INFINITE) == WAIT_OBJECT_0 && !X.stop) {
-        wchar_t q[128];
+        wchar_t q[128], path[MAX_PATH];
         EnterCriticalSection(&X.qlock);
-        wcsncpy(q, X.want, 127);
-        q[127] = 0;
+        wcscpy(q, X.query_pending ? X.want : L"");
+        X.query_pending = false;
+        wcscpy(path, X.details_ready ? L"" : X.selected);
         LONG revision = X.query_revision;
         LeaveCriticalSection(&X.qlock);
         if (q[0]) run_query(q, revision);
+        if (path[0] && revision == X.query_revision && !X.stop) {
+            WIN32_FILE_ATTRIBUTE_DATA data = {0};
+            if (!GetFileAttributesExW(path, GetFileExInfoStandard, &data))
+                data.dwFileAttributes = INVALID_FILE_ATTRIBUTES;
+            EnterCriticalSection(&X.qlock);
+            bool current = revision == X.query_revision && !wcscmp(path, X.selected);
+            if (current) {
+                X.details = data;
+                X.details_ready = true;
+            }
+            LeaveCriticalSection(&X.qlock);
+            if (current) system_changed();
+        }
     }
     return 0;
 }
@@ -713,14 +758,34 @@ void index_query(const wchar_t *query)
 {
     if (!X.started && (!query[0] || !start_index())) return;
     if (!X.qthread) return;
+    touch();
     EnterCriticalSection(&X.qlock);
     wcsncpy(X.want, query, 127);
     X.want[127] = 0;
     InterlockedIncrement(&X.query_revision);
     X.done[0] = 0;
+    X.selected[0] = 0;
+    X.details_ready = false;
+    X.query_pending = query[0] != 0;
     X.nhits = 0;
     LeaveCriticalSection(&X.qlock);
     if (query[0]) SetEvent(X.qevent);
+}
+
+bool index_details(const wchar_t *path, WIN32_FILE_ATTRIBUTE_DATA *data)
+{
+    if (!X.started || !X.qthread || wcslen(path) >= MAX_PATH) return false;
+    touch();
+    EnterCriticalSection(&X.qlock);
+    if (wcscmp(path, X.selected)) {
+        wcscpy(X.selected, path);
+        X.details_ready = false;
+        SetEvent(X.qevent);
+    }
+    bool ready = X.details_ready;
+    if (ready) *data = X.details;
+    LeaveCriticalSection(&X.qlock);
+    return ready;
 }
 
 int index_results(SearchHit *out, int cap, wchar_t *for_query, int qcap)
@@ -803,6 +868,8 @@ static bool start_index(void)
         g_walk_ok = true;
     }
     X.stop = 0;
+    X.saved_for_release = 0;
+    X.last_used = GetTickCount64();
     X.check_on_miss = 0;
     X.sig = settings_sig();
     wcsncpy(X.exclude, app.cfg.sr_exclude, 1023);
@@ -826,6 +893,33 @@ static bool start_index(void)
         InterlockedExchange(&X.booting, 0);
         rescan_soon();
     }
+    return true;
+}
+
+static DWORD WINAPI save_main(void *arg)
+{
+    (void)arg;
+    AcquireSRWLockShared(&X.lock);
+    cache_save(&X.ix, X.sig);
+    ReleaseSRWLockShared(&X.lock);
+    InterlockedExchange(&X.saved_for_release, 1);
+    InterlockedExchange(&X.saving, 0);
+    return 0;
+}
+
+bool index_release_idle(void)
+{
+    if (!X.started) return true;
+    if (X.scanning || X.booting || X.saving || GetTickCount64() - X.last_used < INDEX_IDLE_MS) return false;
+    if (X.dirty && !X.saved_for_release) {
+        InterlockedExchange(&X.saving, 1);
+        HANDLE t = CreateThread(NULL, 0, save_main, NULL, 0, NULL);
+        if (t) CloseHandle(t);
+        else InterlockedExchange(&X.saving, 0);
+        return false;
+    }
+    InterlockedExchange(&X.dirty, 0);
+    index_shutdown();
     return true;
 }
 

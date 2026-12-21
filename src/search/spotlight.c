@@ -8,6 +8,8 @@
 #include "ui/popup.h"
 #include "ui/menu.h"
 #include <shellapi.h>
+#include <shlobj.h>
+#include <shlwapi.h>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -19,7 +21,7 @@
 #define MAX_RESULTS (MAX_APPS + MAX_FILES)
 
 enum { SP_MODE_ALL, SP_MODE_APPS, SP_MODE_FILES, SP_MODE_ACTIONS };
-enum { SP_OPEN = 1, SP_PIN, SP_HIDE, SP_REVEAL, SP_ADMIN, SP_WINDOWS };
+enum { SP_OPEN = 1, SP_PIN, SP_HIDE, SP_REVEAL, SP_ADMIN, SP_WINDOWS, SP_COPY, SP_PROPERTIES, SP_MORE };
 
 typedef struct Row {
     bool    app, dir, action, pinned, hidden;
@@ -31,6 +33,8 @@ static struct {
     bool     open, show_hidden, context_pending, grid_requested, searching_files;
     POINT    context_at;
     Row      context_row;
+    wchar_t  copied_path[300];
+    DWORD    copied_sequence;
     unsigned home_icon_rows;
     bool row_position_logged;
     Popup   *p;
@@ -369,6 +373,31 @@ static void draw_home_grid(Popup *p, Ui *u, float y, bool moved, bool ctrl)
     }
 }
 
+static void result_command(Popup *p, const Row *r, int choice, POINT pt)
+{
+    switch (choice) {
+    case SP_OPEN:
+    case SP_REVEAL:
+        if (open_row(r, choice == SP_REVEAL)) p->done = true;
+        break;
+    case SP_PIN: result_option(p, r, LP_RESULT_PIN); break;
+    case SP_HIDE: result_option(p, r, LP_RESULT_HIDE); break;
+    case SP_COPY:
+        if (clipboard_set_text(p->hwnd, r->path)) {
+            wcscpy(S.copied_path, r->path);
+            S.copied_sequence = GetClipboardSequenceNumber();
+        }
+        else MessageBoxW(p->hwnd, L"Could not copy the path.", L"Search", MB_OK | MB_ICONERROR);
+        break;
+    case SP_PROPERTIES:
+        if (!SHObjectProperties(p->hwnd, SHOP_FILEPATH, r->path, NULL))
+            MessageBoxW(p->hwnd, L"Properties are unavailable.", L"Search", MB_OK | MB_ICONINFORMATION);
+        break;
+    case SP_MORE: request_actions(p, r, pt); break;
+    }
+    p->dirty = true;
+}
+
 static void result_menu(Popup *p)
 {
     S.context_pending = false;
@@ -387,8 +416,11 @@ static void result_menu(Popup *p)
         AppendMenuW(m, MF_STRING, SP_WINDOWS, L"Windows options…");
     if (r->app && apps_can_run_as_admin(&target))
         AppendMenuW(m, MF_STRING, SP_ADMIN, L"Run as administrator");
-    if (!r->app && !r->action)
+    if (!r->app && !r->action) {
         AppendMenuW(m, MF_STRING, SP_REVEAL, L"Show in File Explorer\tCtrl+Enter");
+        AppendMenuW(m, MF_STRING, SP_COPY, L"Copy path");
+        AppendMenuW(m, MF_STRING, SP_PROPERTIES, L"Properties");
+    }
     if (!r->action) {
         AppendMenuW(m, MF_SEPARATOR, 0, NULL);
         AppendMenuW(m, MF_STRING, SP_PIN, r->app ? (r->pinned ? L"Unpin from Launcher\tCtrl+P" : L"Pin in Launcher\tCtrl+P")
@@ -400,9 +432,7 @@ static void result_menu(Popup *p)
     trace("spotlight: action menu for %ls", r->name);
     int choice = menu_track_child(m, p, anchor);
     DestroyMenu(m);
-    if (choice == SP_OPEN && open_row(r, false)) p->done = true;
-    else if (choice == SP_REVEAL && open_row(r, true)) p->done = true;
-    else if (choice == SP_WINDOWS) {
+    if (choice == SP_WINDOWS) {
         if (!apps_windows_menu(&target, p->hwnd, pt))
             MessageBoxW(p->hwnd, L"Windows does not provide a shortcut menu for this item.",
                         L"Search", MB_OK | MB_ICONINFORMATION);
@@ -410,9 +440,95 @@ static void result_menu(Popup *p)
     else if (choice == SP_ADMIN && apps_run_as_admin(&target, p->hwnd)) {
         launchpad_note_launch(r->path);
         p->done = true;
-    } else if (choice == SP_PIN) result_option(p, r, LP_RESULT_PIN);
-    else if (choice == SP_HIDE) result_option(p, r, LP_RESULT_HIDE);
+    } else result_command(p, r, choice, pt);
     p->dirty = true;
+}
+
+static void file_time_text(FILETIME time, wchar_t text[48])
+{
+    FILETIME local;
+    SYSTEMTIME date;
+    if ((!time.dwLowDateTime && !time.dwHighDateTime) || !FileTimeToLocalFileTime(&time, &local) ||
+        !FileTimeToSystemTime(&local, &date)) {
+        wcscpy(text, L"—");
+        return;
+    }
+    swprintf(text, 48, L"%04u-%02u-%02u   %02u:%02u:%02u", date.wYear, date.wMonth, date.wDay,
+             date.wHour, date.wMinute, date.wSecond);
+}
+
+static void file_preview(Popup *p, Ui *u, const Row *r, float x, float y, float w, float height, int *budget)
+{
+    float s = u->s;
+    int px = (int)lroundf(12.f*s);
+    float size = height >= 300.f ? 48.f*s : 32.f*s;
+    float cy = y + size*.5f + 8.f*s;
+    const Image *image = has_shell_icon(r) ? launchpad_app_icon(r->path, r->artwork, size, budget) : NULL;
+    if (image) canvas_image(u->c, image, x, cy-size*.5f, size, 1.f, 1.f);
+    else ui_draw_glyph(u->c, file_glyph(r), x+size*.5f, cy, (int)lroundf(size*.82f), u->th.accent);
+    float tx = x+size+12.f*s;
+    ui_draw_text(u->c, r->name, tx, cy-9.f*s, (int)lroundf(15.f*s), FW_SEMIBOLD, u->th.text, UI_LEFT, x+w-tx);
+    const wchar_t *ext = wcsrchr(r->name, L'.');
+    wchar_t kind[40] = L"File";
+    if (r->dir) wcscpy(kind, L"Folder");
+    else if (ext && ext[1] && wcslen(ext) < 30) {
+        swprintf(kind, ARRAYSIZE(kind), L"%ls file", ext+1);
+        CharUpperBuffW(kind, (DWORD)wcslen(ext+1));
+    }
+    ui_draw_text(u->c, kind, tx, cy+11.f*s, px, FW_MEDIUM, u->th.text2, UI_LEFT, x+w-tx);
+    wchar_t folder[MAX_PATH], bytes[64] = L"—", created[48] = L"—", modified[48] = L"—";
+    wcscpy(folder, r->path);
+    PathRemoveFileSpecW(folder);
+    WIN32_FILE_ATTRIBUTE_DATA data;
+    const wchar_t *access = L"Loading…";
+    if (index_details(r->path, &data)) {
+        if (data.dwFileAttributes == INVALID_FILE_ATTRIBUTES) access = L"Unavailable";
+        else {
+            DWORD flags = data.dwFileAttributes;
+            access = flags & FILE_ATTRIBUTE_READONLY ? L"Read-only" : flags & FILE_ATTRIBUTE_HIDDEN ? L"Hidden" :
+                     flags & FILE_ATTRIBUTE_COMPRESSED ? L"Compressed" : flags & FILE_ATTRIBUTE_SYSTEM ? L"System" : L"Normal";
+            if (!r->dir) {
+                ULARGE_INTEGER length;
+                length.HighPart = data.nFileSizeHigh;
+                length.LowPart = data.nFileSizeLow;
+                StrFormatByteSizeW((LONGLONG)length.QuadPart, bytes, ARRAYSIZE(bytes));
+                if (length.QuadPart >= 1024) {
+                    size_t n = wcslen(bytes);
+                    swprintf(bytes+n, ARRAYSIZE(bytes)-n, L"  (%llu bytes)", (unsigned long long)length.QuadPart);
+                }
+            }
+            file_time_text(data.ftCreationTime, created);
+            file_time_text(data.ftLastWriteTime, modified);
+        }
+    }
+    const wchar_t *labels[] = {L"Where", L"Size", L"Modified", L"Created", L"Attributes"};
+    const wchar_t *values[] = {folder, bytes, modified, created, access};
+    float top = cy + size*.5f + 12.f*s;
+    int rows = height >= 240.f ? 3 : 1;
+    float buttons = y + (height-rows*34.f-6.f)*s;
+    int count = height >= 300.f ? 5 : height >= 225.f ? 4 : 1;
+    float line = (buttons-top-6.f*s)/count;
+    for (int i = 0; i < count; i++) {
+        float center = top + (i+.5f)*line;
+        ui_separator(u, x, top+i*line, w);
+        ui_draw_text(u->c, labels[i], x, center, px, FW_MEDIUM, u->th.text2, UI_LEFT, 68.f*s);
+        ui_draw_text(u->c, values[i], x+w, center, px, FW_MEDIUM, u->th.text, UI_RIGHT, w-74.f*s);
+    }
+    int commands[] = {SP_OPEN, rows == 1 ? SP_MORE : SP_REVEAL, SP_COPY, SP_PROPERTIES, SP_PIN, SP_MORE};
+    const wchar_t *names[] = {L"Open", rows == 1 ? L"Actions" : L"Show in folder",
+        !wcscmp(S.copied_path, r->path) && GetClipboardSequenceNumber() == S.copied_sequence ? L"Path copied" : L"Copy path", L"Properties",
+        r->pinned ? L"Unpin" : L"Pin result", L"More actions"};
+    float bw = (w-8.f*s)*.5f;
+    for (int i = 0; i < rows*2; i++) {
+        float bx = x+(i%2)*(bw+8.f*s), by = buttons+(i/2)*34.f*s;
+        canvas_rrect(u->c, bx, by, bw, 29.f*s, 8.f*s, u->th.tile, u->th.sep, s);
+        if (u->pressed && ui_inside(u, bx, by, bw, 29.f*s)) wcscpy(S.pressed_path, r->path);
+        if (ui_row(u, 730+i, bx, by, bw, 29.f*s, NULL, names[i], NULL, false, true, false) &&
+            spotlight_same_target(S.pressed_path, r->path)) {
+            result_command(p, r, commands[i], (POINT){(LONG)bx, (LONG)(by+29.f*s)});
+            u->again = true;
+        }
+    }
 }
 
 static void draw(Popup *p, Ui *u)
@@ -604,33 +720,33 @@ static void draw(Popup *p, Ui *u)
         float x = ox+list*s, cy = oy+(start+(y-start)*.5f)*s;
         float width = (W-list-32.f)*s, cx = x+(W-list)*.5f*s;
         canvas_fill_rect(c, x, oy+start*s, 1.f, (y-start)*s, u->th.sep);
-        float size = fminf(96.f, height*.35f)*s;
-        float center = cy-46.f*s;
-        if (height >= 155.f) {
-            const Image *icon = has_shell_icon(r) ? launchpad_app_icon(r->path, r->artwork, size, &budget) : NULL;
-            if (icon) canvas_image(c, icon, cx-size*.5f, center-size*.5f, size, 1.f, 1.f);
-            else ui_draw_glyph(c, r->action ? GL_SETTINGS : r->app ? GL_APPWINDOW : file_glyph(r), cx, center, (int)size, u->th.accent);
-            cy += size*.5f;
-        }
-        ui_draw_text(c, r->name, cx, cy-22.f*s, (int)lroundf(16.f*s), FW_SEMIBOLD, u->th.text, UI_CENTER, width);
-        const wchar_t *kind = r->action ? L"Windows Settings" : r->app ? L"Application" : r->dir ? L"Folder" : L"File";
-        ui_draw_text(c, kind, cx, cy+2.f*s, (int)lroundf(13.f*s), FW_MEDIUM, u->th.text2, UI_CENTER, width);
-        wchar_t location[ARRAYSIZE(r->path)];
-        wcscpy(location, r->path);
-        if (!_wcsnicmp(location, L"shell:AppsFolder\\", 17)) wcscpy(location, L"Windows applications");
-        else if (!r->app && !r->action) {
-            wchar_t *slash = wcsrchr(location, L'\\');
-            if (slash && slash > location+2) *slash = 0;
-        }
-        int detail_px = (int)lroundf(12.f*s);
-        if (height > 180.f && ui_text_w(location, detail_px, FW_NORMAL) > width) {
-            wchar_t *split = wcsrchr(location, L'\\');
-            if (split && split[1]) {
-                *split = 0;
-                ui_draw_text(c, split+1, cx, cy+45.f*s, detail_px, FW_MEDIUM, u->th.text, UI_CENTER, width);
+        if (!r->app && !r->action && height >= 175.f) {
+            file_preview(p, u, r, x+16.f*s, oy+start*s, width, height, &budget);
+        } else {
+            float size = fminf(96.f, height*.35f)*s;
+            float center = cy-46.f*s;
+            if (height >= 155.f) {
+                const Image *icon = has_shell_icon(r) ? launchpad_app_icon(r->path, r->artwork, size, &budget) : NULL;
+                if (icon) canvas_image(c, icon, cx-size*.5f, center-size*.5f, size, 1.f, 1.f);
+                else ui_draw_glyph(c, r->action ? GL_SETTINGS : r->app ? GL_APPWINDOW : file_glyph(r), cx, center, (int)size, u->th.accent);
+                cy += size*.5f;
             }
+            ui_draw_text(c, r->name, cx, cy-22.f*s, (int)lroundf(16.f*s), FW_SEMIBOLD, u->th.text, UI_CENTER, width);
+            const wchar_t *kind = r->action ? L"Windows Settings" : r->app ? L"Application" : r->dir ? L"Folder" : L"File";
+            ui_draw_text(c, kind, cx, cy+2.f*s, (int)lroundf(13.f*s), FW_MEDIUM, u->th.text2, UI_CENTER, width);
+            wchar_t location[ARRAYSIZE(r->path)];
+            wcscpy(location, r->path);
+            if (!_wcsnicmp(location, L"shell:AppsFolder\\", 17)) wcscpy(location, L"Windows applications");
+            int detail_px = (int)lroundf(12.f*s);
+            if (height > 180.f && ui_text_w(location, detail_px, FW_NORMAL) > width) {
+                wchar_t *split = wcsrchr(location, L'\\');
+                if (split && split[1]) {
+                    *split = 0;
+                    ui_draw_text(c, split+1, cx, cy+45.f*s, detail_px, FW_MEDIUM, u->th.text, UI_CENTER, width);
+                }
+            }
+            ui_draw_text(c, location, cx, cy+26.f*s, detail_px, FW_NORMAL, u->th.text2, UI_CENTER, width);
         }
-        ui_draw_text(c, location, cx, cy+26.f*s, detail_px, FW_NORMAL, u->th.text2, UI_CENTER, width);
     }
     if (!S.nrows && filters) {
         const wchar_t *message = !S.files_current ? L"Searching…" :
@@ -716,6 +832,7 @@ static void show_launcher(void)
         return;
     }
     S.open = true;
+    S.copied_path[0] = 0;
     S.show_hidden = S.context_pending = S.grid_requested = S.searching_files = false;
     S.file_query_after = 0;
     S.home_icon_rows = 0;

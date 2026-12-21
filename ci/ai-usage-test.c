@@ -6,11 +6,10 @@
 
 int main(void)
 {
-    assert(!ai_provider_visible(false, -1.0));
-    assert(ai_provider_visible(true, -1.0));
-    assert(ai_provider_visible(false, 0.0));
-    assert(ai_provider_visible(false, 72.0));
-    assert(!ai_provider_visible(false, 101.0));
+    assert(!ai_provider_visible(-1.0));
+    assert(ai_provider_visible(0.0));
+    assert(ai_provider_visible(72.0));
+    assert(!ai_provider_visible(101.0));
     AiQuota prior = {0};
     assert(ai_quota_step(&prior, 90, 1200, 1000) == 0);
     assert(ai_quota_step(&prior, 92, 1200, 1040) == 0);

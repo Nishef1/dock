@@ -25,7 +25,7 @@ typedef struct Config {
     bool  drive_notices, autohide, intellihide, show_running, reserve_space, hide_on_fullscreen;
     bool  windows_taskbar_autohide, windows_taskbar_hide;
     float hide_delay, glass_refresh;
-    int notice_position, notice_direction;
+    int notice_position, notice_direction, mb_ai_provider;
     bool notice_sound;
     bool  mb_enabled, mb_seconds, mb_date, mb_battery, mb_app_menus, mb_accessory_battery;
     float mb_height;

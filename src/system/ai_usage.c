@@ -444,19 +444,35 @@ void ai_usage_request(bool force)
     ReleaseSRWLockExclusive(&usage_lock);
 }
 
-double ai_usage_remaining(const AiUsageProvider *provider, int64_t now)
+static const AiUsageWindow *limiting_window(const AiUsageProvider *provider, int64_t now)
 {
-    double lowest = 101.0;
+    const AiUsageWindow *limiting = NULL;
     for (int i = 0; i < provider->windows; i++) {
         const AiUsageWindow *w = &provider->window[i];
-        if (ai_quota_fresh(provider->observed_at, w->reset_at, now)) lowest = fmin(lowest, 100.0-w->used);
+        if (ai_quota_fresh(provider->observed_at, w->reset_at, now) && (!limiting || w->used > limiting->used)) limiting = w;
     }
-    return lowest <= 100.0 ? lowest : -1.0;
+    return limiting;
+}
+
+double ai_usage_remaining(const AiUsageProvider *provider, int64_t now)
+{
+    const AiUsageWindow *limiting = limiting_window(provider, now);
+    return limiting ? 100.0-limiting->used : -1.0;
+}
+
+void ai_usage_reset_short(const AiUsageProvider *provider, int64_t now, wchar_t *label, size_t cap)
+{
+    const AiUsageWindow *limiting = limiting_window(provider, now);
+    if (!limiting || !limiting->reset_at) { swprintf(label, cap, L""); return; }
+    long long minutes = (limiting->reset_at - now + 59) / 60;
+    if (minutes >= 1440) swprintf(label, cap, L"%lldd", minutes / 1440);
+    else if (minutes >= 60) swprintf(label, cap, L"%lldh", minutes / 60);
+    else swprintf(label, cap, L"%lldm", minutes < 0 ? 0 : minutes);
 }
 
 bool ai_usage_provider_visible(const AiUsageProvider *provider, int64_t now)
 {
-    return ai_provider_visible(provider->installed, ai_usage_remaining(provider, now));
+    return ai_provider_visible(ai_usage_remaining(provider, now));
 }
 
 void ai_usage_percent(double remaining, wchar_t *label, size_t cap)

@@ -189,6 +189,32 @@ void set_window_dark_title(HWND h, bool dark)
     DwmSetWindowAttribute(h, 20  , &v, sizeof v);
 }
 
+bool clipboard_set_text(HWND owner, const wchar_t *text)
+{
+    SIZE_T bytes = (wcslen(text) + 1) * sizeof(wchar_t);
+    HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, bytes);
+    if (!memory) return false;
+    void *dst = GlobalLock(memory);
+    if (!dst) { GlobalFree(memory); return false; }
+    memcpy(dst, text, bytes);
+    GlobalUnlock(memory);
+    if (!OpenClipboard(owner)) { GlobalFree(memory); return false; }
+    bool ok = EmptyClipboard() && SetClipboardData(CF_UNICODETEXT, memory) != NULL;
+    CloseClipboard();
+    if (!ok) GlobalFree(memory);
+    return ok;
+}
+
+UINT send_shortcut_input(INPUT *events, UINT count)
+{
+    for (UINT i = 0; i < count; i++) {
+        events[i].ki.dwExtraInfo = (ULONG_PTR)send_shortcut_input;
+        if (events[i].ki.wVk == VK_LWIN || events[i].ki.wVk == VK_RWIN)
+            events[i].ki.dwFlags |= KEYEVENTF_EXTENDEDKEY;
+    }
+    return SendInput(count, events, sizeof(INPUT));
+}
+
 void send_chord(WORD mod1, WORD mod2, WORD key)
 {
     INPUT in[6];
@@ -199,7 +225,7 @@ void send_chord(WORD mod1, WORD mod2, WORD key)
         if (keys[i]) { in[n].type = INPUT_KEYBOARD; in[n].ki.wVk = keys[i]; n++; }
     for (int i = 2; i >= 0; i--)
         if (keys[i]) { in[n].type = INPUT_KEYBOARD; in[n].ki.wVk = keys[i]; in[n].ki.dwFlags = KEYEVENTF_KEYUP; n++; }
-    SendInput((UINT)n, in, sizeof(INPUT));
+    send_shortcut_input(in, (UINT)n);
 }
 
 bool animate(float *v, float *vel, float target, float dt, float duration, bool spring)

@@ -17,6 +17,8 @@ void  set_window_plain(HWND h);
 void  set_window_dark_title(HWND h, bool dark);
 
 void  open_task_manager(void);
+bool clipboard_set_text(HWND owner, const wchar_t *text);
+UINT  send_shortcut_input(INPUT *events, UINT count);
 void  send_chord(WORD mod1, WORD mod2, WORD key);
 
 bool  animate(float *v, float *vel, float target, float dt, float duration, bool spring);

@@ -216,31 +216,34 @@ static void usage_apply(void)
 
 static LRESULT CALLBACK launcher_key(int code, WPARAM wp, LPARAM lp)
 {
-    if (code == HC_ACTION) {
-        const KBDLLHOOKSTRUCT *event = (const KBDLLHOOKSTRUCT *)lp;
-        DWORD key = event->vkCode;
-        if (key != VK_LWIN && key != VK_RWIN) {
+    if (code != HC_ACTION) return CallNextHookEx(NULL, code, wp, lp);
+    const KBDLLHOOKSTRUCT *event = (const KBDLLHOOKSTRUCT *)lp;
+    if (event->dwExtraInfo == (ULONG_PTR)send_shortcut_input)
+        return CallNextHookEx(NULL, code, wp, lp);
+    DWORD key = event->vkCode;
+    bool up = (event->flags & LLKHF_UP) != 0;
+    if (m.windows_key && key == m.windows_key) {
+        if (up) {
             m.windows_key = 0;
-        } else if (event->flags & LLKHF_UP) {
-            bool tapped = m.windows_key == key;
-            m.windows_key = 0;
-            if (tapped) {
-                INPUT release[3] = {0};
-                for (int i = 0; i < 3; i++) {
-                    release[i].type = INPUT_KEYBOARD;
-                    release[i].ki.wVk = i == 2 ? (WORD)key : VK_NONAME;
-                    release[i].ki.dwFlags = i ? KEYEVENTF_KEYUP : 0;
-                }
-                release[2].ki.dwFlags |= KEYEVENTF_EXTENDEDKEY;
-                if (SendInput(3, release, sizeof(INPUT)) == 3) {
-                    PostMessageW(m.wnd, WM_HOTKEY, HOTKEY_SEARCH, 0);
-                    return 1;
-                }
-            }
-        } else if (!(GetAsyncKeyState((int)key) & 0x8000)) {
-            SHORT held = GetAsyncKeyState(VK_CONTROL) | GetAsyncKeyState(VK_MENU) |
-                         GetAsyncKeyState(VK_SHIFT) | GetAsyncKeyState(key == VK_LWIN ? VK_RWIN : VK_LWIN);
-            m.windows_key = held & 0x8000 ? 0 : key;
+            PostMessageW(m.wnd, WM_HOTKEY, HOTKEY_SEARCH, 0);
+        }
+        return 1;
+    }
+    if (m.windows_key && !up) {
+        INPUT chord[2] = {0};
+        chord[0].type = chord[1].type = INPUT_KEYBOARD;
+        chord[0].ki.wVk = (WORD)m.windows_key;
+        chord[1].ki.wVk = (WORD)key;
+        chord[1].ki.wScan = (WORD)event->scanCode;
+        if (event->flags & LLKHF_EXTENDED) chord[1].ki.dwFlags = KEYEVENTF_EXTENDEDKEY;
+        m.windows_key = 0;
+        if (send_shortcut_input(chord, 2) == 2) return 1;
+    } else if (!up && (key == VK_LWIN || key == VK_RWIN)) {
+        SHORT held = GetAsyncKeyState(VK_CONTROL) | GetAsyncKeyState(VK_MENU) |
+                     GetAsyncKeyState(VK_SHIFT) | GetAsyncKeyState(VK_LWIN) | GetAsyncKeyState(VK_RWIN);
+        if (!(held & 0x8000)) {
+            m.windows_key = key;
+            return 1;
         }
     }
     return CallNextHookEx(NULL, code, wp, lp);
@@ -749,7 +752,7 @@ static LRESULT CALLBACK app_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         if (wp == T_SAVE) save_now();
         else if (wp == T_RELOAD) app_reload();
         else if (wp == T_LAUNCHER_IDLE) {
-            if (popup_any_open() || !launchpad_trim_idle_icons()) app_launcher_closed();
+            if (popup_any_open() || !launchpad_trim_idle_icons() || !index_release_idle()) app_launcher_closed();
         }
         else if (wp == T_FULLSCREEN) {
             m.overlap_pending = false;
@@ -840,6 +843,26 @@ static void frame(void)
 void app_frame_now(void) { frame(); }
 bool app_busy(void) { return busy(); }
 
+static double refresh_period(void)
+{
+    static double period;
+    static ULONGLONG read_at;
+    ULONGLONG now = GetTickCount64();
+    if (period > 0.0 && now - read_at < 2000) return period;
+    DWM_TIMING_INFO info = { .cbSize = sizeof info };
+    period = SUCCEEDED(DwmGetCompositionTimingInfo(NULL, &info)) && info.qpcRefreshPeriod
+                 ? (double)info.qpcRefreshPeriod / (double)m.freq.QuadPart
+                 : 1.0 / 60.0;
+    read_at = now;
+    return period;
+}
+
+static void wait_for_late_frame(double frame_cost)
+{
+    double wait = refresh_period() - frame_cost * 1.25 - 0.002;
+    if (wait >= 0.002) Sleep((DWORD)(wait * 1000.0));
+}
+
 static bool pump(void)
 {
     MSG msg;
@@ -927,21 +950,26 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
     trace("entering the message loop");
 
     bool was_idle = true;
+    double frame_cost = 0.004;
     for (;;) {
         if (busy()) {
             if (was_idle) {
                 QueryPerformanceCounter(&m.last);
                 was_idle = false;
+            } else {
+                wait_for_late_frame(frame_cost);
             }
+            LARGE_INTEGER t0, t1, t2;
+            QueryPerformanceCounter(&t0);
             if (!pump()) break;
             if (m.dir_change && WaitForSingleObject(m.dir_change, 0) == WAIT_OBJECT_0) on_dir_change();
             if (!busy()) continue;
-            LARGE_INTEGER t0, t1;
-            QueryPerformanceCounter(&t0);
             frame();
-            if (FAILED(DwmFlush())) Sleep(7);
             QueryPerformanceCounter(&t1);
-            if ((double)(t1.QuadPart - t0.QuadPart) / (double)m.freq.QuadPart < 0.001) Sleep(1);
+            frame_cost = frame_cost * 0.8 + 0.2 * (double)(t1.QuadPart - t0.QuadPart) / (double)m.freq.QuadPart;
+            if (FAILED(DwmFlush())) Sleep(7);
+            QueryPerformanceCounter(&t2);
+            if ((double)(t2.QuadPart - t0.QuadPart) / (double)m.freq.QuadPart < 0.001) Sleep(1);
         } else {
             was_idle = true;
             DWORD nh = m.dir_change ? 1u : 0u;

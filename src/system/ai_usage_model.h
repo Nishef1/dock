@@ -6,9 +6,9 @@
 
 enum { AI_QUOTA_LOW = 1, AI_QUOTA_REFILLED = 2 };
 
-static inline bool ai_provider_visible(bool installed, double remaining)
+static inline bool ai_provider_visible(double remaining)
 {
-    return installed || (remaining >= 0.0 && remaining <= 100.0);
+    return (remaining >= 0.0 && remaining <= 100.0);
 }
 
 typedef struct AiQuota {

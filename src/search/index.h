@@ -35,10 +35,12 @@ static inline bool search_matches_folder(const char *name, int stem, const char 
 
 void index_apply(void);
 void index_shutdown(void);
+bool index_release_idle(void);
 
 int  index_count(bool *scanning);
 
 void index_query(const wchar_t *query);
+bool index_details(const wchar_t *path, WIN32_FILE_ATTRIBUTE_DATA *data);
 int  index_results(SearchHit *out, int cap, wchar_t *for_query, int qcap);
 
 #endif

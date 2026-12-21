@@ -44,6 +44,7 @@ void ai_usage_watch(HWND window);
 void ai_usage_request(bool force);
 double ai_usage_remaining(const AiUsageProvider *provider, int64_t now);
 bool ai_usage_provider_visible(const AiUsageProvider *provider, int64_t now);
+void ai_usage_reset_short(const AiUsageProvider *provider, int64_t now, wchar_t *label, size_t cap);
 void ai_usage_percent(double remaining, wchar_t *label, size_t cap);
 void ai_usage_snapshot(AiUsage *out);
 int ai_usage_claude_status(void);
