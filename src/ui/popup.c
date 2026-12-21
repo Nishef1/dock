@@ -799,7 +799,7 @@ static void bar_switch(const MSG *m, bool click)
 static void pump(void)
 {
     MSG m;
-    while (g_depth && PeekMessageW(&m, NULL, 0, 0, PM_REMOVE)) {
+    while (g_depth && !g_stack[g_depth - 1]->done && PeekMessageW(&m, NULL, 0, 0, PM_REMOVE)) {
         if (m.message == WM_QUIT) {
             PostQuitMessage((int)m.wParam);
             popup_cancel_all();

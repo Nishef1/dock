@@ -927,6 +927,13 @@ if ($pt) {
     Start-Sleep -Seconds 1
     $area = New-Object System.Drawing.Rectangle ([int]($screen.Width / 2 - 420)), ([int]($screen.Height * 0.18)), 840, 700
     Shot "27-spotlight-empty" $area
+    $launcherRequest = [W]::RegisterWindowMessage("LiteDock.OpenSettings")
+    $launcherOwner = [W]::FindWindow("LiteDockApp", [IntPtr]::Zero)
+    foreach ($request in 1, 2, 1, 2) {
+        if (-not [W]::PostMessage($launcherOwner, $launcherRequest, [IntPtr]$request, [IntPtr]::Zero)) {
+            Diagnose "Could not repeat the launcher request"
+        }
+    }
     [System.Windows.Forms.SendKeys]::SendWait("LiteDockFixtureG")
     Start-Sleep -Milliseconds 500
     $searchBounds = WinRect "LiteDockPopup"

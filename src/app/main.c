@@ -698,6 +698,17 @@ static void CALLBACK on_win_event(HWINEVENTHOOK hook, DWORD ev, HWND h, LONG obj
 }
 
 
+static void request_launcher(bool toggle)
+{
+    if (m.quitting) return;
+    if (spotlight_open()) {
+        if (toggle) spotlight_toggle();
+    } else if (popup_any_open()) {
+        popup_cancel_all();
+        PostMessageW(m.wnd, WM_OPEN_SEARCH, 0, 0);
+    } else spotlight_toggle();
+}
+
 static LRESULT CALLBACK app_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 {
     if (msg == m.msg_frame_probe && msg) {
@@ -707,9 +718,7 @@ static LRESULT CALLBACK app_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     }
     if (msg == m.msg_open_settings && msg) {
         if (wp == 0) settings_open();
-        else if (popup_any_open()) { popup_cancel_all(); PostMessageW(h, msg, wp, lp); }
-        else if (wp == 1) spotlight_apps();
-        else if (wp == 2) spotlight_toggle();
+        else if (wp == 1 || wp == 2) request_launcher(false);
         return 0;
     }
     if (msg == m.msg_taskbar_created && msg) {
@@ -754,13 +763,11 @@ static LRESULT CALLBACK app_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         }
         return 0;
     case WM_OPEN_SEARCH:
-        if (!popup_any_open()) spotlight_toggle();
+        if (!m.quitting && !popup_any_open()) spotlight_toggle();
         return 0;
     case WM_HOTKEY:
         if (wp == HOTKEY_SEARCH) {
-            if (spotlight_open()) spotlight_toggle();
-            else if (popup_any_open()) { popup_cancel_all(); PostMessageW(h, WM_OPEN_SEARCH, 0, 0); }
-            else spotlight_toggle();
+            request_launcher(true);
             return 0;
         }
         if (wp == HOTKEY_AUTOHIDE) {
