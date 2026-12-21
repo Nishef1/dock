@@ -72,4 +72,14 @@ static inline bool settings_compact(float width, float height)
 {
     return width < 700.f || height < 550.f;
 }
+static inline bool settings_slider_pointer(bool captured, bool held, bool released,
+                                           float pointer, float start, float travel,
+                                           float saved, float *value)
+{
+    *value = saved;
+    if (!captured || (!held && !released) || travel <= 0.f) return false;
+    float t = (pointer - start) / travel;
+    *value = t < 0.f ? 0.f : t > 1.f ? 1.f : t;
+    return released;
+}
 #endif

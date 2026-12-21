@@ -92,7 +92,9 @@ static bool test_settings(const wchar_t *path)
     CHECK(config_load(path, &cfg, apps, &n, 4) && cfg.mb_clock_position == 2);
     CHECK((int)cfg.preview_delay == 500);
     CHECK(cfg.bounce_height == 80.f && cfg.bounce_duration == 1050.f && cfg.bounce_count == 4.f);
-    CHECK(cfg.icon_size == 36.f && cfg.max_size == 43.f && cfg.tint == 0.f && cfg.blur == 0.f && cfg.refraction == 60.f);
+    CHECK(cfg.icon_size == 36.f && cfg.max_size == 50.f && cfg.tint == 0.f && cfg.blur == 0.f && cfg.refraction == 60.f);
+    CHECK(cfg.spacing == 4.f && cfg.margin == 2.f && cfg.roundness == 65.f && cfg.shadow == 51.f);
+    CHECK(cfg.magnify && cfg.magnify_range == 3.f && cfg.magnify_speed == 600.f);
     CHECK(cfg.windows_taskbar_hide);
     CHECK(config_set(path, "dock", "icon_size", L"40"));
     CHECK(config_set(path, "dock", "windows_taskbar_hide", L"0"));

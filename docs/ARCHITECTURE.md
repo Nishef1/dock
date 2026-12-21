@@ -244,3 +244,9 @@ does not compete with menu content. Clear surfaces and popups share
 edge refraction; text-bearing surfaces keep adaptive contrast. The current Windows
 key preference is `[search] launcher_windows_key` and defaults to on;
 the old `windows_key` entry no longer overrides that initial choice.
+
+
+Settings sliders update their thumb and numeric label during mouse
+capture. They commit once on release, outside the draw pass, or discard
+the pending change if capture is lost. Keyboard increments commit
+immediately without waiting for a pointer event.

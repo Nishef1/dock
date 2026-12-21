@@ -64,6 +64,8 @@ static struct {
     wchar_t place_msg[256];
     int     app_sel;
     int     tray_copy;
+    const Setting *slider_setting;
+    float   slider_value, slider_grab;
 } w;
 
 HWND settings_hwnd(void) { return w.wnd; }
@@ -258,17 +260,23 @@ static bool clicked(int id, bool inside)
 static bool mac_switch(int id, float x, float cy, bool on)
 {
     Ui *u = &w.u;
-    float ww = S(36), hh = S(20), y = cy - hh * 0.5f;
+    float ww = S(40), hh = S(22), y = cy - hh * .5f;
     stop(id, x, y, ww, hh);
-    bool inside = ui_inside(u, x, y, ww, hh);
-    bool hit = clicked(id, inside);
-    Rgba off = u->th.dark ? rgba(1.f, 1.f, 1.f, 0.16f) : rgba(0.f, 0.f, 0.f, 0.10f);
-    Rgba bg = on ? u->th.accent : off;
-    if (u->active == id) { bg.r *= 0.9f; bg.g *= 0.9f; bg.b *= 0.9f; }
-    canvas_rrect(u->c, x, y, ww, hh, hh * 0.5f, bg, on ? bg : rgba(0.f, 0.f, 0.f, u->th.dark ? 0.f : 0.06f), S(0.75f));
-    float k = hh - S(4), kx = on ? x + ww - S(2) - k : x + S(2);
-    canvas_rrect_shadow(u->c, kx, y + S(2), k, k, k * 0.5f, S(3), S(1), 0.28f);
-    canvas_rrect(u->c, kx, y + S(2), k, k, k * 0.5f, rgb(1.f, 1.f, 1.f), rgba(0.f, 0.f, 0.f, 0.06f), S(0.5f));
+    bool hover = ui_inside(u, x, y, ww, hh);
+    bool hit = clicked(id, hover);
+    bool shown = hit ? !on : on;
+    bool pressed = u->active == id;
+    Rgba off = u->th.dark ? rgba(1.f, 1.f, 1.f, hover ? .24f : .18f)
+                         : rgba(.14f, .18f, .26f, hover ? .24f : .17f);
+    Rgba track = shown ? u->th.accent : off;
+    Rgba track_border = rgba(1.f, 1.f, 1.f, shown ? .21f : .08f);
+    Rgba thumb = u->th.dark ? rgb(.96f, .97f, 1.f) : rgb(1.f, 1.f, 1.f);
+    canvas_rrect(u->c, x, y, ww, hh, hh * .5f, track, track_border, S(.75f));
+    float inset = S(2.5f), h = hh - 2.f * inset, width = S(pressed ? 21.f : 18.f);
+    float kx = shown ? x + ww - inset - width : x + inset;
+    canvas_rrect_shadow(u->c, kx, y + inset, width, h, h * .5f, S(2), S(1), .23f);
+    canvas_rrect(u->c, kx, y + inset, width, h, h * .5f, thumb,
+                 rgba(.09f, .12f, .20f, .10f), S(.65f));
     outline(id, x, y, ww, hh);
     return hit;
 }
@@ -327,18 +335,21 @@ static bool mac_popup(int id, float xr, float cy, const wchar_t *text, RECT *scr
 static bool mac_slider(int id, float x, float cy, float ww, float *t)
 {
     Ui *u = &w.u;
-    float kd = S(18), th = S(4), y = cy - kd * 0.5f;
-    stop(id, x, y, ww, kd);
-    bool inside = ui_inside(u, x - S(4), y, ww + S(8), kd);
+    float inset = S(11.f), travel = fmaxf(1.f, ww - 2.f * inset);
+    float start = x + inset, hit_h = S(26.f), y = cy - hit_h * .5f;
+    stop(id, x, y, ww, hit_h);
+    bool inside = ui_inside(u, x - S(4), y, ww + S(8), hit_h);
     if (inside) u->hot = id;
-    if (inside && u->pressed && !u->consumed) { u->active = id; u->consumed = true; }
-    bool changed = false;
     float v = fminf(1.f, fmaxf(0.f, *t));
-    if (u->active == id && u->down) {
-        float nv = fminf(1.f, fmaxf(0.f, (u->mx - x - kd * 0.5f) / fmaxf(1.f, ww - kd)));
-        if (fabsf(nv - v) > 0.0005f) { v = nv; changed = true; }
+    if (inside && u->pressed && !u->consumed) {
+        u->active = id;
+        u->consumed = true;
+        float offset = u->mx - (start + travel * v);
+        w.slider_grab = fabsf(offset) <= S(10.f) ? offset : 0.f;
     }
-    if (w.key_id == id && !u->focus) {
+    bool commit = settings_slider_pointer(u->active == id, u->down, u->released,
+                                          u->mx - w.slider_grab, start, travel, v, &v);
+    if (w.key_id == id && !u->focus && !u->down) {
         int i = id - ID_CTRL0;
         if (i >= 0 && i < kSettingCount) {
             const Setting *s = &kSettings[i];
@@ -351,28 +362,31 @@ static bool mac_slider(int id, float x, float cy, float ww, float *t)
             case VK_END: next = 1.f; break;
             default: break;
             }
-            if (next != v) { v = fminf(1.f, fmaxf(0.f, next)); changed = true; u->key = 0; }
+            if (next != v) { v = fminf(1.f, fmaxf(0.f, next)); commit = true; u->key = 0; }
         }
     }
     if (u->active == id && u->released) u->active = 0;
-    Rgba tr = u->th.dark ? rgba(1.f, 1.f, 1.f, 0.16f) : rgba(0.f, 0.f, 0.f, 0.12f);
-    canvas_rrect(u->c, x, cy - th * 0.5f, ww, th, th * 0.5f, tr, tr, 0.f);
-    float kx = x + (ww - kd) * v;
-    canvas_rrect(u->c, x, cy - th * 0.5f, kx - x + kd * 0.5f, th, th * 0.5f, u->th.accent, u->th.accent, 0.f);
-    canvas_rrect_shadow(u->c, kx, y, kd, kd, kd * 0.5f, S(3), S(1), 0.30f);
-    canvas_rrect(u->c, kx, y, kd, kd, kd * 0.5f, rgb(1.f, 1.f, 1.f), rgba(0.f, 0.f, 0.f, 0.10f), S(0.5f));
-    outline(id, x, y, ww, kd);
+    bool dragging = u->active == id && u->down;
+    float th = S(6.f), center = start + travel * v;
+    Rgba tr = u->th.dark ? rgba(1.f, 1.f, 1.f, .17f) : rgba(.14f, .18f, .26f, .17f);
+    canvas_rrect(u->c, x, cy - th * .5f, ww, th, th * .5f, tr, tr, 0.f);
+    canvas_rrect(u->c, x, cy - th * .5f, center - x, th, th * .5f, u->th.accent, u->th.accent, 0.f);
+    float knob_w = S(dragging ? 22.f : 19.f), knob_h = S(14.f);
+    float kx = center - knob_w * .5f, ky = cy - knob_h * .5f;
+    canvas_rrect_shadow(u->c, kx, ky, knob_w, knob_h, knob_h * .5f, S(2.5f), S(.8f), .22f);
+    canvas_rrect(u->c, kx, ky, knob_w, knob_h, knob_h * .5f, rgb(1.f, 1.f, 1.f),
+                 rgba(.09f, .12f, .20f, .14f), S(.75f));
+    outline(id, x, y, ww, hit_h);
     *t = v;
-    return changed;
+    return commit;
 }
-
 
 static float row_control_width(const Setting *s)
 {
     if (is_wide(s)) return 0.f;
     if (is_edit(s)) return s->type == SET_TEXT ? 220.f : 140.f;
     if (is_font(s) || is_color(s) || is_display(s) || s->type == SET_ENUM) return 240.f;
-    if (s->type == SET_BOOL) return 36.f;
+    if (s->type == SET_BOOL) return 40.f;
     return 264.f;
 }
 
@@ -470,7 +484,7 @@ static void draw_row(int i, float bx, float y, float bw)
             w.act_anchor = a;
         }
     } else if (s->type == SET_BOOL) {
-        if (mac_switch(ID_CTRL0 + i, xr - S(36), cy, v >= 0.5f)) {
+        if (mac_switch(ID_CTRL0 + i, xr - S(40), cy, v >= 0.5f)) {
             setting_put(&cfg, s, v >= 0.5f ? 0.f : 1.f);
             apply(&cfg);
         }
@@ -517,15 +531,22 @@ static void draw_row(int i, float bx, float y, float bw)
         }
     } else {
         wchar_t val[64];
-        format_value(s, v, val, 64);
         float vw = S(74), sw = stacked ? fmaxf(S(50), (xr-xl) - S(90)) : S(180), sx = xr - vw - sw - S(10);
-        ui_draw_text(u->c, val, xr, cy, px, FW_NORMAL, u->th.text2, UI_RIGHT, 0.f);
         float t = (s->hi > s->lo) ? (v - s->lo) / (s->hi - s->lo) : 0.f;
-        if (mac_slider(ID_CTRL0 + i, sx, cy, sw, &t)) {
-            float nv = s->lo + roundf(t * (s->hi - s->lo) / s->step) * s->step;
-            if (fabsf(nv - v) > s->step * 0.25f) {
-                setting_put(&cfg, s, nv);
-                apply(&cfg);
+        bool commit = mac_slider(ID_CTRL0 + i, sx, cy, sw, &t);
+        float nv = s->lo + roundf(t * (s->hi - s->lo) / s->step) * s->step;
+        nv = fminf(s->hi, fmaxf(s->lo, nv));
+        format_value(s, nv, val, 64);
+        ui_draw_text(u->c, val, xr, cy, px, FW_NORMAL, u->th.text2, UI_RIGHT, 0.f);
+        if (commit && fabsf(nv - v) > s->step * .25f) {
+            w.slider_setting = s;
+            w.slider_value = nv;
+            if (!u->released && GetEnvironmentVariableW(L"LITEDOCK_TRACE", NULL, 0)) {
+                POINT from = {(LONG)lroundf(sx + sw * .25f), (LONG)lroundf(cy)};
+                POINT to = {(LONG)lroundf(sx + sw * .75f), from.y};
+                ClientToScreen(w.wnd, &from);
+                ClientToScreen(w.wnd, &to);
+                trace("settings: slider %s track %ld %ld %ld", s->key, from.x, to.x, from.y);
             }
         }
     }
@@ -579,7 +600,7 @@ static float draw_settings_box(float bx, float y, float bw, int part, const wcha
         if (n) ui_separator(&w.u, bx + S(14), ry, bw - S(28));
         ui_draw_text(w.u.c, L"Start " APP_NAME L" with Windows", bx + S(14), ry + S(20), px13(), FW_NORMAL, w.u.th.text, UI_LEFT, 0.f);
         bool on = app_startup_enabled();
-        if (mac_switch(ID_STARTUP, bx + bw - S(50), ry + S(20), on)) app_set_startup(!on);
+        if (mac_switch(ID_STARTUP, bx + bw - S(54), ry + S(20), on)) app_set_startup(!on);
     }
     if (sample) {
         if (n) ui_separator(&w.u, bx + S(14), ry, bw - S(28));
@@ -1112,6 +1133,15 @@ static void run_action(void)
 static void step(void)
 {
     frame();
+    if (w.slider_setting) {
+        const Setting *s = w.slider_setting;
+        float value = w.slider_value;
+        w.slider_setting = NULL;
+        Config next = app.cfg;
+        setting_put(&next, s, value);
+        apply(&next);
+        trace("settings: slider applied %s", s->key);
+    }
     if (w.act) run_action();
 }
 
@@ -1234,12 +1264,21 @@ static LRESULT CALLBACK settings_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         step();
         return 0;
     case WM_LBUTTONUP:
-        ReleaseCapture();
         u->mx = (float)GET_X_LPARAM(lp);
         u->my = (float)GET_Y_LPARAM(lp);
         u->down = false;
         u->released = true;
         step();
+        if (GetCapture() == h) ReleaseCapture();
+        return 0;
+    case WM_CANCELMODE:
+    case WM_CAPTURECHANGED:
+        if (u->down) {
+            u->down = u->pressed = u->released = false;
+            u->active = 0;
+            step();
+        }
+        if (msg == WM_CANCELMODE && GetCapture() == h) ReleaseCapture();
         return 0;
     case WM_MOUSEWHEEL: {
         POINT pt = { GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };

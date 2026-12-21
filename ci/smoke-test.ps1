@@ -1064,6 +1064,31 @@ if (-not $spacingAfter.Success -or
     [math]::Abs([double]::Parse($spacingAfter.Groups[1].Value, $invariant) - $spacingExpected) -gt 0.001) {
     Diagnose "Keyboard did not adjust Dock icon spacing after settings search"
 }
+$track = Select-String -Path $env:LITEDOCK_TRACE -Pattern 'settings: slider spacing track (-?\d+) (-?\d+) (-?\d+)' |
+    Select-Object -Last 1
+if (-not $track) { Diagnose "The spacing slider did not report its bounds" }
+$fromX = [int]$track.Matches[0].Groups[1].Value
+$toX = [int]$track.Matches[0].Groups[2].Value
+$trackY = [int]$track.Matches[0].Groups[3].Value
+$sliderPattern = 'settings: slider applied spacing$'
+$beforeDragCount = @(Select-String -Path $env:LITEDOCK_TRACE -Pattern $sliderPattern).Count
+[W]::SetCursorPos($fromX, $trackY) | Out-Null
+Start-Sleep -Milliseconds 100
+[W]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero)
+try {
+    [W]::Sweep($fromX, $trackY, $toX, $trackY, 650)
+    [W]::SetCursorPos($toX, $trackY) | Out-Null
+    Start-Sleep -Milliseconds 550
+    if (@(Select-String -Path $env:LITEDOCK_TRACE -Pattern $sliderPattern).Count -ne $beforeDragCount) {
+        Diagnose "The slider applied system settings before mouse release"
+    }
+} finally {
+    [W]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero)
+}
+Start-Sleep -Milliseconds 850
+$afterDragCount = @(Select-String -Path $env:LITEDOCK_TRACE -Pattern $sliderPattern).Count
+if ($afterDragCount -ne ($beforeDragCount + 1)) { Diagnose "The slider did not apply exactly once on release" }
+"Settings slider applied exactly once after mouse release."
 [System.Windows.Forms.SendKeys]::SendWait("{ESC}")
 $dpiScale = [Math]::Max(1.0, ([W]::GetDpiForWindow($settingsWindow) / 96.0))
 [W]::SetWindowPos($settingsWindow, [IntPtr]::Zero, 0, 0, [int](500*$dpiScale), [int](410*$dpiScale), 0x16) | Out-Null

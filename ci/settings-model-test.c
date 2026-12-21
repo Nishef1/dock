@@ -5,6 +5,13 @@
 #include <assert.h>
 int main(void)
 {
+    float slider = 0.f;
+    assert(!settings_slider_pointer(false, true, false, 80.f, 20.f, 100.f, .20f, &slider) && slider == .20f);
+    assert(!settings_slider_pointer(true, true, false, 80.f, 20.f, 100.f, .20f, &slider) && slider == .60f);
+    assert(!settings_slider_pointer(true, true, false, 0.f, 20.f, 100.f, .20f, &slider) && slider == 0.f);
+    assert(settings_slider_pointer(true, false, true, 180.f, 20.f, 100.f, .20f, &slider) && slider == 1.f);
+    assert(!settings_slider_pointer(false, false, true, 180.f, 20.f, 100.f, .20f, &slider) && slider == .20f);
+
     assert(settings_match(L"TRAY spacing", L"Space between tray icons", L"Menu bar", "tray_gap"));
     assert(settings_match(L"menu  gap", L"Space between tray icons", L"Menu bar", "tray_gap"));
     assert(settings_match(L"\u0641\u0627\u0635\u0644\u0647 \u062f\u0627\u06a9", L"Space between Dock icons", L"Appearance", "spacing"));
