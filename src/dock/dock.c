@@ -2124,7 +2124,11 @@ static void open_preview(int idx)
             if (!is_launchpad(&d.items[i]) || !slot_of(i)) continue;
             int edge;
             RECT target = item_anchor(i, &edge);
-            trace("dock: preview handoff test x=%ld", (target.left + target.right) / 2);
+            const Slot *source = slot_of(idx);
+            LONG rest_x = !vertical() && source
+                ? d.win_x + lroundf(source->base_u + source->base_w * .5f)
+                : (a.left + a.right) / 2;
+            trace("dock: preview handoff test x=%ld return=%ld", (target.left + target.right) / 2, rest_x);
             break;
         }
     }

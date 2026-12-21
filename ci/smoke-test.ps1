@@ -431,7 +431,7 @@ if ($preview) {
     "Preview window: {0},{1} - {2},{3}" -f $preview.Left, $preview.Top, $preview.Right, $preview.Bottom
     $area = New-Object System.Drawing.Rectangle 0, ($preview.Top - 10), $screen.Width, ($screen.Height - $preview.Top + 10)
     Shot "09-preview" $area
-    $handoff = Select-String -Path $env:LITEDOCK_TRACE -Pattern 'dock: preview handoff test x=(-?\d+)' |
+    $handoff = Select-String -Path $env:LITEDOCK_TRACE -Pattern 'dock: preview handoff test x=(-?\d+) return=(-?\d+)' |
         Select-Object -Last 1
     if ($handoff) {
         $newX = [int]$handoff.Matches[0].Groups[1].Value
@@ -441,8 +441,11 @@ if ($preview) {
             Diagnose "The old preview window and its surface stayed allocated over the Launchpad icon"
         }
         "Dock closed the old preview when hovering a different icon without windows."
-        [W]::SetCursorPos($previewTileX, $previewY) | Out-Null
+        $returnX = [int]$handoff.Matches[0].Groups[2].Value
+        [W]::SetCursorPos($cx, 300) | Out-Null
         Start-Sleep -Milliseconds 1700
+        [W]::SetCursorPos($returnX, $previewY) | Out-Null
+        Start-Sleep -Milliseconds 1400
         $preview = WinRect "LiteDockPreview"
         if (-not $preview) { Diagnose "Window preview did not reopen after returning to its icon" }
     }
