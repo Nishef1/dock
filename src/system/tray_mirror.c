@@ -31,12 +31,13 @@ typedef struct TrayDiagnostics {
     int listed, visible, attempted, cached, outcomes[SHOT_COUNT];
     const wchar_t *source, *overflow;
     ContextResult context;
-    bool authoritative, unavailable, has_overflow;
+    bool authoritative, has_overflow;
 } TrayDiagnostics;
 
 static SRWLOCK lock = SRWLOCK_INIT;
 static struct {
     HWND notify, snapshot_shell;
+    DWORD snapshot_pid;
     int limit, count;
     unsigned epoch;
     bool busy, refresh, has_overflow, open_overflow;
@@ -558,7 +559,6 @@ static int scan_items(IUIAutomation *u, HWND shell, TrayMirrorEntry *out, int li
 {
     RECT area = {0};
     if (!shell) {
-        report->unavailable = true;
         report->source = L"Windows taskbar not found";
         return 0;
     }
@@ -577,7 +577,6 @@ static int scan_items(IUIAutomation *u, HWND shell, TrayMirrorEntry *out, int li
     int total;
     IUIAutomationElementArray *list = taskbar_items(u, shell, on_display, &total);
     if (!list) {
-        report->unavailable = !shown;
         if (!shown) report->source = L"Hidden taskbar does not expose live tray buttons";
         return 0;
     }
@@ -728,6 +727,8 @@ static DWORD WINAPI work(void *unused)
         ReleaseSRWLockExclusive(&lock);
 
         HWND shell = FindWindowW(L"Shell_TrayWnd", NULL);
+        DWORD shell_pid = 0;
+        if (shell) GetWindowThreadProcessId(shell, &shell_pid);
         if (!automation_started && shell) {
             automation_started = true;
             co = CoInitializeEx(NULL, COINIT_MULTITHREADED);
@@ -757,20 +758,24 @@ static DWORD WINAPI work(void *unused)
             }
         }
         if (refresh && same_target) {
-            bool same_shell = shell == T.snapshot_shell && !report.unavailable;
+            bool same_shell = tray_same_shell((uintptr_t)T.snapshot_shell, T.snapshot_pid,
+                                              (uintptr_t)shell, shell_pid);
+            bool replaced = tray_shell_replaced((uintptr_t)T.snapshot_shell, T.snapshot_pid,
+                                                (uintptr_t)shell, shell_pid);
             uint64_t signature = 0;
             for (int i = 0; i < n; i++) signature = (signature ^ view[i].id) * UINT64_C(1099511628211);
-            bool accept = tray_accept_snapshot(&T.shrink, report.authoritative,
+            bool accept = tray_accept_snapshot(&T.shrink, report.authoritative && shell_pid,
                                                same_shell ? T.count : 0, n, signature);
             if (accept && same_shell)
                 restore_artwork(view, n, T.snapshot, T.count);
-            if (accept || !same_shell) {
+            if (accept || replaced) {
                 if (!accept) n = 0;
                 bool has_overflow = accept && report.has_overflow;
                 changed = T.has_overflow != has_overflow || T.count != n ||
                           memcmp(view, T.snapshot, (size_t)n * sizeof view[0]) != 0;
                 T.has_overflow = has_overflow;
-                T.snapshot_shell = accept ? shell : NULL;
+                T.snapshot_shell = shell;
+                T.snapshot_pid = shell_pid;
                 T.count = n;
                 if (changed) memcpy(T.snapshot, view, (size_t)n * sizeof view[0]);
             }
@@ -886,6 +891,10 @@ void tray_mirror_stop(bool clear)
     T.request_id = 0;
     T.has_overflow = false;
     T.shrink.pending = false;
-    if (clear) T.count = 0;
+    if (clear) {
+        T.count = 0;
+        T.snapshot_shell = NULL;
+        T.snapshot_pid = 0;
+    }
     ReleaseSRWLockExclusive(&lock);
 }

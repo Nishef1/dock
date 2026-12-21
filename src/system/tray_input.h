@@ -65,6 +65,18 @@ static inline bool tray_axis_matches(long inner_lo, long inner_hi, long outer_lo
     return inner_hi > inner_lo && outer_hi > outer_lo &&
            (int64_t)inner_lo >= (int64_t)outer_lo - 4 && (int64_t)inner_hi <= (int64_t)outer_hi + 4;
 }
+static inline bool tray_same_shell(uintptr_t old_window, uint32_t old_pid,
+                                   uintptr_t window, uint32_t pid)
+{
+    return window && pid && window == old_window && pid == old_pid;
+}
+
+static inline bool tray_shell_replaced(uintptr_t old_window, uint32_t old_pid,
+                                       uintptr_t window, uint32_t pid)
+{
+    return old_window && old_pid && window && pid && !tray_same_shell(old_window, old_pid, window, pid);
+}
+
 typedef struct TrayShrink {
     uint64_t signature;
     bool pending;

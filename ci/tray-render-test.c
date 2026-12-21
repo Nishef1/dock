@@ -83,6 +83,14 @@ int main(void)
     assert(!tray_overflow_available(true, 0));
     assert(!tray_overflow_available(true, -1));
     assert(tray_overflow_available(true, 1));
+    assert(!tray_shell_replaced(50, 21, 50, 21));
+    assert(!tray_shell_replaced(50, 21, 0, 0));
+    assert(!tray_shell_replaced(50, 21, 60, 0));
+    assert(tray_shell_replaced(50, 21, 50, 22));
+    assert(tray_shell_replaced(50, 21, 60, 21));
+    assert(tray_same_shell(50, 21, 50, 21));
+    assert(!tray_same_shell(50, 21, 50, 22));
+    assert(!tray_same_shell(0, 0, 0, 0));
     TrayShrink shrink = {0};
     assert(!tray_accept_snapshot(&shrink, false, 5, 0, 0));
     assert(!tray_accept_snapshot(&shrink, true, 5, 4, 1));
