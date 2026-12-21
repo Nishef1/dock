@@ -1,5 +1,6 @@
 #include "core/config.h"
 #include "core/platform.h"
+#include "search/index.h"
 #include "shell/shell.h"
 #include <stdlib.h>
 #include <stdio.h>
@@ -16,6 +17,14 @@ static void check_launchpad_category(void *ctx, const char *key, const char *val
 static bool test_settings(const wchar_t *path)
 {
     Config cfg;
+    CHECK(search_executable_match("nba2k14.exe", 11, false, "NBA", 3));
+    CHECK(search_executable_match("nba2k13.exe", 11, false, "nba.exe", 7));
+    CHECK(!search_executable_match("nba2k14.exe", 11, true, "nba", 3));
+    CHECK(!search_executable_match("nba2k14.txt", 11, false, "nba", 3));
+    CHECK(!search_executable_match("anba.exe", 8, false, "nba", 3));
+    CHECK(search_matches_folder("nba2k14.exe", 7, "NBA 2K14"));
+    CHECK(!search_matches_folder("nba2k14.exe", 7, "Backup"));
+    CHECK(!search_matches_folder("nba2k14-core.exe", 12, "NBA 2K14"));
     AppEntry apps[4];
     int n;
     wchar_t exe[MAX_PATH];

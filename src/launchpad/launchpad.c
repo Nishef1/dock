@@ -810,6 +810,10 @@ int launchpad_find(const wchar_t *query, AppHit *out, int cap, bool include_hidd
         for (int i = 0; i < L.n; i++) {
             const LpApp *a = &L.list[i];
             int score = app_match(a->name, query, fuzzy);
+            if (score < 4 && ends_with(a->path, L".exe")) {
+                const wchar_t *file = wcsrchr(a->path, L'\\');
+                if (file && !_wcsnicmp(file + 1, query, wcslen(query))) score = 4;
+            }
             if (!score) continue;
             int policy = launchpad_result_policy(a->path);
             if (!lp_search_visible(false, include_hidden, policy & LP_RESULT_HIDE)) continue;

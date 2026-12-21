@@ -581,7 +581,7 @@ static void stop_watchers(void)
 }
 
 
-typedef struct Cand { double score; int node; } Cand;
+typedef struct Cand { double score; int node; bool executable_match; } Cand;
 
 static void heap_push(Cand *h, int *n, int cap, Cand c)
 {
@@ -610,7 +610,7 @@ static void heap_push(Cand *h, int *n, int cap, Cand c)
 static int by_score(const void *a, const void *b)
 {
     double x = ((const Cand *)a)->score, y = ((const Cand *)b)->score;
-    return x < y ? 1 : x > y ? -1 : 0;
+    return x < y ? 1 : x > y ? -1 : ((const Cand *)a)->node - ((const Cand *)b)->node;
 }
 
 static void run_query(const wchar_t *wq, LONG revision)
@@ -622,7 +622,10 @@ static void run_query(const wchar_t *wq, LONG revision)
     int nh = 0;
     if (ql > 0) {
         char upper[sizeof q];
-        for (int j = 0; j < ql; j++) upper[j] = (char)toupper((unsigned char)q[j]);
+        for (int j = 0; j < ql; j++) {
+            q[j] = (char)tolower((unsigned char)q[j]);
+            upper[j] = (char)toupper((unsigned char)q[j]);
+        }
         Cand heap[HIT_MAX * 2];
         int hn = 0;
         AcquireSRWLockShared(&X.lock);
@@ -648,11 +651,16 @@ static void run_query(const wchar_t *wq, LONG revision)
             bool sub = false;
             for (const char *h = nm; *h && !sub; h++)
                 if (!_strnicmp(h, q, (size_t)ql)) sub = true;
+            bool executable = search_executable_match(nm, nd->len, nd->flags & F_DIR, q, ql);
             if (sub) sc += 1.5;
-            else if (sc < 0.6 * (double)ql) continue;
+            else if (!executable && sc < 0.6 * (double)ql) continue;
+            if (executable) {
+                const char *folder = ix->pool + ix->n[nd->parent].name;
+                sc += search_matches_folder(nm, nd->len - 4, folder) ? 7.0 : 5.0;
+            }
             if (!_strnicmp(nm, q, (size_t)ql)) sc += 2.0;
             if (nd->len == ql) sc += 1.0;
-            Cand c = { sc, i };
+            Cand c = { sc, i, executable };
             heap_push(heap, &hn, HIT_MAX * 2, c);
         }
         qsort(heap, (size_t)hn, sizeof heap[0], by_score);
@@ -664,6 +672,7 @@ static void run_query(const wchar_t *wq, LONG revision)
             h->name[127] = 0;
             h->dir = (nd->flags & F_DIR) != 0;
             h->score = heap[k].score;
+            h->executable_match = heap[k].executable_match;
             nh++;
         }
         ReleaseSRWLockShared(&X.lock);

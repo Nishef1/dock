@@ -122,6 +122,8 @@ static void refresh_rows(void)
             wcscpy(r->path, actions[i].uri);
         }
     }
+    int file_start = S.nrows;
+    bool files_first = false;
     for (int priority = 1; priority >= 0 && S.nrows < cap; --priority) for (int i = 0; i < nh && S.nrows < cap; i++) {
         int policy = launchpad_result_policy(hits[i].path);
         bool pinned = (policy & LP_RESULT_PIN) != 0, hidden = (policy & LP_RESULT_HIDE) != 0;
@@ -130,6 +132,8 @@ static void refresh_rows(void)
         for (int k = 0; k < S.napps; k++)
             if (!_wcsicmp(S.rows[k].path, hits[i].path)) dup = true;
         if (dup) continue;
+        if (S.nrows == file_start && S.napps && apps[0].score == 1 && !apps[0].pinned)
+            files_first = hits[i].executable_match;
         Row *r = &S.rows[S.nrows++];
         memset(r, 0, sizeof *r);
         r->dir = hits[i].dir;
@@ -137,6 +141,13 @@ static void refresh_rows(void)
         r->hidden = hidden;
         wcsncpy(r->name, hits[i].name, ARRAYSIZE(r->name) - 1);
         wcsncpy(r->path, hits[i].path, ARRAYSIZE(r->path) - 1);
+    }
+    if (files_first) {
+        Row initial[MAX_APPS];
+        int files_count = S.nrows - file_start;
+        memcpy(initial, S.rows, file_start * sizeof(Row));
+        memmove(S.rows, S.rows + file_start, files_count * sizeof(Row));
+        memcpy(S.rows + files_count, initial, file_start * sizeof(Row));
     }
     if (S.sel >= S.nrows) S.sel = S.nrows - 1;
     if (S.sel < 0) S.sel = 0;
