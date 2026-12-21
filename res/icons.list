@@ -53,7 +53,6 @@ F10A regular/arrow-down sfArrowDown
 F10B regular/wifi-slash sfWifiSlash
 F10C regular/network-slash sfNetworkSlash
 F10D fill/wifi-high-fill sfWifi
-F10E fill/bluetooth-fill
 F10F fill/moon-fill sfMoonFill
 F110 regular/sliders-horizontal sfSliderHorizontal3
 F111 regular/thermometer sfThermometerMedium
@@ -97,7 +96,6 @@ F13A regular/minus sfMinus
 F13B regular/arrow-counter-clockwise sfArrowCounterclockwise
 F140 regular/note-pencil sfSquareAndPencil
 F141 regular/calculator sfPlusForwardslashMinus
-F142 regular/terminal-window
 F143 bold/magnifying-glass-bold sfMagnifyingglass
 F144 fill/speaker-simple-high-fill sfSpeakerWave3Fill
 F145 fill/speaker-simple-low-fill sfSpeakerWave1Fill

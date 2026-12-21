@@ -62,7 +62,6 @@
 #define GL_WIFI_OFF    L"\xF10B"
 #define GL_NET_OFF     L"\xF10C"
 #define GL_WIFI_FILL   L"\xF10D"
-#define GL_BT_FILL     L"\xF10E"
 #define GL_MOON_FILL   L"\xF10F"
 #define GL_SLIDERS     L"\xF110"
 #define GL_THERMO      L"\xF111"
