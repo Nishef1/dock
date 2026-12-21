@@ -237,6 +237,8 @@ static IUIAutomationElementArray *notify_items(IUIAutomation *u, HWND root, int 
     return NULL;
 }
 
+static const wchar_t bridge_class[] = L"Windows.UI.Composition.DesktopWindowContentBridge";
+
 typedef struct TrayTree {
     IUIAutomation *automation;
     IUIAutomationElementArray *list;
@@ -248,7 +250,7 @@ static BOOL CALLBACK tray_bridge(HWND window, LPARAM context)
     TrayTree *tree = (TrayTree *)context;
     wchar_t class_name[64];
     if (!GetClassNameW(window, class_name, ARRAYSIZE(class_name)) ||
-        wcscmp(class_name, L"Windows.UI.Composition.DesktopWindowContentBridge")) return TRUE;
+        wcscmp(class_name, bridge_class)) return TRUE;
     int count;
     IUIAutomationElementArray *list = notify_items(tree->automation, window, &count);
     if (list && !count) {
@@ -329,12 +331,16 @@ static bool open_chevron(IUIAutomationElement *e)
 static bool overflow_control(IUIAutomation *u, bool invoke_control, const wchar_t **status)
 {
     HWND shell = FindWindowW(L"Shell_TrayWnd", NULL);
-    *status = !u ? L"UI Automation unavailable" : L"Windows taskbar not visible";
-    if (!u || !shell || !IsWindowVisible(shell)) return false;
+    *status = !u ? L"UI Automation unavailable" : L"Windows taskbar not found";
+    if (!u || !shell) return false;
+    HWND bridge = IsWindowVisible(shell) ? NULL : FindWindowExW(shell, NULL, bridge_class, NULL);
+    HWND root = bridge ? bridge : shell;
     const struct {
         PROPERTYID property;
         const wchar_t *name;
     } selectors[] = {
+        {UIA_NamePropertyId, L"Show Hidden Icons"},
+        {UIA_NamePropertyId, L"Show Hidden Icons Hide"},
         {UIA_ClassNamePropertyId, L"SystemTray.ChevronIconView"},
         {UIA_ClassNamePropertyId, L"ChevronIconView"},
         {UIA_AutomationIdPropertyId, L"NotificationChevron"},
@@ -345,7 +351,7 @@ static bool overflow_control(IUIAutomation *u, bool invoke_control, const wchar_
     for (int i = 0; i < (int)ARRAYSIZE(selectors); i++) {
         bool opened = false;
         int count;
-        IUIAutomationElementArray *list = items(u, shell, selectors[i].property, selectors[i].name, &count);
+        IUIAutomationElementArray *list = items(u, root, selectors[i].property, selectors[i].name, &count);
         if (!list) continue;
         for (int j = 0; j < count && !opened; j++) {
             IUIAutomationElement *e = NULL;
@@ -384,7 +390,8 @@ static int overflow_count(IUIAutomation *u, HWND shell)
             HWND toolbar = FindWindowExW(w, NULL, L"ToolbarWindow32", NULL);
             if (toolbar) list = items(u, toolbar, UIA_ControlTypePropertyId, NULL, &n);
         } else {
-            list = notify_items(u, w, &n);
+            HWND bridge = FindWindowExW(w, NULL, bridge_class, NULL);
+            list = notify_items(u, bridge ? bridge : w, &n);
         }
         if (list) IUIAutomationElementArray_Release(list);
         if (n > 0) return n;
@@ -395,7 +402,7 @@ static int overflow_count(IUIAutomation *u, HWND shell)
 static bool invoke_overflow(IUIAutomation *u, const wchar_t **status)
 {
     HWND shell = FindWindowW(L"Shell_TrayWnd", NULL);
-    if (!u || !shell || !IsWindowVisible(shell) || overflow_count(u, shell) <= 0) {
+    if (!u || !shell || overflow_count(u, shell) <= 0) {
         *status = L"No accessible hidden tray icons";
         return false;
     }
@@ -569,7 +576,7 @@ static int scan_items(IUIAutomation *u, HWND shell, TrayMirrorEntry *out, int li
     report->source = u ? L"Incomplete Windows tray scan" : L"UI Automation unavailable";
     if (!u) return 0;
     report->dpi = win_dpi(shell);
-    if (refresh && on_display) {
+    if (refresh) {
         int hidden = overflow_count(u, shell);
         const wchar_t *status;
         report->has_overflow = tray_overflow_available(hidden > 0 && overflow_control(u, false, &status), hidden);
