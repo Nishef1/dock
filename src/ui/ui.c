@@ -442,6 +442,11 @@ bool ui_text_field(Ui *u, int id, float x, float y, float w, float h, wchar_t *b
     return enter;
 }
 
+bool ui_hit(Ui *u, int id, float x, float y, float w, float h)
+{
+    return clicked(u, id, ui_inside(u, x, y, w, h));
+}
+
 bool ui_link(Ui *u, int id, float x, float cy, const wchar_t *text, int px, int align)
 {
     float s = u->s;

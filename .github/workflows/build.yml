@@ -50,11 +50,12 @@ jobs:
         run: ./ci/smoke-test.ps1 -Exe build/dock.exe -Out shots
 
       - uses: actions/upload-artifact@v7
+        if: github.event.repository.private
         with:
           name: LiteDock
           path: |
             build/dock.exe
-            README.md
+            LICENSE
             THIRD_PARTY_NOTICES.md
 
       - uses: actions/upload-artifact@v7
@@ -84,7 +85,7 @@ jobs:
   release:
     name: Publish release
     needs: [mingw, msvc]
-    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    if: github.event.repository.private && github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -101,7 +102,7 @@ jobs:
         run: |
           cd dist
           (cd build 2>/dev/null && mv dock.exe ..) || true
-          zip -q LiteDock.zip dock.exe README.md THIRD_PARTY_NOTICES.md
+          zip -q LiteDock.zip dock.exe LICENSE THIRD_PARTY_NOTICES.md
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             gh release create "$GITHUB_REF_NAME" dock.exe LiteDock.zip -R "$REPO" \
               --title "Dock $GITHUB_REF_NAME" --generate-notes --latest

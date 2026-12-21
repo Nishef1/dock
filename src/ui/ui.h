@@ -178,6 +178,7 @@ void ui_slider_draw(Ui *u, float x, float y, float w, float h, const wchar_t *gl
 bool ui_slider(Ui *u, int id, float x, float y, float w, float h, const wchar_t *glyph, float *value);
 bool ui_text_field(Ui *u, int id, float x, float y, float w, float h, wchar_t *buf, int cap,
                    const wchar_t *placeholder, const wchar_t *glyph, bool password);
+bool ui_hit(Ui *u, int id, float x, float y, float w, float h);
 bool ui_link(Ui *u, int id, float x, float cy, const wchar_t *text, int px, int align);
 void ui_separator(Ui *u, float x, float y, float w);
 void ui_section(Ui *u, float x, float y, const wchar_t *title);

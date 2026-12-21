@@ -65,7 +65,7 @@ static struct {
     HKL        kb_cur;
     int        keyboard_action;
     HWND       target;
-    int        cal_y, cal_m;
+    int        cal_y, cal_m, cal_d, cal_page;
     wchar_t    query[96];
     wchar_t    lat[24], lon[24];
     bool       searched, show_coords;
@@ -1088,6 +1088,86 @@ static void draw_keyboard(Popup *p, Ui *u)
 }
 
 
+enum { CAL_DETAIL_LINES = 16, CAL_DETAIL_PAGE = 6 };
+
+typedef struct CalendarLine {
+    wchar_t text[120];
+    bool iranian, holiday;
+} CalendarLine;
+
+static void calendar_lines(CalendarLine lines[CAL_DETAIL_LINES], int *count, const wchar_t *text,
+                           bool iranian, bool holiday, float width, int px)
+{
+    while (text && *text && *count < CAL_DETAIL_LINES) {
+        while (*text == L' ') text++;
+        if (!*text) break;
+        CalendarLine *line = &lines[*count];
+        size_t n = 0, width_ok = 0;
+        do {
+            while (text[n] == L' ' && n + 1 < ARRAYSIZE(line->text)) n++;
+            while (text[n] && text[n] != L' ' && n + 1 < ARRAYSIZE(line->text)) n++;
+            wmemcpy(line->text, text, n);
+            line->text[n] = 0;
+            if (ui_text_w(line->text, px, FW_NORMAL) > width) {
+                if (width_ok) n = width_ok;
+                break;
+            }
+            width_ok = n;
+        } while (text[n] && n + 1 < ARRAYSIZE(line->text));
+        line->text[n] = 0;
+        line->iranian = iranian;
+        line->holiday = holiday;
+        (*count)++;
+        text += n;
+    }
+}
+
+static float calendar_detail(Popup *p, Ui *u, CalDate selected, CalDate gregorian, float w, float y,
+                             bool persian, bool east)
+{
+    CalDate solar = persian ? selected : solar_from_gregorian(gregorian);
+    CalOccasion iran = calendar_iranian(solar), us = calendar_us(gregorian);
+    CalendarLine lines[CAL_DETAIL_LINES];
+    int total = 0;
+    float s = u->s;
+    int px = (int)lroundf(11.f * s);
+    if (iran.title) calendar_lines(lines, &total, iran.title, true, iran.holiday, (w - 34.f) * s, px);
+    if (us.title) {
+        wchar_t label[128];
+        swprintf(label, ARRAYSIZE(label), L"%ls: %ls%ls", us.holiday ? L"US federal" : L"US", us.title, us.observed ? L" (observed)" : L"");
+        calendar_lines(lines, &total, label, false, false, (w - 34.f) * s, px);
+    }
+    if (!total) {
+        const wchar_t *message = solar.year == 1405 || solar.year == 1406
+            ? L"No listed occasion" : L"Iran calendar available for 1405 and 1406";
+        calendar_lines(lines, &total, message, false, false, (w - 34.f) * s, px);
+    }
+    ui_separator(u, p->ox + 16.f * s, p->oy + y * s, (w - 32.f) * s);
+    y += 14.f;
+    wchar_t date_label[64];
+    if (persian) solar_label(selected, 0, CAL_LONG, false, east, date_label, ARRAYSIZE(date_label));
+    else swprintf(date_label, ARRAYSIZE(date_label), L"%04d-%02d-%02d", selected.year, selected.month, selected.day);
+    ui_draw_text(u->c, date_label, p->ox + 17.f * s, p->oy + y * s, px, FW_SEMIBOLD,
+                 u->th.text, UI_LEFT, (w - 91.f) * s);
+    int last = (total - 1) / CAL_DETAIL_PAGE;
+    if (S.cal_page > last) S.cal_page = last;
+    if (last) {
+        if (ui_round_button(u, 952, p->ox + (w - 49.f) * s, p->oy + y * s, 9.f * s, GL_LEFT, false, S.cal_page > 0))
+            S.cal_page--;
+        if (ui_round_button(u, 953, p->ox + (w - 24.f) * s, p->oy + y * s, 9.f * s, GL_RIGHT, false, S.cal_page < last))
+            S.cal_page++;
+    }
+    y += 17.f;
+    for (int i = S.cal_page * CAL_DETAIL_PAGE; i < total && i < (S.cal_page + 1) * CAL_DETAIL_PAGE; i++) {
+        const CalendarLine *line = &lines[i];
+        Rgba ink = line->holiday ? (u->th.dark ? col4(1.f, .48f, .44f, 1.f) : col4(.70f, .14f, .12f, 1.f)) : u->th.text2;
+        ui_draw_text(u->c, line->text, p->ox + (line->iranian ? w - 17.f : 17.f) * s, p->oy + y * s,
+                     px, FW_NORMAL, ink, line->iranian ? UI_RIGHT : UI_LEFT, (w - 34.f) * s);
+        y += 15.f;
+    }
+    return y + 5.f;
+}
+
 static void draw_calendar(Popup *p, Ui *u)
 {
     float s = u->s, W = 280.f, ox = p->ox, oy = p->oy;
@@ -1100,7 +1180,7 @@ static void draw_calendar(Popup *p, Ui *u)
     bool persian = solar_today.year && (c->calendar_grid == 2 || (c->calendar_grid == 0 && c->mb_calendar == 1));
     CalDate today = persian ? solar_today : g_today;
     bool east = c->mb_date_digits == 2 || (persian && c->mb_date_digits == 0);
-    if (!S.cal_y) { S.cal_y = today.year; S.cal_m = today.month; }
+    if (!S.cal_y) { S.cal_y = today.year; S.cal_m = today.month; S.cal_d = today.day; }
 
     wchar_t header_text[96] = L"";
     if (persian) {
@@ -1137,16 +1217,20 @@ static void draw_calendar(Popup *p, Ui *u)
     ui_draw_text(u->c, title, ox + 16.f * s, oy + (y + 16.f) * s, (int)lroundf(13.f * s), FW_SEMIBOLD, u->th.text, UI_LEFT, 0.f);
     if (ui_round_button(u, 900, ox + (W - 64.f) * s, oy + (y + 16.f) * s, 11.f * s, GL_LEFT, false, true)) {
         int low = persian ? 1000 : 1601;
-        if (S.cal_y > low || S.cal_m > 1)
+        if (S.cal_y > low || S.cal_m > 1) {
             if (--S.cal_m < 1) { S.cal_m = 12; S.cal_y--; }
+            S.cal_d = 1; S.cal_page = 0;
+        }
     }
     if (ui_link(u, 902, ox + (W - 46.f) * s, oy + (y + 16.f) * s, L"\x2022", (int)lroundf(12.f * s), UI_CENTER)) {
-        S.cal_y = today.year; S.cal_m = today.month;
+        S.cal_y = today.year; S.cal_m = today.month; S.cal_d = today.day; S.cal_page = 0;
     }
     if (ui_round_button(u, 901, ox + (W - 26.f) * s, oy + (y + 16.f) * s, 11.f * s, GL_RIGHT, false, true)) {
         int high = persian ? 1600 : 9998;
-        if (S.cal_y < high || S.cal_m < 12)
+        if (S.cal_y < high || S.cal_m < 12) {
             if (++S.cal_m > 12) { S.cal_m = 1; S.cal_y++; }
+            S.cal_d = 1; S.cal_page = 0;
+        }
     }
     y += 34.f;
 
@@ -1169,21 +1253,36 @@ static void draw_calendar(Popup *p, Ui *u)
     int lead = (gregorian_weekday(first_day) - start + 7) % 7;
     int nd = persian ? solar_month_days(S.cal_y, S.cal_m) : gregorian_days(S.cal_y, S.cal_m);
     int rows = (lead + nd + 6) / 7;
-    for (int d = 1; d <= nd; d++) {
+    Rgba holiday_ink = u->th.dark ? col4(1.f, .48f, .44f, 1.f) : col4(.70f, .14f, .12f, 1.f);
+    CalDate gregorian = first_day, selected_gregorian = first_day;
+    for (int d = 1; d <= nd; d++, gregorian = gregorian_next_day(gregorian)) {
         int cell = lead + d - 1, r = cell / 7, c = cell % 7;
         int col = persian ? 6 - c : c;
         float cx = ox + (12.f + cw * ((float)col + 0.5f)) * s, cy = oy + (y + 14.f + 28.f * (float)r) * s;
         bool is_today = S.cal_y == today.year && S.cal_m == today.month && d == today.day;
+        CalDate solar = persian ? (CalDate){S.cal_y, S.cal_m, d} : solar_from_gregorian(gregorian);
+        CalOccasion iran = calendar_iranian(solar);
+        bool hovered = ui_inside(u, cx - 12.f * s, cy - 12.f * s, 24.f * s, 24.f * s);
+        if (ui_hit(u, 910 + d, cx - 12.f * s, cy - 12.f * s, 24.f * s, 24.f * s)) {
+            S.cal_d = d;
+            S.cal_page = 0;
+        }
+        if (d == S.cal_d) selected_gregorian = gregorian;
         if (is_today) disc(u->c, cx, cy, 12.f * s, col4(1.f, 0.27f, 0.23f, 1.f));
+        else if (d == S.cal_d || hovered) disc(u->c, cx, cy, 12.f * s, u->th.hover);
         wchar_t t[4];
         swprintf(t, 4, L"%d", d);
         if (east) solar_digits(t);
         int wd = (start + c) % 7;
         bool weekend = persian ? wd == 5 : (wd == 0 || wd == 6);
-        Rgba tc = is_today ? col4(1, 1, 1, 1) : weekend ? u->th.text2 : u->th.text;
-        ui_draw_text(u->c, t, cx, cy, (int)lroundf(12.5f * s), is_today ? FW_SEMIBOLD : FW_NORMAL, tc, UI_CENTER, 0.f);
+        Rgba tc = is_today ? col4(1, 1, 1, 1) : iran.holiday ? holiday_ink : weekend ? u->th.text2 : u->th.text;
+        ui_draw_text(u->c, t, cx, cy - (iran.title ? 2.f * s : 0.f), (int)lroundf(12.5f * s),
+                     (is_today || iran.holiday) ? FW_SEMIBOLD : FW_NORMAL, tc, UI_CENTER, 0.f);
+        if (iran.title) disc(u->c, cx, cy + 8.f * s, 1.6f * s,
+                             is_today ? col4(1, 1, 1, 1) : iran.holiday ? holiday_ink : u->th.accent);
     }
     y += 28.f * (float)rows + 8.f;
+    y = calendar_detail(p, u, (CalDate){S.cal_y, S.cal_m, S.cal_d}, selected_gregorian, W, y, persian, east);
     if (footer_link(u, p, 989, y, L"Customize " APP_NAME L" Clock\x2026")) {
         p->done = true;
         settings_open_group(GROUP_WEATHER);
@@ -2023,7 +2122,7 @@ int panel_show(int which, const PanelHost *h)
     S.sound_parent = S.power_parent = PANEL_CONTROL;
     S.target = h->target;
     S.keyboard_action = 0;
-    S.cal_y = S.cal_m = S.cpu_thread_page = 0;
+    S.cal_y = S.cal_m = S.cal_d = S.cal_page = S.cpu_thread_page = 0;
     S.searched = S.show_coords = false;
     S.query[0] = 0;
     SecureZeroMemory(S.pass, sizeof S.pass);

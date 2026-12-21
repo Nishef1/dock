@@ -5,6 +5,10 @@
 #include <wchar.h>
 
 typedef struct CalDate { int year, month, day; } CalDate;
+typedef struct CalOccasion { const wchar_t *title; bool holiday, observed; } CalOccasion;
+CalOccasion calendar_iranian(CalDate solar);
+CalOccasion calendar_us(CalDate gregorian);
+
 enum { CAL_COMPACT, CAL_NUMERIC, CAL_LONG };
 
 CalDate solar_from_gregorian(CalDate date);
@@ -12,6 +16,7 @@ bool solar_month_start(int year, int month, CalDate *out);
 int solar_month_days(int year, int month);
 int gregorian_days(int year, int month);
 int gregorian_weekday(CalDate date);
+CalDate gregorian_next_day(CalDate date);
 const wchar_t *solar_month_name(int month);
 void solar_words_label(CalDate date, wchar_t *out, int cap);
 bool calendar_template(const wchar_t *pattern, CalDate date, int weekday, bool persian,

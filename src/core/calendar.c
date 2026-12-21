@@ -39,6 +39,12 @@ static void next_day(CalDate *d)
     if (++d->month > 12) { d->month = 1; d->year++; }
 }
 
+CalDate gregorian_next_day(CalDate date)
+{
+    next_day(&date);
+    return date;
+}
+
 bool solar_month_start(int year, int month, CalDate *out)
 {
     if (!out || year < 1000 || year > 1600 || month < 1 || month > 12) return false;

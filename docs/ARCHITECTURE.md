@@ -207,3 +207,17 @@ independently. A delayed render tick advances at most 25 ms, and a final
 transparent submission is made before the surface is destroyed on the
 next frame. Opening, glass parameters and the configured duration are
 unchanged.
+
+### Calendar occasions
+
+Iranian day markers are based on the main monthly tables of the official
+[1405 Iranian calendar](https://www.avazehgostar.com/file/pdf/calendar_1405)
+and [1406 Iranian calendar](https://kargozin.com/wp-content/uploads/2026/11/%D8%AA%D9%82%D9%88%DB%8C%D9%85-%D8%B1%D8%B3%D9%85%DB%8C-%D8%B3%D8%A7%D9%84-1406-%D9%87%D8%AC%D8%B1%DB%8C-%D8%B4%D9%85%D8%B3%DB%8C.pdf),
+prepared by the University of Tehran Calendar Center. The data records
+dates and normalized event labels, not unofficial closures or a projection
+of lunar dates into unsupported years. The grid highlights Iran in either
+calendar mode; selecting a date shows its event names. U.S. nationwide
+federal holidays, including observed dates, follow
+[OPM's federal calendar](https://www.opm.gov/policy-data-oversight/pay-leave/federal-holidays/).
+U.S. federal and selected cultural occasions appear only in the text; state
+and local holidays are not included.
