@@ -69,6 +69,20 @@ int solar_month_days(int year, int month)
     return solar_from_gregorian(end).month == 12 ? 30 : 29;
 }
 
+CalDate gregorian_from_solar(CalDate date)
+{
+    CalDate result;
+    if (date.day < 1 || date.day > solar_month_days(date.year, date.month) ||
+        !solar_month_start(date.year, date.month, &result)) return (CalDate){0};
+    for (int day = 1; day < date.day; day++) next_day(&result);
+    return result;
+}
+
+bool calendar_grid_is_persian(int grid, int menubar_calendar)
+{
+    return grid == 2 || (grid == 0 && menubar_calendar != 0);
+}
+
 const wchar_t *solar_month_name(int month)
 {
     static const wchar_t *months[] = {

@@ -210,6 +210,13 @@ unchanged.
 
 ### Calendar occasions
 
+Automatic popup mode shows the Solar Hijri grid first when both calendars
+are enabled. The popup calendar switch preserves the selected civil day
+and saves the explicitly chosen grid without changing the menu bar date
+format. The ring denotes today, a tinted fill denotes selection, and
+red is reserved for Iranian public holidays. Event names are shown below
+the grid, with Persian details aligned to the right.
+
 Iranian day markers are based on the main monthly tables of the official
 [1405 Iranian calendar](https://www.avazehgostar.com/file/pdf/calendar_1405)
 and [1406 Iranian calendar](https://kargozin.com/wp-content/uploads/2026/11/%D8%AA%D9%82%D9%88%DB%8C%D9%85-%D8%B1%D8%B3%D9%85%DB%8C-%D8%B3%D8%A7%D9%84-1406-%D9%87%D8%AC%D8%B1%DB%8C-%D8%B4%D9%85%D8%B3%DB%8C.pdf),

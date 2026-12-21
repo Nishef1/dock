@@ -12,6 +12,8 @@ CalOccasion calendar_us(CalDate gregorian);
 enum { CAL_COMPACT, CAL_NUMERIC, CAL_LONG };
 
 CalDate solar_from_gregorian(CalDate date);
+CalDate gregorian_from_solar(CalDate date);
+bool calendar_grid_is_persian(int grid, int menubar_calendar);
 bool solar_month_start(int year, int month, CalDate *out);
 int solar_month_days(int year, int month);
 int gregorian_days(int year, int month);

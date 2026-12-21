@@ -143,7 +143,7 @@ const Setting kSettings[] = {
     { "menubar", "time_format", NULL, SET_ENUM, OFF(mb_clock_mode), 0, 0, 2, 1, "",
       "windows|12h|24h", L"Follow Windows|12-hour|24-hour", L"Time format", GROUP_WEATHER },
     { "menubar", "popup_calendar", NULL, SET_ENUM, OFF(calendar_grid), 0, 0, 2, 1, "",
-      "auto|gregorian|persian", L"Follow the menu bar|Gregorian|Persian (Solar Hijri)", L"Calendar popup grid", GROUP_WEATHER },
+      "auto|gregorian|persian", L"Automatic (Persian when both)|Gregorian|Persian (Solar Hijri)", L"Calendar popup grid", GROUP_WEATHER },
     { "menubar", "text_size",       NULL,            SET_FLOAT, OFF(mb_text),            13,   10,   22,   0.5f, "px", NULL, NULL, L"Text size", GROUP_MENUBAR },
     { "menubar", "autohide",        NULL,            SET_BOOL,  OFF(mb_autohide),        0,    0,    1,    1,  "",   NULL, NULL, L"Hide the menu bar until the pointer reaches the top", GROUP_MENUBAR },
     { "dock", "font",               NULL,            SET_TEXT,  OFF(font),               0,    0,    64,   0,  "",   "auto", NULL, L"Global font", GROUP_LOOK },

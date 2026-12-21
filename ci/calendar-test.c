@@ -13,6 +13,15 @@ static bool eq(CalDate t, int y, int m, int d)
 
 int main(void)
 {
+    assert(calendar_grid_is_persian(0, 2));
+    assert(calendar_grid_is_persian(0, 1));
+    assert(!calendar_grid_is_persian(0, 0));
+    assert(!calendar_grid_is_persian(1, 2));
+    assert(calendar_grid_is_persian(2, 0));
+    assert(eq(gregorian_from_solar((CalDate){1405,9,30}), 2026,12,21));
+    assert(eq(gregorian_from_solar((CalDate){1403,12,30}), 2025,3,20));
+    assert(!gregorian_from_solar((CalDate){1404,12,30}).year);
+    assert(!gregorian_from_solar((CalDate){1405,13,1}).year);
     assert(eq(solar_from_gregorian((CalDate){2024,3,20}), 1403,1,1));
     assert(eq(solar_from_gregorian((CalDate){2025,3,20}), 1403,12,30));
     assert(eq(solar_from_gregorian((CalDate){2025,3,21}), 1404,1,1));
@@ -55,6 +64,8 @@ int main(void)
     for (int year = 1405; year <= 1406; year++) {
         int holidays = 0, occasions = 0;
         for (int month = 1; month <= 12; month++) for (int day = 1; day <= solar_month_days(year, month); day++) {
+            CalDate civil = gregorian_from_solar((CalDate){year, month, day});
+            assert(eq(solar_from_gregorian(civil), year, month, day));
             CalOccasion entry = calendar_iranian((CalDate){year, month, day});
             if (entry.title) occasions++;
             if (entry.holiday) holidays++;
