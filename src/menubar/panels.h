@@ -17,6 +17,7 @@ typedef struct PanelHost {
     void *bar_ctx;
     int   bar_current;
     HWND  target;
+    int   cal_grid;
 } PanelHost;
 
 int  panel_show(int which, const PanelHost *h);

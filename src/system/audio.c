@@ -15,6 +15,7 @@ static const GUID kIID_Enum   = {0xA95664D2,0x9614,0x4F35,{0xA7,0x46,0xDE,0x8D,0
 static const GUID kIID_Volume = {0x5CDF2C82,0x841E,0x4546,{0x97,0x22,0x0C,0xF7,0x40,0x78,0x22,0x9A}};
 static const GUID kCLSID_Policy = {0x870af99c,0x171d,0x4f9e,{0xaf,0x0d,0xe6,0x3d,0xf4,0x0c,0x2b,0xc9}};
 static const GUID kIID_Policy   = {0xf8679f50,0x850a,0x41cf,{0x9c,0x72,0x43,0x0f,0x29,0x02,0x90,0xc8}};
+static const GUID kIID_VolumeEvents = {0x657804FA,0xD6AD,0x4496,{0x8A,0x60,0x35,0x27,0x52,0xAF,0x4F,0x89}};
 static const PROPERTYKEY kFriendlyName = {{0xa45c254e,0xdf1c,0x4efd,{0x80,0x20,0x67,0xd1,0x46,0xa8,0x50,0xe0}}, 14};
 
 static IMMDeviceEnumerator *enumerator(void)
@@ -75,6 +76,72 @@ bool audio_system_sounds(float *level, bool set)
     if (dev) IMMDevice_Release(dev);
     IMMDeviceEnumerator_Release(devices);
     return ok;
+}
+
+static struct {
+    IAudioEndpointVolume *volume;
+    wchar_t device[256];
+    HWND target;
+    UINT message;
+} watched;
+
+static HRESULT STDMETHODCALLTYPE events_query(IAudioEndpointVolumeCallback *self, REFIID id, void **out)
+{
+    if (!IsEqualGUID(id, &IID_IUnknown) && !IsEqualGUID(id, &kIID_VolumeEvents)) {
+        *out = NULL;
+        return E_NOINTERFACE;
+    }
+    *out = self;
+    return S_OK;
+}
+
+static ULONG STDMETHODCALLTYPE events_reference(IAudioEndpointVolumeCallback *self)
+{
+    (void)self;
+    return 1;
+}
+
+static HRESULT STDMETHODCALLTYPE events_notify(IAudioEndpointVolumeCallback *self, PAUDIO_VOLUME_NOTIFICATION_DATA data)
+{
+    (void)self;
+    if (!data) return E_POINTER;
+    WPARAM level = 0;
+    memcpy(&level, &data->fMasterVolume, sizeof data->fMasterVolume);
+    PostMessageW(watched.target, watched.message, level, data->bMuted);
+    return S_OK;
+}
+
+static IAudioEndpointVolumeCallbackVtbl events_table = { events_query, events_reference, events_reference, events_notify };
+static IAudioEndpointVolumeCallback events = { &events_table };
+
+void audio_watch(HWND target, UINT message)
+{
+    wchar_t device[256] = L"";
+    IMMDeviceEnumerator *e = target ? enumerator() : NULL;
+    IMMDevice *dev = NULL;
+    if (e && SUCCEEDED(IMMDeviceEnumerator_GetDefaultAudioEndpoint(e, eRender, eMultimedia, &dev)) && dev) {
+        LPWSTR id = NULL;
+        if (SUCCEEDED(IMMDevice_GetId(dev, &id)) && id) {
+            wcsncpy(device, id, 255);
+            CoTaskMemFree(id);
+        }
+    }
+    watched.target = target;
+    watched.message = message;
+    if (wcscmp(device, watched.device)) {
+        if (watched.volume) {
+            IAudioEndpointVolume_UnregisterControlChangeNotify(watched.volume, &events);
+            IAudioEndpointVolume_Release(watched.volume);
+            watched.volume = NULL;
+        }
+        watched.device[0] = 0;
+        if (device[0] &&
+            SUCCEEDED(IMMDevice_Activate(dev, &kIID_Volume, CLSCTX_ALL, NULL, (void **)&watched.volume)) &&
+            SUCCEEDED(IAudioEndpointVolume_RegisterControlChangeNotify(watched.volume, &events)))
+            wcscpy(watched.device, device);
+    }
+    if (dev) IMMDevice_Release(dev);
+    if (e) IMMDeviceEnumerator_Release(e);
 }
 
 bool audio_get(float *volume, bool *mute)

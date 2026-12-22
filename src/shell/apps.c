@@ -530,8 +530,15 @@ void apps_activate(HWND h)
     DWORD ft = fg ? GetWindowThreadProcessId(fg, NULL) : 0;
     if (ft && ft != me) AttachThreadInput(me, ft, TRUE);
     BringWindowToTop(h);
-    SetForegroundWindow(h);
+    bool taken = SetForegroundWindow(h) != 0;
     if (ft && ft != me) AttachThreadInput(me, ft, FALSE);
+    if (taken) return;
+    INPUT unused = {0};
+    unused.type = INPUT_KEYBOARD;
+    unused.ki.wVk = 0xE8;
+    unused.ki.dwFlags = KEYEVENTF_KEYUP;
+    send_shortcut_input(&unused, 1);
+    SetForegroundWindow(h);
 }
 
 bool apps_owns_window(const Item *it, HWND h)

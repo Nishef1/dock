@@ -1,4 +1,5 @@
 #include "config.h"
+#include "platform.h"
 #include "ui/menu_geometry.h"
 #include <ini.h>
 #include <ctype.h>
@@ -354,28 +355,10 @@ void config_defaults(Config *c)
 }
 
 
-static char *read_bytes(const wchar_t *file, int *len_out)
-{
-    HANDLE h = CreateFileW(file, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                           NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
-    if (h == INVALID_HANDLE_VALUE) return NULL;
-    LARGE_INTEGER sz;
-    if (!GetFileSizeEx(h, &sz) || sz.QuadPart > (1 << 22)) { CloseHandle(h); return NULL; }
-    DWORD n = (DWORD)sz.QuadPart, got = 0;
-    char *buf = (char *)malloc((size_t)n + 1);
-    if (!buf) { CloseHandle(h); return NULL; }
-    BOOL ok = ReadFile(h, buf, n, &got, NULL);
-    CloseHandle(h);
-    if (!ok) { free(buf); return NULL; }
-    buf[got] = 0;
-    if (len_out) *len_out = (int)got;
-    return buf;
-}
-
 static wchar_t *read_text(const wchar_t *file)
 {
     int got = 0;
-    char *buf = read_bytes(file, &got);
+    char *buf = file_read(file, &got);
     if (!buf) return NULL;
 
     char *s = buf;
@@ -394,16 +377,6 @@ static wchar_t *read_text(const wchar_t *file)
     return w;
 }
 
-static bool write_bytes(const wchar_t *file, const char *data, int len)
-{
-    HANDLE h = CreateFileW(file, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-    if (h == INVALID_HANDLE_VALUE) return false;
-    DWORD put = 0;
-    BOOL ok = WriteFile(h, data, (DWORD)len, &put, NULL);
-    CloseHandle(h);
-    return ok && put == (DWORD)len;
-}
-
 static bool write_text(const wchar_t *file, const wchar_t *text)
 {
     int n = WideCharToMultiByte(CP_UTF8, 0, text, -1, NULL, 0, NULL, NULL);
@@ -411,7 +384,7 @@ static bool write_text(const wchar_t *file, const wchar_t *text)
     char *buf = (char *)malloc((size_t)n);
     if (!buf) return false;
     WideCharToMultiByte(CP_UTF8, 0, text, -1, buf, n, NULL, NULL);
-    bool ok = write_bytes(file, buf, n - 1);
+    bool ok = file_write(file, buf, n - 1);
     free(buf);
     return ok;
 }
@@ -643,7 +616,7 @@ static int on_section_entry(void *ctx, const char *section, const char *key, con
 
 void config_read_section(const wchar_t *file, const char *section, ConfigSectionEntry entry, void *ctx)
 {
-    char *text = read_bytes(file, NULL);
+    char *text = file_read(file, NULL);
     if (!text) return;
     SectionReader reader = { section, entry, ctx };
     ini_parse_string(text, on_section_entry, &reader);
@@ -654,7 +627,7 @@ bool config_load(const wchar_t *file, Config *c, AppEntry *apps, int *napps, int
 {
     config_defaults(c);
     *napps = 0;
-    char *text = read_bytes(file, NULL);
+    char *text = file_read(file, NULL);
     if (!text) return false;
     LoadCtx L = { c, apps, napps, cap, 0, false };
     ini_parse_string(text, on_ini, &L);
@@ -987,17 +960,30 @@ static bool set_keys(Lines *L, const char *section, const char *const *keys, con
     return true;
 }
 
+bool config_set_many(const wchar_t *file, const char *section, const char *const *keys,
+                     const wchar_t *const *values, int count)
+{
+    if (count <= 0) return false;
+    wchar_t (*text)[512] = malloc((size_t)count * sizeof *text);
+    wchar_t **lines = malloc((size_t)count * sizeof *lines);
+    Lines L;
+    bool ok = text && lines && lines_read(file, &L);
+    if (ok) {
+        for (int i = 0; i < count; i++) {
+            swprintf(text[i], 512, L"%hs = %ls", keys[i], values[i]);
+            lines[i] = text[i];
+        }
+        ok = set_keys(&L, section, (const char **)keys, NULL, lines, count) && lines_write(file, &L);
+        lines_free(&L);
+    }
+    free(text);
+    free(lines);
+    return ok;
+}
+
 bool config_set(const wchar_t *file, const char *section, const char *key, const wchar_t *value)
 {
-    Lines L;
-    if (!lines_read(file, &L)) return false;
-    wchar_t line[512];
-    swprintf(line, 512, L"%hs = %ls", key, value);
-    wchar_t *vals[1] = { line };
-    const char *keys[1] = { key };
-    bool ok = set_keys(&L, section, keys, NULL, vals, 1) && lines_write(file, &L);
-    lines_free(&L);
-    return ok;
+    return config_set_many(file, section, &key, &value, 1);
 }
 
 bool config_set_launchpad_size(const wchar_t *file, Config *cfg, float w, float h, unsigned axes)

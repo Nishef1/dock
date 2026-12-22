@@ -147,6 +147,35 @@ static bool hash_rebuild(Index *ix, int want)
     return true;
 }
 
+static void ix_share_names(Index *ix)
+{
+    uint32_t cap = 1024;
+    while ((uint32_t)ix->count > cap - cap / 3) cap <<= 1;
+    int32_t *seen = malloc((size_t)cap * sizeof *seen);
+    if (!seen) return;
+    memset(seen, 0xFF, (size_t)cap * sizeof *seen);
+    size_t used = 0;
+    for (int i = 0; i < ix->count; i++) {
+        Node *nd = &ix->n[i];
+        const char *name = ix->pool + nd->name;
+        uint32_t h = name_hash(0, name, nd->len) & (cap - 1);
+        while (seen[h] >= 0) {
+            const Node *other = &ix->n[seen[h]];
+            if (other->len == nd->len && !memcmp(ix->pool + other->name, name, nd->len)) break;
+            h = (h + 1) & (cap - 1);
+        }
+        if (seen[h] >= 0) nd->name = ix->n[seen[h]].name;
+        else {
+            memmove(ix->pool + used, name, (size_t)nd->len + 1);
+            nd->name = (uint32_t)used;
+            used += (size_t)nd->len + 1;
+            seen[h] = i;
+        }
+    }
+    ix->used = used;
+    free(seen);
+}
+
 static int find_child(const Index *ix, int parent, const char *name, int len)
 {
     if (!ix->hcap) return -1;
@@ -351,7 +380,6 @@ static bool cache_load(Index *ix, uint32_t sig)
                 if ((size_t)ix->n[i].name + ix->n[i].len >= ix->used || ix->n[i].parent >= i) ok = false;
             for (int r = 0; r < ix->nroots && ok; r++)
                 if (ix->roots[r] < 0 || ix->roots[r] >= ix->count) ok = false;
-            ok = ok && hash_rebuild(ix, ix->count);
         }
         if (!ok) ix_free(ix);
     }
@@ -435,7 +463,7 @@ static DWORD WINAPI scan_main(void *arg)
     FILETIME ft;
     GetSystemTimeAsFileTime(&ft);
     nx.scanned = ((uint64_t)ft.dwHighDateTime << 32) | ft.dwLowDateTime;
-    if (!X.stop && (ix_trim(&nx), hash_rebuild(&nx, nx.count))) {
+    if (!X.stop && (ix_share_names(&nx), ix_trim(&nx), hash_rebuild(&nx, nx.count))) {
         AcquireSRWLockExclusive(&X.lock);
         Index old = X.ix;
         X.ix = nx;
@@ -814,6 +842,25 @@ int index_count(bool *scanning)
 }
 
 
+static void hash_loaded(void)
+{
+    EnterCriticalSection(&g_walk);
+    AcquireSRWLockShared(&X.lock);
+    Index view = X.ix;
+    view.hash = NULL;
+    bool built = !X.ix.hcap && hash_rebuild(&view, view.count);
+    ReleaseSRWLockShared(&X.lock);
+    if (built) {
+        AcquireSRWLockExclusive(&X.lock);
+        if (X.ix.n == view.n && !X.ix.hcap) {
+            X.ix.hash = view.hash;
+            X.ix.hcap = view.hcap;
+        } else free(view.hash);
+        ReleaseSRWLockExclusive(&X.lock);
+    }
+    LeaveCriticalSection(&g_walk);
+}
+
 static DWORD WINAPI boot_main(void *arg)
 {
     (void)arg;
@@ -840,11 +887,15 @@ static DWORD WINAPI boot_main(void *arg)
           cached ? age_h : 0.0);
     if (cached && age_h < 12.0) {
         InterlockedExchange(&X.check_on_miss, 1);
-        InterlockedExchange(&X.booting, 0);
         refresh_query();
+        hash_loaded();
+        InterlockedExchange(&X.booting, 0);
         return 0;
     }
-    if (cached) refresh_query();
+    if (cached) {
+        refresh_query();
+        hash_loaded();
+    }
     DWORD ms = cached ? 120000 : 0;
     for (DWORD t = 0; t < ms && !X.stop; t += 250) Sleep(250);
     bool scan = !X.stop && InterlockedCompareExchange(&X.scanning, 1, 0) == 0;

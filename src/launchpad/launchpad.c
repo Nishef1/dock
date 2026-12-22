@@ -651,10 +651,13 @@ static int by_category_key(const void *a, const void *b);
 static void read_policy(void *ctx, const char *key, const char *value)
 {
     (void)ctx;
-    if (strlen(key) != 16 || value[0] < '1' || value[0] > '3' || value[1] || L.policy_count >= LP_MAX) return;
+    if (strlen(key) != 16 || value[0] < '1' || value[0] > '3' || (value[1] && value[1] != ',') ||
+        L.policy_count >= LP_MAX) return;
+    int rank = value[1] ? atoi(value + 2) : 0;
+    if (rank < 0 || rank > LP_MAX) rank = 0;
     CategoryOverride *entry = &L.policies[L.policy_count++];
     memcpy(entry->key, key, sizeof entry->key);
-    entry->category = value[0] - '0';
+    entry->category = value[0] - '0' + rank * LP_RESULT_RANK;
 }
 
 static void reload_policy(void)
@@ -677,13 +680,21 @@ int launchpad_result_policy(const wchar_t *path)
     return entry ? entry->category : 0;
 }
 
+static void policy_text(int policy, wchar_t text[16])
+{
+    int bits = policy % LP_RESULT_RANK, rank = policy / LP_RESULT_RANK;
+    if ((bits & LP_RESULT_PIN) && rank) swprintf(text, 16, L"%d,%d", bits, rank);
+    else swprintf(text, 16, L"%d", bits);
+}
+
 bool launchpad_result_option(const wchar_t *path, int option)
 {
     if (!path || !*path || (option != LP_RESULT_PIN && option != LP_RESULT_HIDE)) return false;
     char key[17];
     lp_category_key(path, key);
     int policy = launchpad_result_policy(path) ^ option;
-    wchar_t value[2] = {(wchar_t)(L'0' + policy), 0};
+    wchar_t value[16];
+    policy_text(policy, value);
     if (!config_set(app.cfg_path, "launchpad-result-options", key, value)) return false;
     reload_policy();
     return true;
@@ -726,8 +737,25 @@ typedef struct BrowseEntry {
 static int by_home_entry(const void *left, const void *right)
 {
     const BrowseEntry *a = left, *b = right;
+    if (a->policy & b->policy & LP_RESULT_PIN) {
+        int left_rank = a->policy / LP_RESULT_RANK, right_rank = b->policy / LP_RESULT_RANK;
+        if (left_rank != right_rank)
+            return !left_rank ? 1 : !right_rank ? -1 : left_rank - right_rank;
+    }
     int order = lp_home_order(a->policy & LP_RESULT_PIN, a->usage, b->policy & LP_RESULT_PIN, b->usage);
     return order ? order : a->index - b->index;
+}
+
+static int home_entries(BrowseEntry *visible, bool include_hidden)
+{
+    int count = 0;
+    for (int i = 0; i < L.n; i++) {
+        int policy = launchpad_result_policy(L.list[i].path);
+        if (!lp_search_visible(true, include_hidden, policy & LP_RESULT_HIDE)) continue;
+        visible[count++] = (BrowseEntry){i, policy, app_recent_usage(&L.list[i])};
+    }
+    qsort(visible, (size_t)count, sizeof *visible, by_home_entry);
+    return count;
 }
 
 static int by_hit(const void *a, const void *b)
@@ -795,12 +823,7 @@ int launchpad_find(const wchar_t *query, AppHit *out, int cap, bool include_hidd
     *total = 0;
     if (!*query) {
         BrowseEntry visible[LP_MAX];
-        for (int i = 0; i < L.n; i++) {
-            int policy = launchpad_result_policy(L.list[i].path);
-            if (!lp_search_visible(true, include_hidden, policy & LP_RESULT_HIDE)) continue;
-            visible[(*total)++] = (BrowseEntry){i, policy, app_recent_usage(&L.list[i])};
-        }
-        qsort(visible, (size_t)*total, sizeof *visible, by_home_entry);
+        *total = home_entries(visible, include_hidden);
         int last = *total ? (*total - 1) / cap : 0;
         if (*page < 0) *page = last;
         if (*page > last) *page = 0;
@@ -835,6 +858,46 @@ int launchpad_find(const wchar_t *query, AppHit *out, int cap, bool include_hidd
     cache.n = n;
     memcpy(out, best, (size_t)n * sizeof *out);
     return n;
+}
+
+bool launchpad_home_move(const wchar_t *path, int to)
+{
+    if (!L.lock_ok || !path || !*path) return false;
+    if (!L.policy_ready) reload_policy();
+    BrowseEntry visible[LP_MAX];
+    int order[LP_MAX + 1], pins = 0, from = -1;
+    EnterCriticalSection(&L.lock);
+    int count = home_entries(visible, false);
+    for (int i = 0; i < count; i++)
+        if (!_wcsicmp(L.list[visible[i].index].path, path)) from = i;
+    for (int i = 0; from >= 0 && i < count; i++)
+        if (i != from && (visible[i].policy & LP_RESULT_PIN)) order[pins++] = i;
+    if (from >= 0) {
+        if (to < 0) to = 0;
+        if (to > pins) to = pins;
+        memmove(order + to + 1, order + to, (size_t)(pins - to) * sizeof *order);
+        order[to] = from;
+        pins++;
+    }
+    char (*keys)[17] = pins ? malloc((size_t)pins * sizeof *keys) : NULL;
+    wchar_t (*values)[16] = pins ? malloc((size_t)pins * sizeof *values) : NULL;
+    const char **key_list = pins ? malloc((size_t)pins * sizeof *key_list) : NULL;
+    const wchar_t **value_list = pins ? malloc((size_t)pins * sizeof *value_list) : NULL;
+    bool ok = keys && values && key_list && value_list;
+    for (int i = 0; ok && i < pins; i++) {
+        lp_category_key(L.list[visible[order[i]].index].path, keys[i]);
+        policy_text(visible[order[i]].policy % LP_RESULT_RANK | LP_RESULT_PIN | ((i + 1) * LP_RESULT_RANK), values[i]);
+        key_list[i] = keys[i];
+        value_list[i] = values[i];
+    }
+    LeaveCriticalSection(&L.lock);
+    ok = ok && config_set_many(app.cfg_path, "launchpad-result-options", key_list, value_list, pins);
+    free(keys);
+    free(values);
+    free(key_list);
+    free(value_list);
+    if (ok) reload_policy();
+    return ok;
 }
 
 const Image *launchpad_icon(const wchar_t *path, float px, int *budget, bool *pending)
@@ -976,18 +1039,7 @@ static const wchar_t *empty_message(void)
 
 static void power_button(Popup *p, Ui *u, float x, float y)
 {
-    float s = u->s;
-    float w = 84.f*s, h = 30.f*s, cy = y + h*0.5f;
-    canvas_rrect(u->c, x, y, w, h, 8.f*s, u->th.tile, u->th.tile, 0.f);
-    bool pressed = ui_row(u, 63, x, y, w, h, NULL, L"", NULL, false, true, false);
-    ui_draw_glyph(u->c, GL_POWER, x + 14.f*s, cy, (int)lroundf(14.f*s), u->th.text);
-    ui_draw_text(u->c, L"Power", x + 25.f*s, cy, (int)lroundf(12.f*s),
-                 FW_SEMIBOLD, u->th.text, UI_LEFT, 44.f*s);
-    ui_draw_glyph(u->c, GL_DOWN, x + 73.f*s, cy, (int)lroundf(9.f*s), u->th.text2);
-    if (!pressed) return;
-    L.power_at = (RECT){(LONG)x, (LONG)y, (LONG)(x+w), (LONG)(y+h)};
-    MapWindowPoints(p->hwnd, NULL, (POINT *)&L.power_at, 2);
-    L.power_pending = u->again = true;
+    if (menubar_power_button(p, u, x, y, &L.power_at)) L.power_pending = u->again = true;
 }
 
 static void request_context(Popup *p, Ui *u, const LpApp *a)
@@ -1753,7 +1805,7 @@ void launchpad_grid(void)
         }
     }
     layers_free(false);
-    app_launcher_closed();
+    app_schedule_idle_release();
     dock_background_changed();
     menubar_background_changed();
     open = false;

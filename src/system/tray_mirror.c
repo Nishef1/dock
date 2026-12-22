@@ -1,5 +1,6 @@
 #include "tray_mirror.h"
 #include "tray_artwork.h"
+#include "tray_host.h"
 #include "tray_input.h"
 #include "core/platform.h"
 #include "dock/hide_policy.h"
@@ -16,10 +17,6 @@ static const IID kElement3IID = {0x8471df34,0xaee0,0x4a01,{0xa7,0xde,0x7d,0xb9,0
 static const IID kInvokeIID = {0xfb377fbe,0x8ea6,0x46d5,{0x9c,0x73,0x64,0x99,0x64,0x2d,0x30,0x59}};
 static const IID kLegacyIID = {0x828055ad,0x355b,0x4435,{0x86,0xd5,0x3b,0x51,0xc1,0x4a,0x9b,0x1b}};
 
-typedef enum ShotResult {
-    SHOT_OK, SHOT_BOUNDS, SHOT_OWNER, SHOT_COPY, SHOT_MATTE, SHOT_COUNT
-} ShotResult;
-
 typedef enum ContextResult {
     CONTEXT_NONE, CONTEXT_NO_ITEM, CONTEXT_POINTER, CONTEXT_OWNER,
     CONTEXT_SCREEN, CONTEXT_INPUT, CONTEXT_SENT, CONTEXT_UIA, CONTEXT_NATIVE_HIDDEN
@@ -27,7 +24,7 @@ typedef enum ContextResult {
 
 typedef struct TrayDiagnostics {
     unsigned scans, dpi;
-    int listed, visible, attempted, cached, outcomes[SHOT_COUNT];
+    int listed, visible, attempted, live, cached;
     const wchar_t *source;
     int hidden;
     ContextResult context;
@@ -63,12 +60,11 @@ static void restore_artwork(TrayMirrorEntry *view, int count, const TrayMirrorEn
     for (int i = 0; i < count; i++) keys[i] = artwork_key(&view[i]);
     for (int j = 0; j < previous_count; j++) old[j] = artwork_key(&previous[j]);
     for (int i = 0; i < count; i++) {
-        bool prefer_live = view[i].cached && view[i].windscribe_connected;
-        if (!prefer_live && view[i].has_pixels && view[i].key[0]) continue;
+        if (view[i].has_pixels && view[i].key[0]) continue;
         int j = tray_artwork_previous(keys, count, i, old, previous_count);
         if (j < 0) continue;
         if (!view[i].key[0] && view[i].id == previous[j].id) wcscpy(view[i].key, previous[j].key);
-        if (view[i].has_pixels && (!prefer_live || previous[j].cached || !previous[j].windscribe_connected)) continue;
+        if (view[i].has_pixels) continue;
         if (!previous[j].has_pixels || previous[j].size < 2) continue;
         const TrayMirrorEntry *entry = &previous[j];
         view[i].has_pixels = true;
@@ -77,38 +73,6 @@ static void restore_artwork(TrayMirrorEntry *view, int count, const TrayMirrorEn
         view[i].lightness = entry->lightness;
         memcpy(view[i].px, entry->px, sizeof view[i].px);
     }
-}
-
-typedef struct Shot {
-    HDC screen, dc;
-    HBITMAP bmp;
-    uint32_t *bits;
-} Shot;
-
-static bool begin_shot(Shot *s)
-{
-    s->screen = GetDC(NULL);
-    if (!s->screen) return false;
-    s->dc = CreateCompatibleDC(s->screen);
-    if (!s->dc) return false;
-    BITMAPINFO bi = {0};
-    bi.bmiHeader.biSize = sizeof bi.bmiHeader;
-    bi.bmiHeader.biWidth = TRAY_PX;
-    bi.bmiHeader.biHeight = -TRAY_PX;
-    bi.bmiHeader.biPlanes = 1;
-    bi.bmiHeader.biBitCount = 32;
-    bi.bmiHeader.biCompression = BI_RGB;
-    void *bits = NULL;
-    s->bmp = CreateDIBSection(s->dc, &bi, DIB_RGB_COLORS, &bits, NULL, 0);
-    s->bits = bits;
-    return s->bmp && SelectObject(s->dc, s->bmp) != NULL;
-}
-
-static void end_shot(Shot *s)
-{
-    if (s->dc) DeleteDC(s->dc);
-    if (s->bmp) DeleteObject(s->bmp);
-    if (s->screen) ReleaseDC(NULL, s->screen);
 }
 
 static bool owner_at(HWND tray, LONG x, LONG y)
@@ -122,51 +86,6 @@ static bool owner_at(HWND tray, LONG x, LONG y)
     GetWindowThreadProcessId(tray, &a);
     GetWindowThreadProcessId(hit, &b);
     return a && a == b;
-}
-
-static bool icon_uncovered(HWND tray, int x, int y, int n)
-{
-    int edge = n - 1;
-    return owner_at(tray, x, y) && owner_at(tray, x + edge, y) &&
-           owner_at(tray, x, y + edge) && owner_at(tray, x + edge, y + edge) &&
-           owner_at(tray, x + n / 2, y + n / 2);
-}
-
-static ShotResult grab_icon(Shot *s, HWND tray, RECT b, UINT dpi, TrayMirrorEntry *out)
-{
-    int want = MulDiv(19, (int)dpi, 96);
-    if (want < 8 || want > 96) return SHOT_BOUNDS;
-    int w = (int)(b.right - b.left), h = (int)(b.bottom - b.top);
-    if (w < 4 || h < 4 || w > 8 * want || h > 8 * want) return SHOT_BOUNDS;
-    if (w < want) want = w;
-    if (h < want) want = h;
-    int x = (int)b.left + (w - want) / 2, y = (int)b.top + (h - want) / 2;
-    if (!icon_uncovered(tray, x, y, want)) return SHOT_OWNER;
-    int n = want < TRAY_PX ? want : TRAY_PX;
-    memset(out->px, 0, sizeof out->px);
-    out->size = n;
-    bool copied_any = false;
-    const DWORD rops[] = { SRCCOPY | CAPTUREBLT, SRCCOPY };
-    for (int i = 0; i < (int)ARRAYSIZE(rops); i++) {
-        BOOL copied;
-        if (n == want) {
-            copied = BitBlt(s->dc, 0, 0, n, n, s->screen, x, y, rops[i]);
-        } else {
-            SetStretchBltMode(s->dc, HALFTONE);
-            SetBrushOrgEx(s->dc, 0, 0, NULL);
-            copied = StretchBlt(s->dc, 0, 0, TRAY_PX, TRAY_PX, s->screen, x, y, want, want, rops[i]);
-        }
-        if (!copied) continue;
-        copied_any = true;
-        GdiFlush();
-        if (!icon_uncovered(tray, x, y, want)) return SHOT_OWNER;
-        if (tray_pixels(s->bits, n, out->px)) {
-            out->size = tray_trim(out->px, n);
-            out->lightness = tray_pixels_lightness(out->px, out->size);
-            return SHOT_OK;
-        }
-    }
-    return copied_any ? SHOT_MATTE : SHOT_COPY;
 }
 
 static uint64_t runtime_id(IUIAutomationElement *e)
@@ -187,7 +106,6 @@ static uint64_t runtime_id(IUIAutomationElement *e)
 }
 
 typedef struct Candidate {
-    bool hidden;
     RECT rect;
     IUIAutomationElement *element;
     uint64_t id;
@@ -197,7 +115,6 @@ typedef struct Candidate {
 static int by_position(const void *left, const void *right)
 {
     const Candidate *a = left, *b = right;
-    if (a->hidden != b->hidden) return a->hidden ? 1 : -1;
     if (a->rect.left != b->rect.left) return a->rect.left < b->rect.left ? -1 : 1;
     return a->rect.top < b->rect.top ? -1 : a->rect.top > b->rect.top;
 }
@@ -319,35 +236,6 @@ static bool invoke(IUIAutomationElement *e)
         return SUCCEEDED(hr);
     }
     return false;
-}
-
-static IUIAutomationElementArray *overflow_items(IUIAutomation *u, HWND shell, int *count)
-{
-    *count = 0;
-    DWORD explorer = 0;
-    GetWindowThreadProcessId(shell, &explorer);
-    if (!explorer) return NULL;
-    const wchar_t *const classes[] = {L"TopLevelWindowForOverflowXamlIsland", L"NotifyIconOverflowWindow"};
-    for (int i = 0; i < (int)ARRAYSIZE(classes); ++i) {
-        HWND w = FindWindowW(classes[i], NULL);
-        DWORD pid = 0;
-        if (!w || !GetWindowThreadProcessId(w, &pid) || pid != explorer) continue;
-        IUIAutomationElementArray *list = NULL;
-        int n = 0;
-        if (i == 1) {
-            HWND toolbar = FindWindowExW(w, NULL, L"ToolbarWindow32", NULL);
-            if (toolbar) list = items(u, toolbar, UIA_ControlTypePropertyId, NULL, &n);
-        } else {
-            HWND bridge = FindWindowExW(w, NULL, bridge_class, NULL);
-            list = notify_items(u, bridge ? bridge : w, &n);
-        }
-        if (n > 0) {
-            *count = n;
-            return list;
-        }
-        if (list) IUIAutomationElementArray_Release(list);
-    }
-    return NULL;
 }
 
 static bool context_input_current(POINT from, ULONGLONG at)
@@ -523,27 +411,22 @@ static int scan_items(IUIAutomation *u, HWND shell, TrayMirrorEntry *out, bool r
         if (!shown) report->source = L"Hidden taskbar does not expose live tray buttons";
         return 0;
     }
-    int hidden;
-    IUIAutomationElementArray *extra = overflow_items(u, shell, &hidden);
-    report->listed = total + hidden;
-    report->hidden = hidden;
+    report->listed = total;
     bool complete = true;
     Candidate found[TRAY_MIRROR_MAX] = {0}, context_target = {0};
     bool context_onscreen = false;
     int n = 0;
-    for (int i = 0; i < total + hidden && (n < (int)ARRAYSIZE(found) || (right_click && !context_target.element)); i++) {
+    for (int i = 0; i < total && (n < (int)ARRAYSIZE(found) || (right_click && !context_target.element)); i++) {
         IUIAutomationElement *e = NULL;
-        bool overflow = i >= total;
-        IUIAutomationElementArray *source = overflow ? extra : list;
-        if (FAILED(IUIAutomationElementArray_GetElement(source, overflow ? i - total : i, &e)) || !e) {
+        if (FAILED(IUIAutomationElementArray_GetElement(list, i, &e)) || !e) {
             complete = false;
             continue;
         }
         BOOL off = TRUE;
         RECT b = {0}, clip;
-        bool readable = overflow || (SUCCEEDED(IUIAutomationElement_get_CurrentIsOffscreen(e, &off)) &&
-                        (off || SUCCEEDED(IUIAutomationElement_get_CurrentBoundingRectangle(e, &b))));
-        bool in_tray = overflow || (readable && !off && IntersectRect(&clip, &area, &b) && EqualRect(&clip, &b));
+        bool readable = SUCCEEDED(IUIAutomationElement_get_CurrentIsOffscreen(e, &off)) &&
+                        (off || SUCCEEDED(IUIAutomationElement_get_CurrentBoundingRectangle(e, &b)));
+        bool in_tray = readable && !off && IntersectRect(&clip, &area, &b) && EqualRect(&clip, &b);
         uint64_t id = (in_tray || (right_click && click)) ? runtime_id(e) : 0;
         if (!readable || (in_tray && !id)) complete = false;
         bool possible_context = right_click && click && click == id && !context_target.element;
@@ -554,7 +437,6 @@ static int scan_items(IUIAutomation *u, HWND shell, TrayMirrorEntry *out, bool r
         BSTR caption = NULL;
         IUIAutomationElement_get_CurrentName(e, &caption);
         Candidate c = {0};
-        c.hidden = overflow;
         c.element = e;
         c.id = id;
         c.rect = b;
@@ -564,60 +446,56 @@ static int scan_items(IUIAutomation *u, HWND shell, TrayMirrorEntry *out, bool r
             CompareStringOrdinal(name, -1, c.name, -1, TRUE) == CSTR_EQUAL)) {
             IUIAutomationElement_AddRef(e);
             context_target = c;
-            context_onscreen = !overflow && on_display && in_tray;
+            context_onscreen = on_display && in_tray;
         }
         if (in_tray && n < (int)ARRAYSIZE(found)) found[n++] = c;
         else IUIAutomationElement_Release(e);
     }
     IUIAutomationElementArray_Release(list);
-    if (extra) IUIAutomationElementArray_Release(extra);
     RECT current;
     report->authoritative = complete && shown == (IsWindowVisible(shell) != 0) &&
                             GetWindowRect(shell, &current) && EqualRect(&area, &current);
     if (report->authoritative)
         report->source = on_display ? L"Scanned Windows tray" : L"Scanned Windows tray through its XAML bridge";
     qsort(found, (size_t)n, sizeof found[0], by_position);
-    Shot shot = {0};
-    bool use_shot = refresh && n > 0 && on_display && begin_shot(&shot);
-    UINT dpi = report->dpi;
     int result = refresh ? n : 0;
-    report->visible = 0;
-    report->attempted = result;
-    int *shot_results = report->outcomes;
+    report->visible = result;
     for (int i = 0; i < n; i++) {
         Candidate *a = &found[i];
         if (i < result) {
             TrayMirrorEntry *x = &out[i];
-            x->hidden = a->hidden;
-            if (!a->hidden) report->visible++;
+            x->hidden = false;
             x->id = a->id;
             x->bounds = a->rect;
             wcscpy(x->name, a->name);
-            if (use_shot && !a->hidden) {
-                ShotResult shot_result = grab_icon(&shot, shell, a->rect, dpi, x);
-                shot_results[shot_result]++;
-                x->has_pixels = shot_result == SHOT_OK;
-                if (!x->has_pixels) memset(x->px, 0, sizeof x->px);
-            }
         }
         if (!right_click && !*clicked && tray_context_matches(click, a->id,
             CompareStringOrdinal(name, -1, a->name, -1, TRUE) == CSTR_EQUAL))
             *clicked = invoke(a->element);
         IUIAutomationElement_Release(a->element);
     }
-    end_shot(&shot);
-    bool need_artwork = result > shot_results[SHOT_OK];
-    for (int i = 0; !need_artwork && i < result; i++) need_artwork = tray_connected_label(out[i].name);
-    if (need_artwork) report->cached = tray_cached_artwork(out, result);
+    if (refresh) {
+        int explorer = result;
+        result = tray_host_match(out, result, TRAY_MIRROR_MAX);
+        report->hidden = result - explorer;
+        report->attempted = result;
+        for (int i = 0; i < result; i++) report->live += out[i].has_pixels;
+        report->cached = tray_cached_artwork(out, result);
+    }
     if (context_target.element) {
         report->context = native_context(u, shell, &context_target, from, at, context_onscreen);
         *clicked = report->context == CONTEXT_SENT || report->context == CONTEXT_UIA;
         IUIAutomationElement_Release(context_target.element);
     }
-    if (refresh && result)
-        trace("tray mirror: artwork captured %d/%d (cached=%d bounds=%d owner=%d copy=%d matte=%d dpi=%u)",
-              shot_results[SHOT_OK], result, report->cached, shot_results[SHOT_BOUNDS], shot_results[SHOT_OWNER],
-              shot_results[SHOT_COPY], shot_results[SHOT_MATTE], dpi);
+    if (refresh && result) {
+        trace("tray mirror: artwork live %d/%d (cached=%d dpi=%u)",
+              report->live, result, report->cached, report->dpi);
+        for (int i = 0; i < result; i++)
+            if (!out[i].has_pixels && !out[i].cached)
+                trace("tray mirror: missing artwork for \"%ls\" hidden=%d bounds=%ld,%ld-%ld,%ld",
+                      out[i].name, out[i].hidden, out[i].bounds.left, out[i].bounds.top, out[i].bounds.right,
+                      out[i].bounds.bottom);
+    }
     return result;
 }
 
@@ -677,7 +555,7 @@ static DWORD WINAPI work(void *unused)
         T.request_id = 0;
         ReleaseSRWLockExclusive(&lock);
 
-        HWND shell = FindWindowW(L"Shell_TrayWnd", NULL);
+        HWND shell = win_taskbar();
         DWORD shell_pid = 0;
         if (shell) GetWindowThreadProcessId(shell, &shell_pid);
         if (!automation_started && shell) {
@@ -758,9 +636,21 @@ void tray_mirror_request(HWND notify)
     ReleaseSRWLockExclusive(&lock);
 }
 
-static void request_click(const TrayMirrorEntry *item, bool right)
+void tray_mirror_changed(bool rescan)
 {
-    if (!item || !item->id) return;
+    AcquireSRWLockExclusive(&lock);
+    if (T.notify) {
+        if (rescan) {
+            T.refresh = true;
+            wake_locked();
+        } else PostMessageW(T.notify, WM_TRAY_MIRROR, 1, 0);
+    }
+    ReleaseSRWLockExclusive(&lock);
+}
+
+static void request_click(const TrayMirrorEntry *item, bool right, POINT anchor)
+{
+    if (!item || !item->id || tray_host_activate(item->source, right, anchor)) return;
     POINT from = {0};
     if (right && !GetCursorPos(&from)) return;
     AcquireSRWLockExclusive(&lock);
@@ -775,8 +665,8 @@ static void request_click(const TrayMirrorEntry *item, bool right)
     ReleaseSRWLockExclusive(&lock);
 }
 
-void tray_mirror_invoke(const TrayMirrorEntry *item) { request_click(item, false); }
-void tray_mirror_open_context(const TrayMirrorEntry *item) { request_click(item, true); }
+void tray_mirror_invoke(const TrayMirrorEntry *item, POINT anchor) { request_click(item, false, anchor); }
+void tray_mirror_open_context(const TrayMirrorEntry *item, POINT anchor) { request_click(item, true, anchor); }
 
 int tray_mirror_snapshot(TrayMirrorEntry *out, int previous, bool *layout_changed)
 {
@@ -788,6 +678,7 @@ int tray_mirror_snapshot(TrayMirrorEntry *out, int previous, bool *layout_change
                           wcscmp(out[i].key, T.snapshot[i].key) != 0;
     memcpy(out, T.snapshot, (size_t)n * sizeof *out);
     ReleaseSRWLockShared(&lock);
+    for (int i = 0; i < n; i++) tray_host_paint(&out[i]);
     return n;
 }
 
@@ -809,10 +700,9 @@ bool tray_mirror_copy_diagnostics(HWND owner)
     int n = swprintf(report, ARRAYSIZE(report),
                      L"Dock tray diagnostics\r\nSource: %ls; scans=%u; DPI=%u\r\n"
                      L"Items: listed=%d, visible=%d, mirrored=%d\r\n"
-                     L"Artwork: %d/%d live, %d from Explorer cache (bounds=%d, owner=%d, copy=%d, matte=%d)\r\nRight-click: %ls\r\nHidden: %d",
+                     L"Artwork: %d/%d live from tray messages, %d from Explorer cache\r\nRight-click: %ls\r\nHidden: %d",
                      d.source ? d.source : L"No scan yet; check Show Windows tray apps", d.scans, d.dpi,
-                     d.listed, d.visible, available, d.outcomes[SHOT_OK], d.attempted, d.cached, d.outcomes[SHOT_BOUNDS],
-                     d.outcomes[SHOT_OWNER], d.outcomes[SHOT_COPY], d.outcomes[SHOT_MATTE], context[d.context],
+                     d.listed, d.visible, available, d.live, d.attempted, d.cached, context[d.context],
                      d.hidden);
     if (n < 0) return false;
     return clipboard_set_text(owner, report);

@@ -10,7 +10,9 @@
 #include "menubar/menubar.h"
 #include "settings/settings.h"
 #include "system/system.h"
+#include "system/tray_host.h"
 #include "ui/popup.h"
+#include "ui/volume_hud.h"
 #include "dock/preview.h"
 #include "edges.h"
 #include "search/index.h"
@@ -96,9 +98,15 @@ static void frame_probe_begin(HWND window)
 
 void app_wake(void) { m.wake = true; }
 
-void app_launcher_closed(void)
+void app_schedule_idle_release(void)
 {
     if (m.wnd && !m.quitting) SetTimer(m.wnd, T_LAUNCHER_IDLE, 8000, NULL);
+}
+
+static void release_idle_memory(void)
+{
+    HeapCompact(GetProcessHeap(), 0);
+    SetProcessWorkingSetSize(GetCurrentProcess(), (SIZE_T)-1, (SIZE_T)-1);
 }
 
 #define WM_SYSTEM_CHANGED (WM_APP + 50)
@@ -286,7 +294,7 @@ static void check_fullscreen(void);
 static void taskbar_autohide(bool enabled)
 {
     if (!enabled && !m.taskbar_owns_autohide) return;
-    HWND tray = FindWindowW(L"Shell_TrayWnd", NULL);
+    HWND tray = win_taskbar();
     if (!tray) return;
 
     APPBARDATA data = {0};
@@ -321,7 +329,7 @@ static struct {
 static bool taskbar_window(HWND h)
 {
     wchar_t cls[32];
-    if (!h || !GetClassNameW(h, cls, ARRAYSIZE(cls))) return false;
+    if (!h || GetPropW(h, SHELL_HOST_PROP) || !GetClassNameW(h, cls, ARRAYSIZE(cls))) return false;
     return !wcscmp(cls, L"Shell_TrayWnd") || !wcscmp(cls, L"Shell_SecondaryTrayWnd");
 }
 
@@ -366,7 +374,7 @@ static void guard_refresh(void)
         SetTimer(guard.wnd, 1, 120, NULL);
         return;
     }
-    HWND shell = FindWindowW(L"Shell_TrayWnd", NULL);
+    HWND shell = win_taskbar();
     DWORD pid = 0;
     if (shell) GetWindowThreadProcessId(shell, &pid);
     if (pid != guard.explorer_pid || (pid && !guard.show_hook)) {
@@ -757,7 +765,8 @@ static LRESULT CALLBACK app_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         if (wp == T_SAVE) save_now();
         else if (wp == T_RELOAD) app_reload();
         else if (wp == T_LAUNCHER_IDLE) {
-            if (popup_any_open() || !launchpad_trim_idle_icons() || !index_release_idle()) app_launcher_closed();
+            if (popup_any_open() || !launchpad_trim_idle_icons() || !index_release_idle()) app_schedule_idle_release();
+            else release_idle_memory();
         }
         else if (wp == T_FULLSCREEN) {
             m.overlap_pending = false;
@@ -765,7 +774,7 @@ static LRESULT CALLBACK app_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         }
         else if (wp == T_BACKGROUND || wp == T_GLASS) {
             if (wp == T_BACKGROUND) m.background_pending = false;
-            else if (m.background_pending) return 0;
+            else if (m.background_pending || dock_animating()) return 0;
             dock_background_changed();
             menubar_background_changed();
         }
@@ -827,7 +836,7 @@ static void on_dir_change(void)
 
 static bool busy(void)
 {
-    return m.wake || dock_busy() || menubar_busy() || popup_fading() || notice_busy();
+    return m.wake || dock_busy() || menubar_busy() || popup_fading() || notice_busy() || volume_hud_busy();
 }
 
 static void frame(void)
@@ -841,6 +850,7 @@ static void frame(void)
     m.wake = false;
     popup_fade_tick();
     notice_frame(dt);
+    volume_hud_frame(dt);
     dock_frame(dt);
     menubar_frame(dt, dock_sliding());
 }
@@ -933,6 +943,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
     trace("menu bar created: %d", (int)mb);
     if (!dock_create()) { trace("dock_create failed"); return 1; }
     trace("dock created");
+    tray_host_start(dock_hwnd(), WM_DOCK_OVERLAY);
     taskbar_apply();
     edges_apply();
     usage_apply();
@@ -953,6 +964,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
 
     if (want_settings) settings_open();
     app_wake();
+    app_schedule_idle_release();
     trace("entering the message loop");
 
     bool was_idle = true;
@@ -986,6 +998,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
         }
     }
 
+    tray_host_stop();
     taskbar_guard_stop();
     taskbar_autohide(false);
     save_now();

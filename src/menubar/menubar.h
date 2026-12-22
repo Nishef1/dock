@@ -21,6 +21,8 @@ void menubar_open_panel(int which);
 void menubar_reveal(void);
 
 struct Popup;
+struct Ui;
 void menubar_power_menu(struct Popup *parent, RECT anchor);
+bool menubar_power_button(struct Popup *p, struct Ui *u, float x, float y, RECT *anchor);
 
 #endif

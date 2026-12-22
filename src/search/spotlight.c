@@ -5,6 +5,7 @@
 #include "app/app.h"
 #include "core/platform.h"
 #include "launchpad/launchpad.h"
+#include "menubar/menubar.h"
 #include "ui/popup.h"
 #include "ui/menu.h"
 #include <shellapi.h>
@@ -30,7 +31,9 @@ typedef struct Row {
 } Row;
 
 static struct {
-    bool     open, show_hidden, context_pending, grid_requested, searching_files;
+    bool     open, show_hidden, context_pending, grid_requested, searching_files, power_pending, dragging;
+    RECT     power_at;
+    float    press_x, press_y;
     POINT    context_at;
     Row      context_row;
     wchar_t  copied_path[300];
@@ -213,9 +216,11 @@ static bool has_shell_icon(const Row *r)
 }
 
 
+static bool on_disk(const Row *r) { return !r->action && !is_shell_path(r->path); }
+
 static bool open_row(const Row *r, bool reveal)
 {
-    if (reveal && !r->app && !r->action) {
+    if (reveal && on_disk(r)) {
         wchar_t args[ARRAYSIZE(r->path) + 16];
         swprintf(args, ARRAYSIZE(args), L"/select,\"%ls\"", r->path);
         return (INT_PTR)ShellExecuteW(NULL, L"open", L"explorer.exe", args, NULL, SW_SHOWNORMAL) > 32;
@@ -354,22 +359,55 @@ static void draw_home_grid(Popup *p, Ui *u, float y, bool moved, bool ctrl)
             S.sel = row*S.home_columns+col;
     }
     int budget = S.nrows;
+    int target = -1, source = -1;
+    if (S.dragging) {
+        int col = (int)floorf((u->mx-left)/cell), row = (int)floorf((u->my-top)/height);
+        col = col < 0 ? 0 : col >= S.home_columns ? S.home_columns-1 : col;
+        target = (row < 0 ? 0 : row)*S.home_columns+col;
+        if (target >= S.nrows) target = S.nrows-1;
+    }
     for (int i = 0; i < S.nrows; i++) {
         const Row *r = &S.rows[i];
         float x = left+(i%S.home_columns)*cell, tile_y = top+(i/S.home_columns)*height;
         float cx = x+cell*.5f, size = fminf(44.f*s, cell-16.f*s);
         bool inside = ui_inside(u, x+2.f*s, tile_y, cell-4.f*s, height-4.f*s);
-        if (i == S.sel)
+        if (S.dragging ? i == target : i == S.sel)
             canvas_rrect(u->c, x+2.f*s, tile_y, cell-4.f*s, height-4.f*s, 16.f*s,
-                         u->th.tile_on, u->th.sep, 1.f*s);
+                         u->th.tile_on, S.dragging ? u->th.accent : u->th.sep, 1.f*s);
+        if (spotlight_same_target(S.pressed_path, r->path)) {
+            source = i;
+            if (u->down && !S.dragging && fabsf(u->mx-S.press_x)+fabsf(u->my-S.press_y) > 8.f*s) {
+                S.dragging = true;
+                u->again = true;
+            }
+        }
         const Image *image = launchpad_app_icon(r->path, r->artwork, size, &budget);
         log_home_icon(r, i, image);
-        if (image) canvas_image(u->c, image, cx-size*.5f, tile_y+31.f*s-size*.5f, size, 1.f, 1.f);
+        if (S.dragging && spotlight_same_target(S.pressed_path, r->path)) ;
+        else if (image) canvas_image(u->c, image, cx-size*.5f, tile_y+31.f*s-size*.5f, size, 1.f, 1.f);
         else ui_draw_glyph(u->c, GL_APPWINDOW, cx, tile_y+31.f*s, (int)lroundf(24.f*s), u->th.accent);
         if (r->pinned && cell >= 56.f*s)
             ui_draw_glyph(u->c, GL_PIN, x+cell-14.f*s, tile_y+12.f*s, (int)lroundf(11.f*s), u->th.text2);
         draw_home_label(u, r->name, cx, tile_y+70.f*s, cell-10.f*s, i == S.sel ? FW_SEMIBOLD : FW_MEDIUM);
-        row_input(p, u, r, inside, ctrl);
+        if (!S.dragging) row_input(p, u, r, inside, ctrl);
+    }
+    if (!S.dragging) return;
+    if (source >= 0) {
+        float size = fminf(48.f*s, cell-12.f*s);
+        const Image *image = launchpad_app_icon(S.rows[source].path, S.rows[source].artwork, size, &budget);
+        if (image) canvas_image(u->c, image, u->mx-size*.5f, u->my-size*.5f, size, 1.f, 1.f);
+        else ui_draw_glyph(u->c, GL_APPWINDOW, u->mx, u->my, (int)lroundf(24.f*s), u->th.accent);
+    }
+    if (!u->down) {
+        if (source >= 0 && u->released && target != source &&
+            launchpad_home_move(S.rows[source].path, S.page*S.home_cap+target)) {
+            S.sel = 0;
+            S.home_icon_rows = 0;
+        }
+        S.dragging = false;
+        S.pressed_path[0] = 0;
+        u->consumed = true;
+        u->again = true;
     }
 }
 
@@ -416,7 +454,7 @@ static void result_menu(Popup *p)
         AppendMenuW(m, MF_STRING, SP_WINDOWS, L"Windows options…");
     if (r->app && apps_can_run_as_admin(&target))
         AppendMenuW(m, MF_STRING, SP_ADMIN, L"Run as administrator");
-    if (!r->app && !r->action) {
+    if (on_disk(r)) {
         AppendMenuW(m, MF_STRING, SP_REVEAL, L"Show in File Explorer\tCtrl+Enter");
         AppendMenuW(m, MF_STRING, SP_COPY, L"Copy path");
         AppendMenuW(m, MF_STRING, SP_PROPERTIES, L"Properties");
@@ -457,6 +495,29 @@ static void file_time_text(FILETIME time, wchar_t text[48])
              date.wHour, date.wMinute, date.wSecond);
 }
 
+static int preview_commands(const Row *r, bool compact, int commands[6], const wchar_t *names[6])
+{
+    bool disk = on_disk(r);
+    bool copied = !wcscmp(S.copied_path, r->path) && GetClipboardSequenceNumber() == S.copied_sequence;
+    const wchar_t *copy = r->action ? copied ? L"Link copied" : L"Copy link" : copied ? L"Path copied" : L"Copy path";
+    int n = 0;
+    #define PUT(command, name) (commands[n] = (command), names[n++] = (name))
+    PUT(SP_OPEN, L"Open");
+    if (r->action) PUT(SP_COPY, copy);
+    else if (compact) PUT(SP_MORE, L"Actions");
+    else {
+        if (disk) PUT(SP_REVEAL, L"Show in folder");
+        else PUT(SP_WINDOWS, L"Windows options");
+        PUT(SP_COPY, copy);
+        if (disk) PUT(SP_PROPERTIES, L"Properties");
+        else PUT(SP_HIDE, r->hidden ? L"Restore" : L"Hide");
+        PUT(SP_PIN, r->pinned ? L"Unpin" : r->app ? L"Pin" : L"Pin result");
+        PUT(SP_MORE, L"More actions");
+    }
+    #undef PUT
+    return n;
+}
+
 static void file_preview(Popup *p, Ui *u, const Row *r, float x, float y, float w, float height, int *budget, bool *enter)
 {
     float s = u->s;
@@ -470,18 +531,29 @@ static void file_preview(Popup *p, Ui *u, const Row *r, float x, float y, float 
     ui_draw_text(u->c, r->name, tx, cy-9.f*s, (int)lroundf(15.f*s), FW_SEMIBOLD, u->th.text, UI_LEFT, x+w-tx);
     const wchar_t *ext = wcsrchr(r->name, L'.');
     wchar_t kind[40] = L"File";
-    if (r->dir) wcscpy(kind, L"Folder");
+    if (r->app) wcscpy(kind, L"Application");
+    else if (r->action) wcscpy(kind, L"Windows Settings");
+    else if (r->dir) wcscpy(kind, L"Folder");
     else if (ext && ext[1] && wcslen(ext) < 30) {
         swprintf(kind, ARRAYSIZE(kind), L"%ls file", ext+1);
         CharUpperBuffW(kind, (DWORD)wcslen(ext+1));
     }
     ui_draw_text(u->c, kind, tx, cy+11.f*s, px, FW_MEDIUM, u->th.text2, UI_LEFT, x+w-tx);
     wchar_t folder[MAX_PATH], bytes[64] = L"—", created[48] = L"—", modified[48] = L"—";
-    wcscpy(folder, r->path);
-    PathRemoveFileSpecW(folder);
+    bool disk = on_disk(r);
+    if (disk) {
+        wcscpy(folder, r->path);
+        PathRemoveFileSpecW(folder);
+    } else wcscpy(folder, r->action ? L"Windows Settings" : L"Windows applications");
     WIN32_FILE_ATTRIBUTE_DATA data;
     const wchar_t *access = L"Loading…";
-    if (index_details(r->path, &data)) {
+    bool known = false;
+    if (disk && r->app) {
+        known = true;
+        if (!GetFileAttributesExW(r->path, GetFileExInfoStandard, &data))
+            data.dwFileAttributes = INVALID_FILE_ATTRIBUTES;
+    } else if (disk) known = index_details(r->path, &data);
+    if (known) {
         if (data.dwFileAttributes == INVALID_FILE_ATTRIBUTES) access = L"Unavailable";
         else {
             DWORD flags = data.dwFileAttributes;
@@ -504,22 +576,21 @@ static void file_preview(Popup *p, Ui *u, const Row *r, float x, float y, float 
     const wchar_t *labels[] = {L"Where", L"Size", L"Modified", L"Created", L"Attributes"};
     const wchar_t *values[] = {folder, bytes, modified, created, access};
     float top = cy + size*.5f + 12.f*s;
-    int rows = height >= 240.f ? 3 : 1;
+    int commands[6];
+    const wchar_t *names[6];
+    int total = preview_commands(r, height < 240.f, commands, names);
+    int rows = (total+1)/2;
     float buttons = y + (height-rows*34.f-6.f)*s;
-    int count = height >= 300.f ? 5 : height >= 225.f ? 4 : 1;
-    float line = (buttons-top-6.f*s)/count;
+    int count = !disk ? 1 : height >= 300.f ? 5 : height >= 225.f ? 4 : 1;
+    float line = fminf((buttons-top-6.f*s)/count, 36.f*s);
     for (int i = 0; i < count; i++) {
         float center = top + (i+.5f)*line;
         ui_separator(u, x, top+i*line, w);
         ui_draw_text(u->c, labels[i], x, center, px, FW_MEDIUM, u->th.text2, UI_LEFT, 68.f*s);
         ui_draw_text(u->c, values[i], x+w, center, px, FW_MEDIUM, u->th.text, UI_RIGHT, w-74.f*s);
     }
-    int commands[] = {SP_OPEN, rows == 1 ? SP_MORE : SP_REVEAL, SP_COPY, SP_PROPERTIES, SP_PIN, SP_MORE};
-    const wchar_t *names[] = {L"Open", rows == 1 ? L"Actions" : L"Show in folder",
-        !wcscmp(S.copied_path, r->path) && GetClipboardSequenceNumber() == S.copied_sequence ? L"Path copied" : L"Copy path", L"Properties",
-        r->pinned ? L"Unpin" : L"Pin result", L"More actions"};
     float bw = (w-8.f*s)*.5f;
-    for (int i = 0; i < rows*2; i++) {
+    for (int i = 0; i < total; i++) {
         float bx = x+(i%2)*(bw+8.f*s), by = buttons+(i/2)*34.f*s;
         bool focused = i == S.action_focus;
         canvas_rrect(u->c, bx, by, bw, 29.f*s, 8.f*s, focused ? u->th.tile_on : u->th.tile,
@@ -573,7 +644,7 @@ static void draw(Popup *p, Ui *u)
         bool files = S.query[0] && app.cfg.sr_enabled && (S.mode == SP_MODE_ALL || S.mode == SP_MODE_FILES);
         if (S.searching_files) index_query(L"");
         S.searching_files = false;
-        S.file_query_after = files ? GetTickCount64() + 100 : 0;
+        S.file_query_after = files ? GetTickCount64() + (index_count(NULL) ? 100 : 0) : 0;
         if (files) p->tick_deadline = S.file_query_after;
     }
     if (S.file_query_after && GetTickCount64() >= S.file_query_after) {
@@ -589,8 +660,7 @@ static void draw(Popup *p, Ui *u)
                       (u->key == VK_F10 && (GetKeyState(VK_SHIFT) & 0x8000));
     if (ctrl && u->key == 'P' && S.nrows && !S.rows[S.sel].action) result_option(p, &S.rows[S.sel], LP_RESULT_PIN);
     float results_height = S.max_rows*SP_ROW_DIP + 3.f*SP_SECTION_DIP;
-    bool show_actions = S.query[0] && S.nrows && W >= 540.f && results_height >= 175.f &&
-                        !S.rows[S.sel].app && !S.rows[S.sel].action;
+    bool show_actions = S.query[0] && S.nrows && W >= 540.f && results_height >= 175.f;
     int dx = (u->key == VK_RIGHT) - (u->key == VK_LEFT);
     int dy = (u->key == VK_DOWN) - (u->key == VK_UP);
     bool in_actions = show_actions && S.action_focus >= 0 &&
@@ -600,7 +670,10 @@ static void draw(Popup *p, Ui *u)
         enter = false;
     }
     if (show_actions && (in_actions || dx > 0)) {
-        int focus = spotlight_action_move(S.action_focus, results_height >= 240.f ? 6 : 2, dx, dy);
+        int commands[6];
+        const wchar_t *names[6];
+        int total = preview_commands(&S.rows[S.sel], results_height < 240.f, commands, names);
+        int focus = spotlight_action_move(S.action_focus, total, dx, dy);
         if (focus != S.action_focus) {
             S.action_focus = focus;
             if (focus >= 0) wcscpy(S.action_path, S.rows[S.sel].path);
@@ -646,9 +719,9 @@ static void draw(Popup *p, Ui *u)
         }
         tw = ui_draw_text(c, t, tx, fy + fh * 0.5f, px, FW_NORMAL, u->th.text, UI_LEFT, avail);
     } else {
-        ui_draw_text(c, L"Search apps, files, and actions", tx, fy + fh * 0.5f, px, FW_NORMAL, u->th.text2, UI_LEFT, avail);
+        ui_draw_text(c, L"Search apps, files, and actions", tx + 6.f*s, fy + fh * 0.5f, px, FW_NORMAL, u->th.text2, UI_LEFT, avail - 6.f*s);
     }
-    if (S.query[0] && tw + 3.f*s <= avail)
+    if (tw + 3.f*s <= avail)
         canvas_fill_rect(c, tx + tw + 1.5f * s, fy + fh * 0.5f - 12.f * s, fmaxf(1.f, 1.5f * s), 24.f * s, u->th.accent);
 
     float y = SP_FIELD_DIP;
@@ -676,7 +749,12 @@ static void draw(Popup *p, Ui *u)
         y += 6.f;
     }
 
-    if (u->pressed) S.pressed_path[0] = 0;
+    if (u->pressed) {
+        S.pressed_path[0] = 0;
+        S.press_x = u->mx;
+        S.press_y = u->my;
+        S.dragging = false;
+    }
     bool moved = fabsf(u->my - S.hover_y) > 0.5f || fabsf(u->mx - S.hover_x) > 0.5f;
     S.hover_x = u->mx;
     S.hover_y = u->my;
@@ -743,7 +821,7 @@ static void draw(Popup *p, Ui *u)
         float x = ox+list*s, cy = oy+(start+(y-start)*.5f)*s;
         float width = (W-list-32.f)*s, cx = x+(W-list)*.5f*s;
         canvas_fill_rect(c, x, oy+start*s, 1.f, (y-start)*s, u->th.sep);
-        if (!r->app && !r->action && height >= 175.f) {
+        if (height >= 175.f) {
             file_preview(p, u, r, x+16.f*s, oy+start*s, width, height, &budget, &enter);
         } else {
             float size = fminf(96.f, height*.35f)*s;
@@ -819,12 +897,14 @@ static void draw(Popup *p, Ui *u)
     }
     if (ctrl && u->key == 'G' && (empty || S.mode == SP_MODE_APPS))
         S.grid_requested = p->done = true;
+    if (menubar_power_button(p, u, ox+(W-94.f)*s, oy+(y+5.f)*s, &S.power_at))
+        S.power_pending = u->again = true;
     if (S.nrows) {
         const wchar_t *actions = L"Actions  Ctrl+K";
         int footer_px = (int)lroundf(11.f*s);
-        float action_right = ox + (W-10.f)*s;
+        float action_right = ox + (W-104.f)*s;
         float action_left = action_right - ui_text_w(actions, footer_px, FW_MEDIUM) - 14.f*s;
-        if (W >= (empty ? 410.f : 288.f))
+        if (W >= (empty ? 504.f : 382.f))
             ui_draw_text(c, S.action_focus >= 0 ? L"Enter to run" : L"Enter to open", action_left - 10.f*s, oy + (y+19.f)*s, footer_px,
                          FW_NORMAL, u->th.text2, UI_RIGHT, 105.f*s);
         bool tapped = ui_link(u, 713, action_right, oy + (y+19.f)*s, actions, footer_px, UI_RIGHT);
@@ -856,7 +936,7 @@ static void show_launcher(void)
     }
     S.open = true;
     S.copied_path[0] = 0;
-    S.show_hidden = S.context_pending = S.grid_requested = S.searching_files = false;
+    S.show_hidden = S.context_pending = S.grid_requested = S.searching_files = S.power_pending = S.dragging = false;
     S.file_query_after = 0;
     S.home_icon_rows = 0;
     static ULONGLONG last_refresh;
@@ -908,15 +988,21 @@ static void show_launcher(void)
     if (popup_open(&p)) {
         SetWindowTextW(p.hwnd, L"Dock Launcher");
         trace("launcher: opened mode=%d", S.mode);
-        while (popup_step(&p))
+        while (popup_step(&p)) {
             if (S.context_pending) result_menu(&p);
+            if (S.power_pending) {
+                S.power_pending = false;
+                menubar_power_menu(&p, S.power_at);
+                p.dirty = true;
+            }
+        }
         popup_close(&p);
     }
     if (S.searching_files) index_query(L"");
     S.p = NULL;
     S.open = false;
     if (S.grid_requested) launchpad_grid();
-    else app_launcher_closed();
+    else app_schedule_idle_release();
     app_wake();
 }
 

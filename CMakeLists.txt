@@ -112,6 +112,7 @@ file(CONFIGURE OUTPUT ${GEN}/assets.rc CONTENT
 208 RCDATA \"${INTER_TTF}/Inter-Regular.ttf\"
 209 RCDATA \"${INTER_TTF}/Inter-Medium.ttf\"
 210 RCDATA \"${INTER_TTF}/Inter-SemiBold.ttf\"
+211 RCDATA \"${CMAKE_CURRENT_SOURCE_DIR}/res/flag-ir.png\"
 " @ONLY)
 
 set(LITEDOCK_SOURCES
@@ -139,6 +140,8 @@ set(LITEDOCK_SOURCES
   src/ui/popup.c
   src/ui/notice.c
   src/ui/menu.c
+  src/ui/volume_hud.c
+  src/ui/flags.c
   src/system/audio.c
   src/system/media.c
   src/system/ai_usage.c
@@ -149,6 +152,7 @@ set(LITEDOCK_SOURCES
   src/system/input.c
   src/system/weather.c
   src/system/tray_mirror.c
+  src/system/tray_host.c
   src/system/tray_artwork.c
   src/system/tray_pixels.c
   src/render/font.c

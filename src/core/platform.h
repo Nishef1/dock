@@ -5,6 +5,9 @@
 
 bool system_allows_transparency(void);
 bool app_data_path(const wchar_t *relative, wchar_t out[PATH_CAP]);
+HWND win_overlay(const wchar_t *class_name);
+char *file_read(const wchar_t *file, int *len_out);
+bool file_write(const wchar_t *file, const char *data, int len);
 
 #define PI_F 3.14159265f
 
@@ -29,6 +32,9 @@ bool  display_selected_available(void);
 
 bool  is_fullscreen_window(HWND h);
 
+#define SHELL_HOST_PROP L"LiteDock.ShellHost"
+
+HWND  win_taskbar(void);
 void  trace(const char *fmt, ...);
 uint64_t trace_time_us(void);
 

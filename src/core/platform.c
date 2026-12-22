@@ -4,10 +4,21 @@
 #include <shlobj.h>
 #include <shellapi.h>
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
 #include <stdio.h>
 #include <stdarg.h>
+
+HWND win_overlay(const wchar_t *class_name)
+{
+    WNDCLASSEXW wc = {.cbSize = sizeof wc, .hInstance = GetModuleHandleW(NULL),
+                      .lpfnWndProc = DefWindowProcW, .lpszClassName = class_name};
+    RegisterClassExW(&wc);
+    return CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_TOPMOST |
+                           WS_EX_NOACTIVATE, class_name, L"LiteDock", WS_POPUP, 0, 0, 1, 1,
+                           NULL, NULL, wc.hInstance, NULL);
+}
 
 bool app_data_path(const wchar_t *relative, wchar_t out[PATH_CAP])
 {
@@ -16,6 +27,34 @@ bool app_data_path(const wchar_t *relative, wchar_t out[PATH_CAP])
     int n = swprintf(out, PATH_CAP, L"%ls\\LiteDock%ls%ls", local, relative ? L"\\" : L"", relative ? relative : L"");
     CoTaskMemFree(local);
     return n > 0 && n < PATH_CAP;
+}
+
+char *file_read(const wchar_t *file, int *len_out)
+{
+    HANDLE h = CreateFileW(file, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                           NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE) return NULL;
+    LARGE_INTEGER sz;
+    if (!GetFileSizeEx(h, &sz) || sz.QuadPart > (1 << 22)) { CloseHandle(h); return NULL; }
+    DWORD n = (DWORD)sz.QuadPart, got = 0;
+    char *buf = (char *)malloc((size_t)n + 1);
+    if (!buf) { CloseHandle(h); return NULL; }
+    BOOL ok = ReadFile(h, buf, n, &got, NULL);
+    CloseHandle(h);
+    if (!ok) { free(buf); return NULL; }
+    buf[got] = 0;
+    if (len_out) *len_out = (int)got;
+    return buf;
+}
+
+bool file_write(const wchar_t *file, const char *data, int len)
+{
+    HANDLE h = CreateFileW(file, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    DWORD put = 0;
+    BOOL ok = WriteFile(h, data, (DWORD)len, &put, NULL);
+    CloseHandle(h);
+    return ok && put == (DWORD)len;
 }
 
 void open_task_manager(void)
@@ -27,6 +66,14 @@ void open_task_manager(void)
     memcpy(path + length, exe, sizeof exe);
     INT_PTR result = (INT_PTR)ShellExecuteW(NULL, L"open", path, NULL, NULL, SW_SHOWNORMAL);
     trace("task manager: system launch %s", result > 32 ? "accepted" : "failed");
+}
+
+HWND win_taskbar(void)
+{
+    HWND shell = NULL;
+    while ((shell = FindWindowExW(NULL, shell, L"Shell_TrayWnd", NULL)) != NULL)
+        if (!GetPropW(shell, SHELL_HOST_PROP)) break;
+    return shell;
 }
 
 UINT win_dpi(HWND h)

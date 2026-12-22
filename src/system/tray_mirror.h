@@ -11,7 +11,8 @@ typedef struct TrayMirrorEntry {
     uint64_t id;
     RECT bounds;
     wchar_t name[96];
-    bool has_pixels, hidden, windscribe_connected, cached;
+    bool has_pixels, hidden, cached;
+    uint32_t source;
     wchar_t key[64];
     uint8_t lightness;
     int size;
@@ -19,8 +20,9 @@ typedef struct TrayMirrorEntry {
 } TrayMirrorEntry;
 
 void tray_mirror_request(HWND notify);
-void tray_mirror_invoke(const TrayMirrorEntry *item);
-void tray_mirror_open_context(const TrayMirrorEntry *item);
+void tray_mirror_changed(bool rescan);
+void tray_mirror_invoke(const TrayMirrorEntry *item, POINT anchor);
+void tray_mirror_open_context(const TrayMirrorEntry *item, POINT anchor);
 int  tray_mirror_snapshot(TrayMirrorEntry *out, int previous, bool *layout_changed);
 bool tray_mirror_copy_diagnostics(HWND owner);
 void tray_mirror_stop(bool clear);

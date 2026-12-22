@@ -34,6 +34,16 @@ static inline void blend_col(uint32_t *d, Rgba c, float cov)
     blend(d, c.r * a, c.g * a, c.b * a, a);
 }
 
+static void fill_span(uint32_t *row, int from, int to, Rgba c)
+{
+    if (c.a >= 1.f) {
+        uint32_t solid = 0xFF000000u | ((uint32_t)to_u8(c.r * 255.f) << 16) |
+                         ((uint32_t)to_u8(c.g * 255.f) << 8) | (uint32_t)to_u8(c.b * 255.f);
+        for (int px = from; px < to; px++) row[px] = solid;
+    } else if (c.a > 0.f) {
+        for (int px = from; px < to; px++) blend_col(&row[px], c, 1.f);
+    }
+}
 
 bool image_alloc(Image *img, int w, int h)
 {
@@ -120,23 +130,46 @@ void canvas_fill_rect(Canvas *c, float x, float y, float w, float h, Rgba col)
     if (y1 > c->h) y1 = c->h;
     for (int py = y0; py < y1; py++) {
         float cy = clampf(fminf(y + h, (float)py + 1.f) - fmaxf(y, (float)py), 0.f, 1.f);
+        uint32_t *row = c->px + (size_t)py * (size_t)c->w;
+        int full0 = x1, full1 = x1;
+        if (cy >= 1.f) {
+            full0 = (int)fmaxf((float)x0, ceilf(x));
+            full1 = (int)fminf((float)x1, floorf(x + w));
+        }
         for (int px = x0; px < x1; px++) {
+            if (px == full0 && full1 > full0) {
+                fill_span(row, full0, full1, col);
+                px = full1 - 1;
+                continue;
+            }
             float cx = clampf(fminf(x + w, (float)px + 1.f) - fmaxf(x, (float)px), 0.f, 1.f);
-            blend_col(&c->px[py * c->w + px], col, cx * cy);
+            blend_col(&row[px], col, cx * cy);
         }
     }
 }
 
-float sd_rrect(float px, float py, float cx, float cy,
-                             float hw, float hh, float r)
+float corner_length(float x, float y, bool smooth)
+{
+    float x2 = x * x, y2 = y * y;
+    return smooth ? sqrtf(sqrtf(x2 * x2 + y2 * y2)) : sqrtf(x2 + y2);
+}
+
+static float sd_shape(float px, float py, float cx, float cy,
+                      float hw, float hh, float r, bool smooth)
 {
     float qx = fabsf(px - cx) - (hw - r);
     float qy = fabsf(py - cy) - (hh - r);
     float ox = qx > 0.f ? qx : 0.f;
     float oy = qy > 0.f ? qy : 0.f;
-    float outside = (ox > 0.f || oy > 0.f) ? sqrtf(ox * ox + oy * oy) : 0.f;
+    float outside = (ox > 0.f || oy > 0.f) ? corner_length(ox, oy, smooth) : 0.f;
     float inside = fminf(fmaxf(qx, qy), 0.f);
     return outside + inside - r;
+}
+
+float sd_rrect(float px, float py, float cx, float cy,
+               float hw, float hh, float r)
+{
+    return sd_shape(px, py, cx, cy, hw, hh, r, false);
 }
 
 void canvas_ring(Canvas *c, float cx, float cy, float radius, float stroke, float progress, Rgba track, Rgba fill)
@@ -178,9 +211,20 @@ void canvas_rrect(Canvas *c, float x, float y, float w, float h, float r,
 
     for (int py = y0; py < y1; py++) {
         uint32_t *row = c->px + (size_t)py * (size_t)c->w;
-        float fy = (float)py + 0.5f;
+        float fy = (float)py + 0.5f, away = fabsf(fy - cy);
+        float margin = away <= hh - r - 1.f ? bw + 1.f : away <= hh - bw - 1.f ? r + 1.f : -1.f;
+        int full0 = x1, full1 = x1;
+        if (margin >= 0.f) {
+            full0 = (int)fmaxf((float)x0, ceilf(x + margin));
+            full1 = (int)fminf((float)x1, floorf(x + w - margin));
+        }
         for (int px = x0; px < x1; px++) {
-            float d = sd_rrect((float)px + 0.5f, fy, cx, cy, hw, hh, r);
+            if (px == full0 && full1 > full0) {
+                fill_span(row, full0, full1, fill);
+                px = full1 - 1;
+                continue;
+            }
+            float d = sd_shape((float)px + 0.5f, fy, cx, cy, hw, hh, r, c->smooth);
             float outer = clampf(0.5f - d, 0.f, 1.f);
             if (outer <= 0.f) continue;
             if (bw > 0.f) {
@@ -222,10 +266,10 @@ void canvas_rrect_shadow(Canvas *c, float x, float y, float w, float h, float r,
                 continue;
             }
             float fx = (float)px + 0.5f;
-            float self = sd_rrect(fx, fy, cx, cy, hw, hh, r);
+            float self = sd_shape(fx, fy, cx, cy, hw, hh, r, c->smooth);
             float outside = clampf(self + 0.5f, 0.f, 1.f);
             if (outside <= 0.f) continue;
-            float d = sd_rrect(fx, fy - offset_y, cx, cy, hw, hh, r);
+            float d = sd_shape(fx, fy - offset_y, cx, cy, hw, hh, r, c->smooth);
             float t = clampf(1.f - d / blur, 0.f, 1.f);
             float a = alpha * t * t * outside * 255.f;
             if (a > 0.05f) blend(&row[px], 0.f, 0.f, 0.f, a);

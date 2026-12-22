@@ -4,6 +4,7 @@
 #include "app/app.h"
 #include "core/platform.h"
 #include "core/motion.h"
+#include "shell/shell.h"
 #include <windowsx.h>
 #include <dwmapi.h>
 #include <math.h>
@@ -265,7 +266,7 @@ bool popup_open(Popup *p)
          (p->first_glass && !measure_first && !p->glass.clean)))
         SetTimer(p->hwnd, TIMER_POPUP_GLASS, 130, NULL);
     if (!p->no_activate) {
-        SetForegroundWindow(p->hwnd);
+        apps_activate(p->hwnd);
         SetFocus(p->hwnd);
     }
     return true;

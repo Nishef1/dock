@@ -199,7 +199,7 @@ void glass_rrect(Canvas *c, const Glass *g, int ox, int oy,
         for (int px = x0; px < x1; px++) {
             float fx = (float)px + 0.5f, dx = fx - cx, qx = fabsf(dx) - (hw - r);
             bool corner = qx > 0.f && qy > 0.f;
-            float norm = corner ? sqrtf(qx * qx + qy * qy) : 0.f;
+            float norm = corner ? corner_length(qx, qy, c->smooth) : 0.f;
             float d = (corner ? norm : (qx > qy ? qx : qy)) - r;
             float cov = clampf(0.5f - d, 0.f, 1.f);
             if (cov <= 0.f) continue;
@@ -213,8 +213,10 @@ void glass_rrect(Canvas *c, const Glass *g, int ox, int oy,
             if (k > 0.f) {
                 float nx, ny;
                 if (corner) {
-                    nx = qx / norm;
-                    ny = qy / norm;
+                    float gx = c->smooth ? qx * qx * qx : qx, gy = c->smooth ? qy * qy * qy : qy;
+                    float length = sqrtf(gx * gx + gy * gy);
+                    nx = gx / length;
+                    ny = gy / length;
                 } else if (qx > qy) { nx = 1.f; ny = 0.f; }
                 else { nx = 0.f; ny = 1.f; }
                 if (dx < 0.f) nx = -nx;

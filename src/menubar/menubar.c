@@ -2,6 +2,8 @@
 #include "dock/hide_policy.h"
 #include "dock/dock.h"
 #include "ui/icons.h"
+#include "ui/volume_hud.h"
+#include "ui/flags.h"
 #include "panels.h"
 #include "system/sound_motion.h"
 #include "system/media.h"
@@ -9,6 +11,7 @@
 #include "app/app.h"
 #include "settings/settings.h"
 #include "core/platform.h"
+#include "core/motion.h"
 #include "core/calendar.h"
 #include "render/canvas.h"
 #include "render/glass.h"
@@ -31,19 +34,23 @@
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 #include <wchar.h>
 
 #define WM_APP_APPBAR (WM_APP + 2)
 #define WM_APP_SCALE    (WM_APP + 4)
 #define WM_APP_WORKSPACE (WM_APP + 5)
+#define WM_APP_VOLUME (WM_APP + 6)
 #define TIMER_TICK    1
 #define TIMER_WEATHER 2
+#define WEATHER_EVERY (15u * 60u * 1000u)
 #define TIMER_HIDE    3
 #define TIMER_TRAY    4
 #define TIMER_WORKSPACE_MOVE 5
 #define TIMER_TRAY_CHANGE 6
 #define TIMER_AI_USAGE 7
 #define TIMER_MEDIA_TITLE 8
+#define TIMER_LANGUAGE 9
 #define MAX_EL        64
 #define WORKSPACE_BUTTONS 6
 #ifndef DWM_CLOAKED_SHELL
@@ -82,6 +89,7 @@ enum {
     ID_LOCK, ID_SIGNOUT, ID_QUIT_LITEDOCK, ID_TOGGLE_TASKBAR, ID_LAUNCHPAD, ID_HIBERNATE,
     ID_MINIMIZE, ID_ZOOM, ID_CLOSEWIN, ID_QUITAPP, ID_HIDE, ID_HIDEOTHERS,
     ID_CHROME_NEW, ID_CHROME_PRIVATE, ID_CHROME_DOWNLOADS,
+    ID_SHUT_PRESET = 900, ID_SHUT_CUSTOM = 906, ID_SHUT_CANCEL = 907,
     ID_APP_WINDOW = 1000,
     ID_GENERIC = 2000
 };
@@ -106,6 +114,7 @@ static struct {
     IconMips app_icon;
     wchar_t clock[96], date[96], solar[96];
     wchar_t lang[96];
+    wchar_t country[4];
     int    battery, accessories[3], accessory_count;
     unsigned accessory_class[3];
     bool   charging;
@@ -122,6 +131,14 @@ static struct {
     int    tray_hidden, tray_pref[TRAY_MIRROR_MAX];
     bool   tray_panel[TRAY_MIRROR_MAX];
     uint64_t tray_drag;
+    POINT  tray_press;
+    HWND   fly_hwnd;
+    Canvas fly_cv;
+    uint64_t fly_id;
+    bool   fly_active, fly_held;
+    float  fly_x, fly_y, fly_size, fly_vx, fly_vy, fly_vs, fly_to_x, fly_to_y, fly_to_size;
+    struct { uint64_t key; float offset, velocity; } slide[MAX_EL];
+    int    nslide;
     wchar_t tray_path[PATH_CAP];
     HWND   tray_shell;
     HWINEVENTHOOK tray_watch;
@@ -140,6 +157,8 @@ static struct {
     int    weather_code;
     bool   weather_day;
     float  wx_lat, wx_lon;
+    UINT   wx_retry;
+    bool   wx_retry_armed;
     int    wx_units;
     bool   log_layout;
     float  reveal, reveal_v;
@@ -152,12 +171,14 @@ HWND menubar_hwnd(void) { return b.shown ? b.hwnd : NULL; }
 static const Config *cfg(void) { return settings_visual_config(); }
 static bool hiding(void) { return cfg()->mb_autohide; }
 
+static bool fly_moving(void);
+
 bool menubar_busy(void)
 {
     if (!b.shown) return false;
     float target = b.reveal_want ? 1.f : 0.f;
     return b.dirty || b.need_capture || notice_badge_busy() || (cfg()->mb_volume && b.volume_drawn != b.volume) ||
-           b.media_amount != (b.media_want ? 1.f : 0.f) ||
+           b.media_amount != (b.media_want ? 1.f : 0.f) || b.nslide || fly_moving() ||
            (hiding() && fabsf(b.reveal - target) > 0.001f);
 }
 
@@ -228,21 +249,63 @@ static void read_clock(wchar_t *time, wchar_t *date, wchar_t *solar, int cap)
         solar_bar_label(c->mb_solar_template, d, now.wDayOfWeek, c->mb_date_format,
                         c->mb_weekday, c->mb_date_digits != 1, solar, cap);
     }
-    if (c->mb_date_digits == 2 || (c->mb_date_digits == 0 && c->mb_calendar != 0)) solar_digits(time);
+    if (c->mb_date_digits == 2 || (c->mb_date_digits == 0 && calendar_grid_is_persian(c->calendar_grid, c->mb_calendar))) solar_digits(time);
     if (c->mb_date_digits == 2) solar_digits(date);
 }
 
-static void read_lang(wchar_t *out, int cap)
+static void read_lang(wchar_t *out, int cap, wchar_t country[4])
 {
     HWND fg = b.fg ? b.fg : GetForegroundWindow();
-    HKL hkl = keyboard_current(fg);
-    LCID lcid = MAKELCID(LOWORD((DWORD_PTR)hkl), SORT_DEFAULT);
-    if (cfg()->mb_input_name && GetLocaleInfoW(lcid, LOCALE_SLOCALIZEDDISPLAYNAME, out, cap)) return;
-    wchar_t name[16] = L"";
-    if (!GetLocaleInfoW(lcid, LOCALE_SISO639LANGNAME, name, 16)) wcscpy(name, L"--");
-    CharUpperW(name);
-    wcsncpy(out, name, (size_t)cap - 1);
+    KbLayout layout;
+    keyboard_describe(keyboard_current(fg), &layout);
+    wcsncpy(out, cfg()->mb_input_name ? layout.name : layout.code, (size_t)cap - 1);
     out[cap - 1] = 0;
+    wcscpy(country, layout.country);
+}
+
+static void rebuild(void);
+
+static void language_check(void)
+{
+    static DWORD thread;
+    static HKL current;
+    HWND fg = GetForegroundWindow();
+    wchar_t cls[64] = L"";
+    if (!fg || !GetClassNameW(fg, cls, ARRAYSIZE(cls)) || !_wcsicmp(cls, L"Windows.UI.Core.CoreWindow")) return;
+    DWORD owner = GetWindowThreadProcessId(fg, NULL);
+    HKL hkl = GetKeyboardLayout(owner);
+    bool changed = owner == thread && current && hkl && hkl != current;
+    thread = owner;
+    current = hkl;
+    if (!changed) return;
+    KbLayout layout;
+    keyboard_describe(hkl, &layout);
+    volume_hud_show_layout(layout.country, layout.name);
+    if (b.shown) {
+        read_lang(b.lang, ARRAYSIZE(b.lang), b.country);
+        rebuild();
+    }
+    app_wake();
+}
+
+static void language_key(HWND window, HRAWINPUT input)
+{
+    RAWINPUT raw;
+    UINT size = sizeof raw;
+    if (GetRawInputData(input, RID_INPUT, &raw, &size, sizeof raw.header) == (UINT)-1 ||
+        raw.header.dwType != RIM_TYPEKEYBOARD) return;
+    USHORT key = raw.data.keyboard.VKey;
+    if (key != VK_SHIFT && key != VK_MENU && key != VK_CONTROL && key != VK_LWIN && key != VK_RWIN &&
+        key != VK_SPACE) return;
+    if (raw.data.keyboard.Flags & RI_KEY_BREAK) SetTimer(window, TIMER_LANGUAGE, 60, NULL);
+    else language_check();
+}
+
+static void language_watch(HWND window)
+{
+    RAWINPUTDEVICE keyboard = {1, 6, RIDEV_INPUTSINK, window};
+    if (!RegisterRawInputDevices(&keyboard, 1, sizeof keyboard)) trace("menu bar: keyboard watch unavailable");
+    language_check();
 }
 
 static bool have_place(void)
@@ -855,8 +918,8 @@ static void rebuild(void)
         if (cfg()->mb_control) add(EL_CONTROL, L"", true, 0, false);
         if (cfg()->mb_search) add(EL_SEARCH, GL_SEARCH, true, 0, true);
         if (cfg()->mb_volume) add(EL_VOLUME, L"", true, 0, false);
-        const wchar_t *ng = b.net.kind == NET_ETHERNET ? GL_ETHERNET : b.net.kind == NET_WIFI ? GL_WIFI
-                          : b.net.has_ethernet ? GL_NET_OFF : GL_WIFI_OFF;
+        bool wired = b.net.kind == NET_ETHERNET || (b.net.kind == NET_NONE && b.net.has_ethernet);
+        const wchar_t *ng = b.net.online ? (wired ? GL_ETHERNET : GL_WIFI) : wired ? GL_NET_OFF : GL_WIFI_OFF;
         if (cfg()->mb_wifi) add(EL_WIFI, ng, true, 0, true);
     }
     if (b.battery >= 0) {
@@ -883,7 +946,7 @@ static void rebuild(void)
         tray_arrange();
         for (int i = b.tray_n - 1; i >= 0; i--)
             if (!b.tray_panel[i]) add(EL_TRAY_APP, L"", true, i, false);
-        if (b.tray_hidden) add(EL_TRAY_OVERFLOW, GL_DOWN, true, 0, true);
+        if (b.tray_hidden || b.fly_held) add(EL_TRAY_OVERFLOW, GL_DOWN, true, 0, true);
     }
     if (cfg()->mb_now_playing && (b.media_want || b.media_amount > 0.f))
         add(EL_MEDIA, L"", true, 0, false);
@@ -938,6 +1001,7 @@ static void rebuild(void)
         if (e->kind == EL_APPNAME && b.app_icon.levels) e->icon_w = app_icon_size() + 5.f * s;
         if (e->kind == EL_BATTERY) e->icon_w = roundf(px * 2.3f);
         if (e->kind == EL_ACCESSORY) e->icon_w = roundf(px * 1.5f);
+        if (e->kind == EL_INPUT && b.country[0]) e->icon_w = roundf(px * 1.35f) + roundf(5.f * s);
         if (e->kind == EL_WEATHER) e->icon_w = roundf(px * 2.1f) + (e->text[0] ? 2.f * s : 0.f);
         e->w += e->icon_w;
         if ((e->kind == EL_DATE_SOLAR && b.clock[0]) ||
@@ -1033,10 +1097,12 @@ void menubar_volume_changed(float volume, bool mute)
 {
     float level = mute ? 0.f : fminf(1.f, fmaxf(0.f, volume));
     if (!b.volume_ready || !b.shown || !cfg()->mb_volume) b.volume_drawn = level;
+    bool first = !b.volume_ready;
     if (b.volume_ready && b.volume == level) return;
     b.volume_ready = true;
     b.volume = level;
     if (b.shown && cfg()->mb_volume) { b.dirty = true; app_wake(); }
+    if (!first) volume_hud_show(level, mute);
 }
 
 static DWORD WINAPI workspace_scan(void *unused)
@@ -1116,6 +1182,24 @@ static bool refresh_accessories(void)
     return true;
 }
 
+static void weather_check(bool force);
+
+static void weather_recover(bool back_online)
+{
+    Weather w;
+    weather_get(&w);
+    if (w.loading) return;
+    if (!w.error[0]) {
+        b.wx_retry = 0;
+        return;
+    }
+    if (back_online) weather_check(true);
+    else if (!b.wx_retry_armed) {
+        b.wx_retry = b.wx_retry ? (b.wx_retry < WEATHER_EVERY / 2 ? b.wx_retry * 2 : WEATHER_EVERY) : 10000;
+        b.wx_retry_armed = SetTimer(b.hwnd, TIMER_WEATHER, b.wx_retry, NULL) != 0;
+    }
+}
+
 static void refresh_facts(bool force)
 {
     wchar_t clock[96], date[96], solar[96], lang[96], wx[24];
@@ -1123,7 +1207,8 @@ static void refresh_facts(bool force)
     int code;
     bool day;
     read_clock(clock, date, solar, 96);
-    read_lang(lang, ARRAYSIZE(lang));
+    wchar_t country[4];
+    read_lang(lang, ARRAYSIZE(lang), country);
     battery_read(&bat);
     bool accessories_changed = refresh_accessories();
     int pct = cfg()->mb_battery && bat.present && !bat.ups ? bat.percent : -1;
@@ -1132,23 +1217,28 @@ static void refresh_facts(bool force)
     if (force || now - b.device_poll >= 5000) {
         b.device_poll = now;
         if (cfg()->mb_volume) {
+            audio_watch(b.hwnd, WM_APP_VOLUME);
             float v;
             bool mute;
             if (audio_get(&v, &mute)) menubar_volume_changed(v, mute);
         }
-        if (cfg()->mb_wifi) net_read(&net);
+        if (cfg()->mb_wifi || cfg()->weather) net_read(&net);
     }
-    bool net_changed = net.kind != b.net.kind || net.has_ethernet != b.net.has_ethernet || net.connected != b.net.connected;
+    bool net_changed = net.kind != b.net.kind || net.has_ethernet != b.net.has_ethernet || net.connected != b.net.connected ||
+                       net.online != b.net.online;
+    bool back_online = net.online && !b.net.online;
     b.net = net;
+    weather_recover(back_online);
     menubar_usage_changed();
     read_weather(wx, 24, &code, &day);
     workspace_request(b.shown && cfg()->mb_workspaces && !app.fullscreen ? b.hwnd : NULL, false);
-    if (force || wcscmp(clock, b.clock) || wcscmp(date, b.date) || wcscmp(solar, b.solar) || wcscmp(lang, b.lang) || pct != b.battery || bat.charging != b.charging ||
+    if (force || wcscmp(clock, b.clock) || wcscmp(date, b.date) || wcscmp(solar, b.solar) || wcscmp(lang, b.lang) || wcscmp(country, b.country) || pct != b.battery || bat.charging != b.charging ||
         wcscmp(wx, b.weather) || code != b.weather_code || day != b.weather_day || net_changed || accessories_changed) {
         wcscpy(b.clock, clock);
         wcscpy(b.date, date);
         wcscpy(b.solar, solar);
         wcscpy(b.lang, lang);
+        wcscpy(b.country, country);
         wcscpy(b.weather, wx);
         b.weather_code = code;
         b.weather_day = day;
@@ -1175,7 +1265,8 @@ static void weather_check(bool force)
     b.wx_lon = cfg()->weather_lon;
     b.wx_units = cfg()->weather_units;
     weather_refresh(b.wx_lat, b.wx_lon, b.wx_units == 1);
-    SetTimer(b.hwnd, TIMER_WEATHER, 15u * 60u * 1000u, NULL);
+    b.wx_retry_armed = false;
+    SetTimer(b.hwnd, TIMER_WEATHER, WEATHER_EVERY, NULL);
 }
 
 
@@ -1323,8 +1414,160 @@ static void draw_tray_icon(Canvas *c, TrayMirrorEntry *item, float cx, float cy,
             canvas_rrect(c, cx - size*0.5f, cy - size*0.5f, size, size, 4.f*s, plate, plate, 0.f);
         }
         Image icon = {item->size, item->size, item->px};
+        if (px >= (float)item->size && px < (float)item->size * 1.25f) px = (float)item->size;
         canvas_image(c, &icon, roundf(cx - px * 0.5f), roundf(cy - px * 0.5f), px, 1.f, 1.f);
     } else ui_draw_glyph(c, GL_APPWINDOW, cx, cy, (int)px, text);
+}
+
+static uint64_t element_key(const El *e)
+{
+    uint64_t own = e->kind == EL_TRAY_APP ? b.tray[e->index].id : (uint32_t)e->index;
+    return ((uint64_t)e->kind << 56) | (own & UINT64_C(0x00ffffffffffffff));
+}
+
+static float slide_of(uint64_t key)
+{
+    for (int i = 0; i < b.nslide; i++)
+        if (b.slide[i].key == key) return b.slide[i].offset;
+    return 0.f;
+}
+
+static void slide_apply(float sign)
+{
+    if (!b.nslide) return;
+    for (int i = 0; i < b.nel; i++) b.el[i].x += sign * slide_of(element_key(&b.el[i]));
+}
+
+static RECT item_rect(const El *e);
+
+static TrayMirrorEntry *tray_item(uint64_t id)
+{
+    for (int i = 0; i < b.tray_n; i++)
+        if (b.tray[i].id == id) return &b.tray[i];
+    return NULL;
+}
+
+static int tray_element(ElKind kind, int index);
+static void reflow(void);
+
+static void chevron_sync(void)
+{
+    if (b.tray_n && (tray_element(EL_TRAY_OVERFLOW, 0) >= 0) != (b.tray_hidden || b.fly_held)) reflow();
+}
+
+static void fly_end(void)
+{
+    if (!b.fly_active) return;
+    b.fly_active = b.fly_held = false;
+    b.fly_id = 0;
+    ShowWindow(b.fly_hwnd, SW_HIDE);
+    b.dirty = true;
+    chevron_sync();
+    app_wake();
+}
+
+static void fly_present(void)
+{
+    TrayMirrorEntry *item = tray_item(b.fly_id);
+    float s = b.s, tile = b.fly_size + 12.f*s, margin = 14.f*s;
+    int side = (int)ceilf(tile + 2.f*margin);
+    if (!item || !canvas_resize(&b.fly_cv, side, side)) { fly_end(); return; }
+    Canvas *c = &b.fly_cv;
+    UiTheme theme;
+    ui_theme(&theme, app.dark);
+    canvas_clear(c);
+    canvas_rrect_shadow(c, margin, margin, tile, tile, 10.f*s, 9.f*s, 3.f*s, 0.4f);
+    Rgba fill = app.dark ? (Rgba){0.22f, 0.22f, 0.24f, 0.95f} : (Rgba){0.99f, 0.99f, 1.f, 0.96f};
+    canvas_rrect(c, margin, margin, tile, tile, 10.f*s, fill, theme.sep, 1.f*s);
+    draw_tray_icon(c, item, side*0.5f, side*0.5f, b.fly_size, s, app.dark, theme.text);
+    canvas_present_alpha(c, b.fly_hwnd, (int)lroundf(b.fly_x - side*0.5f), (int)lroundf(b.fly_y - side*0.5f), 255);
+}
+
+static void fly_begin(uint64_t id, float x, float y)
+{
+    if (!b.fly_hwnd && !(b.fly_hwnd = win_overlay(L"LiteDockTrayFly"))) return;
+    b.fly_active = b.fly_held = true;
+    b.fly_id = id;
+    b.fly_x = x;
+    b.fly_y = y;
+    b.fly_vx = b.fly_vy = b.fly_vs = 0.f;
+    b.fly_size = tray_icon_size();
+    b.fly_to_size = b.fly_size * 1.35f;
+    chevron_sync();
+    fly_present();
+    SetWindowPos(b.fly_hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    b.dirty = true;
+    app_wake();
+}
+
+static void fly_follow(float x, float y)
+{
+    b.fly_x = x;
+    b.fly_y = y;
+    fly_present();
+}
+
+static void fly_release(float x, float y, float size)
+{
+    if (!b.fly_active) return;
+    b.fly_held = false;
+    b.fly_to_x = x;
+    b.fly_to_y = y;
+    b.fly_to_size = size;
+    chevron_sync();
+    if (popup_anim_seconds() <= 0.f) fly_end();
+    else app_wake();
+}
+
+static bool fly_moving(void)
+{
+    return b.fly_active && (!b.fly_held || b.fly_size != b.fly_to_size);
+}
+
+static void fly_step(float dt)
+{
+    bool moving = motion_spring(&b.fly_size, &b.fly_vs, b.fly_to_size, dt, 24.f, 0.75f, 0.25f);
+    if (!b.fly_held) {
+        moving |= motion_spring(&b.fly_x, &b.fly_vx, b.fly_to_x, dt, 17.f, 0.8f, 0.5f);
+        moving |= motion_spring(&b.fly_y, &b.fly_vy, b.fly_to_y, dt, 17.f, 0.8f, 0.5f);
+        if (!moving) { fly_end(); return; }
+    }
+    fly_present();
+}
+
+static void slide_step(float dt)
+{
+    for (int i = b.nslide - 1; i >= 0; i--)
+        if (!motion_spring(&b.slide[i].offset, &b.slide[i].velocity, 0.f, dt, 18.f, 0.85f, 0.4f))
+            b.slide[i] = b.slide[--b.nslide];
+    b.dirty = true;
+}
+
+static void reflow(void)
+{
+    struct { uint64_t key; float x; } old[MAX_EL];
+    int count = 0;
+    for (int i = 0; i < b.nel; i++)
+        if (b.el[i].w > 0.f) {
+            old[count].key = element_key(&b.el[i]);
+            old[count++].x = b.el[i].x + slide_of(element_key(&b.el[i]));
+        }
+    rebuild();
+    b.nslide = 0;
+    if (popup_anim_seconds() > 0.f)
+        for (int i = 0; i < b.nel; i++) {
+            if (b.el[i].w <= 0.f) continue;
+            uint64_t key = element_key(&b.el[i]);
+            for (int j = 0; j < count; j++) {
+                if (old[j].key != key || fabsf(old[j].x - b.el[i].x) < 0.5f) continue;
+                b.slide[b.nslide].key = key;
+                b.slide[b.nslide].velocity = 0.f;
+                b.slide[b.nslide++].offset = old[j].x - b.el[i].x;
+                break;
+            }
+        }
+    app_wake();
 }
 
 static void render(void)
@@ -1332,6 +1575,7 @@ static void render(void)
     Canvas *c = &b.cv;
     if (!c->px || !b.shown) return;
     canvas_clear(c);
+    slide_apply(1.f);
     float s = b.s, W = (float)b.win_w, H = (float)b.win_h;
     UINT media_delay = 0;
     int st = app_surface_style(cfg()->mb_style);
@@ -1455,14 +1699,15 @@ static void render(void)
         }
         if (status_control(e->kind)) {
             Rgba ink = text;
-            if (e->kind == EL_WIFI && b.net.kind == NET_NONE) ink.a *= 0.65f;
+            if (e->kind == EL_WIFI && !b.net.online) ink.a *= 0.65f;
             ui_draw_glyph(c, e->text, e->x + e->w * 0.5f, cy, (int)status_icon_size(), ink);
             continue;
         }
         if (e->kind == EL_TRAY_APP) {
             TrayMirrorEntry *item = &b.tray[e->index];
             float px = fminf(tray_icon_size(), H - 4.f*s), cx = e->x + e->w * 0.5f;
-            draw_tray_icon(c, item, cx, cy, px, s, light_text, text);
+            if (!b.fly_active || b.fly_id != item->id)
+                draw_tray_icon(c, item, cx, cy, px, s, light_text, text);
             continue;
         }
         if (e->kind == EL_WORKSPACE && e->index >= 0) { draw_workspace(c, e, H, text, i == b.hot); continue; }
@@ -1477,6 +1722,11 @@ static void render(void)
             float z = app_icon_size();
             const Image *icon = icon_pick(&b.app_icon, z);
             if (icon) canvas_image(c, icon, tx, roundf(cy - z * 0.5f), z, 1.f, 1.f);
+            tx += e->icon_w;
+        }
+        if (e->kind == EL_INPUT && e->icon_w > 0.f) {
+            float fw = e->icon_w - roundf(5.f * s), fh = roundf(fw * 2.f / 3.f);
+            flag_draw(c, b.country, tx, roundf(cy - fh * 0.5f), fw, fh, text);
             tx += e->icon_w;
         }
         if (e->kind == EL_BATTERY) draw_battery(c, tx + (float)e->mask.w + 4.f * s, 0.f, H, text);
@@ -1494,6 +1744,7 @@ static void render(void)
         if (e->mask.a)
             canvas_mask(c, &e->mask, (int)lroundf(tx), (int)lroundf((H - (float)e->mask.h) * 0.5f), tc);
     }
+    slide_apply(-1.f);
     app_frame_submission(b.hwnd, canvas_present_alpha(c, b.hwnd, b.win_x, b.y_now, 255));
     if (media_delay && !b.media_title_timer)
         b.media_title_timer = SetTimer(b.hwnd, TIMER_MEDIA_TITLE, media_delay, NULL) != 0;
@@ -1587,6 +1838,53 @@ static void capture_background(void)
 }
 
 
+static const int kShutPresets[] = {15, 30, 45, 60, 120, 240};
+static const wchar_t *const kShutPresetLabels[] = {
+    L"15 minutes", L"30 minutes", L"45 minutes", L"1 hour", L"2 hours", L"4 hours"
+};
+static time_t g_shut_at;
+
+static bool shut_pending(void)
+{
+    if (!g_shut_at) return false;
+    if (g_shut_at <= time(NULL)) { g_shut_at = 0; return false; }
+    return true;
+}
+
+static void shut_schedule(int minutes)
+{
+    wchar_t args[32];
+    swprintf(args, ARRAYSIZE(args), L"/s /t %d", minutes);
+    g_shut_at = time(NULL) + (time_t)minutes * 60;
+    ShellExecuteW(NULL, L"open", L"shutdown.exe", args, NULL, SW_HIDE);
+}
+
+static void shut_cancel(void)
+{
+    g_shut_at = 0;
+    ShellExecuteW(NULL, L"open", L"shutdown.exe", L"/a", NULL, SW_HIDE);
+}
+
+static HMENU shut_timer_menu(void)
+{
+    HMENU m = CreatePopupMenu();
+    if (!m) return NULL;
+    for (int i = 0; i < (int)ARRAYSIZE(kShutPresets); ++i)
+        AppendMenuW(m, MF_STRING, ID_SHUT_PRESET + i, kShutPresetLabels[i]);
+    AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(m, MF_STRING, ID_SHUT_CUSTOM, L"Custom Time\x2026");
+    if (shut_pending()) {
+        wchar_t label[64];
+        time_t left = g_shut_at - time(NULL);
+        int h = (int)(left / 3600), mins = (int)(left % 3600 / 60);
+        if (h) swprintf(label, ARRAYSIZE(label), L"Cancel Shutdown (%dh %02dm left)", h, mins);
+        else swprintf(label, ARRAYSIZE(label), L"Cancel Shutdown (%dm left)", mins);
+        AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+        AppendMenuW(m, MF_STRING, ID_SHUT_CANCEL, label);
+    }
+    return m;
+}
+
 static const struct {
     int id;
     unsigned available;
@@ -1601,7 +1899,7 @@ static const struct {
     {ID_SHUTDOWN, 0, L"Shut Down", L"Shut down this computer?"}
 };
 
-static void append_power(HMENU menu)
+static HMENU append_power(HMENU menu)
 {
     unsigned modes = power_suspend_modes();
     for (int i = 0; i < (int)ARRAYSIZE(kPowerActions); ++i) {
@@ -1613,10 +1911,26 @@ static void append_power(HMENU menu)
             AppendMenuW(menu, MF_STRING, kPowerActions[i].id, label);
         }
     }
+    HMENU timer = shut_timer_menu();
+    if (timer) {
+        AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
+        AppendMenuW(menu, MF_POPUP, (UINT_PTR)timer, L"Shutdown Timer");
+    }
+    return timer;
 }
 
 static void power(int what, Popup *parent)
 {
+    if (what == ID_SHUT_CANCEL) { shut_cancel(); return; }
+    if (what == ID_SHUT_CUSTOM) {
+        int minutes = menu_shutdown_minutes(parent, 60);
+        if (minutes) shut_schedule(minutes);
+        return;
+    }
+    if (what >= ID_SHUT_PRESET && what < ID_SHUT_CUSTOM) {
+        shut_schedule(kShutPresets[what - ID_SHUT_PRESET]);
+        return;
+    }
     int i = 0;
     while (i < (int)ARRAYSIZE(kPowerActions) && what != kPowerActions[i].id) ++i;
     if (i == (int)ARRAYSIZE(kPowerActions) || !what) return;
@@ -1634,13 +1948,30 @@ static void power(int what, Popup *parent)
     ShellExecuteW(NULL, L"open", L"shutdown.exe", what == ID_RESTART ? L"/r /t 0" : L"/s /t 0", NULL, SW_HIDE);
 }
 
+bool menubar_power_button(Popup *p, Ui *u, float x, float y, RECT *anchor)
+{
+    float s = u->s;
+    float w = 84.f*s, h = 30.f*s, cy = y + h*0.5f;
+    canvas_rrect(u->c, x, y, w, h, 8.f*s, u->th.tile, u->th.tile, 0.f);
+    bool pressed = ui_row(u, 63, x, y, w, h, NULL, L"", NULL, false, true, false);
+    ui_draw_glyph(u->c, GL_POWER, x + 14.f*s, cy, (int)lroundf(14.f*s), u->th.text);
+    ui_draw_text(u->c, L"Power", x + 25.f*s, cy, (int)lroundf(12.f*s),
+                 FW_SEMIBOLD, u->th.text, UI_LEFT, 44.f*s);
+    ui_draw_glyph(u->c, GL_DOWN, x + 73.f*s, cy, (int)lroundf(9.f*s), u->th.text2);
+    if (!pressed) return false;
+    *anchor = (RECT){(LONG)x, (LONG)y, (LONG)(x+w), (LONG)(y+h)};
+    MapWindowPoints(p->hwnd, NULL, (POINT *)anchor, 2);
+    return true;
+}
+
 void menubar_power_menu(Popup *parent, RECT anchor)
 {
     HMENU menu = CreatePopupMenu();
     if (!menu) return;
-    append_power(menu);
+    HMENU timer = append_power(menu);
     int cmd = menu_track_child(menu, parent, anchor);
     DestroyMenu(menu);
+    if (timer) DestroyMenu(timer);
     power(cmd, parent);
 }
 
@@ -1709,9 +2040,10 @@ static void run_generic(int cmd, HWND target)
     send_chord(g->m1, g->m2, g->key);
 }
 
-static HMENU system_menu(void)
+static HMENU system_menu(HMENU *timer)
 {
     HMENU m = CreatePopupMenu();
+    *timer = NULL;
     AppendMenuW(m, MF_STRING, ID_ABOUT, L"About This PC");
     AppendMenuW(m, MF_STRING, ID_TASKMGR, L"Task Manager\tCtrl+Shift+Esc");
     AppendMenuW(m, MF_SEPARATOR, 0, NULL);
@@ -1719,7 +2051,7 @@ static HMENU system_menu(void)
     AppendMenuW(m, MF_STRING, ID_DOCKSETTINGS, APP_NAME L" Settings\x2026");
     AppendMenuW(m, MF_STRING, ID_LAUNCHPAD, L"Launcher");
     AppendMenuW(m, MF_SEPARATOR, 0, NULL);
-    append_power(m);
+    *timer = append_power(m);
     AppendMenuW(m, MF_SEPARATOR, 0, NULL);
     AppendMenuW(m, MF_STRING, ID_TOGGLE_TASKBAR, app_taskbar_action());
     AppendMenuW(m, MF_STRING, ID_QUIT_LITEDOCK, L"Quit " APP_NAME);
@@ -1768,6 +2100,7 @@ static HMENU appname_menu(HWND target, HWND *windows, int *count)
 static void do_command(int cmd, HWND target)
 {
     DWORD pid = 0;
+    if (cmd >= ID_SHUT_PRESET && cmd <= ID_SHUT_CANCEL) { power(cmd, NULL); return; }
     switch (cmd) {
     case ID_ABOUT:        ShellExecuteW(NULL, L"open", L"ms-settings:about", NULL, NULL, SW_SHOWNORMAL); break;
     case ID_SYSSETTINGS:  ShellExecuteW(NULL, L"open", L"ms-settings:", NULL, NULL, SW_SHOWNORMAL); break;
@@ -1861,7 +2194,13 @@ static int open_one(int i, HWND target)
     int next = -1, cmd = 0;
     HMENU m = NULL;
     switch (e->kind) {
-    case EL_SYSTEM:  m = system_menu(); cmd = menu_track(m, &o, &next); DestroyMenu(m); break;
+    case EL_SYSTEM: {
+        HMENU timer = NULL;
+        m = system_menu(&timer);
+        cmd = menu_track(m, &o, &next);
+        DestroyMenu(m);
+        if (timer) DestroyMenu(timer);
+    } break;
     case EL_APPNAME: {
         HWND windows[ITEM_MAX_WINDOWS];
         int count = 0;
@@ -1913,7 +2252,10 @@ static int open_one(int i, HWND target)
     case EL_ACCESSORY: next = panel_show(PANEL_BLUETOOTH, &ph); break;
     case EL_CLOCK:
     case EL_DATE:
-    case EL_DATE_SOLAR: next = panel_show(PANEL_CALENDAR, &ph); break;
+    case EL_DATE_SOLAR:
+        ph.cal_grid = e->kind == EL_DATE_SOLAR ? 2 : e->kind == EL_DATE ? 1 : 0;
+        next = panel_show(PANEL_CALENDAR, &ph);
+        break;
     case EL_STATS:   next = panel_show(stats_panel_for(e->index), &ph); break;
     case EL_TRAY_APP: case EL_TRAY_OVERFLOW: case EL_WORKSPACE: case EL_WORKSPACE_ADD:
         break;
@@ -2017,7 +2359,26 @@ static const wchar_t *tray_key(const TrayMirrorEntry *item, wchar_t fallback[32]
     return fallback;
 }
 
-static void tray_move(int index, bool to_bar)
+static int tray_element(ElKind kind, int index)
+{
+    for (int i = 0; i < b.nel; i++)
+        if (b.el[i].kind == kind && b.el[i].w > 0.f && (kind != EL_TRAY_APP || b.el[i].index == index)) return i;
+    return -1;
+}
+
+static POINT element_center(int i)
+{
+    RECT r = item_rect(&b.el[i]);
+    return (POINT){(r.left + r.right) / 2, (r.top + r.bottom) / 2};
+}
+
+static POINT element_below(int i)
+{
+    RECT r = item_rect(&b.el[i]);
+    return (POINT){(r.left + r.right) / 2, r.bottom};
+}
+
+static void tray_move(int index, bool to_bar, POINT from)
 {
     TrayMirrorEntry *entry = &b.tray[index];
     int pref = to_bar ? TRAY_BAR : TRAY_PANEL;
@@ -2031,14 +2392,20 @@ static void tray_move(int index, bool to_bar)
     }
     b.tray_pref[index] = pref;
     b.hot = -1;
-    rebuild();
-    app_wake();
+    if (!b.fly_active || b.fly_id != entry->id) fly_begin(entry->id, (float)from.x, (float)from.y);
+    reflow();
+    int target = tray_element(to_bar ? EL_TRAY_APP : EL_TRAY_OVERFLOW, index);
+    if (target < 0) { fly_end(); return; }
+    POINT to = element_center(target);
+    fly_release((float)to.x, (float)to.y, tray_icon_size() * (to_bar ? 1.f : 0.55f));
 }
 
 typedef struct TrayPanel {
     int first, selected, rows, pressed;
     uint64_t id;
     bool pin, context;
+    float press_x, press_y;
+    POINT spot, below;
 } TrayPanel;
 
 static void draw_tray_panel(Popup *p, Ui *u)
@@ -2064,28 +2431,41 @@ static void draw_tray_panel(Popup *p, Ui *u)
         bool pin = hot && u->mx >= x + w - 32.f*s;
         if (hot || (u->key && pos == panel->selected))
             canvas_rrect(u->c, x, y, w, 34.f*s, 9.f*s, u->th.hover, u->th.hover, 0.f);
-        draw_tray_icon(u->c, item, x + 18.f*s, cy, 19.f*s, s, u->th.dark, u->th.text);
+        if (!b.fly_active || b.fly_id != item->id)
+            draw_tray_icon(u->c, item, x + 18.f*s, cy, 19.f*s, s, u->th.dark, u->th.text);
         ui_draw_text(u->c, item->name, x + 36.f*s, cy, (int)lroundf(13.f*s), FW_NORMAL, u->th.text, UI_LEFT, w - 72.f*s);
         ui_draw_glyph(u->c, GL_ARROW_UP, x + w - 16.f*s, cy, (int)lroundf(15.f*s), pin ? u->th.accent : u->th.text2);
         if (hot && u->pressed) {
             panel->id = item->id;
             panel->pressed = pos + 1;
             panel->pin = pin;
+            panel->press_x = u->mx;
+            panel->press_y = u->my;
         }
         bool keyboard = pos == panel->selected && u->key == VK_RETURN;
-        bool released = u->released && panel->pressed == pos + 1 && panel->id == item->id;
+        bool mine = panel->pressed == pos + 1 && panel->id == item->id;
+        bool released = u->released && mine;
+        bool dragged = b.fly_held && b.fly_id == item->id;
         bool drop = released && u->my < p->oy && u->my >= p->oy - b.win_h &&
                     p->x + u->mx >= b.win_x && p->x + u->mx < b.win_x + b.cv.w;
-        if (keyboard || (hot && u->context_click) || drop || (released && hot && pin == panel->pin)) {
+        POINT spot = {p->x + (int)(x + 18.f*s), p->y + (int)cy};
+        if (keyboard || (hot && u->context_click) || drop || (released && hot && !dragged && pin == panel->pin)) {
             panel->id = item->id;
             panel->context = u->context_click;
             panel->pin = drop || (keyboard ? u->key_control : pin);
+            panel->spot = drop ? (POINT){p->x + (int)u->mx, p->y + (int)u->my} : spot;
+            panel->below = (POINT){spot.x, p->y + (int)(y + 34.f*s)};
             p->result = 1;
             p->done = true;
             return;
         }
+        if (mine && u->down && !dragged && !b.fly_active &&
+            fabsf(u->mx - panel->press_x) + fabsf(u->my - panel->press_y) > 6.f*s)
+            fly_begin(item->id, p->x + u->mx, p->y + u->my);
+        else if (mine && u->down && dragged) fly_follow(p->x + u->mx, p->y + u->my);
+        if (released && dragged) fly_release((float)spot.x, (float)spot.y, 19.f*s);
     }
-    if (panel->pressed && u->down && u->my < p->oy)
+    if (panel->pressed && u->down && b.fly_held)
         SetCursor(LoadCursorW(NULL, (LPCWSTR)IDC_SIZEALL));
     if (u->released) panel->pressed = 0;
 }
@@ -2097,19 +2477,20 @@ static void tray_open_panel(int index)
     Popup p = {.draw = draw_tray_panel, .ctx = &panel, .anchor = item_rect(&b.el[index]),
                .place = POP_BELOW_CENTER, .flush_anchor = true, .w = 214.f, .h = 10.f + 34.f*panel.rows,
                .radius = 14.f, .first_glass = true, .menubar_surface = true, .separate_context_click = true};
-    if (popup_run(&p) != 1) return;
-    for (int i = 0; i < b.tray_n; i++) {
+    int result = popup_run(&p);
+    for (int i = 0; result == 1 && i < b.tray_n; i++) {
         if (b.tray[i].id != panel.id || !b.tray_panel[i]) continue;
-        if (panel.context) tray_mirror_open_context(&b.tray[i]);
-        else if (panel.pin) tray_move(i, true);
-        else tray_mirror_invoke(&b.tray[i]);
+        if (panel.context) tray_mirror_open_context(&b.tray[i], panel.below);
+        else if (panel.pin) tray_move(i, true, panel.spot);
+        else tray_mirror_invoke(&b.tray[i], panel.below);
         break;
     }
+    if (b.fly_held) fly_end();
 }
 
 static void tray_context_menu(int index)
 {
-    tray_mirror_open_context(&b.tray[b.el[index].index]);
+    tray_mirror_open_context(&b.tray[b.el[index].index], element_below(index));
 }
 
 static bool tray_should_refresh(void)
@@ -2149,7 +2530,7 @@ static void tray_watch_stop(void)
 
 static void tray_watch_sync(void)
 {
-    HWND shell = FindWindowW(L"Shell_TrayWnd", NULL);
+    HWND shell = win_taskbar();
     if (shell && shell == b.tray_shell && b.tray_watch) return;
     tray_watch_stop();
     DWORD pid = 0;
@@ -2174,10 +2555,7 @@ static void tray_schedule(void)
         bool clear = !cfg()->mb_tray_apps;
         tray_mirror_stop(clear);
         b.tray_hidden = 0;
-        if (clear) {
-            b.tray_n = 0;
-            dock_windscribe_changed(NULL);
-        }
+        if (clear) b.tray_n = 0;
     }
 }
 
@@ -2304,9 +2682,17 @@ static LRESULT CALLBACK bar_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             TrackMouseEvent(&tme);
             b.tracking = true;
         }
-        int i = hit(GET_X_LPARAM(lp));
-        if (b.tray_drag && GET_Y_LPARAM(lp) >= b.win_h)
-            SetCursor(LoadCursorW(NULL, (LPCWSTR)IDC_SIZEALL));
+        int x = GET_X_LPARAM(lp), y = GET_Y_LPARAM(lp), i = hit(x);
+        if (b.tray_drag) {
+            float px = (float)(b.win_x + x), py = (float)(b.y_now + y);
+            if (b.fly_held) fly_follow(px, py);
+            else if (abs(x - (int)b.tray_press.x) + abs(y - (int)b.tray_press.y) > (int)(6.f*b.s))
+                fly_begin(b.tray_drag, px, py);
+            if (b.fly_held) {
+                SetCursor(LoadCursorW(NULL, (LPCWSTR)IDC_SIZEALL));
+                if (y >= b.win_h) i = tray_element(EL_TRAY_OVERFLOW, 0);
+            }
+        }
         if (i != b.hot) { b.hot = i; b.dirty = true; app_wake(); }
         return 0;
     }
@@ -2332,6 +2718,7 @@ static LRESULT CALLBACK bar_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         if (i >= 0 && b.el[i].kind == EL_MEDIA && x >= media_close_x(&b.el[i])-10.f*b.s) dismiss_media();
         else if (i >= 0 && b.el[i].kind == EL_TRAY_APP) {
             b.tray_drag = b.tray[b.el[i].index].id;
+            b.tray_press = (POINT){x, GET_Y_LPARAM(lp)};
             SetCapture(h);
         } else if (i >= 0 && b.el[i].kind == EL_TRAY_OVERFLOW) tray_open_panel(i);
         else if (i >= 0 && (b.el[i].kind == EL_WORKSPACE || b.el[i].kind == EL_WORKSPACE_ADD)) workspace_click(&b.el[i], (POINT){GET_X_LPARAM(lp), GET_Y_LPARAM(lp)});
@@ -2339,6 +2726,7 @@ static LRESULT CALLBACK bar_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     }
     case WM_CAPTURECHANGED:
+        if (b.tray_drag) fly_end();
         b.tray_drag = 0;
         return 0;
     case WM_LBUTTONUP: {
@@ -2350,12 +2738,21 @@ static LRESULT CALLBACK bar_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         for (int i = 0; i < b.tray_n; i++) {
             if (b.tray[i].id != drag || b.tray_panel[i]) continue;
             bool same = target >= 0 && b.el[target].kind == EL_TRAY_APP && b.el[target].index == i;
+            POINT at = {b.win_x + x, b.y_now + y};
             if ((target >= 0 && b.el[target].kind == EL_TRAY_OVERFLOW && y >= 0 && y < b.win_h) ||
                 (y >= b.win_h && y < b.win_h + 96.f*b.s && x >= 0 && x < b.cv.w) ||
-                (same && (wp & MK_CONTROL))) tray_move(i, false);
-            else if (same && y >= 0 && y < b.win_h) tray_mirror_invoke(&b.tray[i]);
+                (same && (wp & MK_CONTROL))) tray_move(i, false, at);
+            else if (b.fly_held) {
+                int own = tray_element(EL_TRAY_APP, i);
+                if (own < 0) fly_end();
+                else {
+                    POINT home = element_center(own);
+                    fly_release((float)home.x, (float)home.y, tray_icon_size());
+                }
+            } else if (same && y >= 0 && y < b.win_h) tray_mirror_invoke(&b.tray[i], element_below(target));
             break;
         }
+        if (b.fly_held) fly_end();
         return 0;
     }
     case WM_RBUTTONUP: {
@@ -2407,13 +2804,6 @@ static LRESULT CALLBACK bar_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         if (wp && b.shown && cfg()->mb_tray_apps && !app.fullscreen) {
             bool layout_changed;
             b.tray_n = tray_mirror_snapshot(b.tray, b.tray_n, &layout_changed);
-            Image windscribe = {0};
-            for (int i = 0; i < b.tray_n; i++) {
-                TrayMirrorEntry *entry = &b.tray[i];
-                if (entry->windscribe_connected && entry->has_pixels && !entry->cached)
-                    windscribe = (Image){entry->size, entry->size, entry->px};
-            }
-            dock_windscribe_changed(windscribe.px ? &windscribe : NULL);
             if (layout_changed) {
                 if (!b.tray_path[0]) app_data_path(L"tray.ini", b.tray_path);
                 for (int i = 0; i < b.tray_n; i++) {
@@ -2430,6 +2820,12 @@ static LRESULT CALLBACK bar_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         }
         if (lp) MessageBeep(MB_ICONINFORMATION);
         return 0;
+    case WM_APP_VOLUME: {
+        float volume;
+        memcpy(&volume, &wp, sizeof volume);
+        if (cfg()->mb_volume) menubar_volume_changed(volume, lp != 0);
+        return 0;
+    }
     case WM_APP_WORKSPACE: {
         WorkspaceSnapshot snapshot;
         AcquireSRWLockShared(&workspace_lock);
@@ -2471,7 +2867,11 @@ static LRESULT CALLBACK bar_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
                 tray_watch_sync();
                 tray_mirror_request(b.hwnd);
             }
+        } else if (wp == TIMER_LANGUAGE) {
+            KillTimer(h, wp);
+            language_check();
         } else if (wp == TIMER_TICK) {
+            language_check();
             refresh_facts(false);
             schedule_tick();
         } else if (wp == TIMER_WEATHER) {
@@ -2483,6 +2883,9 @@ static LRESULT CALLBACK bar_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     case WM_APP_APPBAR:
         if (wp == ABN_POSCHANGED) place();
         return 0;
+    case WM_INPUT:
+        language_key(h, (HRAWINPUT)lp);
+        break;
     case WM_DPICHANGED:
         PostMessageW(h, WM_APP_SCALE, 0, 0);
         return 0;
@@ -2533,6 +2936,8 @@ bool menubar_frame(float dt, bool dock_sliding)
             }
         }
     }
+    if (b.nslide) slide_step(dt);
+    if (b.fly_active) fly_step(dt);
     if (b.need_capture) {
         if (!hide_defer_capture(dock_sliding, false, bar_has_glass())) capture_background();
     }
@@ -2603,7 +3008,7 @@ void menubar_foreground_changed(HWND fg)
         app_name_of(fg, exe, b.app_name, 128);
     }
     refresh_app_icon(exe);
-    read_lang(b.lang, ARRAYSIZE(b.lang));
+    read_lang(b.lang, ARRAYSIZE(b.lang), b.country);
     if (b.shown) {
         b.log_layout = true;
         rebuild();
@@ -2688,6 +3093,7 @@ bool menubar_create(void)
                              b.backdrop, NULL, app.inst, NULL);
     if (!b.hwnd || !b.backdrop) return false;
     notice_listen(b.hwnd);
+    language_watch(b.hwnd);
     INITCOMMONCONTROLSEX controls = {sizeof controls, ICC_WIN95_CLASSES};
     if (InitCommonControlsEx(&controls)) {
         b.tray_tip = CreateWindowExW(WS_EX_TOPMOST | WS_EX_NOACTIVATE, TOOLTIPS_CLASSW, NULL,
@@ -2718,6 +3124,7 @@ void menubar_destroy(void)
     ai_usage_watch(NULL);
     media_watch_menubar(NULL);
     tray_watch_stop();
+    audio_watch(NULL, 0);
     tray_mirror_stop(true);
     workspace_request(NULL, false);
     appbar_set(false);
@@ -2728,6 +3135,9 @@ void menubar_destroy(void)
     canvas_free(&b.cv);
     if (b.tray_tip) DestroyWindow(b.tray_tip);
     b.tray_tip = NULL;
+    if (b.fly_hwnd) DestroyWindow(b.fly_hwnd);
+    b.fly_hwnd = NULL;
+    canvas_free(&b.fly_cv);
     DestroyWindow(b.hwnd);
     DestroyWindow(b.backdrop);
     b.hwnd = b.backdrop = NULL;

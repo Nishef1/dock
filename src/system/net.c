@@ -101,15 +101,50 @@ static void read_now(NetState *out)
     free(list);
 }
 
+typedef struct ConnectivityHint {
+    int     level, cost;
+    BOOLEAN approaching_limit, over_limit, roaming;
+} ConnectivityHint;
+
+typedef void (WINAPI *ConnectivityCallback)(void *context, ConnectivityHint hint);
+typedef DWORD (WINAPI *ConnectivityGet)(ConnectivityHint *hint);
+typedef DWORD (WINAPI *ConnectivityNotify)(ConnectivityCallback callback, void *context,
+                                           BOOLEAN initial, HANDLE *handle);
+
+enum { HINT_UNKNOWN = 0, HINT_INTERNET = 3 };
+
 static CRITICAL_SECTION lock;
 static INIT_ONCE once = INIT_ONCE_STATIC_INIT;
 static NetState cache;
 static ULONGLONG cache_at;
+static ConnectivityGet connectivity;
+
+static void WINAPI connectivity_changed(void *context, ConnectivityHint hint)
+{
+    (void)context; (void)hint;
+    EnterCriticalSection(&lock);
+    cache_at = 0;
+    LeaveCriticalSection(&lock);
+    system_changed();
+}
+
+static bool internet_access(bool fallback)
+{
+    ConnectivityHint hint = {0};
+    if (!connectivity || connectivity(&hint) != NO_ERROR || hint.level == HINT_UNKNOWN) return fallback;
+    return fallback && hint.level == HINT_INTERNET;
+}
 
 static BOOL CALLBACK init_lock(PINIT_ONCE o, PVOID p, PVOID *c)
 {
     (void)o; (void)p; (void)c;
     InitializeCriticalSection(&lock);
+    HMODULE ip = GetModuleHandleW(L"iphlpapi.dll");
+    connectivity = (ConnectivityGet)(void *)GetProcAddress(ip, "GetNetworkConnectivityHint");
+    ConnectivityNotify notify =
+        (ConnectivityNotify)(void *)GetProcAddress(ip, "NotifyNetworkConnectivityHintChange");
+    static HANDLE watch;
+    if (notify) notify(connectivity_changed, NULL, FALSE, &watch);
     return TRUE;
 }
 
@@ -120,6 +155,7 @@ void net_read(NetState *out)
     EnterCriticalSection(&lock);
     if (!cache_at || now - cache_at > 2000) {
         read_now(&cache);
+        cache.online = internet_access(cache.connected);
         cache_at = now;
     }
     *out = cache;

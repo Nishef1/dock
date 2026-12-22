@@ -117,6 +117,8 @@ bool config_write_default(const wchar_t *file);
 bool config_set_launchpad_size(const wchar_t *file, Config *cfg, float w, float h, unsigned axes);
 bool config_save(const wchar_t *file, const Config *c);
 bool config_set(const wchar_t *file, const char *section, const char *key, const wchar_t *value);
+bool config_set_many(const wchar_t *file, const char *section, const char *const *keys,
+                     const wchar_t *const *values, int count);
 typedef void (*ConfigSectionEntry)(void *ctx, const char *key, const char *value);
 void config_read_section(const wchar_t *file, const char *section, ConfigSectionEntry entry, void *ctx);
 bool config_pin(const wchar_t *file, const wchar_t *path);

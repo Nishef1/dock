@@ -15,6 +15,7 @@ typedef struct AudioDevice {
 } AudioDevice;
 
 bool audio_get(float *volume, bool *mute);
+void audio_watch(HWND target, UINT message);
 bool audio_system_sounds(float *level, bool set);
 void audio_bin_emptied(void);
 void audio_set_volume(float v);
@@ -54,6 +55,7 @@ enum { NET_NONE = 0, NET_ETHERNET, NET_WIFI };
 typedef struct NetState {
     int     kind;
     bool    connected;
+    bool    online;
     bool    link;
     bool    has_ethernet, has_wifi;
     wchar_t name[64];
@@ -181,8 +183,10 @@ typedef struct KbLayout {
     HKL     hkl;
     wchar_t name[96];
     wchar_t code[8];
+    wchar_t country[4];
 } KbLayout;
 
+void keyboard_describe(HKL hkl, KbLayout *out);
 int  keyboard_layouts(KbLayout *out, int cap);
 HKL  keyboard_current(HWND fg);
 void keyboard_activate(HWND fg, HKL hkl);

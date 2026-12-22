@@ -453,3 +453,65 @@ bool menu_confirm(HWND owner, Popup *parent, const wchar_t *glyph, const wchar_t
     if (parent) p.keep = (RECT){parent->x, parent->y, parent->x + parent->cw, parent->y + parent->ch};
     return popup_run(&p) == 2;
 }
+
+typedef struct {
+    wchar_t buf[8];
+    int n;
+    int selected;
+} TimerView;
+
+static void draw_shutdown_timer(Popup *p, Ui *u)
+{
+    TimerView *v = p->ctx;
+    float s = u->s, x = p->ox, y = p->oy, w = p->w*s, mx = x + w*0.5f;
+    canvas_rrect(u->c, mx - 21.f*s, y + 17.f*s, 42.f*s, 42.f*s, 13.f*s, u->th.tile_on, u->th.sep, s);
+    ui_draw_glyph(u->c, GL_CLOCK, mx, y + 38.f*s, (int)lroundf(23.f*s), u->th.text);
+    ui_draw_text(u->c, L"Shut down in", mx, y + 81.f*s, (int)lroundf(16.f*s),
+                 FW_SEMIBOLD, u->th.text, UI_CENTER, w - 30.f*s);
+    for (int i = 0; i < u->nchars; ++i) {
+        wchar_t ch = u->chars[i];
+        if (ch >= L'0' && ch <= L'9' && v->n < 4) v->buf[v->n++] = ch;
+    }
+    u->nchars = 0;
+    if (u->key == VK_BACK && v->n) --v->n;
+    v->buf[v->n] = 0;
+    canvas_rrect(u->c, x + 46.f*s, y + 96.f*s, w - 92.f*s, 40.f*s, 10.f*s, u->th.tile, u->th.sep, s);
+    wchar_t shown[12];
+    swprintf(shown, ARRAYSIZE(shown), v->n ? L"%ls minutes" : L"0 minutes", v->buf);
+    ui_draw_text(u->c, shown, mx, y + 116.f*s, (int)lroundf(15.f*s), FW_SEMIBOLD, u->th.text, UI_CENTER, w - 100.f*s);
+    ui_draw_text(u->c, L"Type the minutes from 1 to 1440.", mx, y + 150.f*s,
+                 (int)lroundf(12.f*s), FW_NORMAL, u->th.text2, UI_CENTER, w - 30.f*s);
+    if (u->key == VK_TAB) v->selected = 3 - v->selected;
+    if (u->key == VK_LEFT) v->selected = 1;
+    if (u->key == VK_RIGHT) v->selected = 2;
+    float width = (w - 46.f*s)*0.5f, row = y + 168.f*s;
+    if (confirm_button(u, 1, x + 18.f*s, row, width, L"Cancel", v->selected == 1)) {
+        p->result = 0;
+        p->done = true;
+    }
+    if (confirm_button(u, 2, x + 28.f*s + width, row, width, L"Schedule", v->selected == 2)) {
+        p->result = 1;
+        p->done = true;
+    }
+    if (u->key == VK_RETURN || u->key == VK_SPACE) {
+        p->result = v->selected == 2;
+        p->done = true;
+    }
+}
+
+int menu_shutdown_minutes(Popup *parent, int def_minutes)
+{
+    TimerView view = {.selected = 2};
+    view.n = swprintf(view.buf, ARRAYSIZE(view.buf), L"%d", def_minutes);
+    POINT pt = {0};
+    GetCursorPos(&pt);
+    RECT anchor = (RECT){pt.x, pt.y, pt.x + 1, pt.y + 1};
+    Popup p = {.draw = draw_shutdown_timer, .ctx = &view, .anchor = anchor, .place = POP_CENTER,
+               .w = 348.f, .h = 212.f, .radius = 18.f, .first_glass = true, .parent = parent};
+    if (parent) p.keep = (RECT){parent->x, parent->y, parent->x + parent->cw, parent->y + parent->ch};
+    if (popup_run(&p) != 1 || !view.n) return 0;
+    int minutes = _wtoi(view.buf);
+    if (minutes < 1) return 0;
+    if (minutes > 1440) minutes = 1440;
+    return minutes;
+}

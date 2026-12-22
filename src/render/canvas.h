@@ -9,6 +9,7 @@ typedef struct Canvas {
     HDC dc;
     HBITMAP bmp;
     HGDIOBJ old;
+    bool smooth;
 } Canvas;
 
 bool canvas_resize(Canvas *c, int w, int h);
@@ -30,6 +31,7 @@ bool canvas_present_alpha(Canvas *c, HWND hwnd, int x, int y, int alpha);
 bool canvas_present_rect(Canvas *c, HWND hwnd, int x, int y, int alpha, const RECT *dirty);
 bool layered_pose(const Canvas *c, HWND hwnd, int x, int y, int alpha);
 
+float corner_length(float x, float y, bool smooth);
 float sd_rrect(float px, float py, float cx, float cy, float hw, float hh, float r);
 
 void blit_scaled(uint32_t *dst, int dw, int dh, const Image *src,

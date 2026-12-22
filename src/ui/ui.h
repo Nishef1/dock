@@ -167,6 +167,8 @@ static inline bool ui_inside(const Ui *u, float x, float y, float w, float h)
 
 bool ui_row(Ui *u, int id, float x, float y, float w, float h, const wchar_t *glyph,
             const wchar_t *text, const wchar_t *right, bool checked, bool enabled, bool selected);
+bool ui_flag_row(Ui *u, int id, float x, float y, float w, float h, const wchar_t *country,
+                 const wchar_t *text, const wchar_t *right, bool checked);
 UiMotion ui_control_motion(Ui *u, int id, bool hover, bool press);
 float ui_state_motion(Ui *u, int id, bool on);
 bool ui_round_button(Ui *u, int id, float cx, float cy, float r, const wchar_t *glyph, bool on, bool enabled);

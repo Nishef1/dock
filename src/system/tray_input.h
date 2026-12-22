@@ -4,10 +4,10 @@
 #include <stdbool.h>
 #include <wchar.h>
 
-static inline bool tray_connected_label(const wchar_t *name)
+static inline bool tray_tip_prefix(const wchar_t *name, const wchar_t *tip)
 {
-    name += wcsspn(name, L" \t\r\n");
-    return !wcsncmp(name, L"Connected to ", 13) && name[13] && name[13] != L'\n';
+    size_t length = wcslen(tip);
+    return length && !_wcsnicmp(name, tip, length) && (!name[length] || name[length] == L' ');
 }
 
 enum { TRAY_AUTO, TRAY_BAR, TRAY_PANEL };

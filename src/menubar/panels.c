@@ -65,7 +65,7 @@ static struct {
     HKL        kb_cur;
     int        keyboard_action;
     HWND       target;
-    int        cal_y, cal_m, cal_d, cal_page;
+    int        cal_y, cal_m, cal_d, cal_page, cal_grid;
     wchar_t    query[96];
     wchar_t    lat[24], lon[24];
     bool       searched, show_coords;
@@ -1065,8 +1065,8 @@ static void draw_keyboard(Popup *p, Ui *u)
     p->w = W;
     float y = 8.f;
     for (int i = 0; i < S.nkb; i++) {
-        if (ui_row(u, 800 + i, ox + 5.f * s, oy + y * s, (W - 10.f) * s, 26.f * s, NULL, S.kb[i].name, S.kb[i].code,
-                   S.kb[i].hkl == S.kb_cur, true, false)) {
+        if (ui_flag_row(u, 800 + i, ox + 5.f * s, oy + y * s, (W - 10.f) * s, 26.f * s, S.kb[i].country,
+                        S.kb[i].name, S.kb[i].code, S.kb[i].hkl == S.kb_cur)) {
             keyboard_activate(S.target, S.kb[i].hkl);
             p->done = true;
         }
@@ -1199,7 +1199,7 @@ static void draw_calendar(Popup *p, Ui *u)
     CalDate g_today = {now.wYear, now.wMonth, now.wDay};
     CalDate solar_today = solar_from_gregorian(g_today);
     const Config *c = cfg();
-    bool persian = solar_today.year && calendar_grid_is_persian(c->calendar_grid, c->mb_calendar);
+    bool persian = solar_today.year && (S.cal_grid ? S.cal_grid == 2 : calendar_grid_is_persian(c->calendar_grid, c->mb_calendar));
     CalDate today = persian ? solar_today : g_today;
     bool east = persian;
     if (!S.cal_y) { S.cal_y = today.year; S.cal_m = today.month; S.cal_d = today.day; }
@@ -1257,7 +1257,17 @@ static void draw_calendar(Popup *p, Ui *u)
             S.cal_d = 1; S.cal_page = 0;
         }
     }
-    if (ui_link(u, 902, ox + (nav + 38.f) * s, oy + (y + 16.f) * s, persian ? L"امروز" : L"Today", (int)lroundf(12.f * s), UI_CENTER)) {
+    const wchar_t *today_label = persian ? L"امروز" : L"Today";
+    int today_px = (int)lroundf(12.f * s);
+    float today_w = ui_text_w(today_label, today_px, FW_SEMIBOLD) + 14.f * s;
+    float today_h = 16.f * s;
+    float today_x = ox + (nav + 38.f) * s, today_y = oy + (y + 16.f) * s;
+    bool today_over = ui_inside(u, today_x - today_w * .5f, today_y - today_h * .5f, today_w, today_h);
+    canvas_rrect(u->c, today_x - today_w * .5f, today_y - today_h * .5f, today_w, today_h, today_h * .5f,
+                 col4(u->th.accent.r, u->th.accent.g, u->th.accent.b, today_over ? .26f : .16f),
+                 col4(0.f, 0.f, 0.f, 0.f), 0.f);
+    ui_draw_text(u->c, today_label, today_x, today_y, today_px, FW_SEMIBOLD, u->th.accent, UI_CENTER, 0.f);
+    if (ui_hit(u, 902, today_x - today_w * .5f, today_y - today_h * .5f, today_w, today_h) && (S.cal_y != today.year || S.cal_m != today.month || S.cal_d != today.day)) {
         S.cal_y = today.year; S.cal_m = today.month; S.cal_d = today.day; S.cal_page = 0;
     }
     if (ui_round_button(u, 901, ox + (nav + (persian ? 0.f : 76.f)) * s, oy + (y + 16.f) * s, 11.f * s, persian ? GL_LEFT : GL_RIGHT, false, true)) {
@@ -1297,8 +1307,8 @@ static void draw_calendar(Popup *p, Ui *u)
         bool is_today = S.cal_y == today.year && S.cal_m == today.month && d == today.day;
         CalDate solar = persian ? (CalDate){S.cal_y, S.cal_m, d} : solar_from_gregorian(gregorian);
         CalOccasion iran = calendar_iranian(solar);
-        bool hovered = ui_inside(u, cx - 12.f * s, cy - 12.f * s, 24.f * s, 24.f * s);
-        if (ui_hit(u, 910 + d, cx - 12.f * s, cy - 12.f * s, 24.f * s, 24.f * s)) {
+        bool hovered = ui_inside(u, cx - cw * .5f * s, cy - 16.f * s, cw * s, 33.f * s);
+        if (ui_hit(u, 910 + d, cx - cw * .5f * s, cy - 16.f * s, cw * s, 33.f * s) && (d != S.cal_d)) {
             S.cal_d = d;
             S.cal_page = 0;
         }
@@ -1326,6 +1336,7 @@ static void draw_calendar(Popup *p, Ui *u)
         CalDate selection = next_grid == 2 ? solar_from_gregorian(current) : gregorian_from_solar(current);
         if (!selection.year) selection = next_grid == 2 ? solar_today : g_today;
         S.cal_y = selection.year; S.cal_m = selection.month; S.cal_d = selection.day; S.cal_page = 0;
+        S.cal_grid = next_grid;
         Config next = *c;
         next.calendar_grid = next_grid;
         app_set_config(&next);
@@ -2167,6 +2178,7 @@ int panel_show(int which, const PanelHost *h)
     S.target = h->target;
     S.keyboard_action = 0;
     S.cal_y = S.cal_m = S.cal_d = S.cal_page = S.cpu_thread_page = 0;
+    S.cal_grid = h->cal_grid;
     S.searched = S.show_coords = false;
     S.query[0] = 0;
     SecureZeroMemory(S.pass, sizeof S.pass);

@@ -1,6 +1,7 @@
 #include "ui.h"
 #include "app/app.h"
 #include "ui/icons.h"
+#include "ui/flags.h"
 #include "render/font.h"
 #include "system/sound_motion.h"
 #include <math.h>
@@ -209,8 +210,8 @@ static bool clicked(Ui *u, int id, bool inside)
     return false;
 }
 
-bool ui_row(Ui *u, int id, float x, float y, float w, float h, const wchar_t *glyph,
-            const wchar_t *text, const wchar_t *right, bool checked, bool enabled, bool selected)
+static bool row(Ui *u, int id, float x, float y, float w, float h, const wchar_t *glyph, const wchar_t *country,
+                const wchar_t *text, const wchar_t *right, bool checked, bool enabled, bool selected)
 {
     float s = u->s;
     bool inside = ui_inside(u, x, y, w, h);
@@ -225,6 +226,10 @@ bool ui_row(Ui *u, int id, float x, float y, float w, float h, const wchar_t *gl
         ui_draw_glyph(u->c, glyph, tx + 7.f * s, cy, (int)lroundf(14.f * s), col);
         tx += 22.f * s;
     }
+    if (country) {
+        flag_draw(u->c, country, tx, cy - 7.f * s, 21.f * s, 14.f * s, col);
+        tx += 29.f * s;
+    }
     float rw = 0.f;
     if (right && right[0]) {
         if (!wcscmp(right, L">")) {
@@ -236,6 +241,18 @@ bool ui_row(Ui *u, int id, float x, float y, float w, float h, const wchar_t *gl
     }
     ui_draw_text(u->c, text, tx, cy, px, FW_NORMAL, col, UI_LEFT, x + w - tx - rw - 8.f * s);
     return enabled && clicked(u, id, inside);
+}
+
+bool ui_row(Ui *u, int id, float x, float y, float w, float h, const wchar_t *glyph,
+            const wchar_t *text, const wchar_t *right, bool checked, bool enabled, bool selected)
+{
+    return row(u, id, x, y, w, h, glyph, NULL, text, right, checked, enabled, selected);
+}
+
+bool ui_flag_row(Ui *u, int id, float x, float y, float w, float h, const wchar_t *country,
+                 const wchar_t *text, const wchar_t *right, bool checked)
+{
+    return row(u, id, x, y, w, h, NULL, country, text, right, checked, true, false);
 }
 
 static UiMotion *motion_slot(Ui *u, int id, ULONGLONG now, bool *created)

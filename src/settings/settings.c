@@ -328,26 +328,26 @@ static bool clicked(int id, bool inside)
     return false;
 }
 
-static bool mac_switch(int id, float x, float cy, bool on)
+static bool mac_switch(int id, float xr, float cy, bool on)
 {
     Ui *u = &w.u;
-    float ww = S(40), hh = S(22), y = cy - hh * .5f;
+    float ww = S(46), hh = S(22), x = xr - ww, y = cy - hh * .5f;
     stop(id, x, y, ww, hh);
     bool hover = ui_inside(u, x, y, ww, hh);
     bool hit = clicked(id, hover);
-    bool shown = hit ? !on : on;
-    bool pressed = u->active == id;
+    bool pressed = u->active == id && u->down;
+    float lit = ui_state_motion(u, id, hit ? !on : on);
     Rgba off = u->th.dark ? rgba(1.f, 1.f, 1.f, hover ? .24f : .18f)
                          : rgba(.14f, .18f, .26f, hover ? .24f : .17f);
-    Rgba track = shown ? u->th.accent : off;
-    Rgba track_border = rgba(1.f, 1.f, 1.f, shown ? .21f : .08f);
-    Rgba thumb = u->th.dark ? rgb(.96f, .97f, 1.f) : rgb(1.f, 1.f, 1.f);
-    canvas_rrect(u->c, x, y, ww, hh, hh * .5f, track, track_border, S(.75f));
-    float inset = S(2.5f), h = hh - 2.f * inset, width = S(pressed ? 21.f : 18.f);
-    float kx = shown ? x + ww - inset - width : x + inset;
-    canvas_rrect_shadow(u->c, kx, y + inset, width, h, h * .5f, S(2), S(1), .23f);
-    canvas_rrect(u->c, kx, y + inset, width, h, h * .5f, thumb,
-                 rgba(.09f, .12f, .20f, .10f), S(.65f));
+    Rgba accent = u->th.accent;
+    Rgba track = rgba(off.r + (accent.r - off.r) * lit, off.g + (accent.g - off.g) * lit,
+                      off.b + (accent.b - off.b) * lit, off.a + (accent.a - off.a) * lit);
+    canvas_rrect(u->c, x, y, ww, hh, hh * .5f, track, track, 0.f);
+    float inset = S(2.f), h = hh - 2.f * inset, width = S(pressed ? 30.f : 26.f);
+    float kx = x + inset + (ww - 2.f * inset - width) * lit;
+    canvas_rrect_shadow(u->c, kx, y + inset, width, h, h * .5f, S(3), S(1), .24f);
+    canvas_rrect(u->c, kx, y + inset, width, h, h * .5f, rgb(1.f, 1.f, 1.f),
+                 rgba(.09f, .12f, .20f, .08f), S(.65f));
     outline(id, x, y, ww, hh);
     return hit;
 }
@@ -406,7 +406,7 @@ static bool mac_popup(int id, float xr, float cy, const wchar_t *text, RECT *scr
 static bool mac_slider(int id, float x, float cy, float ww, float *t)
 {
     Ui *u = &w.u;
-    float inset = S(11.f), travel = fmaxf(1.f, ww - 2.f * inset);
+    float inset = S(13.f), travel = fmaxf(1.f, ww - 2.f * inset);
     float start = x + inset, hit_h = S(26.f), y = cy - hit_h * .5f;
     stop(id, x, y, ww, hit_h);
     bool inside = ui_inside(u, x - S(4), y, ww + S(8), hit_h);
@@ -438,11 +438,11 @@ static bool mac_slider(int id, float x, float cy, float ww, float *t)
     }
     if (u->active == id && u->released) u->active = 0;
     bool dragging = u->active == id && u->down;
-    float th = S(6.f), center = start + travel * v;
+    float th = S(4.f), center = start + travel * v;
     Rgba tr = u->th.dark ? rgba(1.f, 1.f, 1.f, .17f) : rgba(.14f, .18f, .26f, .17f);
     canvas_rrect(u->c, x, cy - th * .5f, ww, th, th * .5f, tr, tr, 0.f);
     canvas_rrect(u->c, x, cy - th * .5f, center - x, th, th * .5f, u->th.accent, u->th.accent, 0.f);
-    float knob_w = S(dragging ? 22.f : 19.f), knob_h = S(14.f);
+    float knob_w = S(dragging ? 30.f : 26.f), knob_h = S(dragging ? 18.f : 16.f);
     float kx = center - knob_w * .5f, ky = cy - knob_h * .5f;
     canvas_rrect_shadow(u->c, kx, ky, knob_w, knob_h, knob_h * .5f, S(2.5f), S(.8f), .22f);
     canvas_rrect(u->c, kx, ky, knob_w, knob_h, knob_h * .5f, rgb(1.f, 1.f, 1.f),
@@ -457,7 +457,7 @@ static float row_control_width(const Setting *s)
     if (is_wide(s)) return 0.f;
     if (is_edit(s)) return s->type == SET_TEXT ? 220.f : 140.f;
     if (is_font(s) || is_color(s) || is_display(s) || s->type == SET_ENUM) return 240.f;
-    if (s->type == SET_BOOL) return 40.f;
+    if (s->type == SET_BOOL) return 46.f;
     return 264.f;
 }
 
@@ -555,7 +555,7 @@ static void draw_row(int i, float bx, float y, float bw)
             w.act_anchor = a;
         }
     } else if (s->type == SET_BOOL) {
-        if (mac_switch(ID_CTRL0 + i, xr - S(40), cy, v >= 0.5f)) {
+        if (mac_switch(ID_CTRL0 + i, xr, cy, v >= 0.5f)) {
             setting_put(&cfg, s, v >= 0.5f ? 0.f : 1.f);
             apply(&cfg);
         }
@@ -675,7 +675,7 @@ static float draw_settings_box(float bx, float y, float bw, int part, const wcha
         if (n) ui_separator(&w.u, bx + S(14), ry, bw - S(28));
         ui_draw_text(w.u.c, L"Start " APP_NAME L" with Windows", bx + S(14), ry + S(20), px13(), FW_NORMAL, w.u.th.text, UI_LEFT, 0.f);
         bool on = app_startup_enabled();
-        if (mac_switch(ID_STARTUP, bx + bw - S(54), ry + S(20), on)) app_set_startup(!on);
+        if (mac_switch(ID_STARTUP, bx + bw - S(14), ry + S(20), on)) app_set_startup(!on);
     }
     if (sample) {
         if (n) ui_separator(&w.u, bx + S(14), ry, bw - S(28));
@@ -789,13 +789,23 @@ static float draw_apps(float bx, float y, float bw)
 }
 
 
-static const wchar_t *group_glyph(int g)
+static void group_icon(int group, float cx, float cy)
 {
-    static const wchar_t *const k[GROUP_COUNT] = {
-        GL_BRUSH, GL_DROP, GL_ZOOM, GL_SPARKLE, GL_POINTER, GL_ROWS, GL_W_SUNCLOUD,
-        GL_CORNERS, GL_APPS, GL_ROCKET, GL_CHART, GL_SEARCH
+    static const struct { const wchar_t *glyph; COLORREF color; } icons[GROUP_COUNT] = {
+        { GL_BRUSH, RGB(10, 132, 255) }, { GL_DROP, RGB(50, 173, 230) }, { GL_ZOOM, RGB(94, 92, 230) },
+        { GL_SPARKLE, RGB(175, 82, 222) }, { GL_POINTER, RGB(142, 142, 147) }, { GL_ROWS, RGB(72, 72, 74) },
+        { GL_W_SUNCLOUD, RGB(0, 145, 255) }, { GL_CORNERS, RGB(255, 149, 0) }, { GL_APPS, RGB(255, 55, 95) },
+        { GL_ROCKET, RGB(255, 69, 58) }, { GL_CHART, RGB(40, 180, 80) }, { GL_SEARCH, RGB(99, 99, 102) }
     };
-    return k[g];
+    Ui *u = &w.u;
+    COLORREF c = icons[group].color;
+    Rgba fill = rgb(GetRValue(c) / 255.f, GetGValue(c) / 255.f, GetBValue(c) / 255.f);
+    float side = S(22);
+    u->c->smooth = true;
+    canvas_rrect(u->c, cx - side * .5f, cy - side * .5f, side, side, S(8), fill,
+                 rgba(1.f, 1.f, 1.f, .14f), S(.75f));
+    u->c->smooth = false;
+    ui_draw_glyph(u->c, icons[group].glyph, cx, cy, (int)lroundf(S(14)), rgb(1.f, 1.f, 1.f));
 }
 
 static void traffic_light(int id, float cx, float cy, Rgba col, const wchar_t *glyph, bool group_hover, bool enabled)
@@ -845,8 +855,7 @@ static void draw_sidebar(float H)
         if (sel) {
             canvas_rrect(u->c, x, y, wdt, rh, S(10), tint, u->th.sep, fmaxf(1.f, S(0.75f)));
         } else if (inside) canvas_rrect(u->c, x, y, wdt, rh, S(10), u->th.hover, u->th.hover, 0.f);
-        ui_draw_glyph(u->c, group_glyph(g), x + S(22), y + rh * 0.5f, (int)lroundf(S(16)),
-                      sel ? u->th.accent : u->th.text2);
+        group_icon(g, x + S(20), y + rh * 0.5f);
         ui_draw_text(u->c, kGroupTitles[g], x + S(40), y + rh * 0.5f, px13(),
                      sel ? FW_SEMIBOLD : FW_NORMAL, u->th.text, UI_LEFT, wdt - S(50));
         outline(ID_SIDE0 + g, x, y, wdt, rh);
@@ -872,6 +881,9 @@ static void frame(void)
     u->c = &w.cv;
     u->s = w.s;
     ui_theme(&u->th, app.dark);
+    u->th.accent = app.dark ? rgb(0.04f, 0.52f, 1.f) : rgb(0.f, 0.48f, 1.f);
+    u->th.on_accent = rgb(1.f, 1.f, 1.f);
+    u->animate_controls = true;
     u->again = false;
     u->consumed = false;
     u->hot = 0;

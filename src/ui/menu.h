@@ -26,5 +26,7 @@ int menu_track_at(HMENU m, RECT anchor, int place);
 bool menu_confirm(HWND owner, Popup *parent, const wchar_t *glyph, const wchar_t *title,
                   const wchar_t *detail, const wchar_t *action);
 
+int menu_shutdown_minutes(Popup *parent, int def_minutes);
+
 #endif
 

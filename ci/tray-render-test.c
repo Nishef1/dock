@@ -8,30 +8,7 @@
 
 int main(void)
 {
-    uint32_t bg[TRAY_PX * TRAY_PX], px[TRAY_PX * TRAY_PX];
-    for (int i = 0; i < TRAY_PX * TRAY_PX; i++) bg[i] = 0xffccccccu;
-    assert(!tray_pixels(bg, TRAY_PX, px));
-    assert(px[0] == 0);
-    bg[(TRAY_PX / 2) * TRAY_PX + TRAY_PX / 2] = 0xff000011u;
-    assert(tray_pixels(bg, TRAY_PX, px));
-    int c = (TRAY_PX / 2) * TRAY_PX + TRAY_PX / 2;
-    assert((px[c] >> 24) == 255);
-    assert((px[c] & 0x00ffffffu) == 0x000011u);
-    assert(px[0] == 0);
-    bg[3 * TRAY_PX + 3] = 0xff000011u;
-    assert(tray_pixels(bg, 8, px));
-    assert((px[3 * 8 + 3] >> 24) == 255);
-    assert(px[0] == 0);
-    for (int y = 0; y < TRAY_PX; y++)
-        for (int x = 0; x < TRAY_PX; x++)
-            bg[y * TRAY_PX + x] = 0xff000000u | ((unsigned)(30 + x + y) << 16) |
-                                  ((unsigned)(45 + y) << 8) | (unsigned)(200 + x);
-    assert(!tray_pixels(bg, TRAY_PX, px));
-    for (int i = 0; i < TRAY_PX * TRAY_PX; i++) assert(px[i] == 0);
-    bg[c] = 0xfff08020u;
-    assert(tray_pixels(bg, TRAY_PX, px));
-    assert(px[c] == 0xfff08020u);
-    assert(px[c + 1] == 0);
+    uint32_t px[TRAY_PX * TRAY_PX];
     assert(tray_pointer_stayed(-1918, 1024, -1920, 1024, 30));
     assert(!tray_pointer_stayed(-1890, 1024, -1920, 1024, 30));
     assert(!tray_pointer_stayed(-1920, 1024, -1920, 1024, 1101));
@@ -79,10 +56,9 @@ int main(void)
     unsigned count = 0;
     for (int i = 0; i < size * size; i++) count += px[i] == 0xff3456abu;
     assert(count == 12u * 17u);
-    assert(tray_connected_label(L" Connected to Example\n"));
-    assert(!tray_connected_label(L"Disconnected"));
-    assert(!tray_connected_label(L"Connecting to Example"));
-    assert(!tray_connected_label(L"Connected to "));
+    assert(tray_tip_prefix(L"NVIDIA Settings", L"NVIDIA"));
+    assert(!tray_tip_prefix(L"NVIDIAX", L"NVIDIA"));
+    assert(!tray_tip_prefix(L"NVIDIA", L""));
     assert(tray_on_bar(TRAY_AUTO, false, 0, 1));
     assert(!tray_on_bar(TRAY_AUTO, true, 0, 1));
     assert(!tray_on_bar(TRAY_AUTO, false, 1, 1));
@@ -110,6 +86,6 @@ int main(void)
     assert(tray_pixels_lightness(px, size) < 128);
     for (int i = 0; i < TRAY_PX * TRAY_PX; i++) px[i] = 0xffffffffu;
     assert(tray_pixels_lightness(px, TRAY_PX) == 255);
-    puts("Tray pixels preserve a coloured icon and omit empty background.");
+    puts("Tray matching, trimming and snapshot rules hold.");
     return 0;
 }

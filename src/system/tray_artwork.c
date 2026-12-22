@@ -1,4 +1,5 @@
 #include "tray_artwork.h"
+#include "tray_host.h"
 #include "tray_input.h"
 #include "shell/shell.h"
 #include <shellapi.h>
@@ -164,6 +165,55 @@ static bool decode_icon(IWICImagingFactory *wic, BYTE *png, DWORD bytes, TrayMir
     return ok;
 }
 
+static bool same_snapshot(HKEY root, const wchar_t *a, const wchar_t *b)
+{
+    DWORD size_a = 0, size_b = 0;
+    if (RegGetValueW(root, a, L"IconSnapshot", RRF_RT_REG_BINARY, NULL, NULL, &size_a) != ERROR_SUCCESS ||
+        RegGetValueW(root, b, L"IconSnapshot", RRF_RT_REG_BINARY, NULL, NULL, &size_b) != ERROR_SUCCESS ||
+        !size_a || size_a != size_b || size_a > MAX_ICON_PNG) return false;
+    BYTE *png_a = malloc(size_a), *png_b = malloc(size_b);
+    bool same = false;
+    if (png_a && png_b &&
+        RegGetValueW(root, a, L"IconSnapshot", RRF_RT_REG_BINARY, NULL, png_a, &size_a) == ERROR_SUCCESS &&
+        RegGetValueW(root, b, L"IconSnapshot", RRF_RT_REG_BINARY, NULL, png_b, &size_b) == ERROR_SUCCESS)
+        same = !memcmp(png_a, png_b, size_a);
+    free(png_a);
+    free(png_b);
+    return same;
+}
+
+typedef struct HostKey {
+    bool valid;
+    GUID guid;
+    UINT uid;
+    wchar_t path[PATH_CAP];
+} HostKey;
+
+static void read_host_key(uint32_t source, HostKey *out)
+{
+    HWND owner;
+    out->valid = tray_host_identity(source, &owner, &out->uid, &out->guid);
+    if (out->valid) window_process_path(owner, out->path, PATH_CAP);
+}
+
+static void read_registry_identity(HKEY key, GUID *guid, UINT *uid)
+{
+    wchar_t text[40];
+    DWORD bytes = sizeof text;
+    if (RegGetValueW(key, NULL, L"IconGuid", RRF_RT_REG_SZ, NULL, text, &bytes) != ERROR_SUCCESS ||
+        FAILED(CLSIDFromString(text, guid))) *guid = GUID_NULL;
+    bytes = sizeof *uid;
+    if (RegGetValueW(key, NULL, L"UID", RRF_RT_REG_DWORD, NULL, uid, &bytes) != ERROR_SUCCESS) *uid = 0;
+}
+
+static bool host_key_matches(const HostKey *host, const GUID *guid, UINT uid, const wchar_t *path)
+{
+    if (!host->valid) return false;
+    if (!IsEqualGUID(&host->guid, &GUID_NULL)) return IsEqualGUID(&host->guid, guid);
+    return IsEqualGUID(guid, &GUID_NULL) && host->uid == uid && path[0] &&
+           !_wcsicmp(normal_path(host->path), normal_path(path));
+}
+
 int tray_cached_artwork(TrayMirrorEntry *entries, int count)
 {
     HKEY root;
@@ -172,8 +222,9 @@ int tray_cached_artwork(TrayMirrorEntry *entries, int count)
     TrayOwners *owners = calloc(1, sizeof *owners);
     unsigned matches[TRAY_MIRROR_MAX] = {0};
     int loaded = 0;
-    bool hidden = false;
-    for (int i = 0; i < count; i++) hidden |= entries[i].hidden;
+    HostKey hosted[TRAY_MIRROR_MAX] = {0};
+    for (int i = 0; i < count; i++)
+        if (entries[i].hidden) read_host_key(entries[i].source, &hosted[i]);
     if (owners) for (DWORD i = 0; i < 512; i++) {
         wchar_t key_name[64];
         DWORD chars = ARRAYSIZE(key_name);
@@ -181,20 +232,18 @@ int tray_cached_artwork(TrayMirrorEntry *entries, int count)
         HKEY key;
         if (RegOpenKeyExW(root, key_name, 0, KEY_QUERY_VALUE, &key) != ERROR_SUCCESS) continue;
         RECT rect;
-        wchar_t path[PATH_CAP], tip[96] = {0};
-        DWORD bytes = sizeof tip;
-        if (hidden) RegGetValueW(key, NULL, L"InitialTooltip", RRF_RT_REG_SZ | RRF_ZEROONFAILURE, NULL, tip, &bytes);
+        wchar_t path[PATH_CAP];
         if (!registry_path(key, path)) path[0] = 0;
         bool found = icon_location(key, owners, path, &rect);
+        GUID guid = GUID_NULL;
+        UINT uid = 0;
+        read_registry_identity(key, &guid, &uid);
         RegCloseKey(key);
-        wchar_t *base = PathFindFileNameW(path);
-        PathRemoveExtensionW(base);
-        bool windscribe = !_wcsicmp(base, L"Windscribe");
         int match = -1;
         for (int j = 0; j < count; j++) {
             RECT b = entries[j].bounds;
             if (entries[j].hidden) {
-                if (!entries[j].name[0] || (_wcsicmp(entries[j].name, tip) && _wcsicmp(entries[j].name, base))) continue;
+                if (!host_key_matches(&hosted[j], &guid, uid, path)) continue;
             } else if (!found || !tray_axis_matches(rect.left, rect.right, b.left, b.right) ||
                        !tray_axis_matches(rect.top, rect.bottom, b.top, b.bottom)) continue;
             if (match >= 0) { match = -1; break; }
@@ -203,11 +252,36 @@ int tray_cached_artwork(TrayMirrorEntry *entries, int count)
         if (match >= 0) {
             if (++matches[match] == 1) wcscpy(entries[match].key, key_name);
             else entries[match].key[0] = 0;
-            entries[match].windscribe_connected = matches[match] == 1 && !entries[match].hidden && windscribe &&
-                                                  tray_connected_label(entries[match].name);
         }
     }
     free(owners);
+    for (int i = 0; i < count; i++) {
+        if (entries[i].hidden || matches[i] || !entries[i].name[0]) continue;
+        wchar_t pick[64] = {0};
+        bool same = true;
+        for (DWORD k = 0; k < 512; k++) {
+            wchar_t key_name[64];
+            DWORD chars = ARRAYSIZE(key_name);
+            if (RegEnumKeyExW(root, k, key_name, &chars, NULL, NULL, NULL, NULL) != ERROR_SUCCESS) break;
+            bool used = false;
+            for (int j = 0; j < count; j++)
+                if (entries[j].key[0] && !_wcsicmp(entries[j].key, key_name)) { used = true; break; }
+            if (used) continue;
+            HKEY key;
+            if (RegOpenKeyExW(root, key_name, 0, KEY_QUERY_VALUE, &key) != ERROR_SUCCESS) continue;
+            wchar_t tip[96] = {0};
+            DWORD bytes = sizeof tip;
+            RegGetValueW(key, NULL, L"InitialTooltip", RRF_RT_REG_SZ | RRF_ZEROONFAILURE, NULL, tip, &bytes);
+            bool hit = tray_tip_prefix(entries[i].name, tip);
+            RegCloseKey(key);
+            if (!hit) continue;
+            if (!pick[0]) wcscpy(pick, key_name);
+            else if (!same_snapshot(root, pick, key_name)) { same = false; break; }
+        }
+        if (!same || !pick[0]) continue;
+        wcscpy(entries[i].key, pick);
+        matches[i] = 1;
+    }
     IWICImagingFactory *wic = NULL;
     for (int i = 0; i < count; i++) {
         if (entries[i].has_pixels || matches[i] != 1) continue;

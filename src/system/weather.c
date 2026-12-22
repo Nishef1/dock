@@ -91,24 +91,14 @@ static int weekday(const char *iso)
 
 typedef struct WxJob { float lat, lon; bool f; LONG gen; } WxJob;
 
-static DWORD WINAPI weather_thread(void *arg)
-{
-    WxJob job = *(WxJob *)arg;
-    free(arg);
-    wchar_t path[600], err[96] = L"";
-    swprintf(path, 600,
-        L"/v1/forecast?latitude=%.4f&longitude=%.4f"
-        L"&current=temperature_2m,apparent_temperature,relative_humidity_2m,is_day,weather_code,wind_speed_10m"
-        L"&hourly=temperature_2m,weather_code,is_day&forecast_hours=7"
-        L"&daily=weather_code,temperature_2m_max,temperature_2m_min&forecast_days=7&timezone=auto%ls",
-        job.lat, job.lon, job.f ? L"&temperature_unit=fahrenheit&wind_speed_unit=mph" : L"");
-    char *body = https_get(L"api.open-meteo.com", path, err, 96);
-    trace("weather: forecast %s%ls", body ? "received" : "failed: ", body ? L"" : err);
+#define WEATHER_CACHE L"weather.json"
+#define WEATHER_CACHE_AGE (6ull * 60u * 60u * 10000000u)
 
+static Weather parse_forecast(const char *body)
+{
     Weather w;
     memset(&w, 0, sizeof w);
     cJSON *root = body ? cJSON_Parse(body) : NULL;
-    free(body);
     const cJSON *cur = root ? cJSON_GetObjectItemCaseSensitive(root, "current") : NULL;
     if (cur) {
         w.valid    = true;
@@ -150,17 +140,83 @@ static DWORD WINAPI weather_thread(void *arg)
                 o->tmin = (float)num_at(lo, i, 0);
             }
         }
-    } else if (!err[0]) {
-        wcscpy(err, L"Couldn't read the forecast");
     }
     cJSON_Delete(root);
+    return w;
+}
+
+static void show_cached(const char *key, LONG gen)
+{
+    wchar_t path[PATH_CAP];
+    FILETIME written, now;
+    if (!app_data_path(WEATHER_CACHE, path) || !file_time(path, &written)) return;
+    GetSystemTimeAsFileTime(&now);
+    ULARGE_INTEGER from = {.LowPart = written.dwLowDateTime, .HighPart = written.dwHighDateTime};
+    ULARGE_INTEGER to = {.LowPart = now.dwLowDateTime, .HighPart = now.dwHighDateTime};
+    if (to.QuadPart - from.QuadPart > WEATHER_CACHE_AGE) return;
+    int len = 0;
+    char *text = file_read(path, &len);
+    size_t head = strlen(key);
+    if (text && !strncmp(text, key, head) && text[head] == '\n') {
+        Weather w = parse_forecast(text + head + 1);
+        EnterCriticalSection(&lock);
+        bool show = w.valid && gen == wx_gen && !wx.valid;
+        if (show) {
+            w.loading = true;
+            wx = w;
+        }
+        LeaveCriticalSection(&lock);
+        if (show) system_changed();
+    }
+    free(text);
+}
+
+static void save_cached(const char *key, const char *body)
+{
+    wchar_t folder[PATH_CAP], path[PATH_CAP];
+    if (!app_data_path(NULL, folder) || !app_data_path(WEATHER_CACHE, path)) return;
+    CreateDirectoryW(folder, NULL);
+    size_t size = strlen(key) + strlen(body) + 2;
+    char *text = malloc(size);
+    if (!text) return;
+    int len = snprintf(text, size, "%s\n%s", key, body);
+    if (len > 0) file_write(path, text, len);
+    free(text);
+}
+
+static DWORD WINAPI weather_thread(void *arg)
+{
+    WxJob job = *(WxJob *)arg;
+    free(arg);
+    wchar_t path[600], err[96] = L"";
+    swprintf(path, 600,
+        L"/v1/forecast?latitude=%.4f&longitude=%.4f"
+        L"&current=temperature_2m,apparent_temperature,relative_humidity_2m,is_day,weather_code,wind_speed_10m"
+        L"&hourly=temperature_2m,weather_code,is_day&forecast_hours=7"
+        L"&daily=weather_code,temperature_2m_max,temperature_2m_min&forecast_days=7&timezone=auto%ls",
+        job.lat, job.lon, job.f ? L"&temperature_unit=fahrenheit&wind_speed_unit=mph" : L"");
+    char key[600];
+    WideCharToMultiByte(CP_UTF8, 0, path, -1, key, sizeof key, NULL, NULL);
+    Weather current;
+    weather_get(&current);
+    if (!current.valid) show_cached(key, job.gen);
+    char *body = https_get(L"api.open-meteo.com", path, err, 96);
+    trace("weather: forecast %s%ls", body ? "received" : "failed: ", body ? L"" : err);
+
+    Weather w = parse_forecast(body);
+    if (!w.valid && !err[0]) wcscpy(err, L"Couldn't read the forecast");
 
     EnterCriticalSection(&lock);
     if (job.gen == wx_gen) {
-        if (w.valid) { w.when = GetTickCount64(); wx = w; }
+        if (w.valid) {
+            w.when = GetTickCount64();
+            wx = w;
+            save_cached(key, body);
+        }
         else { wx.loading = false; wcscpy(wx.error, err); }
     }
     LeaveCriticalSection(&lock);
+    free(body);
     system_changed();
     return 0;
 }

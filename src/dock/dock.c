@@ -1,5 +1,6 @@
 #include "dock.h"
 #include "system/system.h"
+#include "system/tray_host.h"
 #include "hide_policy.h"
 #include "bin_model.h"
 #include <dwmapi.h>
@@ -67,8 +68,6 @@ typedef struct Theme {
 
 static struct {
     HWND   hwnd, backdrop;
-    IconMips windscribe;
-    Image windscribe_source;
     Item   items[APP_MAX_ITEMS];
     int    count;
     Canvas cv;
@@ -767,7 +766,7 @@ static void place_backdrop(float x, float y, float w, float h, bool show)
     int H = (int)lroundf(h) - 2;
     bool resized = W != d.bd_w || H != d.bd_h;
     if (resized) {
-        int dm = (int)(d.radius * 2.f) - 2;
+        int dm = (int)(d.radius * 1.1f) - 2;
         if (dm < 0) dm = 0;
         HRGN rgn = CreateRoundRectRgn(0, 0, W + 1, H + 1, dm, dm);
         SetWindowRgn(d.backdrop, rgn, FALSE);
@@ -798,7 +797,7 @@ static void capture_background(bool first_frame)
     if (before != style()) update_theme();
 }
 
-static void draw_shelf(Canvas *c, float x, float y, float w, float h)
+static void paint_shelf(Canvas *c, float x, float y, float w, float h)
 {
     const Theme *t = &d.theme;
     float s = d.scale;
@@ -820,6 +819,13 @@ static void draw_shelf(Canvas *c, float x, float y, float w, float h)
     }
 }
 
+static void draw_shelf(Canvas *c, float x, float y, float w, float h)
+{
+    c->smooth = true;
+    paint_shelf(c, x, y, w, h);
+    c->smooth = false;
+}
+
 
 static void icon_rect(const Slot *s, const Item *it, float v_base, float *x, float *y)
 {
@@ -829,33 +835,10 @@ static void icon_rect(const Slot *s, const Item *it, float v_base, float *x, flo
     to_canvas(u, v, s->size, s->size, x, y, &w, &h);
 }
 
-static void update_windscribe_icon(void)
-{
-    icon_free(&d.windscribe);
-    if (d.windscribe_source.px && cfg()->icon_tiles)
-        make_icon_tile(&d.windscribe, &d.windscribe_source);
-    d.dirty = true;
-}
-
-void dock_windscribe_changed(const Image *icon)
-{
-    Image *source = &d.windscribe_source;
-    if (!icon && !source->px) return;
-    if (icon && source->px && icon->w == source->w && icon->h == source->h &&
-        !memcmp(icon->px, source->px, (size_t)icon->w * icon->h * sizeof *icon->px)) return;
-    image_free(source);
-    if (icon && image_alloc(source, icon->w, icon->h))
-        memcpy(source->px, icon->px, (size_t)icon->w * icon->h * sizeof *icon->px);
-    update_windscribe_icon();
-}
-
 static void draw_icon(Canvas *c, const Item *it, float x, float y, float size, float alpha, float bright)
 {
     const IconMips *art = &it->icon;
-    if (d.windscribe_source.px && !it->icon_file[0] &&
-        !_wcsicmp(PathFindFileNameW(it->match_exe[0] ? it->match_exe : it->path), L"Windscribe.exe"))
-        art = &d.windscribe;
-    const Image *img = art == &d.windscribe && !art->levels ? &d.windscribe_source : icon_pick(art, size);
+    const Image *img = icon_pick(art, size);
     if (img && cfg()->icon_shadow && art->shadow.px) {
         float pad = art->shadow_pad * size;
         canvas_image(c, &art->shadow, x - pad, y - pad + size * 0.045f, size + 2.f * pad,
@@ -869,6 +852,19 @@ static void draw_icon(Canvas *c, const Item *it, float x, float y, float size, f
     if (!img)
         ui_draw_glyph(c, GL_APPWINDOW, x + size * 0.5f, y + size * 0.5f, (int)roundf(size * 0.49f),
                       (Rgba){1.f, 1.f, 1.f, alpha});
+}
+
+static void draw_overlay(Canvas *c, const Item *it, float x, float y, float size, float alpha)
+{
+    uint32_t px[TRAY_PX * TRAY_PX];
+    for (int i = 0; i < it->nwin; i++) {
+        int side = tray_host_overlay(it->wins[i], px);
+        if (!side) continue;
+        Image image = {side, side, px};
+        float badge = roundf(size * 0.5f);
+        canvas_image(c, &image, x + size - badge, y + size - badge, badge, alpha, 1.f);
+        return;
+    }
 }
 
 static bool has_windows(int idx);
@@ -966,6 +962,7 @@ static void render(void)
             if (!(d.dragging && sl->item == d.drag_item)) {
                 float bright = (d.pressed == sl->item && d.hot == sl->item && !d.dragging) ? 0.72f : 1.f;
                 draw_icon(c, it, ix, iy, sl->size, sl->presence, bright);
+                draw_overlay(c, it, ix, iy, sl->size, sl->presence);
             }
 
             if (cfg()->indicators && it->nwin > 0) {
@@ -1093,6 +1090,22 @@ static void dock_edge_update(void)
     }
 }
 
+static RECT shelf_rect(void)
+{
+    float x, y, w, h, length = fminf(d.rest_w, d.along);
+    to_canvas((d.along - length)*0.5f, d.margin, length, d.shelf_h, &x, &y, &w, &h);
+    return (RECT){d.win_x + (LONG)floorf(x), d.win_y + (LONG)floorf(y),
+                  d.win_x + (LONG)ceilf(x+w), d.win_y + (LONG)ceilf(y+h)};
+}
+
+bool dock_bottom_shelf(RECT *out)
+{
+    if (!d.hwnd || vertical() || d.rest_w <= 0.f) return false;
+    *out = shelf_rect();
+    out->top -= (LONG)ceilf(d.M - d.B);
+    return true;
+}
+
 static bool foreground_overlaps(HWND fg)
 {
     if (!fg || fg == GetShellWindow() || fg == GetDesktopWindow() || app_owns(fg) ||
@@ -1106,10 +1119,8 @@ static bool foreground_overlaps(HWND fg)
     RECT r;
     if (FAILED(DwmGetWindowAttribute(fg, DWMWA_EXTENDED_FRAME_BOUNDS, &r, sizeof r)) && !GetWindowRect(fg, &r))
         return false;
-    float x, y, w, h, length = fminf(d.rest_w, d.along);
-    to_canvas((d.along - length)*0.5f, d.margin, length, d.shelf_h, &x, &y, &w, &h);
-    HideRect visible = {d.win_x + (long)floorf(x), d.win_y + (long)floorf(y),
-                        d.win_x + (long)ceilf(x+w), d.win_y + (long)ceilf(y+h)};
+    RECT shelf = shelf_rect();
+    HideRect visible = {shelf.left, shelf.top, shelf.right, shelf.bottom};
     long threshold = (long)fmaxf(1.f, roundf((d.overlaps_active ? 1.f : 2.f)*d.scale));
     return hide_intersects(visible, (HideRect){r.left,r.top,r.right,r.bottom}, threshold);
 }
@@ -2271,6 +2282,11 @@ static LRESULT CALLBACK dock_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     }
 
     switch (msg) {
+    case WM_DOCK_OVERLAY:
+        d.dirty = true;
+        app_wake();
+        return 0;
+
     case WM_MOUSEACTIVATE:
         return MA_NOACTIVATE;
 
@@ -2486,6 +2502,8 @@ bool dock_sliding(void)
     return d.hwnd && (d.hide_amt != d.hide_target || fabsf(d.hide_vel) >= 0.02f);
 }
 
+bool dock_animating(void) { return d.animating; }
+
 bool dock_frame(float dt)
 {
     if (!d.hwnd) return false;
@@ -2537,7 +2555,6 @@ void dock_apply(bool apps_changed)
     if (apps_changed) rebuild_items();
     if (last_tiles != (int)cfg()->icon_tiles) {
         last_tiles = (int)cfg()->icon_tiles;
-        update_windscribe_icon();
         d.icon_px = 0;
     }
     if (cfg()->style != last_style) {
@@ -2610,8 +2627,6 @@ bool dock_create(void)
 
 void dock_destroy(void)
 {
-    image_free(&d.windscribe_source);
-    icon_free(&d.windscribe);
     if (!d.hwnd) return;
     watch_bin(false);
     appbar_remove();
