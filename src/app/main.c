@@ -2,6 +2,7 @@
 #include "system/ai_usage.h"
 #include "ui/ui.h"
 #include "render/font.h"
+#include "render/glass.h"
 #include "app.h"
 #include "frame_probe_model.h"
 #include "core/platform.h"
@@ -42,6 +43,7 @@ static struct {
     bool          taskbar_owns_autohide, taskbar_override;
     HANDLE        taskbar_guard, taskbar_stop;
     bool          background_pending, overlap_pending;
+    UINT          glass_timer_ms;
     FILETIME      cfg_time;
     wchar_t       cfg_dir[MAX_PATH];
     HANDLE        dir_change;
@@ -202,13 +204,25 @@ static bool load_config(void)
     return true;
 }
 
+enum { GLASS_STILL_CAPTURES = 10, GLASS_STILL_SLOWDOWN = 4, GLASS_STILL_LIMIT_MS = 2000 };
+
+static UINT glass_period(void)
+{
+    UINT base = (UINT)app.cfg.glass_refresh;
+    if (glass_still_captures() < GLASS_STILL_CAPTURES) return base;
+    UINT slow = base * GLASS_STILL_SLOWDOWN;
+    if (slow > GLASS_STILL_LIMIT_MS) slow = GLASS_STILL_LIMIT_MS;
+    return slow > base ? slow : base;
+}
+
 static void restart_glass_timer(void)
 {
     bool glass = app.cfg.style == STYLE_GLASS || app.cfg.style == STYLE_FROSTED ||
                  (app.cfg.mb_enabled && (app.cfg.mb_style == STYLE_GLASS || app.cfg.mb_style == STYLE_FROSTED));
-    if (app.transparency && glass && app.cfg.glass_refresh >= 50.f)
-        SetTimer(m.wnd, T_GLASS, (UINT)app.cfg.glass_refresh, NULL);
-    else
+    if (app.transparency && glass && app.cfg.glass_refresh >= 50.f) {
+        m.glass_timer_ms = (UINT)app.cfg.glass_refresh;
+        SetTimer(m.wnd, T_GLASS, m.glass_timer_ms, NULL);
+    } else
         KillTimer(m.wnd, T_GLASS);
 }
 
@@ -773,8 +787,14 @@ static LRESULT CALLBACK app_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             check_fullscreen();
         }
         else if (wp == T_BACKGROUND || wp == T_GLASS) {
-            if (wp == T_BACKGROUND) m.background_pending = false;
-            else if (m.background_pending || dock_animating()) return 0;
+            if (wp == T_BACKGROUND) {
+                m.background_pending = false;
+                if (m.glass_timer_ms > (UINT)app.cfg.glass_refresh) restart_glass_timer();
+            } else if (m.background_pending || dock_animating()) return 0;
+            else if (glass_period() != m.glass_timer_ms) {
+                m.glass_timer_ms = glass_period();
+                SetTimer(m.wnd, T_GLASS, m.glass_timer_ms, NULL);
+            }
             dock_background_changed();
             menubar_background_changed();
         }

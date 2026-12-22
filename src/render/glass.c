@@ -14,6 +14,10 @@ void glass_free(Glass *g)
     memset(g, 0, sizeof *g);
 }
 
+static unsigned still_captures;
+
+unsigned glass_still_captures(void) { return still_captures; }
+
 static bool ensure_dib(Glass *g, int w, int h)
 {
     if (g->bmp && g->bw == w && g->bh == h) return true;
@@ -105,6 +109,7 @@ bool glass_capture_reduced(Glass *g, RECT rc, int blur_px, const HWND *exclude, 
     for (size_t i = 0; i < n; i += 13) sum = (sum ^ (px[i] & 0xFFFFFFu)) * 16777619u;
     bool same = g->src.px && g->src.w == w && g->src.h == h && sum == g->sum &&
                 blur_px == g->blur && EqualRect(&rc, &g->rc);
+    still_captures = same ? still_captures + 1 : 0;
     if (same) {
         if (captured) trace("glass timing: capture=%llu us unchanged buffer=%dx%d",
                             (unsigned long long)(captured - capture_started), w, h);
