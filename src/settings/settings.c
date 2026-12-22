@@ -1367,8 +1367,8 @@ static LRESULT CALLBACK settings_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         u->my = (float)GET_Y_LPARAM(lp);
         u->down = false;
         u->released = true;
-        step();
         if (GetCapture() == h) ReleaseCapture();
+        step();
         return 0;
     case WM_CANCELMODE:
     case WM_CAPTURECHANGED:
@@ -1499,7 +1499,7 @@ void settings_open(void)
 {
     if (w.wnd) {
         if (IsIconic(w.wnd)) ShowWindow(w.wnd, SW_RESTORE);
-        SetWindowPos(w.wnd, HWND_TOPMOST, 0, 0, 0, 0,
+        SetWindowPos(w.wnd, HWND_TOP, 0, 0, 0, 0,
                      SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
         SetForegroundWindow(w.wnd);
         return;
@@ -1526,7 +1526,7 @@ void settings_open(void)
     DWORD style = WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_THICKFRAME | WS_CLIPCHILDREN;
     w.u.mx = w.u.my = -1e6f;
     w.app_sel = 0;
-    w.wnd = CreateWindowExW(WS_EX_APPWINDOW | WS_EX_TOPMOST, L"LiteDockSettings", APP_NAME L" Settings", style,
+    w.wnd = CreateWindowExW(WS_EX_APPWINDOW, L"LiteDockSettings", APP_NAME L" Settings", style,
                             (work.left + work.right - ww) / 2, (work.top + work.bottom - wh) / 2, ww, wh,
                             NULL, NULL, app.inst, NULL);
     if (!w.wnd) return;
