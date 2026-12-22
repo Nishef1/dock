@@ -445,6 +445,30 @@ static float metric_width(const wchar_t *text)
     return ceilf(ui_text_w(text, stats_font(), FW_SEMIBOLD));
 }
 
+static float reserved_width(const wchar_t *text, const wchar_t *widest, const wchar_t *other)
+{
+    return fmaxf(metric_width(text), fmaxf(metric_width(widest), metric_width(other)));
+}
+
+static float percent_width(const wchar_t *text) { return reserved_width(text, L"100%", L"88%"); }
+
+static float temperature_width(const wchar_t *text) { return reserved_width(text, L"100\x00B0" L"C", L"88\x00B0" L"C"); }
+
+static float network_width(bool upload, const wchar_t *text)
+{
+    bool total = cfg()->st_net_mode == 1;
+    if (upload) return reserved_width(text, total ? L"\x2191 888 GB" : L"\x2191 888.8 MB/s",
+                                      total ? L"\x2191 8.8 GB" : L"\x2191 888 KB/s");
+    return reserved_width(text, total ? L"\x2193 888 GB" : L"\x2193 888.8 MB/s",
+                          total ? L"\x2193 8.8 GB" : L"\x2193 888 KB/s");
+}
+
+static float amount_width(int kind, const wchar_t *text)
+{
+    if (kind == STAT_CPU) return reserved_width(text, L"88.8 cores", L"8.8 cores");
+    return reserved_width(text, L"888 GB", L"8.8 GB");
+}
+
 static Rgba metric_color(int k, float value, Rgba fallback)
 {
     COLORREF color;
@@ -468,7 +492,7 @@ static float gpu_percent_width(int style)
 {
     wchar_t text[8];
     stats_percent(STAT_GPU, text);
-    return metric_width(text) + ((style & USAGE_METER) ? 7.f*b.s : 0.f);
+    return percent_width(text) + ((style & USAGE_METER) ? 7.f*b.s : 0.f);
 }
 
 static float gpu_metrics_width(int style, bool compact)
@@ -476,7 +500,7 @@ static float gpu_metrics_width(int style, bool compact)
     float percent = cfg()->st_gpu ? gpu_percent_width(style) : 0.f;
     wchar_t text[16];
     gpu_temperature(text);
-    float temp = compact ? 0.f : metric_width(text);
+    float temp = compact ? 0.f : temperature_width(text);
     return menu_bar_pair_width(percent, temp, 6.f*b.s);
 }
 
@@ -508,20 +532,20 @@ static float stats_width(int kind, bool compact)
     wchar_t text[32];
     if (kind == ST_NETWORK) {
         network_label(false, text);
-        float down = metric_width(text);
+        float down = network_width(false, text);
         if (!compact) network_label(true, text);
-        return menu_bar_pair_width(down, compact ? 0.f : metric_width(text), 6.f*s);
+        return menu_bar_pair_width(down, compact ? 0.f : network_width(true, text), 6.f*s);
     }
     float w = stats_marker_width(kind);
     int style = usage_style(kind);
     if (style & USAGE_BAR) w += 8.f * s;
     if (!gpu_temp_on(kind) && (style & (USAGE_PCT | USAGE_METER))) {
         stats_percent(kind, text);
-        w += metric_width(text) + (style == USAGE_METER ? 8.f : 1.f) * s;
+        w += percent_width(text) + (style == USAGE_METER ? 8.f : 1.f) * s;
     }
     if (style & USAGE_AMOUNT) {
         metric_amount(kind, text, ARRAYSIZE(text));
-        w += metric_width(text) + 2.f * s;
+        w += amount_width(kind, text) + 2.f * s;
     }
     if (style & USAGE_GRAPH) w += 30.f * s;
     if (gpu_temp_on(kind)) w += gpu_metrics_width(style, compact);
@@ -559,7 +583,7 @@ static void draw_stats_item(Canvas *c, const El *e, float H, Rgba text)
         if (!gpu_temp_on(kind) && (style & (USAGE_PCT | USAGE_METER))) {
             wchar_t t[8];
             stats_percent(kind, t);
-            float tw = metric_width(t);
+            float tw = percent_width(t);
             if (style == USAGE_METER) {
                 float mw = tw + 7.f * s;
                 Rgba track = text, fill = lc;
@@ -577,7 +601,7 @@ static void draw_stats_item(Canvas *c, const El *e, float H, Rgba text)
         if (style & USAGE_AMOUNT) {
             wchar_t amount[24];
             metric_amount(kind, amount, ARRAYSIZE(amount));
-            float w = metric_width(amount);
+            float w = amount_width(kind, amount);
             ui_draw_text(c, amount, x, cy, text_px, FW_SEMIBOLD, number, UI_LEFT, w);
             x += w + 2.f * s;
         }
@@ -610,11 +634,11 @@ static void draw_stats_item(Canvas *c, const El *e, float H, Rgba text)
         wchar_t l1[32], l2[32];
         network_label(false, l2);
         network_label(true, l1);
-        float down_w = metric_width(l2);
+        float down_w = network_width(false, l2);
         Rgba cc = metric_color(4, -1.f, text);
         ui_draw_text(c, l2, x, cy, text_px, FW_SEMIBOLD, cc, UI_LEFT, down_w);
         if (!e->compact)
-            ui_draw_text(c, l1, x + down_w + 6.f*s, cy, text_px, FW_SEMIBOLD, cc, UI_LEFT, metric_width(l1));
+            ui_draw_text(c, l1, x + down_w + 6.f*s, cy, text_px, FW_SEMIBOLD, cc, UI_LEFT, network_width(true, l1));
 
     }
 }
@@ -1305,8 +1329,32 @@ static bool band_dark(bool captured, float left, float right)
     return sum < 24.f * 126.f;
 }
 
+static void draw_glass_surface(Canvas *c, int style, bool dark, float x, float y, float w, float h, float r)
+{
+    float s = b.s;
+    if (bar_has_glass()) {
+        GlassParams p = appearance_glass(SURFACE_MENUBAR, style, dark, s, cfg()->tint,
+                                         cfg()->refraction, cfg()->highlight);
+        glass_rrect(c, &b.glass, b.win_x, b.win_y, x, y, w, h, r, &p);
+    } else {
+        float tint = appearance_fraction(cfg()->tint);
+        Rgba fill = dark ? (Rgba){0.075f, 0.085f, 0.115f, 0.73f + tint * 0.27f}
+                         : (Rgba){0.96f, 0.98f, 1.f, 0.72f + tint * 0.28f};
+        Rgba edge = {1.f, 1.f, 1.f, appearance_fraction(cfg()->highlight) * 0.45f};
+        canvas_rrect(c, x, y, w, h, r, fill, edge, s);
+    }
+}
+
 static void draw_glass_bands(Canvas *c, int style, bool dark[3])
 {
+    if (cfg()->mb_shape) {
+        float bleed = 4.f * b.s;
+        bool whole = band_dark(bar_has_glass(), 0.f, (float)b.win_w);
+        dark[0] = dark[1] = dark[2] = whole;
+        draw_glass_surface(c, style, whole, -bleed, -bleed, (float)b.win_w + 2.f * bleed,
+                           (float)b.win_h + bleed, 0.f);
+        return;
+    }
     float left[3] = {(float)b.win_w, (float)b.win_w, (float)b.win_w};
     float right[3] = {0};
     for (int i = 0; i < b.nel; i++) {
@@ -1323,17 +1371,7 @@ static void draw_glass_bands(Canvas *c, int style, bool dark[3])
         float x = left[i] - pad, w = right[i] - x + pad, r = h * 0.5f;
         dark[i] = band_dark(captured, left[i], right[i]);
         canvas_rrect_shadow(c, x, y, w, h, r, 3.f * s, s, 0.22f);
-        if (captured) {
-            GlassParams p = appearance_glass(SURFACE_MENUBAR, style, dark[i], s, cfg()->tint,
-                                             cfg()->refraction, cfg()->highlight);
-            glass_rrect(c, &b.glass, b.win_x, b.win_y, x, y, w, h, r, &p);
-        } else {
-            float tint = appearance_fraction(cfg()->tint);
-            Rgba fill = dark[i] ? (Rgba){0.075f, 0.085f, 0.115f, 0.73f + tint * 0.27f}
-                                : (Rgba){0.96f, 0.98f, 1.f, 0.72f + tint * 0.28f};
-            Rgba edge = {1.f, 1.f, 1.f, appearance_fraction(cfg()->highlight) * 0.45f};
-            canvas_rrect(c, x, y, w, h, r, fill, edge, s);
-        }
+        draw_glass_surface(c, style, dark[i], x, y, w, h, r);
     }
 }
 

@@ -87,6 +87,8 @@ const Setting kSettings[] = {
     { "menubar", "height",          NULL,            SET_FLOAT, OFF(mb_height),          30,   20,   48,   1,  "px", NULL, NULL, L"Height", GROUP_MENUBAR },
     { "menubar", "style", NULL, SET_ENUM, OFF(mb_style), 0, 0, 5, 1, "",
       "glass|frosted|blur|acrylic|solid|clear", L"Liquid Glass|Frosted glass|Windows blur|Windows acrylic|Solid|Clear", L"Style", GROUP_MENUBAR },
+    { "menubar", "shape", NULL, SET_ENUM, OFF(mb_shape), 0, 0, 1, 1, "",
+      "islands|full", L"Separate islands|One full-width bar", L"Glass shape", GROUP_MENUBAR },
     { "menubar", "contrast", NULL, SET_ENUM, OFF(mb_contrast), 0, 0, 2, 1, "",
       "auto|light|dark", L"Automatic|Light icons and text|Dark icons and text", L"Icon and text contrast", GROUP_MENUBAR },
     { "menubar", "spacing", NULL, SET_FLOAT, OFF(mb_gap), 8, 3, 16, 1, "px", NULL, NULL, L"Menu bar item spacing", GROUP_MENUBAR },

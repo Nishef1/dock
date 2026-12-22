@@ -29,7 +29,7 @@ typedef struct Config {
     bool notice_sound;
     bool  mb_enabled, mb_seconds, mb_date, mb_battery, mb_app_menus, mb_accessory_battery;
     float mb_height;
-    int   mb_style, mb_calendar, mb_date_format, mb_clock_mode, mb_date_digits, mb_contrast, calendar_grid;
+    int   mb_style, mb_calendar, mb_date_format, mb_clock_mode, mb_date_digits, mb_contrast, mb_shape, calendar_grid;
     int   mb_clock_position, mb_weather_position;
     bool  mb_workspaces;
     bool  mb_clock, mb_weekday, mb_system, mb_app_name, mb_input, mb_input_name, mb_wifi, mb_volume, mb_search, mb_control;
