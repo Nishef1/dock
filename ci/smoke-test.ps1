@@ -1054,8 +1054,8 @@ if (-not (Select-String -Path $env:LITEDOCK_TRACE -Pattern "dock: settings liste
 MeasureDockMemory "settings-open"
 Shot "05-settings" (Pad $set 8)
 $settingsWindow = [W]::FindWindow("LiteDockSettings", [IntPtr]::Zero)
-if (([W]::GetWindowStyle($settingsWindow, -20) -band 8) -eq 0) {
-    Diagnose "Dock Settings was not kept above ordinary windows"
+if (([W]::GetWindowStyle($settingsWindow, -20) -band 8) -ne 0) {
+    Diagnose "Dock Settings remained above ordinary windows"
 }
 [W]::SetForegroundWindow($settingsWindow) | Out-Null
 [System.Windows.Forms.SendKeys]::SendWait("^fspace between dock icons")
