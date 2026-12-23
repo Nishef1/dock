@@ -220,11 +220,7 @@ static bool on_disk(const Row *r) { return !r->action && !is_shell_path(r->path)
 
 static bool open_row(const Row *r, bool reveal)
 {
-    if (reveal && on_disk(r)) {
-        wchar_t args[ARRAYSIZE(r->path) + 16];
-        swprintf(args, ARRAYSIZE(args), L"/select,\"%ls\"", r->path);
-        return (INT_PTR)ShellExecuteW(NULL, L"open", L"explorer.exe", args, NULL, SW_SHOWNORMAL) > 32;
-    }
+    if (reveal && on_disk(r)) return reveal_in_explorer(r->path);
     SHELLEXECUTEINFOW sei;
     memset(&sei, 0, sizeof sei);
     sei.cbSize = sizeof sei;
@@ -240,22 +236,6 @@ static bool open_row(const Row *r, bool reveal)
     trace("spotlight: could not open item (%lu)", GetLastError());
     return false;
 }
-
-static void paste(void)
-{
-    if (!OpenClipboard(NULL)) return;
-    HANDLE h = GetClipboardData(CF_UNICODETEXT);
-    const wchar_t *t = h ? GlobalLock(h) : NULL;
-    if (t) {
-        size_t n = wcslen(S.query);
-        for (; *t && n < 127; t++)
-            if (*t >= 32) S.query[n++] = *t;
-        S.query[n] = 0;
-        GlobalUnlock(h);
-    }
-    CloseClipboard();
-}
-
 
 static void result_option(Popup *p, const Row *r, int option)
 {
@@ -626,7 +606,7 @@ static void draw(Popup *p, Ui *u)
             while (n && S.query[n - 1] != L' ') S.query[--n] = 0;
         }
         else if (ch == 13 || ch == 10) enter = true;
-        else if (ch == 22) paste();
+        else if (ch == 22) S.query[clipboard_append(NULL, S.query, (int)wcslen(S.query), 127)] = 0;
         else if (ch == 1) S.query[0] = 0;
         else if (ch >= 32 && n < 127) { S.query[n] = ch; S.query[n + 1] = 0; }
     }

@@ -48,17 +48,12 @@ void ui_theme(UiTheme *t, bool dark)
 static wchar_t g_font[64], g_icon[64];
 static bool g_resolved;
 
-bool ui_font_exists(const wchar_t *face)
-{
-    return font_available(face);
-}
-
 static void resolve_fonts(void)
 {
     if (g_resolved) return;
     g_resolved = true;
     const wchar_t *want = app.cfg.font;
-    if (want[0] && _wcsicmp(want, L"auto") && ui_font_exists(want))
+    if (want[0] && _wcsicmp(want, L"auto") && font_available(want))
         wcsncpy(g_font, want, 63);
     else
         wcscpy(g_font, L"auto");

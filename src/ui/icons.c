@@ -86,7 +86,6 @@ static int find(unsigned code)
     return -1;
 }
 
-bool icon_exists(unsigned code) { return find(code) >= 0; }
 
 bool icon_mask(unsigned code, int px, Mask *out)
 {

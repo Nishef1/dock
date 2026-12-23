@@ -220,13 +220,7 @@ static bool app_window_visible(HWND h, bool any_desktop)
         !(any_desktop && cloaked == DWM_CLOAKED_SHELL))
         return false;
     if (!(ex & WS_EX_APPWINDOW) && GetWindowTextLengthW(h) == 0) return false;
-    wchar_t cls[64];
-    if (GetClassNameW(h, cls, 64)) {
-        if (!_wcsicmp(cls, L"Progman") || !_wcsicmp(cls, L"WorkerW") ||
-            !_wcsicmp(cls, L"Shell_TrayWnd") || !_wcsicmp(cls, L"Shell_SecondaryTrayWnd"))
-            return false;
-    }
-    return true;
+    return !window_is_desktop(h) && !window_is_taskbar(h);
 }
 
 static bool is_app_window(HWND h)
@@ -293,14 +287,6 @@ static int workspace_state(IVirtualDesktopManager *manager, int *active, GUID *i
         return count;
     }
     return 0;
-}
-
-int apps_workspace_state(int *active)
-{
-    IVirtualDesktopManager *manager = workspace_get();
-    int count = workspace_state(manager, active, NULL);
-    if (manager) IVirtualDesktopManager_Release(manager);
-    return count;
 }
 
 typedef struct WorkspaceScan {
@@ -390,12 +376,6 @@ int apps_menu_windows(HWND target, HWND *windows, int cap)
     return list.count;
 }
 
-static bool ends_with(const wchar_t *s, const wchar_t *suffix)
-{
-    size_t a = wcslen(s), b = wcslen(suffix);
-    return a >= b && wcscmp(s + a - b, suffix) == 0;
-}
-
 static BOOL CALLBACK enum_cb(HWND h, LPARAM lp)
 {
     ScanCtx *c = (ScanCtx *)lp;
@@ -413,7 +393,7 @@ static BOOL CALLBACK enum_cb(HWND h, LPARAM lp)
     if (own_settings) waumid[0] = 0;
     else window_aumid(h, waumid, 256);
 
-    if (ends_with(exe, L"\\applicationframehost.exe")) {
+    if (text_ends_with(exe, L"\\applicationframehost.exe")) {
         HWND core = FindWindowExW(h, NULL, L"Windows.UI.Core.CoreWindow", NULL);
         DWORD cpid = 0;
         if (core) GetWindowThreadProcessId(core, &cpid);

@@ -436,10 +436,10 @@ static DWORD WINAPI worker(void *arg)
         for (unsigned i = 0; i < n; i++) drop(items[i]);
         drop(list); drop(current);
         AcquireSRWLockExclusive(&m.lock);
-        bool redraw = false, redraw_panel = false;
+        bool redraw_panel = false;
         HWND redraw_bar = NULL;
         if ((m.panel || m.bar) && generation == m.generation) {
-            redraw = visible_change(&m.state, &next) || action != 0;
+            bool redraw = visible_change(&m.state, &next) || action != 0;
             redraw_panel = m.panel && (redraw || next.rate != m.state.rate ||
                                        next.left != m.state.left || next.right != m.state.right ||
                                        (!next.playing && next.position != m.state.position));

@@ -17,9 +17,6 @@ static Rgba col4(float r, float g, float b, float a) { Rgba c = { r, g, b, a }; 
 
 #define GL_CAMERA    L"\xE722"
 #define GL_SHIELD    L"\xE83D"
-#define GL_BATTERY   L"\xE83F"
-#define GL_CHARGE    L"\xE945"
-#define GL_GLOBE     L"\xE774"
 #define GL_BACK      L"\xE72B"
 #define GL_LEAF      L"\xEC0A"
 #define GL_SPEED     L"\xEC4A"
@@ -76,7 +73,6 @@ static struct {
     wchar_t    query[96];
     wchar_t    lat[24], lon[24];
     bool       searched, show_coords;
-    float      night_saved;
 } S = { .warm = 0.6f };
 
 static const Config *cfg(void) { return &app.cfg; }
@@ -135,11 +131,6 @@ static void CALLBACK panel_first_read(HWND h, UINT msg, UINT_PTR id, DWORD time)
     if (S.view == PANEL_BLUETOOTH || S.view == PANEL_CONTROL) radio_refresh();
     read_system();
     popup_invalidate();
-}
-
-static bool open_uri(const wchar_t *u)
-{
-    return (INT_PTR)ShellExecuteW(NULL, L"open", u, NULL, NULL, SW_SHOWNORMAL) > 32;
 }
 
 static void go(int view)
@@ -723,7 +714,7 @@ static void draw_control(Popup *p, Ui *u)
     media_state(&media);
     if (media.token) y = draw_media(p, u, y, W);
 
-    enum { ACT_SCREENSHOT, ACT_LOCK, ACT_POWER, ACT_WINDOWS, ACT_SETTINGS };
+    enum { ACT_SCREENSHOT, ACT_LOCK, ACT_POWER, ACT_WINDOWS };
     const struct { const wchar_t *glyph, *label; } actions[] = {
         { GL_CAMERA, L"Capture" }, { GL_LOCK, L"Lock" }, { GL_POWER_PLUG, S.bat.ups ? L"UPS" : L"Power" },
         { GL_APPS, L"Windows" }, { GL_SETTINGS, L"Settings" } };
@@ -1400,11 +1391,6 @@ static void set_place(const wchar_t *name, float lat, float lon)
     weather_refresh(lat, lon, c.weather_units == 1);
 }
 
-static bool have_place(void)
-{
-    return cfg()->weather_lat != 0.f || cfg()->weather_lon != 0.f || cfg()->weather_place[0];
-}
-
 static void fmt_temp(wchar_t *out, int cap, float t)
 {
     swprintf(out, (size_t)cap, L"%d\x00B0", (int)lroundf(t));
@@ -1417,9 +1403,9 @@ static void draw_weather(Popup *p, Ui *u)
     Weather w;
     weather_get(&w);
     float y = 12.f;
-    bool show_search = !have_place() || S.searched || S.show_coords;
+    bool show_search = !config_has_place(cfg()) || S.searched || S.show_coords;
 
-    if (have_place() && !S.searched && !S.show_coords) {
+    if (config_has_place(cfg()) && !S.searched && !S.show_coords) {
         const wchar_t *name = cfg()->weather_place[0] ? cfg()->weather_place : L"Your location";
         ui_draw_text(u->c, name, ox + 18.f * s, oy + (y + 12.f) * s, (int)lroundf(14.f * s), FW_SEMIBOLD, u->th.text, UI_LEFT, (W - 120.f) * s);
         if (ui_link(u, 1000, ox + (W - 12.f) * s, oy + (y + 12.f) * s, L"Change", (int)lroundf(12.f * s), UI_RIGHT)) {
@@ -1498,7 +1484,7 @@ static void draw_weather(Popup *p, Ui *u)
 
     if (show_search) {
         ui_draw_text(u->c, L"Choose a place", ox + 18.f * s, oy + (y + 12.f) * s, (int)lroundf(14.f * s), FW_SEMIBOLD, u->th.text, UI_LEFT, 0.f);
-        if (have_place() && ui_link(u, 1002, ox + (W - 12.f) * s, oy + (y + 12.f) * s, L"Done", (int)lroundf(12.f * s), UI_RIGHT)) {
+        if (config_has_place(cfg()) && ui_link(u, 1002, ox + (W - 12.f) * s, oy + (y + 12.f) * s, L"Done", (int)lroundf(12.f * s), UI_RIGHT)) {
             S.searched = S.show_coords = false;
         }
         y += 30.f;
@@ -1560,7 +1546,7 @@ static void draw_weather(Popup *p, Ui *u)
         c.weather_units = f ? 0 : 1;
         app_set_config(&c);
         settings_sync();
-        if (have_place()) weather_refresh(c.weather_lat, c.weather_lon, c.weather_units == 1);
+        if (config_has_place(cfg())) weather_refresh(c.weather_lat, c.weather_lon, c.weather_units == 1);
     }
     ui_draw_text(u->c, L"Weather data by Open-Meteo.com", ox + (W - 16.f) * s, oy + (y + 12.f) * s,
                  (int)lroundf(10.5f * s), FW_NORMAL, u->th.text3, UI_RIGHT, 0.f);
@@ -2229,7 +2215,7 @@ int panel_show(int which, const PanelHost *h)
     if (which == PANEL_WIFI) wifi_scan();
     if (which == PANEL_CONTROL || which == PANEL_BLUETOOTH) radio_refresh();
     if (!S.read_at) read_system();
-    if (which == PANEL_WEATHER && have_place()) {
+    if (which == PANEL_WEATHER && config_has_place(cfg())) {
         Weather w;
         weather_get(&w);
         if (!w.valid || GetTickCount64() - w.when > 10ull * 60ull * 1000ull)

@@ -16,6 +16,11 @@
 #include <string.h>
 #include <wchar.h>
 
+#define HISTORY_PUSH(history, value) do { \
+    memmove((history), (history) + 1, (STAT_HISTORY - 1) * sizeof *(history)); \
+    (history)[STAT_HISTORY - 1] = (value); \
+} while (0)
+
 static CRITICAL_SECTION lock;
 static INIT_ONCE once = INIT_ONCE_STATIC_INIT;
 static Stats cur;
@@ -482,18 +487,6 @@ static void read_net(Reader *r, Stats *s)
     s->net_bytes_out = out;
 }
 
-static void push(float *h, float v)
-{
-    memmove(h, h + 1, (STAT_HISTORY - 1) * sizeof *h);
-    h[STAT_HISTORY - 1] = v;
-}
-
-static void pushd(double *h, double v)
-{
-    memmove(h, h + 1, (STAT_HISTORY - 1) * sizeof *h);
-    h[STAT_HISTORY - 1] = v;
-}
-
 static bool active(void) { return want || holds > 0; }
 
 static DWORD WINAPI thread(void *arg)
@@ -576,9 +569,9 @@ static DWORD WINAPI thread(void *arg)
         s.pct[STAT_GPU] = r.gpu ? (gpu_shown ? r.gpu_last : s.pct[STAT_GPU]) : -1.f;
         s.pct[STAT_DISK] = read_disk(&r);
         read_net(&r, &s);
-        for (int k = 0; k < STAT_COUNT; k++) push(s.hist[k], s.pct[k] < 0.f ? 0.f : s.pct[k]);
-        pushd(s.net_hist_down, s.net_down);
-        pushd(s.net_hist_up, s.net_up);
+        for (int k = 0; k < STAT_COUNT; k++) HISTORY_PUSH(s.hist[k], s.pct[k] < 0.f ? 0.f : s.pct[k]);
+        HISTORY_PUSH(s.net_hist_down, s.net_down);
+        HISTORY_PUSH(s.net_hist_up, s.net_up);
         if (s.nhist < STAT_HISTORY) s.nhist++;
         s.valid = true;
         EnterCriticalSection(&lock);

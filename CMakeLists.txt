@@ -132,6 +132,7 @@ set(LITEDOCK_SOURCES
   src/dock/dock.c
   src/dock/preview.c
   src/app/edges.c
+  src/app/keys.c
   src/menubar/menubar.c
   src/menubar/panels.c
   src/launchpad/launchpad.c

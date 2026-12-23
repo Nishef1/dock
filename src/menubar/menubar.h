@@ -17,6 +17,7 @@ HWND menubar_hwnd(void);
 void menubar_system_changed(void);
 void menubar_usage_changed(void);
 void menubar_volume_changed(float volume, bool mute);
+void menubar_layout_key(bool up);
 void menubar_open_panel(int which);
 void menubar_reveal(void);
 

@@ -14,6 +14,7 @@
 #include "system/tray_host.h"
 #include "ui/popup.h"
 #include "ui/volume_hud.h"
+#include "keys.h"
 #include "dock/preview.h"
 #include "edges.h"
 #include "search/index.h"
@@ -35,6 +36,7 @@ enum { T_SAVE = 1, T_RELOAD, T_BACKGROUND, T_GLASS, T_FULLSCREEN, T_LAUNCHER_IDL
 #define HOTKEY_AUTOHIDE 1
 #define HOTKEY_SEARCH   2
 #define WM_OPEN_SEARCH  (WM_APP + 52)
+#define WM_KEY_ACTION   (WM_APP + 53)
 
 static struct {
     HWND          wnd;
@@ -48,8 +50,6 @@ static struct {
     wchar_t       cfg_dir[MAX_PATH];
     HANDLE        dir_change;
     HWINEVENTHOOK hook_fg, hook_loc;
-    HHOOK         windows_key_hook;
-    DWORD         windows_key;
     LARGE_INTEGER freq, last;
     bool          quitting;
 } m;
@@ -236,56 +236,11 @@ static void usage_apply(void)
                (int)app.cfg.st_interval);
 }
 
-static LRESULT CALLBACK launcher_key(int code, WPARAM wp, LPARAM lp)
-{
-    if (code != HC_ACTION) return CallNextHookEx(NULL, code, wp, lp);
-    const KBDLLHOOKSTRUCT *event = (const KBDLLHOOKSTRUCT *)lp;
-    if (event->dwExtraInfo == (ULONG_PTR)send_shortcut_input)
-        return CallNextHookEx(NULL, code, wp, lp);
-    DWORD key = event->vkCode;
-    bool up = (event->flags & LLKHF_UP) != 0;
-    if (m.windows_key && key == m.windows_key) {
-        if (up) {
-            m.windows_key = 0;
-            PostMessageW(m.wnd, WM_HOTKEY, HOTKEY_SEARCH, 0);
-        }
-        return 1;
-    }
-    if (m.windows_key && !up) {
-        INPUT chord[2] = {0};
-        chord[0].type = chord[1].type = INPUT_KEYBOARD;
-        chord[0].ki.wVk = (WORD)m.windows_key;
-        chord[1].ki.wVk = (WORD)key;
-        chord[1].ki.wScan = (WORD)event->scanCode;
-        if (event->flags & LLKHF_EXTENDED) chord[1].ki.dwFlags = KEYEVENTF_EXTENDEDKEY;
-        m.windows_key = 0;
-        if (send_shortcut_input(chord, 2) == 2) return 1;
-    } else if (!up && (key == VK_LWIN || key == VK_RWIN)) {
-        SHORT held = GetAsyncKeyState(VK_CONTROL) | GetAsyncKeyState(VK_MENU) |
-                     GetAsyncKeyState(VK_SHIFT) | GetAsyncKeyState(VK_LWIN) | GetAsyncKeyState(VK_RWIN);
-        if (!(held & 0x8000)) {
-            m.windows_key = key;
-            return 1;
-        }
-    }
-    return CallNextHookEx(NULL, code, wp, lp);
-}
-
-static void windows_key_apply(bool enabled)
-{
-    if (enabled && !m.windows_key_hook) {
-        m.windows_key_hook = SetWindowsHookExW(WH_KEYBOARD_LL, launcher_key, app.inst, 0);
-        if (!m.windows_key_hook) trace("launcher: Windows key unavailable (%lu)", GetLastError());
-    } else if (!enabled && m.windows_key_hook) {
-        UnhookWindowsHookEx(m.windows_key_hook);
-        m.windows_key_hook = NULL;
-        m.windows_key = 0;
-    }
-}
-
 static void search_apply(void)
 {
-    windows_key_apply(app.cfg.sr_windows_key);
+    bool volume = app.cfg.mb_enabled && app.cfg.mb_volume;
+    keys_apply(m.wnd, WM_KEY_ACTION, KEYS_LAYOUT |
+               (app.cfg.sr_windows_key ? KEYS_LAUNCHER : 0u) | (volume ? KEYS_VOLUME : 0u));
     static int registered = 3;
     int want = app.cfg.sr_hotkey;
     if (want != registered) {
@@ -627,14 +582,14 @@ void app_open_settings(void) { settings_open(); }
 void app_edit_ini(void)
 {
     save_now();
-    ShellExecuteW(NULL, L"open", app.cfg_path, NULL, NULL, SW_SHOWNORMAL);
+    open_uri(app.cfg_path);
 }
 
 void app_quit(void)
 {
     if (m.quitting) return;
     m.quitting = true;
-    windows_key_apply(false);
+    keys_apply(m.wnd, WM_KEY_ACTION, 0);
     taskbar_guard_stop();
     taskbar_autohide(false);
     save_now();
@@ -739,6 +694,19 @@ static void request_launcher(bool toggle)
     } else spotlight_toggle();
 }
 
+static void volume_key(DWORD key)
+{
+    float level;
+    bool mute;
+    if (!audio_get(&level, &mute)) return;
+    if (key == VK_VOLUME_MUTE) audio_set_mute(!mute);
+    else {
+        if (mute && key == VK_VOLUME_UP) audio_set_mute(false);
+        audio_step_volume(key == VK_VOLUME_UP ? 0.02f : -0.02f);
+    }
+    if (audio_get(&level, &mute)) volume_hud_show(level, mute);
+}
+
 static LRESULT CALLBACK app_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 {
     if (msg == m.msg_frame_probe && msg) {
@@ -803,6 +771,11 @@ static LRESULT CALLBACK app_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     case WM_OPEN_SEARCH:
         if (!m.quitting && !popup_any_open()) spotlight_toggle();
+        return 0;
+    case WM_KEY_ACTION:
+        if (wp == KEYS_LAUNCHER) request_launcher(true);
+        else if (wp == KEYS_VOLUME) volume_key((DWORD)lp);
+        else menubar_layout_key(lp != 0);
         return 0;
     case WM_HOTKEY:
         if (wp == HOTKEY_SEARCH) {

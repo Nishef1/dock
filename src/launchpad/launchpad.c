@@ -72,12 +72,6 @@ static struct {
 } L;
 
 
-static bool ends_with(const wchar_t *s, const wchar_t *tail)
-{
-    size_t a = wcslen(s), b = wcslen(tail);
-    return a >= b && !_wcsicmp(s + a - b, tail);
-}
-
 static bool contains_i(const wchar_t *hay, const wchar_t *needle)
 {
     if (!needle[0]) return true;
@@ -94,7 +88,7 @@ static bool skip_entry(const wchar_t *name, const wchar_t *target)
     static const wchar_t *bad_ext[] = { L".txt", L".chm", L".pdf", L".htm", L".html", L".url", L".ini", L".log", L".rtf" };
     if (contains_i(name, L"uninstall") || contains_i(target, L"unins0")) return true;
     for (size_t i = 0; i < sizeof bad_ext / sizeof bad_ext[0]; i++)
-        if (ends_with(target, bad_ext[i])) return true;
+        if (text_ends_with(target, bad_ext[i])) return true;
     return false;
 }
 
@@ -171,10 +165,10 @@ static void read_folder(LpApp *list, int *n, const wchar_t *dir, int depth, int 
                 read_folder(list, n, full, depth + 1, limit, games, false, budget);
             continue;
         }
-        bool exe = !shortcuts && ends_with(fd.cFileName, L".exe");
+        bool exe = !shortcuts && text_ends_with(fd.cFileName, L".exe");
         wchar_t steam[64] = L"";
-        bool game_link = ends_with(fd.cFileName, L".url") && game_shortcut(full, steam);
-        if (!exe && !game_link && !ends_with(fd.cFileName, L".lnk")) continue;
+        bool game_link = text_ends_with(fd.cFileName, L".url") && game_shortcut(full, steam);
+        if (!exe && !game_link && !text_ends_with(fd.cFileName, L".lnk")) continue;
         wchar_t name[96];
         wcsncpy(name, fd.cFileName, 95);
         name[95] = 0;
@@ -341,7 +335,7 @@ static void apply_windows_usage(LpApp *list, int n)
     if (unique) for (int i = 0; i < n; ++i) {
         LpApp *a = &list[i];
         a->usage = find_usage(entries, unique, a->path);
-        if (_wcsnicmp(a->path, L"shell:AppsFolder\\", 17) && !ends_with(a->path, L".lnk")) continue;
+        if (_wcsnicmp(a->path, L"shell:AppsFolder\\", 17) && !text_ends_with(a->path, L".lnk")) continue;
         IShellItem2 *item = NULL;
         if (SUCCEEDED(SHCreateItemFromParsingName(a->path, NULL, &IID_IShellItem2, (void **)&item)) && item) {
             PWSTR target = NULL;
@@ -833,7 +827,7 @@ int launchpad_find(const wchar_t *query, AppHit *out, int cap, bool include_hidd
         for (int i = 0; i < L.n; i++) {
             const LpApp *a = &L.list[i];
             int score = app_match(a->name, query, fuzzy);
-            if (score < 4 && ends_with(a->path, L".exe")) {
+            if (score < 4 && text_ends_with(a->path, L".exe")) {
                 const wchar_t *file = wcsrchr(a->path, L'\\');
                 if (file && !_wcsnicmp(file + 1, query, wcslen(query))) score = 4;
             }
@@ -1143,11 +1137,8 @@ static void context_menu(Popup *p)
         if (launchpad_result_option(a.path, LP_RESULT_PIN)) { L.page = L.float_selected = 0; L.slide = 0.f; }
         else MessageBoxW(p->hwnd, L"Launchpad could not save the pin.", L"Launchpad", MB_OK | MB_ICONERROR);
     } else if (choice == LP_PIN && config_pin(app.cfg_path, a.path)) app_reload();
-    else if (choice == LP_REVEAL) {
-        wchar_t args[340];
-        if (swprintf(args, ARRAYSIZE(args), L"/select,\"%ls\"", a.path) > 0)
-            ShellExecuteW(p->hwnd, L"open", L"explorer.exe", args, NULL, SW_SHOWNORMAL);
-    } else if (choice == LP_REFRESH) launchpad_refresh();
+    else if (choice == LP_REVEAL) reveal_in_explorer(a.path);
+    else if (choice == LP_REFRESH) launchpad_refresh();
     else if (choice == LP_ADD_GAMES || choice == LP_ADD_APPS) launchpad_add_folder(p->hwnd, choice == LP_ADD_GAMES);
     else if (choice >= LP_SET_CATEGORY && choice < LP_SET_CATEGORY + LP_GROUPS) {
         char key[17];

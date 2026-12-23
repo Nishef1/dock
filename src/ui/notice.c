@@ -312,10 +312,8 @@ static void open_notification_setup(void)
 {
     wchar_t path[PATH_CAP] = L"";
     apps_visit_start(companion_path, path);
-    if (path[0] && (INT_PTR)ShellExecuteW(NULL, L"open", path, NULL, NULL, SW_SHOWNORMAL) > 32) return;
-    ShellExecuteW(NULL, L"open",
-                  L"https://github.com/Nishef1/dock/blob/main/extras/notification-companion/README.md#install-and-test",
-                  NULL, NULL, SW_SHOWNORMAL);
+    if (path[0] && open_uri(path)) return;
+    open_uri(L"https://github.com/Nishef1/dock/blob/main/extras/notification-companion/README.md#install-and-test");
 }
 
 static void open_windows_notifications(void)
@@ -366,7 +364,7 @@ void notice_center(RECT anchor, bool open_native_if_disconnected)
     popup_close(&p);
     center_open = false;
     if (p.result == 1) open_windows_notifications();
-    if (p.result == 2) ShellExecuteW(NULL, L"open", L"ms-settings:notifications", NULL, NULL, SW_SHOWNORMAL);
+    if (p.result == 2) open_uri(L"ms-settings:notifications");
     if (p.result == 3) open_notification_setup();
 }
 
@@ -576,7 +574,7 @@ static LRESULT CALLBACK notice_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         if (PtInRect(&card->close, p)) dismiss(card);
         else if (card->drive && PtInRect(&card->open, p)) {
             wchar_t path[] = {card->drive, L':', L'\\', 0};
-            if (local_drive(card->drive)) ShellExecuteW(NULL, L"open", path, NULL, NULL, SW_SHOWNORMAL);
+            if (local_drive(card->drive)) open_uri(path);
             dismiss(card);
         }
         return 0;

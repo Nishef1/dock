@@ -22,19 +22,14 @@ E769 fill/pause-fill sfPauseFill
 E76B regular/caret-left sfChevronLeft
 E76C regular/caret-right sfChevronRight
 E772 regular/devices sfMacbookAndIphone
-E774 regular/globe sfGlobe
-E787 regular/calendar-blank sfCalendar
 E7E8 regular/power sfPower
 E7F4 regular/monitor sfDisplay
 E7F6 regular/headphones sfHeadphones
 E81D regular/map-pin sfMappin
 E83D regular/shield sfShield
-E83F regular/battery-full sfBattery100percent
 E892 fill/rewind-fill sfBackwardFill
 E893 fill/fast-forward-fill sfForwardFill
 E8A9 regular/squares-four
-E945 fill/lightning-fill sfBoltFill
-E993 regular/speaker-none sfSpeaker
 E994 regular/speaker-low sfSpeakerWave1
 E995 regular/speaker-high sfSpeakerWave3
 E9F5 regular/scales
@@ -49,14 +44,10 @@ F106 regular/file sfDocument
 F107 regular/folder sfFolder
 F108 regular/app-window
 F109 regular/arrow-up sfArrowUp
-F10A regular/arrow-down sfArrowDown
 F10B regular/wifi-slash sfWifiSlash
 F10C regular/network-slash sfNetworkSlash
-F10D fill/wifi-high-fill sfWifi
 F10F fill/moon-fill sfMoonFill
 F110 regular/sliders-horizontal sfSliderHorizontal3
-F111 regular/thermometer sfThermometerMedium
-F112 regular/text-aa sfTextformat
 F113 regular/folder-open sfFolder
 F114 regular/image sfPhoto
 F115 regular/music-note
@@ -64,7 +55,6 @@ F116 regular/film-strip sfFilm
 F117 regular/file-text sfDocument
 F118 regular/code
 F119 regular/archive sfArchivebox
-F11A regular/arrow-square-out sfSquareAndArrowUp
 F11B regular/chart-bar sfChartBar
 F11C regular/info
 F11D regular/command sfCommand
@@ -80,7 +70,6 @@ F126 regular/corners-out sfArrowUpLeftAndArrowDownRight
 F127 regular/rocket-launch
 F128 regular/squares-four
 F129 regular/user sfPerson
-F12A regular/download-simple sfArrowDownToLine
 F12B regular/trash sfTrash
 F130 fill/sun-fill sfSunMaxFill
 F131 fill/moon-fill sfMoonFill
@@ -94,11 +83,6 @@ F138 fill/cloud-fog-fill sfCloudFogFill
 F139 regular/caret-up-down sfChevronUpChevronDown
 F13A regular/minus sfMinus
 F13B regular/arrow-counter-clockwise sfArrowCounterclockwise
-F140 regular/note-pencil sfSquareAndPencil
-F141 regular/calculator sfPlusForwardslashMinus
-F143 bold/magnifying-glass-bold sfMagnifyingglass
-F144 fill/speaker-simple-high-fill sfSpeakerWave3Fill
-F145 fill/speaker-simple-low-fill sfSpeakerWave1Fill
 F146 fill/speaker-simple-none-fill sfSpeakerFill
 F147 fill/speaker-simple-slash-fill sfSpeakerSlashFill
 F148 regular/envelope-simple sfEnvelope
@@ -114,7 +98,6 @@ F151 regular/x-circle sfXmarkCircle
 F152 regular/minus-circle sfMinusCircle
 F153 regular/warning-octagon sfXmarkOctagon
 F154 regular/arrow-square-out sfArrowUpForwardApp
-F155 regular/folder-plus sfFolderBadgePlus
 F156 regular/square-half-bottom sfDockArrowDownRectangle
 F157 regular/bell-simple
 F158 regular/person-arms-spread

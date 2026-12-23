@@ -220,14 +220,6 @@ static void app_name_of(HWND h, const wchar_t *exe, wchar_t *out, int cap)
     }
 }
 
-static bool is_desktop(HWND h)
-{
-    wchar_t cls[64] = L"";
-    if (!h) return true;
-    GetClassNameW(h, cls, 64);
-    return h == GetShellWindow() || !_wcsicmp(cls, L"Progman") || !_wcsicmp(cls, L"WorkerW");
-}
-
 static void refresh_app_icon(const wchar_t *path)
 {
     if (!cfg()->mb_app_icon) path = L"";
@@ -303,29 +295,10 @@ static void language_check(void)
     app_wake();
 }
 
-static void language_key(HWND window, HRAWINPUT input)
+void menubar_layout_key(bool up)
 {
-    RAWINPUT raw;
-    UINT size = sizeof raw;
-    if (GetRawInputData(input, RID_INPUT, &raw, &size, sizeof raw.header) == (UINT)-1 ||
-        raw.header.dwType != RIM_TYPEKEYBOARD) return;
-    USHORT key = raw.data.keyboard.VKey;
-    if (key != VK_SHIFT && key != VK_MENU && key != VK_CONTROL && key != VK_LWIN && key != VK_RWIN &&
-        key != VK_SPACE) return;
-    if (raw.data.keyboard.Flags & RI_KEY_BREAK) SetTimer(window, TIMER_LANGUAGE, 60, NULL);
+    if (up && b.hwnd) SetTimer(b.hwnd, TIMER_LANGUAGE, 60, NULL);
     else language_check();
-}
-
-static void language_watch(HWND window)
-{
-    RAWINPUTDEVICE keyboard = {1, 6, RIDEV_INPUTSINK, window};
-    if (!RegisterRawInputDevices(&keyboard, 1, sizeof keyboard)) trace("menu bar: keyboard watch unavailable");
-    language_check();
-}
-
-static bool have_place(void)
-{
-    return cfg()->weather_lat != 0.f || cfg()->weather_lon != 0.f || cfg()->weather_place[0];
 }
 
 static void read_weather(wchar_t *out, int cap, int *code, bool *day)
@@ -333,7 +306,7 @@ static void read_weather(wchar_t *out, int cap, int *code, bool *day)
     out[0] = 0;
     *code = -1;
     *day = true;
-    if (!cfg()->weather || !have_place()) return;
+    if (!cfg()->weather || !config_has_place(cfg())) return;
     Weather w;
     weather_get(&w);
     if (!w.valid) return;
@@ -844,7 +817,7 @@ static int workspace_icon_next;
 
 static const IconMips *workspace_icon(const wchar_t *path)
 {
-    for (int i = 0; i < ARRAYSIZE(workspace_icons); i++)
+    for (int i = 0; i < (int)ARRAYSIZE(workspace_icons); i++)
         if (workspace_icons[i].mips.levels && !_wcsicmp(workspace_icons[i].path, path)) return &workspace_icons[i].mips;
     int slot = workspace_icon_next++ % ARRAYSIZE(workspace_icons);
     icon_free(&workspace_icons[slot].mips);
@@ -933,7 +906,7 @@ static void rebuild(void)
             add(EL_WORKSPACE, L"\x22EF", false, -1, false);
         add(EL_WORKSPACE_ADD, L"+", false, 0, false);
     }
-    if (cfg()->mb_workspaces && cfg()->mb_app_icon && b.fg && !is_desktop(b.fg))
+    if (cfg()->mb_workspaces && cfg()->mb_app_icon && b.fg && !window_is_desktop(b.fg))
         add(EL_APPNAME, L"", false, 0, false);
     else if (cfg()->mb_app_name && b.app_name[0])
         add(EL_APPNAME, b.app_name, false, 0, false);
@@ -946,7 +919,7 @@ static void rebuild(void)
         clean_menu_text(raw, clean, 96);
         if (clean[0]) add(EL_MENU, clean, false, i, false);
     }
-    if (!menu && cfg()->mb_app_menus && b.fg && !is_desktop(b.fg)) {
+    if (!menu && cfg()->mb_app_menus && b.fg && !window_is_desktop(b.fg)) {
         static const wchar_t *generic[4] = { L"File", L"Edit", L"View", L"Window" };
         for (int i = 0; i < 4; i++) add(EL_MENU, generic[i], false, -1 - i, false);
     }
@@ -1300,7 +1273,7 @@ static void schedule_tick(void)
 
 static void weather_check(bool force)
 {
-    if (!cfg()->weather || !have_place()) return;
+    if (!cfg()->weather || !config_has_place(cfg())) return;
     bool moved = cfg()->weather_lat != b.wx_lat || cfg()->weather_lon != b.wx_lon || cfg()->weather_units != b.wx_units;
     if (!force && !moved) return;
     b.wx_lat = cfg()->weather_lat;
@@ -2028,18 +2001,23 @@ static bool shut_pending(void)
     return true;
 }
 
+static void run_shutdown(const wchar_t *args)
+{
+    ShellExecuteW(NULL, L"open", L"shutdown.exe", args, NULL, SW_HIDE);
+}
+
 static void shut_schedule(int minutes)
 {
     wchar_t args[32];
     swprintf(args, ARRAYSIZE(args), L"/s /t %d", minutes);
     g_shut_at = time(NULL) + (time_t)minutes * 60;
-    ShellExecuteW(NULL, L"open", L"shutdown.exe", args, NULL, SW_HIDE);
+    run_shutdown(args);
 }
 
 static void shut_cancel(void)
 {
     g_shut_at = 0;
-    ShellExecuteW(NULL, L"open", L"shutdown.exe", L"/a", NULL, SW_HIDE);
+    run_shutdown(L"/a");
 }
 
 static HMENU shut_timer_menu(void)
@@ -2122,7 +2100,7 @@ static void power(int what, Popup *parent)
         return;
     }
     if (what == ID_SIGNOUT) { ExitWindowsEx(EWX_LOGOFF, 0); return; }
-    ShellExecuteW(NULL, L"open", L"shutdown.exe", what == ID_RESTART ? L"/r /t 0" : L"/s /t 0", NULL, SW_HIDE);
+    run_shutdown(what == ID_RESTART ? L"/r /t 0" : L"/s /t 0");
 }
 
 bool menubar_power_button(Popup *p, Ui *u, float x, float y, RECT *anchor)
@@ -2166,7 +2144,7 @@ static BOOL CALLBACK minimize_others(HWND h, LPARAM lp)
     GetWindowThreadProcessId(h, &pid);
     if (pid != (DWORD)lp && pid != GetCurrentProcessId() && IsWindowVisible(h) &&
         !GetWindow(h, GW_OWNER) && !IsIconic(h) && !(GetWindowLongPtrW(h, GWL_EXSTYLE) & WS_EX_TOOLWINDOW) &&
-        GetWindowTextLengthW(h) > 0 && !is_desktop(h))
+        GetWindowTextLengthW(h) > 0 && !window_is_desktop(h))
         ShowWindowAsync(h, SW_MINIMIZE);
     return TRUE;
 }
@@ -2279,8 +2257,8 @@ static void do_command(int cmd, HWND target)
     DWORD pid = 0;
     if (cmd >= ID_SHUT_PRESET && cmd <= ID_SHUT_CANCEL) { power(cmd, NULL); return; }
     switch (cmd) {
-    case ID_ABOUT:        ShellExecuteW(NULL, L"open", L"ms-settings:about", NULL, NULL, SW_SHOWNORMAL); break;
-    case ID_SYSSETTINGS:  ShellExecuteW(NULL, L"open", L"ms-settings:", NULL, NULL, SW_SHOWNORMAL); break;
+    case ID_ABOUT:        open_uri(L"ms-settings:about"); break;
+    case ID_SYSSETTINGS:  open_uri(L"ms-settings:"); break;
     case ID_DOCKSETTINGS: app_open_settings(); break;
     case ID_LAUNCHPAD:    spotlight_apps(); break;
     case ID_TASKMGR:      open_task_manager(); break;
@@ -2450,7 +2428,7 @@ static int open_one(int i, HWND target)
 static void open_element(int i)
 {
     if (i < 0 || i >= b.nel || b.el[i].w <= 0.f) return;
-    HWND target = b.fg && IsWindow(b.fg) && !is_desktop(b.fg) ? b.fg : NULL;
+    HWND target = b.fg && IsWindow(b.fg) && !window_is_desktop(b.fg) ? b.fg : NULL;
     HWND before = GetForegroundWindow();
     for (int guard = 0; i >= 0 && i < b.nel && guard < 64 && b.el[i].kind != EL_TRAY_APP; guard++)
         i = open_one(i, target);
@@ -3061,9 +3039,6 @@ static LRESULT CALLBACK bar_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     case WM_APP_APPBAR:
         if (wp == ABN_POSCHANGED) place();
         return 0;
-    case WM_INPUT:
-        language_key(h, (HRAWINPUT)lp);
-        break;
     case WM_DPICHANGED:
         PostMessageW(h, WM_APP_SCALE, 0, 0);
         return 0;
@@ -3077,14 +3052,6 @@ static LRESULT CALLBACK bar_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     }
     return DefWindowProcW(h, msg, wp, lp);
 }
-
-static LRESULT CALLBACK backdrop_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
-{
-    if (msg == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
-    if (msg == WM_NCHITTEST) return HTTRANSPARENT;
-    return DefWindowProcW(h, msg, wp, lp);
-}
-
 
 bool menubar_frame(float dt, bool dock_sliding)
 {
@@ -3184,11 +3151,11 @@ void menubar_foreground_changed(HWND fg)
     if (!fg || app_owns(fg)) return;
     wchar_t cls[64] = L"";
     GetClassNameW(fg, cls, 64);
-    if (!_wcsicmp(cls, L"Shell_TrayWnd") || !_wcsicmp(cls, L"Windows.UI.Core.CoreWindow")) return;
+    if (window_is_taskbar(fg) || !_wcsicmp(cls, L"Windows.UI.Core.CoreWindow")) return;
     b.fg = fg;
     if (b.shown && cfg()->mb_workspaces && !app.fullscreen) workspace_request(b.hwnd, true);
     wchar_t exe[MAX_PATH] = L"";
-    if (is_desktop(fg)) wcscpy(b.app_name, L"Desktop");
+    if (window_is_desktop(fg)) wcscpy(b.app_name, L"Desktop");
     else {
         window_process_path(fg, exe, MAX_PATH);
         app_name_of(fg, exe, b.app_name, 128);
@@ -3235,7 +3202,7 @@ void menubar_apply(void)
     if (!b.shown) return;
     tray_schedule();
     if (!cfg()->mb_app_icon) refresh_app_icon(L"");
-    else if (!b.app_icon_source[0] && b.fg && !is_desktop(b.fg)) {
+    else if (!b.app_icon_source[0] && b.fg && !window_is_desktop(b.fg)) {
         wchar_t exe[MAX_PATH];
         window_process_path(b.fg, exe, MAX_PATH);
         refresh_app_icon(exe);
@@ -3253,12 +3220,7 @@ bool menubar_create(void)
     wc.cbSize = sizeof wc;
     wc.hInstance = app.inst;
     wc.hCursor = LoadCursorW(NULL, (LPCWSTR)IDC_ARROW);
-    wc.lpfnWndProc = backdrop_proc;
-    wc.hbrBackground = (HBRUSH)GetStockObject(BLACK_BRUSH);
-    wc.lpszClassName = L"LiteDockMenuBarBackdrop";
-    RegisterClassExW(&wc);
     wc.lpfnWndProc = bar_proc;
-    wc.hbrBackground = NULL;
     wc.lpszClassName = L"LiteDockMenuBar";
     RegisterClassExW(&wc);
 
@@ -3271,15 +3233,13 @@ bool menubar_create(void)
     b.reveal_want = true;
     RECT mon;
     display_area(&mon, NULL);
-    b.backdrop = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
-                                 L"LiteDockMenuBarBackdrop", L"", WS_POPUP, mon.left, mon.top, 1, 1,
-                                 NULL, NULL, app.inst, NULL);
+    b.backdrop = win_backdrop(L"LiteDockMenuBarBackdrop", mon.left, mon.top);
     b.hwnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
                              L"LiteDockMenuBar", APP_NAME L" Menu Bar", WS_POPUP, mon.left, mon.top, 1, 1,
                              b.backdrop, NULL, app.inst, NULL);
     if (!b.hwnd || !b.backdrop) return false;
     notice_listen(b.hwnd);
-    language_watch(b.hwnd);
+    language_check();
     INITCOMMONCONTROLSEX controls = {sizeof controls, ICC_WIN95_CLASSES};
     if (InitCommonControlsEx(&controls)) {
         b.tray_tip = CreateWindowExW(WS_EX_TOPMOST | WS_EX_NOACTIVATE, TOOLTIPS_CLASSW, NULL,
@@ -3316,7 +3276,7 @@ void menubar_destroy(void)
     appbar_set(false);
     free_elements();
     icon_free(&b.app_icon);
-    for (int i = 0; i < ARRAYSIZE(workspace_icons); i++) icon_free(&workspace_icons[i].mips);
+    for (int i = 0; i < (int)ARRAYSIZE(workspace_icons); i++) icon_free(&workspace_icons[i].mips);
     glass_free(&b.glass);
     canvas_free(&b.cv);
     image_free(&b.bands);

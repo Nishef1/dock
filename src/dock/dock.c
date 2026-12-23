@@ -1108,12 +1108,8 @@ bool dock_bottom_shelf(RECT *out)
 
 static bool foreground_overlaps(HWND fg)
 {
-    if (!fg || fg == GetShellWindow() || fg == GetDesktopWindow() || app_owns(fg) ||
+    if (window_is_desktop(fg) || window_is_taskbar(fg) || app_owns(fg) ||
         !IsWindowVisible(fg) || IsIconic(fg) || d.rest_w <= 0.f) return false;
-    wchar_t cls[32] = L"";
-    GetClassNameW(fg, cls, ARRAYSIZE(cls));
-    if (!_wcsicmp(cls, L"Progman") || !_wcsicmp(cls, L"WorkerW") ||
-        !_wcsicmp(cls, L"Shell_TrayWnd") || !_wcsicmp(cls, L"Shell_SecondaryTrayWnd")) return false;
     DWORD cloaked = 0;
     if (SUCCEEDED(DwmGetWindowAttribute(fg, DWMWA_CLOAKED, &cloaked, sizeof cloaked)) && cloaked) return false;
     RECT r;
@@ -1963,7 +1959,6 @@ static void show_menu(int idx)
     free(recent);
 
     Config c = app.cfg;
-    wchar_t buf[PATH_CAP + 16];
     it = NULL;
     if (selected.path[0]) {
         for (int i = 0; i < d.count; i++) {
@@ -2007,8 +2002,7 @@ static void show_menu(int idx)
         break;
     case ID_SHOWFOLDER:
         if (it) {
-            swprintf(buf, PATH_CAP + 16, L"/select,\"%ls\"", it->path);
-            ShellExecuteW(NULL, L"open", L"explorer.exe", buf, NULL, SW_SHOWNORMAL);
+            reveal_in_explorer(it->path);
         }
         break;
     case ID_EMPTY_BIN: {
@@ -2485,14 +2479,6 @@ static LRESULT CALLBACK dock_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     return DefWindowProcW(h, msg, wp, lp);
 }
 
-static LRESULT CALLBACK backdrop_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
-{
-    if (msg == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
-    if (msg == WM_NCHITTEST) return HTTRANSPARENT;
-    return DefWindowProcW(h, msg, wp, lp);
-}
-
-
 HWND dock_hwnd(void) { return d.hwnd; }
 
 bool dock_busy(void) { return d.dirty || d.animating || d.need_capture; }
@@ -2584,13 +2570,8 @@ bool dock_create(void)
     wc.cbSize = sizeof wc;
     wc.hInstance = app.inst;
     wc.hCursor = LoadCursorW(NULL, (LPCWSTR)IDC_ARROW);
-    wc.lpfnWndProc = backdrop_proc;
-    wc.hbrBackground = (HBRUSH)GetStockObject(BLACK_BRUSH);
-    wc.lpszClassName = L"LiteDockBackdrop";
-    RegisterClassExW(&wc);
     wc.lpfnWndProc = dock_proc;
     app_window_icons(&wc);
-    wc.hbrBackground = NULL;
     wc.lpszClassName = L"LiteDock";
     RegisterClassExW(&wc);
 
@@ -2599,8 +2580,7 @@ bool dock_create(void)
     int cx = (mon.left + mon.right) / 2, cy = mon.bottom - 40;
     d.hot = d.pressed = d.drag_item = d.preview_wait = -1;
     d.bd_kind = -1;
-    d.backdrop = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
-                                 L"LiteDockBackdrop", L"", WS_POPUP, cx, cy, 1, 1, NULL, NULL, app.inst, NULL);
+    d.backdrop = win_backdrop(L"LiteDockBackdrop", cx, cy);
     d.hwnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_ACCEPTFILES,
                              L"LiteDock", APP_NAME, WS_POPUP, cx, cy, 1, 1, d.backdrop, NULL, app.inst, NULL);
     if (!d.hwnd || !d.backdrop) return false;

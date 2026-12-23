@@ -19,6 +19,10 @@ src/
               tray.[ch]     the usage icon in the notification area
               edges.[ch]    hot corners and revealing the hidden menu bar (a low-level
                             mouse hook, installed only when one of them is in use)
+              keys.[ch]     the only keyboard watch: Windows key, volume keys and
+                            layout switches, from one low-level hook on its own
+                            thread. Do not add raw keyboard input: Windows then
+                            skips the hook while a Dock window is in front
   core/       common.h      Windows headers, small helpers
               config.[ch]   the settings schema, dock.ini load/save (uses inih)
               item.h        one dock item (pinned app, running app, separator)

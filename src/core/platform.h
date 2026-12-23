@@ -6,6 +6,10 @@
 bool system_allows_transparency(void);
 bool app_data_path(const wchar_t *relative, wchar_t out[PATH_CAP]);
 HWND win_overlay(const wchar_t *class_name);
+HWND win_backdrop(const wchar_t *class_name, int x, int y);
+bool window_is_desktop(HWND h);
+bool window_is_taskbar(HWND h);
+bool text_ends_with(const wchar_t *text, const wchar_t *tail);
 char *file_read(const wchar_t *file, int *len_out);
 bool file_write(const wchar_t *file, const char *data, int len);
 
@@ -19,8 +23,11 @@ void  set_window_backdrop(HWND h, int kind, bool dark);
 void  set_window_plain(HWND h);
 void  set_window_dark_title(HWND h, bool dark);
 
+bool  open_uri(const wchar_t *target);
+bool  reveal_in_explorer(const wchar_t *path);
 void  open_task_manager(void);
-bool clipboard_set_text(HWND owner, const wchar_t *text);
+bool  clipboard_set_text(HWND owner, const wchar_t *text);
+int   clipboard_append(HWND owner, wchar_t *text, int count, int cap);
 UINT  send_shortcut_input(INPUT *events, UINT count);
 void  send_chord(WORD mod1, WORD mod2, WORD key);
 

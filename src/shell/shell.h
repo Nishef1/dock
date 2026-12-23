@@ -35,7 +35,6 @@ typedef struct WorkspaceApps {
     int     apps[WORKSPACE_MAX];
     wchar_t exe[WORKSPACE_MAX][WORKSPACE_APPS][MAX_PATH];
 } WorkspaceApps;
-int apps_workspace_state(int *active);
 bool apps_workspace_snapshot(WorkspaceApps *out);
 void window_process_path(HWND h, wchar_t *out, DWORD cap);
 int apps_menu_windows(HWND target, HWND *windows, int cap);

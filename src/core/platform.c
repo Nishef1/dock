@@ -20,6 +20,46 @@ HWND win_overlay(const wchar_t *class_name)
                            NULL, NULL, wc.hInstance, NULL);
 }
 
+static LRESULT CALLBACK backdrop_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
+{
+    if (msg == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
+    if (msg == WM_NCHITTEST) return HTTRANSPARENT;
+    return DefWindowProcW(h, msg, wp, lp);
+}
+
+HWND win_backdrop(const wchar_t *class_name, int x, int y)
+{
+    WNDCLASSEXW wc = {.cbSize = sizeof wc, .hInstance = GetModuleHandleW(NULL), .lpfnWndProc = backdrop_proc,
+                      .hCursor = LoadCursorW(NULL, (LPCWSTR)IDC_ARROW),
+                      .hbrBackground = (HBRUSH)GetStockObject(BLACK_BRUSH), .lpszClassName = class_name};
+    RegisterClassExW(&wc);
+    return CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE, class_name, L"", WS_POPUP,
+                           x, y, 1, 1, NULL, NULL, wc.hInstance, NULL);
+}
+
+static bool window_has_class(HWND h, const wchar_t *first, const wchar_t *second)
+{
+    wchar_t name[32] = L"";
+    GetClassNameW(h, name, ARRAYSIZE(name));
+    return !_wcsicmp(name, first) || !_wcsicmp(name, second);
+}
+
+bool window_is_desktop(HWND h)
+{
+    return !h || h == GetShellWindow() || h == GetDesktopWindow() || window_has_class(h, L"Progman", L"WorkerW");
+}
+
+bool window_is_taskbar(HWND h)
+{
+    return window_has_class(h, L"Shell_TrayWnd", L"Shell_SecondaryTrayWnd");
+}
+
+bool text_ends_with(const wchar_t *text, const wchar_t *tail)
+{
+    size_t a = wcslen(text), b = wcslen(tail);
+    return a >= b && !_wcsicmp(text + a - b, tail);
+}
+
 bool app_data_path(const wchar_t *relative, wchar_t out[PATH_CAP])
 {
     PWSTR local = NULL;
@@ -57,6 +97,18 @@ bool file_write(const wchar_t *file, const char *data, int len)
     return ok && put == (DWORD)len;
 }
 
+bool open_uri(const wchar_t *target)
+{
+    return (INT_PTR)ShellExecuteW(NULL, L"open", target, NULL, NULL, SW_SHOWNORMAL) > 32;
+}
+
+bool reveal_in_explorer(const wchar_t *path)
+{
+    wchar_t args[PATH_CAP + 16];
+    if (swprintf(args, ARRAYSIZE(args), L"/select,\"%ls\"", path) < 0) return false;
+    return (INT_PTR)ShellExecuteW(NULL, L"open", L"explorer.exe", args, NULL, SW_SHOWNORMAL) > 32;
+}
+
 void open_task_manager(void)
 {
     wchar_t path[MAX_PATH];
@@ -64,8 +116,7 @@ void open_task_manager(void)
     UINT length = GetSystemDirectoryW(path, ARRAYSIZE(path));
     if (!length || length > ARRAYSIZE(path) - ARRAYSIZE(exe)) return;
     memcpy(path + length, exe, sizeof exe);
-    INT_PTR result = (INT_PTR)ShellExecuteW(NULL, L"open", path, NULL, NULL, SW_SHOWNORMAL);
-    trace("task manager: system launch %s", result > 32 ? "accepted" : "failed");
+    trace("task manager: system launch %s", open_uri(path) ? "accepted" : "failed");
 }
 
 HWND win_taskbar(void)
@@ -252,6 +303,20 @@ bool clipboard_set_text(HWND owner, const wchar_t *text)
     return ok;
 }
 
+int clipboard_append(HWND owner, wchar_t *text, int count, int cap)
+{
+    if (!OpenClipboard(owner)) return count;
+    HANDLE data = GetClipboardData(CF_UNICODETEXT);
+    const wchar_t *from = data ? GlobalLock(data) : NULL;
+    if (from) {
+        for (; *from && count < cap; from++)
+            if (*from >= 32) text[count++] = *from;
+        GlobalUnlock(data);
+    }
+    CloseClipboard();
+    return count;
+}
+
 UINT send_shortcut_input(INPUT *events, UINT count)
 {
     for (UINT i = 0; i < count; i++) {
@@ -291,13 +356,10 @@ bool animate(float *v, float *vel, float target, float dt, float duration, bool 
 
 bool is_fullscreen_window(HWND fg)
 {
-    if (!fg || fg == GetShellWindow() || fg == GetDesktopWindow() || IsZoomed(fg)) return false;
+    if (window_is_desktop(fg) || IsZoomed(fg)) return false;
     DWORD pid = 0;
     GetWindowThreadProcessId(fg, &pid);
     if (pid == GetCurrentProcessId()) return false;
-    wchar_t cls[64] = L"";
-    GetClassNameW(fg, cls, 64);
-    if (!wcscmp(cls, L"WorkerW") || !wcscmp(cls, L"Progman")) return false;
     MONITORINFO info = {0};
     info.cbSize = sizeof info;
     HMONITOR h = display_info(&info);

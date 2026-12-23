@@ -1072,7 +1072,7 @@ static void run_action(void)
         if (app_data_path(NULL, root) && app_data_path(L"Icons", folder) &&
             (CreateDirectoryW(root, NULL) || GetLastError() == ERROR_ALREADY_EXISTS) &&
             (CreateDirectoryW(folder, NULL) || GetLastError() == ERROR_ALREADY_EXISTS))
-            ShellExecuteW(w.wnd, L"open", folder, NULL, NULL, SW_SHOWNORMAL);
+            open_uri(folder);
         break;
     }
     case ACT_TRAY_COPY:
@@ -1269,17 +1269,6 @@ void settings_system_changed(void)
 }
 
 
-static void paste(void)
-{
-    if (!w.u.focus || !OpenClipboard(w.wnd)) return;
-    HANDLE h = GetClipboardData(CF_UNICODETEXT);
-    const wchar_t *t = h ? GlobalLock(h) : NULL;
-    for (int i = 0; t && t[i] && w.u.nchars < 63; i++)
-        if (t[i] >= 32) w.u.chars[w.u.nchars++] = t[i];
-    if (t) GlobalUnlock(h);
-    CloseClipboard();
-}
-
 static LRESULT CALLBACK settings_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 {
     Ui *u = &w.u;
@@ -1400,7 +1389,8 @@ static LRESULT CALLBACK settings_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             change_focus(0); step(); return 0;
         }
         if (wp == VK_ESCAPE && !u->focus) { DestroyWindow(h); return 0; }
-        if (wp == 'V' && (GetKeyState(VK_CONTROL) & 0x8000)) paste();
+        if (wp == 'V' && w.u.focus && (GetKeyState(VK_CONTROL) & 0x8000))
+            w.u.nchars = clipboard_append(w.wnd, w.u.chars, w.u.nchars, 63);
         u->key = (int)wp;
         step();
         return 0;

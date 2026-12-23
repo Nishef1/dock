@@ -685,17 +685,6 @@ static void render(Popup *p)
 }
 
 
-static void paste(Ui *u)
-{
-    if (!OpenClipboard(NULL)) return;
-    HANDLE h = GetClipboardData(CF_UNICODETEXT);
-    const wchar_t *t = h ? (const wchar_t *)GlobalLock(h) : NULL;
-    for (int i = 0; t && t[i] && u->nchars < 63; i++)
-        if (t[i] >= 32) u->chars[u->nchars++] = t[i];
-    if (h) GlobalUnlock(h);
-    CloseClipboard();
-}
-
 static bool resize_input(Popup *p, const MSG *m)
 {
     if (!(p->min_w > 0.f && p->min_h > 0.f)) return false;
@@ -798,7 +787,7 @@ static void feed(Popup *p, const MSG *m)
         u->key_control = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
         break;
     case WM_CHAR:
-        if (m->wParam == 22) paste(u);
+        if (m->wParam == 22) u->nchars = clipboard_append(NULL, u->chars, u->nchars, 63);
         else if (u->nchars < 63) u->chars[u->nchars++] = (wchar_t)m->wParam;
         break;
     default:

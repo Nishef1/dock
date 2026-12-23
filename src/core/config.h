@@ -99,7 +99,6 @@ float setting_get(const Config *c, const Setting *s);
 void  setting_put(Config *c, const Setting *s, float v);
 const wchar_t *setting_text(const Config *c, const Setting *s);
 void  setting_put_text(Config *c, const Setting *s, const wchar_t *v);
-void  setting_format(const Config *c, const Setting *s, wchar_t *out, int cap);
 
 
 typedef struct AppEntry {
@@ -123,6 +122,7 @@ bool config_set_many(const wchar_t *file, const char *section, const char *const
                      const wchar_t *const *values, int count);
 typedef void (*ConfigSectionEntry)(void *ctx, const char *key, const char *value);
 void config_read_section(const wchar_t *file, const char *section, ConfigSectionEntry entry, void *ctx);
+bool config_has_place(const Config *c);
 bool config_pin(const wchar_t *file, const wchar_t *path);
 bool config_unpin(const wchar_t *file, const wchar_t *path);
 bool config_separator(const wchar_t *file, int entry, bool remove);

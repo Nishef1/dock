@@ -44,7 +44,6 @@
 #define GL_POWER       L"\xE7E8"
 #define GL_MONITOR     L"\xE7F4"
 #define GL_HEADPHONE   L"\xE7F6"
-#define GL_CALENDAR    L"\xE787"
 #define GL_LOCATION    L"\xE81D"
 #define GL_PREV        L"\xE892"
 #define GL_NEXT        L"\xE893"
@@ -59,14 +58,10 @@
 #define GL_FOLDER      L"\xF107"
 #define GL_APPWINDOW   L"\xF108"
 #define GL_ARROW_UP    L"\xF109"
-#define GL_ARROW_DOWN  L"\xF10A"
 #define GL_WIFI_OFF    L"\xF10B"
 #define GL_NET_OFF     L"\xF10C"
-#define GL_WIFI_FILL   L"\xF10D"
 #define GL_MOON_FILL   L"\xF10F"
 #define GL_SLIDERS     L"\xF110"
-#define GL_THERMO      L"\xF111"
-#define GL_TEXT        L"\xF112"
 #define GL_FOLDER_OPEN L"\xF113"
 #define GL_IMAGE       L"\xF114"
 #define GL_MUSIC       L"\xF115"
@@ -74,7 +69,6 @@
 #define GL_DOC         L"\xF117"
 #define GL_CODE        L"\xF118"
 #define GL_ARCHIVE     L"\xF119"
-#define GL_OPEN_OUT    L"\xF11A"
 #define GL_CHART       L"\xF11B"
 #define GL_INFO        L"\xF11C"
 #define GL_COMMAND     L"\xF11D"
@@ -90,7 +84,6 @@
 #define GL_ROCKET      L"\xF127"
 #define GL_GRID        L"\xF128"
 #define GL_USER        L"\xF129"
-#define GL_DOWNLOAD    L"\xF12A"
 #define GL_TRASH       L"\xF12B"
 #define GL_W_SUN       L"\xF130"
 #define GL_W_MOON      L"\xF131"
@@ -118,7 +111,6 @@ void ui_theme(UiTheme *t, bool dark);
 const wchar_t *ui_font(void);
 const wchar_t *ui_icon_font(void);
 void ui_fonts_changed(void);
-bool ui_font_exists(const wchar_t *face);
 
 const Mask *ui_text(const wchar_t *s, int px, int weight, bool icon);
 float ui_text_w(const wchar_t *s, int px, int weight);

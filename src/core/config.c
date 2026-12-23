@@ -282,7 +282,12 @@ static bool list_item(const char *list, int n, char *out, int cap)
     return k > 0;
 }
 
-void setting_format(const Config *c, const Setting *s, wchar_t *out, int cap)
+bool config_has_place(const Config *c)
+{
+    return c->weather_lat != 0.f || c->weather_lon != 0.f || c->weather_place[0];
+}
+
+static void setting_format(const Config *c, const Setting *s, wchar_t *out, int cap)
 {
     float v = setting_get(c, s);
     if (s->type == SET_TEXT) {
