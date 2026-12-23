@@ -164,7 +164,12 @@ static struct {
     float  reveal, reveal_v;
     bool   reveal_want;
     int    y_now;
-} b;
+    float  system_open, system_velocity, system_click;
+    float  pill_x, pill_w, pill_vx, pill_vw;
+    bool   pill_on, pill_moving, moving_only;
+    Image  bands;
+    bool   bands_dark[3];
+} b = { .system_click = 1.f };
 
 HWND menubar_hwnd(void) { return b.shown ? b.hwnd : NULL; }
 
@@ -173,12 +178,22 @@ static bool hiding(void) { return cfg()->mb_autohide; }
 
 static bool fly_moving(void);
 
+static float system_icon_target(void)
+{
+    return b.open >= 0 && b.open < b.nel && b.el[b.open].kind == EL_SYSTEM ? 1.f : 0.f;
+}
+
+static bool system_icon_moving(void)
+{
+    return cfg()->mb_system && (b.system_click < 1.f || b.system_open != system_icon_target());
+}
+
 bool menubar_busy(void)
 {
     if (!b.shown) return false;
     float target = b.reveal_want ? 1.f : 0.f;
     return b.dirty || b.need_capture || notice_badge_busy() || (cfg()->mb_volume && b.volume_drawn != b.volume) ||
-           b.media_amount != (b.media_want ? 1.f : 0.f) || b.nslide || fly_moving() ||
+           b.media_amount != (b.media_want ? 1.f : 0.f) || b.nslide || fly_moving() || b.pill_moving || system_icon_moving() ||
            (hiding() && fabsf(b.reveal - target) > 0.001f);
 }
 
@@ -1122,6 +1137,7 @@ void menubar_usage_changed(void)
 void menubar_volume_changed(float volume, bool mute)
 {
     float level = mute ? 0.f : fminf(1.f, fmaxf(0.f, volume));
+    panel_volume_changed(volume, mute);
     if (!b.volume_ready || !b.shown || !cfg()->mb_volume) b.volume_drawn = level;
     bool first = !b.volume_ready;
     if (b.volume_ready && b.volume == level) return;
@@ -1610,23 +1626,125 @@ static void reflow(void)
     app_wake();
 }
 
-static void render(void)
+static void pill_step(float dt)
 {
-    Canvas *c = &b.cv;
-    if (!c->px || !b.shown) return;
-    canvas_clear(c);
-    slide_apply(1.f);
-    float s = b.s, W = (float)b.win_w, H = (float)b.win_h;
-    UINT media_delay = 0;
-    int st = app_surface_style(cfg()->mb_style);
-    bool grouped = captured_style(st);
-    bool dark = band_dark(false, 0.f, 0.f);
-    bool bands_dark[] = {dark, dark, dark};
+    b.pill_moving = false;
+    if (b.open < 0 || b.open >= b.nel) { b.pill_on = false; return; }
+    const El *e = &b.el[b.open];
+    if (!b.pill_on || popup_anim_seconds() <= 0.f) {
+        b.dirty |= b.pill_x != e->x || b.pill_w != e->w;
+        b.pill_x = e->x;
+        b.pill_w = e->w;
+        b.pill_vx = b.pill_vw = 0.f;
+        b.pill_on = true;
+        return;
+    }
+    if (b.pill_x == e->x && b.pill_w == e->w) return;
+    b.pill_moving = motion_spring(&b.pill_x, &b.pill_vx, e->x, dt, 26.f, 1.f, 0.3f);
+    b.pill_moving |= motion_spring(&b.pill_w, &b.pill_vw, e->w, dt, 26.f, 1.f, 0.3f);
+    b.dirty = true;
+}
 
+static void system_icon_step(float dt)
+{
+    if (popup_anim_seconds() <= 0.f) {
+        b.system_click = 1.f;
+        b.system_open = system_icon_target();
+    } else {
+        b.system_click = fminf(1.f, b.system_click + dt / 0.48f);
+        motion_spring(&b.system_open, &b.system_velocity, system_icon_target(), dt, 20.f, 0.5f, 0.01f);
+    }
+    b.dirty = true;
+}
+
+static Rgba bar_highlight(bool light_text)
+{
+    return light_text ? (Rgba){1.f, 1.f, 1.f, 0.14f} : (Rgba){0.055f, 0.065f, 0.09f, 0.09f};
+}
+
+static float arc_pulse(float progress)
+{
+    return sinf(3.14159265f * clampf(progress, 0.f, 1.f));
+}
+
+static const Image *apple_artwork(int px, Rgba ink)
+{
+    static Image art;
+    static Rgba drawn;
+    static int size;
+    if (art.px && size == px && !memcmp(&drawn, &ink, sizeof ink)) return &art;
+    const Mask *shape = ui_text(GL_APPLE, px * 2, FW_NORMAL, true);
+    if (!shape) return NULL;
+    int side = shape->w > shape->h ? shape->w : shape->h;
+    image_free(&art);
+    if (!image_alloc(&art, side, side)) return NULL;
+    memset(art.px, 0, (size_t)side * (size_t)side * 4u);
+    int left = (side - shape->w) / 2, top = (side - shape->h) / 2;
+    for (int y = 0; y < shape->h; y++)
+        for (int x = 0; x < shape->w; x++) {
+            float a = ink.a * (float)shape->a[y * shape->w + x];
+            art.px[(size_t)(y + top) * (size_t)side + (size_t)(x + left)] =
+                (uint32_t)lroundf(a) << 24 | (uint32_t)lroundf(a * ink.r) << 16 |
+                (uint32_t)lroundf(a * ink.g) << 8 | (uint32_t)lroundf(a * ink.b);
+        }
+    size = px;
+    drawn = ink;
+    return &art;
+}
+
+static void draw_system_icon(Canvas *c, float cx, float cy, Rgba ink)
+{
+    const Rgba none = {0};
+    float s = b.s, r = roundf(font_px() * 0.48f), click = b.system_click, open = b.system_open;
+    float left = 1.f - click, swept = 1.f - left * left * left;
+    if (click < 1.f) {
+        Rgba wave = ink;
+        wave.a *= 0.45f * left * left;
+        float reach = r * (1.f + 0.95f * swept);
+        canvas_rrect(c, cx - reach, cy - reach, 2.f * reach, 2.f * reach, reach, none, wave, fmaxf(1.f, 1.2f * s));
+    }
+    if (cfg()->mb_system_icon == SYSTEM_ICON_WINDOWS) {
+        float gap = fmaxf(1.f, s) * (1.f + 0.6f * open), pane = r - 0.5f * fmaxf(1.f, s);
+        for (int i = 0; i < 4; i++) {
+            static const int turn[4][2] = { {-1, -1}, {1, -1}, {1, 1}, {-1, 1} };
+            float side = pane * (1.f - 0.42f * arc_pulse(click * 1.75f - 0.25f * (float)i));
+            float away = (gap + pane) * 0.5f;
+            canvas_rrect(c, cx + (float)turn[i][0] * away - side * 0.5f, cy + (float)turn[i][1] * away - side * 0.5f,
+                         side, side, 0.8f * s, ink, ink, 0.f);
+        }
+        return;
+    }
+    if (cfg()->mb_system_icon == SYSTEM_ICON_APPLE) {
+        const Image *art = apple_artwork((int)lroundf(font_px() * 1.2f), ink);
+        if (!art) return;
+        float size = (float)art->w * 0.5f * (1.f + 0.08f * open - 0.16f * arc_pulse(click * 2.f));
+        canvas_image(c, art, cx - size * 0.5f, cy - size * 0.5f - 2.f * s * arc_pulse(click * 2.f - 1.f), size, 1.f, 1.f);
+        return;
+    }
+    float stroke = fmaxf(1.4f, 1.7f * s), ring = r * (1.f + 0.05f * open), dot = r * (0.42f + 0.18f * open);
+    if (click < 1.f) {
+        Rgba track = ink;
+        track.a *= 0.25f;
+        canvas_ring(c, cx, cy, ring - stroke * 0.5f, stroke, swept, track, ink);
+    } else canvas_rrect(c, cx - ring, cy - ring, 2.f * ring, 2.f * ring, ring, none, ink, stroke);
+    canvas_rrect(c, cx - dot, cy - dot, 2.f * dot, 2.f * dot, dot, ink, ink, 0.f);
+}
+
+static void render_backdrop(Canvas *c, int st, bool dark)
+{
+    size_t bytes = (size_t)c->w * (size_t)c->h * 4u;
+    if (b.moving_only && b.bands.px && b.bands.w == c->w && b.bands.h == c->h) {
+        GdiFlush();
+        memcpy(c->px, b.bands.px, bytes);
+        return;
+    }
+    canvas_clear(c);
+    float W = (float)b.win_w, H = (float)b.win_h;
+    b.bands_dark[0] = b.bands_dark[1] = b.bands_dark[2] = dark;
     if (st == STYLE_CLEAR) {
         canvas_fill_rect(c, 0, 0, W, H, (Rgba){0.f, 0.f, 0.f, 1.f / 255.f});
-    } else if (grouped) {
-        draw_glass_bands(c, st, bands_dark);
+    } else if (captured_style(st)) {
+        draw_glass_bands(c, st, b.bands_dark);
     } else if (st == STYLE_SOLID) {
         float alpha = app.transparency ? 0.96f : 1.f;
         canvas_fill_rect(c, 0, 0, W, H, app.dark ? (Rgba){ 0.11f, 0.11f, 0.12f, alpha } : (Rgba){ 0.97f, 0.97f, 0.97f, alpha });
@@ -1634,18 +1752,42 @@ static void render(void)
         float tint = 0.10f + cfg()->tint / 100.f * 0.5f;
         canvas_fill_rect(c, 0, 0, W, H, app.dark ? (Rgba){ 0.10f, 0.10f, 0.11f, tint } : (Rgba){ 1.f, 1.f, 1.f, tint });
     }
+    if (b.bands.w != c->w || b.bands.h != c->h) {
+        image_free(&b.bands);
+        if (!image_alloc(&b.bands, c->w, c->h)) return;
+    }
+    GdiFlush();
+    memcpy(b.bands.px, c->px, bytes);
+}
+
+static void render(void)
+{
+    Canvas *c = &b.cv;
+    if (!c->px || !b.shown) return;
+    slide_apply(1.f);
+    float s = b.s, H = (float)b.win_h;
+    UINT media_delay = 0;
+    int st = app_surface_style(cfg()->mb_style);
+    bool grouped = captured_style(st);
+    render_backdrop(c, st, band_dark(false, 0.f, 0.f));
+    const bool *bands_dark = b.bands_dark;
 
     float pill_h = H - (grouped ? 10.f : 6.f) * s;
     float padding = bar_gap() * 0.5f;
+    if (b.pill_on && b.open >= 0 && b.open < b.nel && b.pill_w > 4.f * s) {
+        Rgba col = bar_highlight(bands_dark[b.el[b.open].band]);
+        col.a *= 1.6f;
+        canvas_rrect(c, b.pill_x + 2.f * s, (H - pill_h) * 0.5f, b.pill_w - 4.f * s, pill_h,
+                     pill_h * 0.5f, col, col, 0.f);
+    }
     for (int i = 0; i < b.nel; i++) {
         El *e = &b.el[i];
         if (e->w <= 0.f) continue;
         bool light_text = bands_dark[e->band];
         Rgba text = light_text ? (Rgba){1.f, 1.f, 1.f, 0.98f} : (Rgba){0.055f, 0.065f, 0.09f, 0.96f};
         bool current_workspace = e->kind == EL_WORKSPACE && e->index >= 0 && e->index == b.workspace_current;
-        if ((i == b.open || i == b.hot || current_workspace) && e->w > 4.f * s) {
-            Rgba col = light_text ? (Rgba){1.f, 1.f, 1.f, 0.14f} : (Rgba){0.055f, 0.065f, 0.09f, 0.09f};
-            if (i == b.open) col.a *= 1.6f;
+        if (((i == b.hot && i != b.open) || current_workspace) && e->w > 4.f * s) {
+            Rgba col = bar_highlight(light_text);
             if (current_workspace) col.a *= 2.6f;
             canvas_rrect(c, e->x + 2.f * s, (H - pill_h) * 0.5f, e->w - 4.f * s, pill_h,
                          pill_h * 0.5f, col, col, 0.f);
@@ -1676,11 +1818,7 @@ static void render(void)
             continue;
         }
         if (e->kind == EL_SYSTEM) {
-            float r = roundf(font_px() * 0.48f), cx = e->x + e->w * 0.5f;
-            Rgba none = { 0, 0, 0, 0 };
-            canvas_rrect(c, cx - r, cy - r, 2.f * r, 2.f * r, r, none, text, fmaxf(1.4f, 1.7f * s));
-            float r2 = r * 0.42f;
-            canvas_rrect(c, cx - r2, cy - r2, 2.f * r2, 2.f * r2, r2, text, text, 0.f);
+            draw_system_icon(c, e->x + e->w * 0.5f, cy, text);
             continue;
         }
         if (e->kind == EL_MEDIA) {
@@ -2213,6 +2351,7 @@ static int open_one(int i, HWND target)
     b.open = i;
     b.hot = -1;
     b.dirty = true;
+    if (e->kind == EL_SYSTEM) b.system_click = 0.f;
     app_wake();
     MenuOpts o;
     memset(&o, 0, sizeof o);
@@ -2950,6 +3089,16 @@ static LRESULT CALLBACK backdrop_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 bool menubar_frame(float dt, bool dock_sliding)
 {
     if (!b.shown) return false;
+    bool redraw = b.dirty || b.need_capture || b.nslide;
+    b.dirty = false;
+    pill_step(dt);
+    if (system_icon_moving()) system_icon_step(dt);
+    if (cfg()->mb_volume && b.volume_drawn != b.volume) {
+        b.volume_drawn = sound_motion(b.volume_drawn, b.volume, dt, false);
+        b.dirty = true;
+    }
+    bool moving = b.dirty;
+    b.dirty = redraw;
     if (notice_badge_busy()) { notice_badge_frame(dt); b.dirty = true; }
     float target_media = b.media_want ? 1.f : 0.f;
     if (b.media_amount != target_media) {
@@ -2958,10 +3107,6 @@ bool menubar_frame(float dt, bool dock_sliding)
         else { b.media_amount = target_media; b.media_velocity = 0.f; }
         if (!b.media_amount) { b.log_layout = true; rebuild(); }
         else b.dirty = true;
-    }
-    if (cfg()->mb_volume && b.volume_drawn != b.volume) {
-        b.volume_drawn = sound_motion(b.volume_drawn, b.volume, dt, false);
-        b.dirty = true;
     }
     if (hiding()) {
         float target = b.reveal_want ? 1.f : 0.f;
@@ -2980,7 +3125,9 @@ bool menubar_frame(float dt, bool dock_sliding)
     if (b.need_capture) {
         if (!hide_defer_capture(dock_sliding, false, bar_has_glass())) capture_background();
     }
-    if (b.dirty) render();
+    b.moving_only = moving && !b.dirty;
+    if (b.dirty || moving) render();
+    b.moving_only = false;
     return false;
 }
 
@@ -3172,6 +3319,7 @@ void menubar_destroy(void)
     for (int i = 0; i < ARRAYSIZE(workspace_icons); i++) icon_free(&workspace_icons[i].mips);
     glass_free(&b.glass);
     canvas_free(&b.cv);
+    image_free(&b.bands);
     if (b.tray_tip) DestroyWindow(b.tray_tip);
     b.tray_tip = NULL;
     if (b.fly_hwnd) DestroyWindow(b.fly_hwnd);

@@ -16,6 +16,22 @@
 #define WM_POPUP_DIRTY (WM_APP + 41)
 #define TIMER_POPUP_GLASS 552
 
+#define MAX_FADE 12
+
+typedef struct PopupFade {
+    HWND h;
+    Canvas canvas;
+    int from, last_alpha, x, y, drift_x, drift_y, last_x, last_y;
+    float seconds, progress;
+    LARGE_INTEGER last_tick;
+    unsigned frames;
+    bool finished;
+} PopupFade;
+
+static PopupFade g_fade[MAX_FADE];
+static int g_nfade;
+static struct { HWND window; int center; ULONGLONG when; } g_handoff;
+
 static void capture(Popup *p);
 
 static Popup *g_stack[MAX_STACK];
@@ -204,10 +220,11 @@ static int capture_divisor(const Popup *p)
 
 static void capture(Popup *p)
 {
-    HWND ex[MAX_STACK + 4];
+    HWND ex[MAX_STACK + MAX_FADE + 4];
     int n = app_windows(ex, 4);
     for (int i = 0; i < g_depth && n < MAX_STACK + 4; i++)
         if (g_stack[i]->hwnd) ex[n++] = g_stack[i]->hwnd;
+    for (int i = 0; i < g_nfade; i++) ex[n++] = g_fade[i].h;
     GlassBounds body = glass_body_bounds(p->x, p->y, p->cw, p->ch, (int)p->ox, (int)p->oy);
     RECT rc = { body.left, body.top, body.right, body.bottom };
     p->capture_requested = true;
@@ -301,6 +318,12 @@ void popup_close(Popup *p)
             }
             popup_fade_out(p->hwnd, &p->cv, p->shown_alpha, popup_anim_seconds(), dx, dy);
         }
+        else if (p->switch_to >= 0 && p->shown_alpha > 0) {
+            g_handoff.window = p->hwnd;
+            g_handoff.center = p->shown_at.x + p->cw / 2;
+            g_handoff.when = GetTickCount64();
+            popup_fade_out(p->hwnd, &p->cv, p->shown_alpha, popup_anim_seconds(), 0, 0);
+        }
         else DestroyWindow(p->hwnd);
     }
     p->hwnd = NULL;
@@ -308,6 +331,7 @@ void popup_close(Popup *p)
     glass_free(&p->glass);
     image_free(&p->body);
     image_free(&p->glass_from);
+    image_free(&p->before_click);
     if (g_depth && !g_stack[g_depth - 1]->no_activate) SetForegroundWindow(g_stack[g_depth - 1]->hwnd);
 }
 
@@ -347,7 +371,8 @@ static void pose(Popup *p, int *x, int *y, int *alpha)
     float e = p->plain || p->parent ? ease_out(p->t) : motion_panel_progress(p->t);
     float d = (p->plain || p->parent) ? 0.f : (1.f - e) * (island ? 13.f : 9.f) * p->s;
     int dx = 0, dy = 0;
-    switch (p->place) {
+    if (p->glide) dx = -(int)lroundf((1.f - e) * p->glide);
+    else switch (p->place) {
     case POP_ABOVE: dy = (int)lroundf(d); break;
     case POP_RIGHT: dx = -(int)lroundf(d); break;
     case POP_LEFT:  dx = (int)lroundf(d); break;
@@ -356,7 +381,7 @@ static void pose(Popup *p, int *x, int *y, int *alpha)
     }
     *x = p->x + dx;
     *y = p->y + dy;
-    *alpha = (int)lroundf(255.f * smooth_step(fminf(1.f, p->t / (island ? 0.72f : 1.f))));
+    *alpha = (int)lroundf(255.f * smooth_step(fminf(1.f, p->t / (p->glide ? 0.6f : island ? 0.72f : 1.f))));
 }
 
 static void record_presentation(Popup *p, int x, int y, int a)
@@ -388,28 +413,32 @@ static void animate_frame(Popup *p)
     record_presentation(p, x, y, a);
 }
 
-
-#define MAX_FADE 12
-typedef struct PopupFade {
-    HWND h;
-    Canvas canvas;
-    int from, last_alpha, x, y, drift_x, drift_y, last_x, last_y;
-    float seconds, progress;
-    LARGE_INTEGER last_tick;
-    unsigned frames;
-    bool finished;
-} PopupFade;
-
-static PopupFade g_fade[MAX_FADE];
-static int g_nfade;
-
 void popup_crossfade_from_current(Popup *p)
 {
-    if (!p->painted || !p->cv.px || popup_anim_seconds() <= 0.f) return;
-    image_free(&p->glass_from);
-    if (!image_alloc(&p->glass_from, p->cw, p->ch)) return;
-    memcpy(p->glass_from.px, p->cv.px, (size_t)p->cw * (size_t)p->ch * 4u);
-    QueryPerformanceCounter(&p->glass_swap_at);
+    const Image *from = &p->before_click;
+    if (!p->painted || !from->px || popup_anim_seconds() <= 0.f) return;
+    Canvas ghost = {0};
+    if (!canvas_resize(&ghost, from->w, from->h)) return;
+    memcpy(ghost.px, from->px, (size_t)from->w * (size_t)from->h * 4u);
+    HWND window = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT,
+                                  L"LiteDockPopup", APP_NAME, WS_POPUP, p->shown_at.x, p->shown_at.y,
+                                  from->w, from->h, NULL, NULL, app.inst, NULL);
+    if (window && canvas_present_alpha(&ghost, window, p->shown_at.x, p->shown_at.y, p->shown_alpha)) {
+        ShowWindow(window, SW_SHOWNOACTIVATE);
+        popup_fade_out(window, &ghost, p->shown_alpha, popup_anim_seconds(), 0, 0);
+    } else if (window) DestroyWindow(window);
+    canvas_free(&ghost);
+}
+
+static void glide_from_previous(Popup *p)
+{
+    HWND previous = g_handoff.window;
+    g_handoff.window = NULL;
+    if (!previous || !p->bar || p->parent || GetTickCount64() - g_handoff.when > 400) return;
+    float reach = 26.f * p->s;
+    p->glide = clampf((float)(p->x + p->cw / 2 - g_handoff.center), -reach, reach);
+    for (int i = 0; i < g_nfade; i++)
+        if (g_fade[i].h == previous) g_fade[i].drift_x = (int)lroundf(p->glide);
 }
 
 void popup_fade_out(HWND h, Canvas *canvas, int from_alpha, float seconds, int drift_x, int drift_y)
@@ -437,6 +466,11 @@ void popup_fade_out(HWND h, Canvas *canvas, int from_alpha, float seconds, int d
 }
 
 bool popup_fading(void) { return g_nfade > 0; }
+
+bool popup_moving(void)
+{
+    return g_nfade > 0 || (g_depth && g_stack[g_depth - 1]->t < 1.f);
+}
 
 void popup_fade_tick(void)
 {
@@ -535,6 +569,9 @@ static void render(Popup *p)
         }
     }
     advance(p);
+    image_free(&p->before_click);
+    if (p->ui.released && p->painted && p->cv.px && image_alloc(&p->before_click, p->cv.w, p->cv.h))
+        memcpy(p->before_click.px, p->cv.px, (size_t)p->cv.w * (size_t)p->cv.h * 4u);
     float w0 = p->w, h0 = p->h;
     bool partial = false;
     for (int pass = 0; pass < 2; pass++) {
@@ -595,7 +632,9 @@ static void render(Popup *p)
     u->key = 0;
     u->key_control = false;
     u->nchars = 0;
+    image_free(&p->before_click);
     if (!p->painted) {
+        glide_from_previous(p);
         QueryPerformanceCounter(&p->opened_at);
         p->t = p->open_from;
     }
@@ -797,6 +836,15 @@ static void bar_switch(const MSG *m, bool click)
     }
 }
 
+static bool wheel_to_bar(const MSG *m)
+{
+    const Popup *root = g_stack[0];
+    POINT pt = { GET_X_LPARAM(m->lParam), GET_Y_LPARAM(m->lParam) };
+    if (!root->bar || !root->bar_hit || root->bar_hit(pt, root->bar_ctx) < 0) return false;
+    SendMessageW(root->bar, m->message, m->wParam, m->lParam);
+    return true;
+}
+
 static void pump(void)
 {
     MSG m;
@@ -819,6 +867,7 @@ static void pump(void)
             }
         }
         if (is_mouse(m.message)) {
+            if (m.message == WM_MOUSEWHEEL && wheel_to_bar(&m)) continue;
             if (tgt) {
                 feed(tgt, &m);
                 continue;

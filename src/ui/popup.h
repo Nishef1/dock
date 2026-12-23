@@ -60,7 +60,7 @@ struct Popup {
     HWND      hwnd;
     Canvas    cv;
     Glass     glass;
-    Image     body, glass_from;
+    Image     body, glass_from, before_click;
     float     s;
     int       x, y, cw, ch;
     float     ox, oy;
@@ -71,7 +71,7 @@ struct Popup {
     bool      dirty, tracking, vsync;
     Ui        ui;
     LARGE_INTEGER opened_at, glass_swap_at;
-    float open_from;
+    float open_from, glide;
 };
 
 int  popup_run(Popup *p);
@@ -87,6 +87,7 @@ void popup_appearance_changed(void);
 void popup_crossfade_from_current(Popup *p);
 void popup_fade_out(HWND h, Canvas *canvas, int from_alpha, float seconds, int drift_x, int drift_y);
 bool popup_fading(void);
+bool popup_moving(void);
 void popup_fade_tick(void);
 float popup_anim_seconds(void);
 

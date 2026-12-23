@@ -115,6 +115,15 @@ static void read_system(void)
     S.read_at = GetTickCount64();
 }
 
+void panel_volume_changed(float level, bool mute)
+{
+    if (!S.p || (S.vol == level && S.mute == mute)) return;
+    if (S.p->ui.active == 52 || S.p->ui.active == 500) return;
+    S.vol = level;
+    S.mute = mute;
+    popup_invalidate();
+}
+
 static void CALLBACK panel_first_read(HWND h, UINT msg, UINT_PTR id, DWORD time)
 {
     (void)msg;

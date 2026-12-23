@@ -786,7 +786,9 @@ static LRESULT CALLBACK app_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             m.overlap_pending = false;
             check_fullscreen();
         }
-        else if (wp == T_BACKGROUND || wp == T_GLASS) {
+        else if ((wp == T_BACKGROUND || wp == T_GLASS) && popup_moving()) {
+            if (wp == T_BACKGROUND) SetTimer(m.wnd, T_BACKGROUND, 72, NULL);
+        } else if (wp == T_BACKGROUND || wp == T_GLASS) {
             if (wp == T_BACKGROUND) {
                 m.background_pending = false;
                 if (m.glass_timer_ms > (UINT)app.cfg.glass_refresh) restart_glass_timer();

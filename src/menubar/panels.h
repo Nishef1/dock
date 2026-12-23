@@ -21,6 +21,7 @@ typedef struct PanelHost {
 } PanelHost;
 
 int  panel_show(int which, const PanelHost *h);
+void panel_volume_changed(float level, bool mute);
 int  stats_panel_for(int kind);
 void stats_sparkline(Canvas *c, float x, float y, float w, float h,
                      const float *v, int n, float max, Rgba col, float s);

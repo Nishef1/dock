@@ -27,6 +27,7 @@
 #define GL_OPEN_APP    L"\xF154"
 #define GL_DOCK_POSITION L"\xF156"
 #define GL_BELL        L"\xF157"
+#define GL_APPLE       L"\xF162"
 #define GL_ENVELOPE    L"\xF148"
 #define GL_MUSIC_NOTE  L"\xF149"
 #define GL_POWER_PLUG  L"\xF14A"

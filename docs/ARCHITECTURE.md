@@ -105,6 +105,10 @@ docs/                       this file and DEPENDENCIES.md
   `audio_volume()` or `wifi_scan()`; optional Windows DLLs (`wlanapi`, `powrprof`,
   `dxva2`, `bluetoothapis`) are loaded on first use, so a PC without them still runs
   Dock and the matching control just says it is not available.
+- **Moving between menus.** The closing popup hands its window to the fade list and
+  the next one glides in from its side, so neither is drawn again while it moves.
+  Dock and menu bar glass captures wait until popups settle, and frames that only
+  move the menu bar highlight, volume or system icon reuse the last drawn glass.
 - **Our own menus.** Every menu bar item opens a Dock popup (`ui/popup.c`), never
   a Windows flyout. An app's real menu bar is read with `GetMenu()` and shown through
   `ui/menu.c`; the chosen command is posted back to the app as `WM_COMMAND`.
