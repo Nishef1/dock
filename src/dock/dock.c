@@ -936,7 +936,7 @@ static void draw_icon(Canvas *c, const Item *it, float x, float y, float size, f
 {
     const IconMips *art = &it->icon;
     const Image *img = icon_pick(art, size);
-    if (img && cfg()->icon_shadow && art->shadow.px) {
+    if (img && !is_launchpad(it) && cfg()->icon_shadow && art->shadow.px) {
         float pad = art->shadow_pad * size;
         canvas_image(c, &art->shadow, x - pad, y - pad + size * 0.045f, size + 2.f * pad,
                      alpha * (app.dark ? 0.55f : 0.36f), 1.f);

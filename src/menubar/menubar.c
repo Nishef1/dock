@@ -2435,7 +2435,7 @@ static void open_element(int i)
     b.open = -1;
     b.dirty = true;
     HWND fg = GetForegroundWindow();
-    if ((!fg || app_owns(fg)) && before && IsWindow(before) && !app_owns(before)) SetForegroundWindow(before);
+    if ((!fg || (app_owns(fg) && fg != FindWindowW(L"LiteDockSettings", NULL))) && before && IsWindow(before) && !app_owns(before)) SetForegroundWindow(before);
     app_wake();
 }
 

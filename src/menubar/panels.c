@@ -438,14 +438,14 @@ static float draw_media(Popup *p, Ui *u, float y, float width)
 static bool panel_heading(Ui *u, int id, float x, float cy, float w, const wchar_t *title, const wchar_t *detail)
 {
     float s = u->s;
-    int px = (int)lroundf(12.5f * s), small = (int)lroundf(11.f * s);
+    int px = (int)lroundf(12.5f * s), detail_px = (int)lroundf(11.f * s);
     bool inside = ui_inside(u, x, cy - 12.f * s, w, 24.f * s);
     bool hit = ui_hit(u, id, x, cy - 12.f * s, w, 24.f * s);
     float after = x + ui_text_w(title, px, FW_SEMIBOLD) + 8.f * s;
     float room = x + w - after - 16.f * s;
     ui_draw_text(u->c, title, x, cy, px, FW_SEMIBOLD, u->th.text, UI_LEFT, 0.f);
-    ui_draw_text(u->c, detail, after, cy, small, FW_NORMAL, u->th.text2, UI_LEFT, room);
-    ui_draw_glyph(u->c, GL_RIGHT, after + fminf(room, ui_text_w(detail, small, FW_NORMAL)) + 8.f * s, cy,
+    ui_draw_text(u->c, detail, after, cy, detail_px, FW_NORMAL, u->th.text2, UI_LEFT, room);
+    ui_draw_glyph(u->c, GL_RIGHT, after + fminf(room, ui_text_w(detail, detail_px, FW_NORMAL)) + 8.f * s, cy,
                   (int)lroundf(9.f * s), inside ? u->th.text : u->th.text3);
     return hit;
 }
