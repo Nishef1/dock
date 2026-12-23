@@ -75,7 +75,7 @@ file(MAKE_DIRECTORY ${GEN})
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/res/icons.list)
 file(STRINGS ${CMAKE_CURRENT_SOURCE_DIR}/res/icons.list ICON_LINES REGEX "^[0-9A-Fa-f]+ +[a-z]")
 set(ICON_C "/* generated from res/icons.list - do not edit */\n#include \"ui/icons_data.h\"\nconst IconSvg kIconSvgs[] = {\n")
-set(DOCK_ICON_DIR "$ENV{LOCALAPPDATA}/LiteDock/Icons" CACHE PATH "SVG family to embed in dock.exe")
+set(DOCK_ICON_DIR "${CMAKE_CURRENT_SOURCE_DIR}/res/icons" CACHE PATH "SVG family to embed in dock.exe")
 if(DOCK_ICON_DIR)
   file(GLOB family_files CONFIGURE_DEPENDS "${DOCK_ICON_DIR}/*.svg")
 endif()
@@ -115,7 +115,7 @@ file(CONFIGURE OUTPUT ${GEN}/assets.rc CONTENT
 211 RCDATA \"${CMAKE_CURRENT_SOURCE_DIR}/res/flag-ir.png\"
 " @ONLY)
 
-set(LITEDOCK_SOURCES
+set(DOCK_SOURCES
   src/app/main.c
   src/core/config.c
   src/core/calendar.c
@@ -145,6 +145,7 @@ set(LITEDOCK_SOURCES
   src/ui/flags.c
   src/system/audio.c
   src/system/media.c
+  src/system/notice_history.c
   src/system/ai_usage.c
   src/system/radios.c
   src/system/wifi.c
@@ -167,7 +168,7 @@ set(LITEDOCK_SOURCES
   ${GEN}/assets.rc
   res/dock.rc)
 
-add_executable(dock WIN32 ${LITEDOCK_SOURCES})
+add_executable(dock WIN32 ${DOCK_SOURCES})
 target_include_directories(dock PRIVATE src res ${nanosvg_SOURCE_DIR}/src)
 target_compile_definitions(dock PRIVATE UNICODE _UNICODE)
 target_link_libraries(dock PRIVATE inih cjson fzy winhttp iphlpapi ws2_32 pdh

@@ -274,7 +274,7 @@ static void row_input(Popup *p, Ui *u, const Row *r, bool inside, bool reveal)
 static void log_home_icon(const Row *r, int index, const Image *image)
 {
     unsigned flag = 1u << index;
-    if (!image || (S.home_icon_rows & flag) || !GetEnvironmentVariableW(L"LITEDOCK_TRACE", NULL, 0)) return;
+    if (!image || (S.home_icon_rows & flag) || !GetEnvironmentVariableW(L"DOCK_TRACE", NULL, 0)) return;
     trace("spotlight: home %s %ls native-icon", r->pinned ? "pinned" : "frequent", r->name);
     S.home_icon_rows |= flag;
 }
@@ -764,7 +764,7 @@ static void draw(Popup *p, Ui *u)
         }
         float rx = ox + 8.f * s, ry = oy + y * s, rw = (list - 16.f) * s, rh = SP_ROW_DIP * s;
         if (i == 0 && S.query[0] && !S.row_position_logged &&
-            GetEnvironmentVariableW(L"LITEDOCK_TRACE", NULL, 0)) {
+            GetEnvironmentVariableW(L"DOCK_TRACE", NULL, 0)) {
             POINT center = {(LONG)(rx + rw*0.25f), (LONG)(ry + rh*0.5f)};
             ClientToScreen(p->hwnd, &center);
             trace("spotlight: first result %ls at %ld %ld", r->name, center.x, center.y);

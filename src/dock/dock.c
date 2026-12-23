@@ -40,7 +40,7 @@
 #define BIN_DEBOUNCE_MS 180
 #define BIN_MIN_QUERY_MS 1200
 
-#define LAUNCHPAD_PATH  L"litedock:launchpad"
+#define LAUNCHPAD_PATH  L"dock:launchpad"
 
 enum {
     ID_OPEN = 100, ID_SHOWFOLDER, ID_PIN, ID_UNPIN, ID_QUIT_APP, ID_EMPTY_BIN,
@@ -2678,7 +2678,7 @@ bool dock_create(void)
     wc.hCursor = LoadCursorW(NULL, (LPCWSTR)IDC_ARROW);
     wc.lpfnWndProc = dock_proc;
     app_window_icons(&wc);
-    wc.lpszClassName = L"LiteDock";
+    wc.lpszClassName = L"Dock";
     RegisterClassExW(&wc);
 
     RECT mon;
@@ -2686,9 +2686,9 @@ bool dock_create(void)
     int cx = (mon.left + mon.right) / 2, cy = mon.bottom - 40;
     d.hot = d.pressed = d.drag_item = d.preview_wait = -1;
     d.bd_kind = -1;
-    d.backdrop = win_backdrop(L"LiteDockBackdrop", cx, cy);
+    d.backdrop = win_backdrop(L"DockBackdrop", cx, cy);
     d.hwnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_ACCEPTFILES,
-                             L"LiteDock", APP_NAME, WS_POPUP, cx, cy, 1, 1, d.backdrop, NULL, app.inst, NULL);
+                             L"Dock", APP_NAME, WS_POPUP, cx, cy, 1, 1, d.backdrop, NULL, app.inst, NULL);
     if (!d.hwnd || !d.backdrop) return false;
     set_window_plain(d.backdrop);
     d.win_x = cx;

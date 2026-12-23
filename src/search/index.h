@@ -1,5 +1,5 @@
-#ifndef LITEDOCK_INDEX_H
-#define LITEDOCK_INDEX_H
+#ifndef DOCK_INDEX_H
+#define DOCK_INDEX_H
 
 #include "core/common.h"
 #include <string.h>

@@ -499,7 +499,7 @@ static DWORD WINAPI icon_worker(void *arg)
     unsigned isolated = 0;
     IconWorker worker = {0};
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
-    bool profiling = GetEnvironmentVariableW(L"LITEDOCK_TRACE", NULL, 0) != 0;
+    bool profiling = GetEnvironmentVariableW(L"DOCK_TRACE", NULL, 0) != 0;
     LARGE_INTEGER freq;
     QueryPerformanceFrequency(&freq);
     int batch = 0;
@@ -1233,7 +1233,7 @@ static void layer_class(void)
     wc.cbSize = sizeof wc;
     wc.hInstance = app.inst;
     wc.lpfnWndProc = DefWindowProcW;
-    wc.lpszClassName = L"LiteDockLayer";
+    wc.lpszClassName = L"DockLayer";
     RegisterClassExW(&wc);
     g_layer_class = true;
 }
@@ -1291,7 +1291,7 @@ static void layer_draw(Layer *l, int pg, int *budget, unsigned icons)
     if (!l->h) {
         layer_class();
         l->h = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST,
-                               L"LiteDockLayer", L"", WS_POPUP, 0, 0, w, h, G.owner, NULL, app.inst, NULL);
+                               L"DockLayer", L"", WS_POPUP, 0, 0, w, h, G.owner, NULL, app.inst, NULL);
         if (!l->h) return;
     }
     l->x = layer_x(pg);
@@ -1741,7 +1741,7 @@ void launchpad_grid(void)
     Popup p;
     memset(&p, 0, sizeof p);
     const bool floating = app.cfg.launchpad_floating;
-    float_profile = floating && GetEnvironmentVariableW(L"LITEDOCK_TRACE", NULL, 0);
+    float_profile = floating && GetEnvironmentVariableW(L"DOCK_TRACE", NULL, 0);
     float_render_count = 0;
     float_render_total = float_render_max = 0;
     p.draw = floating ? draw_floating : draw;

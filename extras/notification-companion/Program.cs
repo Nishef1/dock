@@ -9,7 +9,7 @@ using System.Windows.Threading;
 using Windows.UI.Notifications;
 using Windows.UI.Notifications.Management;
 
-namespace LiteDock.NoticeCompanion;
+namespace Dock.NoticeCompanion;
 
 internal sealed class Program : Application
 {
@@ -45,7 +45,7 @@ internal sealed class Program : Application
         var box = new StackPanel { Margin = new Thickness(22) };
         box.Children.Add(new TextBlock { Text = "Notifications", FontSize = 22, FontWeight = FontWeights.SemiBold });
         box.Children.Add(new TextBlock {
-            Text = "LiteDock draws the banners and keeps your Windows history unchanged. Choose which apps can show a Dock banner.",
+            Text = "Dock draws the banners and keeps your Windows history unchanged. Choose which apps can show a Dock banner.",
             TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 16)
         });
         box.Children.Add(browsers);
@@ -217,7 +217,7 @@ internal sealed class Program : Application
     private async Task PublishCenter(CancellationToken ct)
     {
         using var process = Process.GetCurrentProcess();
-        string name = $"LiteDock.NotificationCenter.{process.SessionId}";
+        string name = $"Dock.NotificationCenter.{process.SessionId}";
         while (!ct.IsCancellationRequested)
         {
             try

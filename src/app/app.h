@@ -1,5 +1,5 @@
-#ifndef LITEDOCK_APP_H
-#define LITEDOCK_APP_H
+#ifndef DOCK_APP_H
+#define DOCK_APP_H
 
 #include "core/config.h"
 

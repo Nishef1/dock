@@ -1,5 +1,5 @@
-#ifndef LITEDOCK_VOLUME_HUD_H
-#define LITEDOCK_VOLUME_HUD_H
+#ifndef DOCK_VOLUME_HUD_H
+#define DOCK_VOLUME_HUD_H
 
 #include "core/common.h"
 

@@ -1,5 +1,5 @@
-#ifndef LITEDOCK_PLATFORM_H
-#define LITEDOCK_PLATFORM_H
+#ifndef DOCK_PLATFORM_H
+#define DOCK_PLATFORM_H
 
 #include "common.h"
 
@@ -39,7 +39,7 @@ bool  display_selected_available(void);
 
 bool  is_fullscreen_window(HWND h);
 
-#define SHELL_HOST_PROP L"LiteDock.ShellHost"
+#define SHELL_HOST_PROP L"Dock.ShellHost"
 
 HWND  win_taskbar(void);
 void  trace(const char *fmt, ...);

@@ -1,5 +1,5 @@
-#ifndef LITEDOCK_BIN_MODEL_H
-#define LITEDOCK_BIN_MODEL_H
+#ifndef DOCK_BIN_MODEL_H
+#define DOCK_BIN_MODEL_H
 
 #include <stdbool.h>
 #include <stdint.h>

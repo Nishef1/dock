@@ -1,5 +1,5 @@
-#ifndef LITEDOCK_SPOTLIGHT_LAYOUT_H
-#define LITEDOCK_SPOTLIGHT_LAYOUT_H
+#ifndef DOCK_SPOTLIGHT_LAYOUT_H
+#define DOCK_SPOTLIGHT_LAYOUT_H
 
 #include <stdbool.h>
 #include <wchar.h>

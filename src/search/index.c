@@ -313,7 +313,7 @@ static bool cache_path(wchar_t *out)
 {
     wchar_t base[MAX_PATH];
     if (SHGetFolderPathW(NULL, CSIDL_LOCAL_APPDATA, NULL, 0, base) != S_OK) return false;
-    swprintf(out, MAX_PATH, L"%ls\\LiteDock", base);
+    swprintf(out, MAX_PATH, L"%ls\\Dock", base);
     CreateDirectoryW(out, NULL);
     wcscat(out, L"\\index.bin");
     return true;

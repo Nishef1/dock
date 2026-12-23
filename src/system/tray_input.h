@@ -1,5 +1,5 @@
-#ifndef LITEDOCK_TRAY_INPUT_H
-#define LITEDOCK_TRAY_INPUT_H
+#ifndef DOCK_TRAY_INPUT_H
+#define DOCK_TRAY_INPUT_H
 #include <stdint.h>
 #include <stdbool.h>
 #include <wchar.h>

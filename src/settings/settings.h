@@ -1,5 +1,5 @@
-#ifndef LITEDOCK_SETTINGS_H
-#define LITEDOCK_SETTINGS_H
+#ifndef DOCK_SETTINGS_H
+#define DOCK_SETTINGS_H
 
 #include "app/app.h"
 

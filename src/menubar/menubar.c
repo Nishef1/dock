@@ -86,7 +86,7 @@ typedef struct El {
 
 enum {
     ID_ABOUT = 100, ID_SYSSETTINGS, ID_DOCKSETTINGS, ID_TASKMGR, ID_SLEEP, ID_RESTART, ID_SHUTDOWN,
-    ID_LOCK, ID_SIGNOUT, ID_QUIT_LITEDOCK, ID_TOGGLE_TASKBAR, ID_LAUNCHPAD, ID_HIBERNATE,
+    ID_LOCK, ID_SIGNOUT, ID_QUIT_DOCK, ID_TOGGLE_TASKBAR, ID_LAUNCHPAD, ID_HIBERNATE,
     ID_MINIMIZE, ID_ZOOM, ID_CLOSEWIN, ID_QUITAPP, ID_HIDE, ID_HIDEOTHERS,
     ID_CHROME_NEW, ID_CHROME_PRIVATE, ID_CHROME_DOWNLOADS,
     ID_SHUT_PRESET = 900, ID_SHUT_CUSTOM = 906, ID_SHUT_CANCEL = 907,
@@ -440,9 +440,12 @@ static float reserved_width(const wchar_t *text, const wchar_t *widest, const wc
     return fmaxf(metric_width(text), fmaxf(metric_width(widest), metric_width(other)));
 }
 
-static float percent_width(const wchar_t *text) { return reserved_width(text, L"100%", L"88%"); }
+static float percent_width(const wchar_t *text, int style)
+{
+    return reserved_width(text, (style & USAGE_METER) ? L"100%" : L"88%", L"88%");
+}
 
-static float temperature_width(const wchar_t *text) { return reserved_width(text, L"100\x00B0" L"C", L"88\x00B0" L"C"); }
+static float temperature_width(const wchar_t *text) { return reserved_width(text, L"88\x00B0" L"C", L"\x2014"); }
 
 static float network_width(bool upload, const wchar_t *text)
 {
@@ -482,7 +485,7 @@ static float gpu_percent_width(int style)
 {
     wchar_t text[8];
     stats_percent(STAT_GPU, text);
-    return percent_width(text) + ((style & USAGE_METER) ? 7.f*b.s : 0.f);
+    return percent_width(text, style) + ((style & USAGE_METER) ? 7.f*b.s : 0.f);
 }
 
 static float gpu_metrics_width(int style, bool compact)
@@ -531,7 +534,7 @@ static float stats_width(int kind, bool compact)
     if (style & USAGE_BAR) w += 8.f * s;
     if (!gpu_temp_on(kind) && (style & (USAGE_PCT | USAGE_METER))) {
         stats_percent(kind, text);
-        w += percent_width(text) + (style == USAGE_METER ? 8.f : 1.f) * s;
+        w += percent_width(text, style) + (style == USAGE_METER ? 8.f : 1.f) * s;
     }
     if (style & USAGE_AMOUNT) {
         metric_amount(kind, text, ARRAYSIZE(text));
@@ -573,7 +576,7 @@ static void draw_stats_item(Canvas *c, const El *e, float H, Rgba text)
         if (!gpu_temp_on(kind) && (style & (USAGE_PCT | USAGE_METER))) {
             wchar_t t[8];
             stats_percent(kind, t);
-            float tw = percent_width(t);
+            float tw = percent_width(t, style);
             if (style == USAGE_METER) {
                 float mw = tw + 7.f * s;
                 Rgba track = text, fill = lc;
@@ -584,7 +587,7 @@ static void draw_stats_item(Canvas *c, const El *e, float H, Rgba text)
                 ui_draw_text(c, t, x + mw * 0.5f, cy, text_px, FW_SEMIBOLD, number, UI_CENTER, 0.f);
                 x += mw + s;
             } else {
-                ui_draw_text(c, t, x, cy, text_px, FW_SEMIBOLD, number, UI_LEFT, 0.f);
+                ui_draw_text(c, t, x + tw * 0.5f, cy, text_px, FW_SEMIBOLD, number, UI_CENTER, 0.f);
                 x += tw + s;
             }
         }
@@ -592,7 +595,7 @@ static void draw_stats_item(Canvas *c, const El *e, float H, Rgba text)
             wchar_t amount[24];
             metric_amount(kind, amount, ARRAYSIZE(amount));
             float w = amount_width(kind, amount);
-            ui_draw_text(c, amount, x, cy, text_px, FW_SEMIBOLD, number, UI_LEFT, w);
+            ui_draw_text(c, amount, x + w, cy, text_px, FW_SEMIBOLD, number, UI_RIGHT, w);
             x += w + 2.f * s;
         }
         if (style & USAGE_GRAPH) {
@@ -614,11 +617,11 @@ static void draw_stats_item(Canvas *c, const El *e, float H, Rgba text)
                     canvas_rrect(c, x, y, pw, h, 2.f*s, bg, bg, 0.f);
                     if (v > 0.f) canvas_rrect(c, x, y, pw*v/100.f, h, 2.f*s, fill, fill, 0.f);
                     ui_draw_text(c, percent, x + pw*0.5f, cy, text_px, FW_SEMIBOLD, number, UI_CENTER, 0.f);
-                } else ui_draw_text(c, percent, x, cy, text_px, FW_SEMIBOLD, number, UI_LEFT, 0.f);
+                } else ui_draw_text(c, percent, x + pw * 0.5f, cy, text_px, FW_SEMIBOLD, number, UI_CENTER, 0.f);
                 x += pw + 6.f*s;
             }
             if (!e->compact)
-                ui_draw_text(c, t, x, cy, text_px, FW_SEMIBOLD, metric_color(5, -1.f, text), UI_LEFT, 0.f);
+                ui_draw_text(c, t, x + temperature_width(t), cy, text_px, FW_SEMIBOLD, metric_color(5, -1.f, text), UI_RIGHT, 0.f);
         }
     } else if (kind == ST_NETWORK) {
         wchar_t l1[32], l2[32];
@@ -626,9 +629,9 @@ static void draw_stats_item(Canvas *c, const El *e, float H, Rgba text)
         network_label(true, l1);
         float down_w = network_width(false, l2);
         Rgba cc = metric_color(4, -1.f, text);
-        ui_draw_text(c, l2, x, cy, text_px, FW_SEMIBOLD, cc, UI_LEFT, down_w);
+        ui_draw_text(c, l2, x + down_w, cy, text_px, FW_SEMIBOLD, cc, UI_RIGHT, down_w);
         if (!e->compact)
-            ui_draw_text(c, l1, x + down_w + 6.f*s, cy, text_px, FW_SEMIBOLD, cc, UI_LEFT, network_width(true, l1));
+            ui_draw_text(c, l1, x + down_w + 6.f*s + network_width(true, l1), cy, text_px, FW_SEMIBOLD, cc, UI_RIGHT, network_width(true, l1));
 
     }
 }
@@ -675,7 +678,7 @@ static BarFamily bar_family(ElKind kind)
     }
 }
 
-static void layout_status_items(float *right, float floor, float gap)
+static void layout_status_items(float *right, float floor, float gap, const El *after)
 {
     static const wchar_t *names[] = {
         L"input", L"stats", L"weather", L"battery", L"wifi", L"volume", L"search", L"control", L"date", L"clock", L"tray", L"ai"
@@ -706,6 +709,7 @@ static void layout_status_items(float *right, float floor, float gap)
     for (int j = 0; j < (int)ARRAYSIZE(names); j++)
         if (!seen[j]) order[count++] = j;
     float tray_extra = roundf(cfg()->mb_tray_gap * b.s);
+    if (after) *right = after->x;
     El *ordered[MAX_EL];
     float gaps[MAX_EL], content = 0.f, spacing = 0.f;
     int n = 0;
@@ -714,7 +718,7 @@ static void layout_status_items(float *right, float floor, float gap)
             El *e = &b.el[i];
             if (!e->right || bar_group(e->kind) == EL_CLOCK || order_key(e->kind) != order[j] ||
                 (e->kind == EL_WEATHER && cfg()->mb_weather_position != BAR_POSITION_RIGHT)) continue;
-            const El *previous = n ? ordered[n-1] : NULL;
+            const El *previous = n ? ordered[n-1] : after;
             gaps[n] = previous ? menu_bar_item_gap(gap, bar_family(previous->kind), bar_family(e->kind),
                                                    previous->pad, e->pad, tray_extra, *right - floor) : 0.f;
             content += e->w;
@@ -792,6 +796,13 @@ static MenuBarBands layout_pinned_status(float gap)
         trace("menubar clock group: position=%d start=%d width=%d", clock,
               (int)lroundf(clock_start), (int)lroundf(clock_width));
     return bnd;
+}
+
+static const El *lone_bell(const MenuBarBands *bands)
+{
+    for (int i = 0; i < b.nel; i++)
+        if (b.el[i].kind == EL_NOTICE) return b.el[i].x <= bands->start[BAR_POSITION_RIGHT] ? &b.el[i] : NULL;
+    return NULL;
 }
 
 static void layout_tray_tip(void)
@@ -1026,7 +1037,7 @@ static void rebuild(void)
     }
     MenuBarBands bands = layout_pinned_status(gap);
     float x = bands.left_start, rx = bands.right_end;
-    layout_status_items(&rx, bands.right_start, gap);
+    layout_status_items(&rx, bands.right_start, gap, lone_bell(&bands));
     float left_limit = fminf(bands.left_end, rx - gap);
     const El *previous = NULL;
     for (int i = 0; i < b.nel; i++) {
@@ -1061,6 +1072,12 @@ static void rebuild(void)
             }
     }
     b.dirty = true;
+}
+
+void menubar_repaint(void)
+{
+    b.dirty = true;
+    app_wake();
 }
 
 void menubar_usage_changed(void)
@@ -1514,7 +1531,7 @@ static void fly_present(void)
 
 static void fly_begin(uint64_t id, float x, float y)
 {
-    if (!b.fly_hwnd && !(b.fly_hwnd = win_overlay(L"LiteDockTrayFly"))) return;
+    if (!b.fly_hwnd && !(b.fly_hwnd = win_overlay(L"DockTrayFly"))) return;
     b.fly_active = b.fly_held = true;
     b.fly_id = id;
     b.fly_x = x;
@@ -1826,8 +1843,8 @@ static void render(void)
         }
         if (e->kind == EL_NOTICE && notice_unread()) {
             float cx = e->x + e->w * .5f, size = status_icon_size();
-            ui_draw_glyph(c, GL_BELL, cx, cy, (int)size, text);
-            float r = fminf(4.5f*s, 2.65f*s*notice_badge_scale());
+            ui_draw_glyph_swung(c, GL_BELL, cx, cy, (int)size, notice_bell_tilt(), text);
+            float r = fminf(4.5f*s, 3.1f*s*notice_badge_scale());
             if (r > 0.f) {
                 Rgba dot = { .97f, .29f, .26f, 1.f };
                 canvas_rrect(c, cx+size*.29f-r, cy-size*.29f-r, 2.f*r, 2.f*r, r,
@@ -2209,7 +2226,7 @@ static HMENU system_menu(HMENU *timer)
     *timer = append_power(m);
     AppendMenuW(m, MF_SEPARATOR, 0, NULL);
     AppendMenuW(m, MF_STRING, ID_TOGGLE_TASKBAR, app_taskbar_action());
-    AppendMenuW(m, MF_STRING, ID_QUIT_LITEDOCK, L"Quit " APP_NAME);
+    AppendMenuW(m, MF_STRING, ID_QUIT_DOCK, L"Quit " APP_NAME);
     return m;
 }
 
@@ -2264,7 +2281,7 @@ static void do_command(int cmd, HWND target)
     case ID_TASKMGR:      open_task_manager(); break;
     case ID_SLEEP: case ID_HIBERNATE: case ID_RESTART: case ID_SHUTDOWN: case ID_LOCK: case ID_SIGNOUT: power(cmd, NULL); break;
     case ID_TOGGLE_TASKBAR: app_toggle_taskbar(); break;
-    case ID_QUIT_LITEDOCK: app_quit(); break;
+    case ID_QUIT_DOCK: app_quit(); break;
     case ID_HIDE:         if (target) apps_minimize(target); break;
     case ID_HIDEOTHERS:
         if (target) {
@@ -2435,7 +2452,7 @@ static void open_element(int i)
     b.open = -1;
     b.dirty = true;
     HWND fg = GetForegroundWindow();
-    if ((!fg || (app_owns(fg) && fg != FindWindowW(L"LiteDockSettings", NULL))) && before && IsWindow(before) && !app_owns(before)) SetForegroundWindow(before);
+    if ((!fg || (app_owns(fg) && fg != FindWindowW(L"DockSettings", NULL))) && before && IsWindow(before) && !app_owns(before)) SetForegroundWindow(before);
     app_wake();
 }
 
@@ -3221,7 +3238,7 @@ bool menubar_create(void)
     wc.hInstance = app.inst;
     wc.hCursor = LoadCursorW(NULL, (LPCWSTR)IDC_ARROW);
     wc.lpfnWndProc = bar_proc;
-    wc.lpszClassName = L"LiteDockMenuBar";
+    wc.lpszClassName = L"DockMenuBar";
     RegisterClassExW(&wc);
 
     b.hot = b.open = -1;
@@ -3233,9 +3250,9 @@ bool menubar_create(void)
     b.reveal_want = true;
     RECT mon;
     display_area(&mon, NULL);
-    b.backdrop = win_backdrop(L"LiteDockMenuBarBackdrop", mon.left, mon.top);
+    b.backdrop = win_backdrop(L"DockMenuBarBackdrop", mon.left, mon.top);
     b.hwnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
-                             L"LiteDockMenuBar", APP_NAME L" Menu Bar", WS_POPUP, mon.left, mon.top, 1, 1,
+                             L"DockMenuBar", APP_NAME L" Menu Bar", WS_POPUP, mon.left, mon.top, 1, 1,
                              b.backdrop, NULL, app.inst, NULL);
     if (!b.hwnd || !b.backdrop) return false;
     notice_listen(b.hwnd);

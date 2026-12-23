@@ -1,5 +1,5 @@
-#ifndef LITEDOCK_CPU_MODEL_H
-#define LITEDOCK_CPU_MODEL_H
+#ifndef DOCK_CPU_MODEL_H
+#define DOCK_CPU_MODEL_H
 #include <stdint.h>
 
 static inline float cpu_process_pct(uint64_t before, uint64_t after, uint64_t ms, unsigned threads)

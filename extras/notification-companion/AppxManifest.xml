@@ -4,7 +4,7 @@
          xmlns:uap3="http://schemas.microsoft.com/appx/manifest/uap/windows10/3"
          xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
          IgnorableNamespaces="uap uap3 rescap">
-  <Identity Name="LiteDock.NotificationCompanion" Publisher="CN=LiteDock Notification Companion" Version="1.1.0.0" ProcessorArchitecture="x64" />
+  <Identity Name="Dock.NotificationCompanion" Publisher="CN=Dock Notification Companion" Version="1.1.0.0" ProcessorArchitecture="x64" />
   <Properties>
     <DisplayName>Dock Notifications</DisplayName>
     <PublisherDisplayName>Dock</PublisherDisplayName>
@@ -13,7 +13,7 @@
   <Resources><Resource Language="en-us" /></Resources>
   <Dependencies><TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0" /></Dependencies>
   <Applications>
-    <Application Id="Notifications" Executable="LiteDock.NoticeCompanion.exe" EntryPoint="Windows.FullTrustApplication">
+    <Application Id="Notifications" Executable="Dock.NoticeCompanion.exe" EntryPoint="Windows.FullTrustApplication">
       <uap:VisualElements DisplayName="Dock Notifications" Description="Opt-in local notification listener"
                           BackgroundColor="transparent" Square150x150Logo="Assets\Large.png" Square44x44Logo="Assets\Small.png" />
     </Application>

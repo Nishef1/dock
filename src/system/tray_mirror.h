@@ -1,5 +1,5 @@
-#ifndef LITEDOCK_TRAY_MIRROR_H
-#define LITEDOCK_TRAY_MIRROR_H
+#ifndef DOCK_TRAY_MIRROR_H
+#define DOCK_TRAY_MIRROR_H
 
 #include "core/common.h"
 #include "tray_pixels.h"

@@ -1,5 +1,5 @@
-#ifndef LITEDOCK_BADGE_MEMORY_H
-#define LITEDOCK_BADGE_MEMORY_H
+#ifndef DOCK_BADGE_MEMORY_H
+#define DOCK_BADGE_MEMORY_H
 
 #include "tray_pixels.h"
 #include <stdbool.h>

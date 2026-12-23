@@ -417,7 +417,7 @@ static DWORD WINAPI host_run(void *unused)
 {
     (void)unused;
     WNDCLASSW wc = {.style = CS_DBLCLKS, .lpfnWndProc = host_proc, .hInstance = GetModuleHandleW(NULL)};
-    const wchar_t *const classes[] = {L"Shell_TrayWnd", L"TrayNotifyWnd", L"LiteDockTaskList"};
+    const wchar_t *const classes[] = {L"Shell_TrayWnd", L"TrayNotifyWnd", L"DockTaskList"};
     for (int i = 0; i < (int)ARRAYSIZE(classes); i++) {
         wc.lpszClassName = classes[i];
         RegisterClassW(&wc);

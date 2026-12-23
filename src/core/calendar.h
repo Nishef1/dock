@@ -1,5 +1,5 @@
-#ifndef LITEDOCK_CALENDAR_H
-#define LITEDOCK_CALENDAR_H
+#ifndef DOCK_CALENDAR_H
+#define DOCK_CALENDAR_H
 
 #include <stdbool.h>
 #include <wchar.h>

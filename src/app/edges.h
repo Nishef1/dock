@@ -1,5 +1,5 @@
-#ifndef LITEDOCK_EDGES_H
-#define LITEDOCK_EDGES_H
+#ifndef DOCK_EDGES_H
+#define DOCK_EDGES_H
 
 #include "core/common.h"
 

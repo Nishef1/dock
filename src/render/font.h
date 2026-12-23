@@ -1,5 +1,5 @@
-#ifndef LITEDOCK_FONT_H
-#define LITEDOCK_FONT_H
+#ifndef DOCK_FONT_H
+#define DOCK_FONT_H
 
 #include "core/common.h"
 

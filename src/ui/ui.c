@@ -154,6 +154,12 @@ void ui_draw_glyph(Canvas *c, const wchar_t *g, float cx, float cy, int px, Rgba
     canvas_mask(c, m, (int)lroundf(cx - (float)m->w * 0.5f), (int)lroundf(cy - (float)m->h * 0.5f), col);
 }
 
+void ui_draw_glyph_swung(Canvas *c, const wchar_t *g, float cx, float cy, int px, float angle, Rgba col)
+{
+    if (angle == 0.f) { ui_draw_glyph(c, g, cx, cy, px, col); return; }
+    const Mask *m = ui_text(g, px, FW_NORMAL, true);
+    if (m) canvas_mask_swung(c, m, (int)lroundf(cx - (float)m->w * 0.5f), (int)lroundf(cy - (float)m->h * 0.5f), angle, col);
+}
 
 void ui_panel_styled(Canvas *c, const Glass *g, int ox, int oy, float x, float y, float w, float h,
                      float r, float s, int style)

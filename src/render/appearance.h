@@ -1,5 +1,5 @@
-#ifndef LITEDOCK_APPEARANCE_H
-#define LITEDOCK_APPEARANCE_H
+#ifndef DOCK_APPEARANCE_H
+#define DOCK_APPEARANCE_H
 
 #include <stdbool.h>
 

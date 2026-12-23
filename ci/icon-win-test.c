@@ -36,7 +36,7 @@ static void test_overrides(void)
 {
     wchar_t temp[MAX_PATH];
     assert(GetTempPathW(ARRAYSIZE(temp), temp));
-    assert(swprintf(overrides, ARRAYSIZE(overrides), L"%lsLiteDockIconTest-%lu", temp, (unsigned long)GetCurrentProcessId()) > 0);
+    assert(swprintf(overrides, ARRAYSIZE(overrides), L"%lsDockIconTest-%lu", temp, (unsigned long)GetCurrentProcessId()) > 0);
     assert(CreateDirectoryW(overrides, NULL));
     const char *square = "<svg width='16' height='16' xmlns='http://www.w3.org/2000/svg'><rect width='16' height='16'/></svg>";
     put_svg(L"sfChevronDown.svg", square);

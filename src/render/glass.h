@@ -1,5 +1,5 @@
-#ifndef LITEDOCK_GLASS_H
-#define LITEDOCK_GLASS_H
+#ifndef DOCK_GLASS_H
+#define DOCK_GLASS_H
 
 #include "canvas.h"
 

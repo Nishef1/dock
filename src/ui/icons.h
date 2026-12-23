@@ -1,5 +1,5 @@
-#ifndef LITEDOCK_ICONS_H
-#define LITEDOCK_ICONS_H
+#ifndef DOCK_ICONS_H
+#define DOCK_ICONS_H
 
 #include "render/image.h"
 

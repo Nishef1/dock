@@ -1,5 +1,5 @@
-#ifndef LITEDOCK_TRAY_PIXELS_H
-#define LITEDOCK_TRAY_PIXELS_H
+#ifndef DOCK_TRAY_PIXELS_H
+#define DOCK_TRAY_PIXELS_H
 
 #include <stdbool.h>
 #include <stdint.h>

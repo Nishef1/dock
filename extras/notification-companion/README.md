@@ -4,10 +4,10 @@ The portable Dock executable renders app banners and the bell’s history. **Doc
 
 ## Install and test
 
-1. Use a current LiteDock release and its signed `LiteDock.Notifications.msix`, if present. Windows 10/11 x64 (19041+) and the .NET 8 Desktop Runtime are required. The portable ZIP and the unsigned CI artifact do not provide an installable listener.
+1. Use a current Dock release and its signed `Dock.Notifications.msix`, if present. Windows 10/11 x64 (19041+) and the .NET 8 Desktop Runtime are required. The portable ZIP and the unsigned CI artifact do not provide an installable listener.
 2. Open **Dock Notifications** from Start. Select the categories you want and click **Enable with Windows permission**. Approve the Windows prompt and minimize the companion. For Claude, leave **Other Windows app banners** enabled. Message previews are off unless you enable **Show title and message text**.
 3. Send a fresh notification from the target app. Check the Dock banner and the bell. Existing notifications populate the list without replaying a banner. Stopping the companion or revoking access clears mirrored data from the Dock.
-4. If both banners appear, use **Banner settings** in the bell. For that sender, turn off **Show notification banners** but leave notifications and **Show notifications in notification center** on. This is a reversible Windows setting; LiteDock never changes it for you. Verify the sender still publishes a fresh notification to the center. Some apps draw their own in-app popups; Windows’ notification listener does not receive those.
+4. If both banners appear, use **Banner settings** in the bell. For that sender, turn off **Show notification banners** but leave notifications and **Show notifications in notification center** on. This is a reversible Windows setting; Dock never changes it for you. Verify the sender still publishes a fresh notification to the center. Some apps draw their own in-app popups; Windows’ notification listener does not receive those.
 
 Details: [Windows notification permissions](https://learn.microsoft.com/en-us/windows/apps/develop/notifications/app-notifications/notification-listener) and [Windows banner settings](https://support.microsoft.com/en-us/windows/experience/notifications-and-do-not-disturb-in-windows).
 

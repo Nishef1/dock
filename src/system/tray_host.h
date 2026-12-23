@@ -1,5 +1,5 @@
-#ifndef LITEDOCK_TRAY_HOST_H
-#define LITEDOCK_TRAY_HOST_H
+#ifndef DOCK_TRAY_HOST_H
+#define DOCK_TRAY_HOST_H
 
 #include "tray_mirror.h"
 

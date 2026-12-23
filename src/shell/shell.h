@@ -1,5 +1,5 @@
-#ifndef LITEDOCK_SHELL_H
-#define LITEDOCK_SHELL_H
+#ifndef DOCK_SHELL_H
+#define DOCK_SHELL_H
 
 #include "core/item.h"
 

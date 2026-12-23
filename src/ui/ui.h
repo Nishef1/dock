@@ -1,5 +1,5 @@
-#ifndef LITEDOCK_UI_H
-#define LITEDOCK_UI_H
+#ifndef DOCK_UI_H
+#define DOCK_UI_H
 
 #include "render/canvas.h"
 #include "render/glass.h"
@@ -119,6 +119,7 @@ enum { UI_LEFT = 0, UI_CENTER = 1, UI_RIGHT = 2 };
 float ui_draw_text(Canvas *c, const wchar_t *s, float x, float cy, int px, int weight,
                    Rgba col, int align, float maxw);
 void ui_draw_glyph(Canvas *c, const wchar_t *g, float cx, float cy, int px, Rgba col);
+void ui_draw_glyph_swung(Canvas *c, const wchar_t *g, float cx, float cy, int px, float angle, Rgba col);
 
 void ui_panel(Canvas *c, const Glass *g, int ox, int oy, float x, float y, float w, float h,
               float r, float s);

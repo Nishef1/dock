@@ -1,5 +1,5 @@
-#ifndef LITEDOCK_CONFIG_H
-#define LITEDOCK_CONFIG_H
+#ifndef DOCK_CONFIG_H
+#define DOCK_CONFIG_H
 
 #include "common.h"
 #include "render/appearance.h"

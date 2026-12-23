@@ -1,5 +1,5 @@
-#ifndef LITEDOCK_SYSTEM_H
-#define LITEDOCK_SYSTEM_H
+#ifndef DOCK_SYSTEM_H
+#define DOCK_SYSTEM_H
 
 #include "core/common.h"
 

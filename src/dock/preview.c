@@ -147,7 +147,7 @@ static bool place_desktop_layer(const RECT *monitor)
     HWND shell = GetShellWindow();
     DesktopLayer layer = {0, monitor};
     if (!shell || !GetWindowThreadProcessId(shell, &layer.pid) || !layer.pid) return false;
-    if (!P.peek_desktop) P.peek_desktop = create_peek_layer(L"LiteDockPeekDesktop");
+    if (!P.peek_desktop) P.peek_desktop = create_peek_layer(L"DockPeekDesktop");
     if (!P.peek_desktop ||
         !SetWindowPos(P.peek_desktop, P.peek, monitor->left, monitor->top, monitor->right - monitor->left,
                       monitor->bottom - monitor->top, SWP_NOACTIVATE | SWP_NOOWNERZORDER)) return false;
@@ -167,7 +167,7 @@ static void peek_at(HWND source)
     mi.cbSize = sizeof mi;
     if (!GetMonitorInfoW(MonitorFromRect(&P.anchor, MONITOR_DEFAULTTONEAREST), &mi)) return;
     RECT m = mi.rcMonitor;
-    if (!P.peek) P.peek = create_peek_layer(L"LiteDockWindowSpotlight");
+    if (!P.peek) P.peek = create_peek_layer(L"DockWindowSpotlight");
     if (!P.peek) return;
     if (FAILED(DwmRegisterThumbnail(P.peek, source, &P.peek_thumb))) return;
     SIZE size;
@@ -499,10 +499,10 @@ void preview_show(const Item *it, RECT anchor, int place)
         wc.hInstance = app.inst;
         wc.hCursor = LoadCursorW(NULL, (LPCWSTR)IDC_ARROW);
         wc.lpfnWndProc = preview_proc;
-        wc.lpszClassName = L"LiteDockPreview";
+        wc.lpszClassName = L"DockPreview";
         RegisterClassExW(&wc);
         P.hwnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
-                                 L"LiteDockPreview", APP_NAME, WS_POPUP, 0, 0, 1, 1, NULL, NULL, app.inst, NULL);
+                                 L"DockPreview", APP_NAME, WS_POPUP, 0, 0, 1, 1, NULL, NULL, app.inst, NULL);
         if (!P.hwnd) return;
     }
     stop_peek();

@@ -1,5 +1,5 @@
-#ifndef LITEDOCK_AI_USAGE_MODEL_H
-#define LITEDOCK_AI_USAGE_MODEL_H
+#ifndef DOCK_AI_USAGE_MODEL_H
+#define DOCK_AI_USAGE_MODEL_H
 
 #include <stdbool.h>
 #include <stdint.h>

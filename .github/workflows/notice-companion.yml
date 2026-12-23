@@ -55,7 +55,7 @@ jobs:
             }
             throw 'Configure the publisher signing certificate in repository secrets before requesting a signed package.'
           }
-          $file = Join-Path $env:RUNNER_TEMP ("litedock-signing-" + [guid]::NewGuid() + ".pfx")
+          $file = Join-Path $env:RUNNER_TEMP ("dock-signing-" + [guid]::NewGuid() + ".pfx")
           $cert = $null
           try {
             [IO.File]::WriteAllBytes($file, [Convert]::FromBase64String($env:SIGNING_PFX))
@@ -73,7 +73,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: steps.sign.outputs.signed == 'true' || (!inputs.automatic && !inputs.sign_package)
         with:
-          name: ${{ steps.sign.outputs.signed == 'true' && 'LiteDock-Notifications-signed' || 'LiteDock-Notifications-unsigned-development' }}
+          name: ${{ steps.sign.outputs.signed == 'true' && 'Dock-Notifications-signed' || 'Dock-Notifications-unsigned-development' }}
           path: ${{ runner.temp }}/notice-companion/*.msix
           if-no-files-found: error
   publish:
@@ -85,7 +85,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v7
         with:
-          name: LiteDock-Notifications-signed
+          name: Dock-Notifications-signed
       - name: Publish only alongside the matching Dock executable
         env:
           GH_TOKEN: ${{ github.token }}
@@ -98,5 +98,5 @@ jobs:
           tag="$(gh api "repos/$REPO/git/ref/tags/latest" -q .object.sha)"
           test "$target" = "$SHA" && test "$tag" = "$SHA"
           target_url="$(jq -r '.upload_url | split("{")[0]' <<<"$release")"
-          gh api --method POST "$target_url?name=LiteDock.Notifications.msix" \
-            -H "Content-Type: application/msix" --input LiteDock.Notifications.msix
+          gh api --method POST "$target_url?name=Dock.Notifications.msix" \
+            -H "Content-Type: application/msix" --input Dock.Notifications.msix

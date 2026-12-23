@@ -1,5 +1,5 @@
-#ifndef LITEDOCK_ICON_ALPHA_H
-#define LITEDOCK_ICON_ALPHA_H
+#ifndef DOCK_ICON_ALPHA_H
+#define DOCK_ICON_ALPHA_H
 #include <stdint.h>
 
 static inline uint32_t icon_alpha(uint32_t black, uint32_t white)

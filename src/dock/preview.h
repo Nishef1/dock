@@ -1,5 +1,5 @@
-#ifndef LITEDOCK_PREVIEW_H
-#define LITEDOCK_PREVIEW_H
+#ifndef DOCK_PREVIEW_H
+#define DOCK_PREVIEW_H
 
 #include "core/item.h"
 

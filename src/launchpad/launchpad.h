@@ -1,5 +1,5 @@
-#ifndef LITEDOCK_LAUNCHPAD_H
-#define LITEDOCK_LAUNCHPAD_H
+#ifndef DOCK_LAUNCHPAD_H
+#define DOCK_LAUNCHPAD_H
 
 #include "core/common.h"
 #include "render/image.h"

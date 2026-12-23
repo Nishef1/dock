@@ -1,5 +1,5 @@
-#ifndef LITEDOCK_MENU_GEOMETRY_H
-#define LITEDOCK_MENU_GEOMETRY_H
+#ifndef DOCK_MENU_GEOMETRY_H
+#define DOCK_MENU_GEOMETRY_H
 
 #include <stdbool.h>
 

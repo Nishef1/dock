@@ -616,7 +616,7 @@ static void draw_row(int i, float bx, float y, float bw)
         if (commit && fabsf(nv - v) > s->step * .25f) {
             w.slider_setting = s;
             w.slider_value = nv;
-            if (!u->released && GetEnvironmentVariableW(L"LITEDOCK_TRACE", NULL, 0)) {
+            if (!u->released && GetEnvironmentVariableW(L"DOCK_TRACE", NULL, 0)) {
                 POINT from = {(LONG)lroundf(sx + sw * .25f), (LONG)lroundf(cy)};
                 POINT to = {(LONG)lroundf(sx + sw * .75f), from.y};
                 ClientToScreen(w.wnd, &from);
@@ -1504,7 +1504,7 @@ void settings_open(void)
         wc.lpfnWndProc = settings_proc;
         wc.hCursor = LoadCursorW(NULL, (LPCWSTR)IDC_ARROW);
         app_window_icons(&wc);
-        wc.lpszClassName = L"LiteDockSettings";
+        wc.lpszClassName = L"DockSettings";
         RegisterClassExW(&wc);
         registered = true;
     }
@@ -1516,7 +1516,7 @@ void settings_open(void)
     DWORD style = WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_THICKFRAME | WS_CLIPCHILDREN;
     w.u.mx = w.u.my = -1e6f;
     w.app_sel = 0;
-    w.wnd = CreateWindowExW(WS_EX_APPWINDOW, L"LiteDockSettings", APP_NAME L" Settings", style,
+    w.wnd = CreateWindowExW(WS_EX_APPWINDOW, L"DockSettings", APP_NAME L" Settings", style,
                             (work.left + work.right - ww) / 2, (work.top + work.bottom - wh) / 2, ww, wh,
                             NULL, NULL, app.inst, NULL);
     if (!w.wnd) return;

@@ -185,7 +185,7 @@ static bool codex_response(const char *line, AiUsageProvider *out)
 static void codex_exchange(HANDLE input, HANDLE output, HANDLE process, AiUsageProvider *provider)
 {
     static const char request[] =
-        "{\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"litedock\",\"version\":\"1.0.0\"}}}\n"
+        "{\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"dock\",\"version\":\"1.0.0\"}}}\n"
         "{\"method\":\"initialized\",\"params\":{}}\n"
         "{\"id\":2,\"method\":\"account/rateLimits/read\"}\n";
     DWORD bytes;

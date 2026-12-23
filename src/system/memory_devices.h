@@ -1,5 +1,5 @@
-#ifndef LITEDOCK_MEMORY_DEVICES_H
-#define LITEDOCK_MEMORY_DEVICES_H
+#ifndef DOCK_MEMORY_DEVICES_H
+#define DOCK_MEMORY_DEVICES_H
 
 #include <stddef.h>
 #include <stdint.h>

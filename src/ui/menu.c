@@ -269,14 +269,14 @@ static void draw_menu(Popup *p, Ui *u)
         if (!row_in_view(m, i, viewport)) continue;
         float y = p->oy + (m->row_y[i] - m->scroll) * s;
         if (o->bar && !m->task_manager_logged && !wcscmp(it->text, L"Task Manager") &&
-            GetEnvironmentVariableW(L"LITEDOCK_TRACE", NULL, 0)) {
+            GetEnvironmentVariableW(L"DOCK_TRACE", NULL, 0)) {
             POINT center = {(LONG)(x + w*0.5f), (LONG)(y + m->row_h*s*0.5f)};
             ClientToScreen(p->hwnd, &center);
             trace("system menu: Task Manager at %ld %ld", center.x, center.y);
             m->task_manager_logged = true;
         }
         if (!m->windows_options_logged && !wcsncmp(it->text, L"Windows options", 15) &&
-            GetEnvironmentVariableW(L"LITEDOCK_TRACE", NULL, 0)) {
+            GetEnvironmentVariableW(L"DOCK_TRACE", NULL, 0)) {
             POINT center = {(LONG)(x + w*.5f), (LONG)(y + m->row_h*s*.5f)};
             ClientToScreen(p->hwnd, &center);
             trace("menu: Windows options at %ld %ld", center.x, center.y);

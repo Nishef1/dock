@@ -1,5 +1,5 @@
-#ifndef LITEDOCK_PANELS_H
-#define LITEDOCK_PANELS_H
+#ifndef DOCK_PANELS_H
+#define DOCK_PANELS_H
 
 #include "ui/popup.h"
 #include "system/ai_usage.h"

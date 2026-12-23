@@ -1,5 +1,5 @@
-#ifndef LITEDOCK_SETTINGS_MODEL_H
-#define LITEDOCK_SETTINGS_MODEL_H
+#ifndef DOCK_SETTINGS_MODEL_H
+#define DOCK_SETTINGS_MODEL_H
 #include <stdbool.h>
 #include <stddef.h>
 #include <string.h>

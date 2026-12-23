@@ -64,7 +64,7 @@ bool app_data_path(const wchar_t *relative, wchar_t out[PATH_CAP])
 {
     PWSTR local = NULL;
     if (FAILED(SHGetKnownFolderPath(&FOLDERID_LocalAppData, KF_FLAG_DEFAULT, NULL, &local)) || !local) return false;
-    int n = swprintf(out, PATH_CAP, L"%ls\\LiteDock%ls%ls", local, relative ? L"\\" : L"", relative ? relative : L"");
+    int n = swprintf(out, PATH_CAP, L"%ls\\Dock%ls%ls", local, relative ? L"\\" : L"", relative ? relative : L"");
     CoTaskMemFree(local);
     return n > 0 && n < PATH_CAP;
 }
@@ -375,7 +375,7 @@ static const wchar_t *trace_path(void)
     static wchar_t path[MAX_PATH];
     if (!checked) {
         checked = true;
-        DWORD length = GetEnvironmentVariableW(L"LITEDOCK_TRACE", path, ARRAYSIZE(path));
+        DWORD length = GetEnvironmentVariableW(L"DOCK_TRACE", path, ARRAYSIZE(path));
         if (!length || length >= ARRAYSIZE(path)) path[0] = 0;
     }
     return path[0] ? path : NULL;

@@ -1,5 +1,5 @@
-#ifndef LITEDOCK_FLAGS_H
-#define LITEDOCK_FLAGS_H
+#ifndef DOCK_FLAGS_H
+#define DOCK_FLAGS_H
 
 #include "render/canvas.h"
 

@@ -1,5 +1,5 @@
-#ifndef LITEDOCK_TRAY_ARTWORK_H
-#define LITEDOCK_TRAY_ARTWORK_H
+#ifndef DOCK_TRAY_ARTWORK_H
+#define DOCK_TRAY_ARTWORK_H
 
 #include "tray_mirror.h"
 

@@ -1,5 +1,5 @@
-#ifndef LITEDOCK_MENU_H
-#define LITEDOCK_MENU_H
+#ifndef DOCK_MENU_H
+#define DOCK_MENU_H
 
 #include "popup.h"
 

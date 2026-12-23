@@ -1,5 +1,5 @@
-#ifndef LITEDOCK_ICONS_DATA_H
-#define LITEDOCK_ICONS_DATA_H
+#ifndef DOCK_ICONS_DATA_H
+#define DOCK_ICONS_DATA_H
 #include <wchar.h>
 
 typedef struct IconSvg {

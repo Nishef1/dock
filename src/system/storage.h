@@ -1,5 +1,5 @@
-#ifndef LITEDOCK_STORAGE_H
-#define LITEDOCK_STORAGE_H
+#ifndef DOCK_STORAGE_H
+#define DOCK_STORAGE_H
 
 #include "core/common.h"
 

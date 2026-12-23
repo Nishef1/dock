@@ -5,7 +5,7 @@
 
 static void fixture_title(wchar_t *title, size_t cap, DWORD pid)
 {
-    swprintf(title, cap, L"LiteDock End Task fixture %lu", (unsigned long)pid);
+    swprintf(title, cap, L"Dock End Task fixture %lu", (unsigned long)pid);
 }
 
 static int fixture(void)
@@ -51,7 +51,7 @@ int main(int argc, char **argv)
         if (wrong) CloseHandle(wrong);
     }
     if (ok) {
-        HWND own = CreateWindowExW(0, L"STATIC", L"LiteDock own process fixture", WS_OVERLAPPEDWINDOW,
+        HWND own = CreateWindowExW(0, L"STATIC", L"Dock own process fixture", WS_OVERLAPPEDWINDOW,
                                    0, 0, 10, 10, NULL, NULL, GetModuleHandleW(NULL), NULL);
         AppTaskTarget unexpected;
         item.nwin = 2;

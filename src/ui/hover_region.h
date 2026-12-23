@@ -1,5 +1,5 @@
-#ifndef LITEDOCK_HOVER_REGION_H
-#define LITEDOCK_HOVER_REGION_H
+#ifndef DOCK_HOVER_REGION_H
+#define DOCK_HOVER_REGION_H
 
 #include <stdbool.h>
 

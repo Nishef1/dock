@@ -1,5 +1,5 @@
-#ifndef LITEDOCK_NOTICE_H
-#define LITEDOCK_NOTICE_H
+#ifndef DOCK_NOTICE_H
+#define DOCK_NOTICE_H
 
 #include "core/common.h"
 
@@ -11,6 +11,7 @@ bool notice_unread(void);
 bool notice_badge_busy(void);
 void notice_badge_frame(float dt);
 float notice_badge_scale(void);
+float notice_bell_tilt(void);
 void notice_center(RECT anchor, bool open_native_if_disconnected);
 void notice_preview(void);
 void notice_device_event(WPARAM event, LPARAM detail);

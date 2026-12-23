@@ -1,7 +1,8 @@
-#ifndef LITEDOCK_NOTICE_MODEL_H
-#define LITEDOCK_NOTICE_MODEL_H
+#ifndef DOCK_NOTICE_MODEL_H
+#define DOCK_NOTICE_MODEL_H
 #include <stdint.h>
 #include <stdbool.h>
+#include <math.h>
 
 typedef struct NoticePose { float opacity, shift; } NoticePose;
 typedef struct NoticePoint { int x, y; } NoticePoint;
@@ -77,6 +78,21 @@ static inline bool notice_new_ids(const uint32_t *before, unsigned old_count,
 static inline bool notice_should_banner(bool new_id, bool enabled, bool center_open, bool fullscreen)
 {
     return new_id && enabled && !center_open && !fullscreen;
+}
+
+#define NOTICE_RING_SECONDS 1.4f
+#define NOTICE_BADGE_SECONDS .42f
+
+static inline float notice_badge_remaining(float ring)
+{
+    float left = 1.f - (1.f - ring) * NOTICE_RING_SECONDS / NOTICE_BADGE_SECONDS;
+    return left > 0.f ? left : 0.f;
+}
+
+static inline float notice_bell_angle(float ring)
+{
+    if (ring <= 0.f || ring >= 1.f) return 0.f;
+    return .42f * ring * ring * sinf((1.f - ring) * 6.2831853f * 4.f);
 }
 
 static inline float notice_badge_radius(float remaining)

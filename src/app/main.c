@@ -139,8 +139,8 @@ int app_windows(HWND *out, int cap)
     for (int i = 0; i < (int)ARRAYSIZE(all) && n < cap; i++)
         if (all[i]) out[n++] = all[i];
     n += notice_windows(out+n, cap-n);
-    for (HWND h = FindWindowExW(NULL, NULL, L"LiteDockPopup", NULL); h && n < cap;
-         h = FindWindowExW(NULL, h, L"LiteDockPopup", NULL))
+    for (HWND h = FindWindowExW(NULL, NULL, L"DockPopup", NULL); h && n < cap;
+         h = FindWindowExW(NULL, h, L"DockPopup", NULL))
         if (app_owns(h)) out[n++] = h;
     HWND pv = preview_hwnd();
     if (pv && n < cap) out[n++] = pv;
@@ -170,9 +170,9 @@ static void choose_config_path(void)
     if (GetFileAttributesW(app.cfg_path) == INVALID_FILE_ATTRIBUTES && !config_write_default(app.cfg_path)) {
         wchar_t dir[MAX_PATH];
         if (SUCCEEDED(SHGetFolderPathW(NULL, CSIDL_APPDATA, NULL, 0, dir))) {
-            swprintf(app.cfg_path, MAX_PATH, L"%ls\\LiteDock", dir);
+            swprintf(app.cfg_path, MAX_PATH, L"%ls\\Dock", dir);
             CreateDirectoryW(app.cfg_path, NULL);
-            swprintf(app.cfg_path, MAX_PATH, L"%ls\\LiteDock\\dock.ini", dir);
+            swprintf(app.cfg_path, MAX_PATH, L"%ls\\Dock\\dock.ini", dir);
             if (GetFileAttributesW(app.cfg_path) == INVALID_FILE_ATTRIBUTES) config_write_default(app.cfg_path);
         }
     }
@@ -397,7 +397,7 @@ static int taskbar_guard_run(HINSTANCE inst, const wchar_t *cmd)
     WNDCLASSW wc = {0};
     wc.hInstance = inst;
     wc.lpfnWndProc = guard_proc;
-    wc.lpszClassName = L"LiteDockTaskbarGuard";
+    wc.lpszClassName = L"DockTaskbarGuard";
     if (!RegisterClassW(&wc)) return 1;
     guard.lease = CreateEventW(NULL, TRUE, FALSE, TASKBAR_LEASE_EVENT);
     guard.wnd = CreateWindowExW(0, wc.lpszClassName, L"", WS_OVERLAPPED, 0, 0, 0, 0, NULL, NULL, inst, NULL);
@@ -597,12 +597,49 @@ void app_quit(void)
 }
 
 
+static const wchar_t kPreviousName[] = L"LiteDock";
 static const wchar_t kRunKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+
+static void adopt_previous_folder(REFKNOWNFOLDERID root)
+{
+    PWSTR base = NULL;
+    wchar_t before[MAX_PATH], after[MAX_PATH];
+    if (SUCCEEDED(SHGetKnownFolderPath(root, KF_FLAG_DEFAULT, NULL, &base)) && base &&
+        swprintf(before, MAX_PATH, L"%ls\\%ls", base, kPreviousName) > 0 &&
+        swprintf(after, MAX_PATH, L"%ls\\%ls", base, APP_NAME) > 0 &&
+        GetFileAttributesW(before) != INVALID_FILE_ATTRIBUTES && GetFileAttributesW(after) == INVALID_FILE_ATTRIBUTES)
+        MoveFileExW(before, after, 0);
+    CoTaskMemFree(base);
+}
+
+static void adopt_previous_startup(void)
+{
+    HKEY k;
+    wchar_t cmd[MAX_PATH + 4];
+    DWORD size = sizeof cmd;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, kRunKey, 0, KEY_QUERY_VALUE | KEY_SET_VALUE, &k) != ERROR_SUCCESS) return;
+    if (RegGetValueW(k, NULL, kPreviousName, RRF_RT_REG_SZ, NULL, cmd, &size) == ERROR_SUCCESS &&
+        RegSetValueExW(k, APP_NAME, 0, REG_SZ, (const BYTE *)cmd, size) == ERROR_SUCCESS)
+        RegDeleteValueW(k, kPreviousName);
+    RegCloseKey(k);
+}
+
+static void close_previous_app(void)
+{
+    HWND old = FindWindowW(L"LiteDockApp", NULL);
+    DWORD pid = 0;
+    if (!old || !GetWindowThreadProcessId(old, &pid)) return;
+    HANDLE process = OpenProcess(SYNCHRONIZE, FALSE, pid);
+    PostMessageW(old, WM_CLOSE, 0, 0);
+    if (!process) return;
+    WaitForSingleObject(process, 8000);
+    CloseHandle(process);
+}
 
 bool app_startup_enabled(void)
 {
     DWORD sz = 0;
-    return RegGetValueW(HKEY_CURRENT_USER, kRunKey, L"LiteDock", RRF_RT_REG_SZ, NULL, NULL, &sz) == ERROR_SUCCESS;
+    return RegGetValueW(HKEY_CURRENT_USER, kRunKey, L"Dock", RRF_RT_REG_SZ, NULL, NULL, &sz) == ERROR_SUCCESS;
 }
 
 void app_set_startup(bool on)
@@ -610,12 +647,12 @@ void app_set_startup(bool on)
     HKEY k;
     if (RegOpenKeyExW(HKEY_CURRENT_USER, kRunKey, 0, KEY_SET_VALUE, &k) != ERROR_SUCCESS) return;
     if (!on) {
-        RegDeleteValueW(k, L"LiteDock");
+        RegDeleteValueW(k, L"Dock");
     } else {
         wchar_t exe[MAX_PATH], cmd[MAX_PATH + 4];
         GetModuleFileNameW(NULL, exe, MAX_PATH);
         swprintf(cmd, MAX_PATH + 4, L"\"%ls\"", exe);
-        RegSetValueExW(k, L"LiteDock", 0, REG_SZ, (const BYTE *)cmd, (DWORD)((wcslen(cmd) + 1) * sizeof(wchar_t)));
+        RegSetValueExW(k, L"Dock", 0, REG_SZ, (const BYTE *)cmd, (DWORD)((wcslen(cmd) + 1) * sizeof(wchar_t)));
     }
     RegCloseKey(k);
 }
@@ -887,17 +924,22 @@ static bool pump(void)
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
 {
     (void)prev; (void)show;
+    if (!cmd || !wcsstr(cmd, L"--launcher-icon-worker")) {
+        if (!cmd || wcsncmp(cmd, L"--claude-usage-status", 21)) close_previous_app();
+        adopt_previous_folder(&FOLDERID_LocalAppData);
+        adopt_previous_folder(&FOLDERID_RoamingAppData);
+    }
     if (cmd && !wcscmp(cmd, L"--launcher-icon-worker")) return icon_worker_run();
     if (cmd && !wcscmp(cmd, L"--claude-usage-status")) return ai_usage_claude_status();
     if (cmd && !wcsncmp(cmd, L"--taskbar-guard ", 16)) return taskbar_guard_run(inst, cmd + 16);
     bool want_settings = cmd && wcsstr(cmd, L"--settings");
-    m.msg_open_settings = RegisterWindowMessageW(L"LiteDock.OpenSettings");
+    m.msg_open_settings = RegisterWindowMessageW(L"Dock.OpenSettings");
     m.msg_taskbar_created = RegisterWindowMessageW(L"TaskbarCreated");
-    if (trace_time_us()) m.msg_frame_probe = RegisterWindowMessageW(L"LiteDock.FrameProbe");
+    if (trace_time_us()) m.msg_frame_probe = RegisterWindowMessageW(L"Dock.FrameProbe");
 
-    HANDLE single = CreateMutexW(NULL, TRUE, L"LiteDock.SingleInstance");
+    HANDLE single = CreateMutexW(NULL, TRUE, L"Dock.SingleInstance");
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
-        HWND other = FindWindowW(L"LiteDockApp", NULL);
+        HWND other = FindWindowW(L"DockApp", NULL);
         if (other) {
             DWORD pid = 0;
             GetWindowThreadProcessId(other, &pid);
@@ -908,6 +950,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
         return 0;
     }
 
+    adopt_previous_startup();
     enable_per_monitor_dpi();
     timeBeginPeriod(1);
     CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
@@ -921,9 +964,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
     wc.hInstance = inst;
     wc.lpfnWndProc = app_proc;
     app_window_icons(&wc);
-    wc.lpszClassName = L"LiteDockApp";
+    wc.lpszClassName = L"DockApp";
     RegisterClassExW(&wc);
-    m.wnd = CreateWindowExW(0, L"LiteDockApp", APP_NAME, WS_OVERLAPPED, 0, 0, 0, 0, NULL, NULL, inst, NULL);
+    m.wnd = CreateWindowExW(0, L"DockApp", APP_NAME, WS_OVERLAPPED, 0, 0, 0, 0, NULL, NULL, inst, NULL);
     if (!m.wnd) return 1;
 
     trace("start");

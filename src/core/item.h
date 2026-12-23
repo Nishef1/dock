@@ -1,5 +1,5 @@
-#ifndef LITEDOCK_ITEM_H
-#define LITEDOCK_ITEM_H
+#ifndef DOCK_ITEM_H
+#define DOCK_ITEM_H
 
 #include "common.h"
 #include "render/image.h"

@@ -1,5 +1,5 @@
-#ifndef LITEDOCK_MOTION_H
-#define LITEDOCK_MOTION_H
+#ifndef DOCK_MOTION_H
+#define DOCK_MOTION_H
 
 #include <math.h>
 #include <stdbool.h>

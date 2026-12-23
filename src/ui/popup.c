@@ -132,7 +132,7 @@ static void register_class(void)
     wc.hInstance = app.inst;
     wc.lpfnWndProc = popup_proc;
     wc.hCursor = LoadCursorW(NULL, (LPCWSTR)IDC_ARROW);
-    wc.lpszClassName = L"LiteDockPopup";
+    wc.lpszClassName = L"DockPopup";
     RegisterClassExW(&wc);
     g_registered = true;
 }
@@ -269,7 +269,7 @@ bool popup_open(Popup *p)
     if (p->place != POP_BELOW_CENTER && !p->plain && !p->first_glass && app.cfg.fast_popups && p->t < 1.f)
         p->t = 0.24f;
     DWORD ex = WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | (p->no_activate ? WS_EX_NOACTIVATE : 0);
-    p->hwnd = CreateWindowExW(ex, L"LiteDockPopup", APP_NAME, WS_POPUP, p->x, p->y, p->cw, p->ch,
+    p->hwnd = CreateWindowExW(ex, L"DockPopup", APP_NAME, WS_POPUP, p->x, p->y, p->cw, p->ch,
                               NULL, NULL, app.inst, NULL);
     if (!p->hwnd) return false;
     float actual = (float)win_dpi(p->hwnd) / 96.f;
@@ -436,7 +436,7 @@ void popup_crossfade_from_current(Popup *p)
     if (!canvas_resize(&ghost, from->w, from->h)) return;
     memcpy(ghost.px, from->px, (size_t)from->w * (size_t)from->h * 4u);
     HWND window = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT,
-                                  L"LiteDockPopup", APP_NAME, WS_POPUP, p->shown_at.x, p->shown_at.y,
+                                  L"DockPopup", APP_NAME, WS_POPUP, p->shown_at.x, p->shown_at.y,
                                   from->w, from->h, NULL, NULL, app.inst, NULL);
     if (window && canvas_present_alpha(&ghost, window, p->shown_at.x, p->shown_at.y, p->shown_alpha)) {
         ShowWindow(window, SW_SHOWNOACTIVATE);

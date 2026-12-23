@@ -1,5 +1,5 @@
-#ifndef LITEDOCK_AI_USAGE_H
-#define LITEDOCK_AI_USAGE_H
+#ifndef DOCK_AI_USAGE_H
+#define DOCK_AI_USAGE_H
 
 #include "core/common.h"
 #include "ai_usage_model.h"

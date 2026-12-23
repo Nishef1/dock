@@ -1,5 +1,5 @@
-#ifndef LITEDOCK_POPUP_H
-#define LITEDOCK_POPUP_H
+#ifndef DOCK_POPUP_H
+#define DOCK_POPUP_H
 
 #include "ui.h"
 

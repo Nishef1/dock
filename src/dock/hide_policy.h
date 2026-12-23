@@ -1,5 +1,5 @@
-#ifndef LITEDOCK_HIDE_POLICY_H
-#define LITEDOCK_HIDE_POLICY_H
+#ifndef DOCK_HIDE_POLICY_H
+#define DOCK_HIDE_POLICY_H
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -35,7 +35,7 @@ static inline TaskbarAction taskbar_autohide_action(bool enabled, bool owns_auto
     return TASKBAR_LEAVE;
 }
 
-#define TASKBAR_LEASE_EVENT L"Local\\LiteDockTaskbarLease"
+#define TASKBAR_LEASE_EVENT L"Local\\DockTaskbarLease"
 
 typedef enum TaskbarWindowAction {
     TASKBAR_WINDOW_LEAVE, TASKBAR_WINDOW_HIDE, TASKBAR_WINDOW_SHOW,

@@ -1,5 +1,5 @@
-#ifndef LITEDOCK_SPOTLIGHT_H
-#define LITEDOCK_SPOTLIGHT_H
+#ifndef DOCK_SPOTLIGHT_H
+#define DOCK_SPOTLIGHT_H
 
 #include "core/common.h"
 

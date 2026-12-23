@@ -1,5 +1,5 @@
-#ifndef LITEDOCK_LAUNCHPAD_CATALOG_H
-#define LITEDOCK_LAUNCHPAD_CATALOG_H
+#ifndef DOCK_LAUNCHPAD_CATALOG_H
+#define DOCK_LAUNCHPAD_CATALOG_H
 
 #include <stdbool.h>
 #include <stdint.h>

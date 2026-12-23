@@ -46,6 +46,11 @@ src/
                             Dock menu, with submenus and keyboard navigation
   system/     system.h      one header for what the panels read and change
               audio.c       volume, mute, output devices, microphone mute (Core Audio)
+              winrt.h       starting WinRT, calling its objects and waiting for results,
+                            shared by media.c and notice_history.c
+              notice_history.[ch] the notifications still in Windows' notification
+                            center, read again only when Windows' journal changes. Ids the
+                            bell has already shown are kept in notices.bin
               radios.c      Wi-Fi and Bluetooth on/off (Windows.Devices.Radios),
                             paired Bluetooth devices
               wifi.c        nearby networks and joining them (wlanapi, loaded on demand)

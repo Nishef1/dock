@@ -11,7 +11,7 @@ See [Architecture](docs/ARCHITECTURE.md) for implementation details.
 
 ## Portable icons
 
-The build embeds matching SVG aliases from `%LOCALAPPDATA%\LiteDock\Icons` into `build\dock.exe`. Phosphor supplies missing entries. Set `-DDOCK_ICON_DIR=path/to/icons` in CMake to choose another build folder or `-DDOCK_ICON_DIR=` to use only Phosphor. Local overrides on the destination still take priority.
+The build embeds the SVG family in `res/icons` into `dock.exe`, so local and GitHub builds show the same icons on every computer. Phosphor supplies missing entries. Set `-DDOCK_ICON_DIR=path/to/icons` in CMake to choose another build folder or `-DDOCK_ICON_DIR=` to use only Phosphor. SVG files in `%LOCALAPPDATA%\Dock\Icons` on the destination still take priority.
 
 ## License
 

@@ -1,5 +1,5 @@
-#ifndef LITEDOCK_MENUBAR_H
-#define LITEDOCK_MENUBAR_H
+#ifndef DOCK_MENUBAR_H
+#define DOCK_MENUBAR_H
 
 #include "app/app.h"
 
@@ -16,6 +16,7 @@ bool menubar_busy(void);
 HWND menubar_hwnd(void);
 void menubar_system_changed(void);
 void menubar_usage_changed(void);
+void menubar_repaint(void);
 void menubar_volume_changed(float volume, bool mute);
 void menubar_layout_key(bool up);
 void menubar_open_panel(int which);

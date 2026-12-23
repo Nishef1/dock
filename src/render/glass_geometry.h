@@ -1,5 +1,5 @@
-#ifndef LITEDOCK_GLASS_GEOMETRY_H
-#define LITEDOCK_GLASS_GEOMETRY_H
+#ifndef DOCK_GLASS_GEOMETRY_H
+#define DOCK_GLASS_GEOMETRY_H
 
 typedef struct GlassBounds {
     long left, top, right, bottom;

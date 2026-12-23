@@ -676,3 +676,31 @@ void canvas_mask(Canvas *c, const Mask *m, int x, int y, Rgba col)
 {
     canvas_mask_hclip(c, m, x, y, 0, c->w, col);
 }
+
+static float mask_at(const Mask *m, int x, int y)
+{
+    return x >= 0 && y >= 0 && x < m->w && y < m->h ? (float)m->a[(size_t)y * (size_t)m->w + (size_t)x] : 0.f;
+}
+
+void canvas_mask_swung(Canvas *c, const Mask *m, int x, int y, float angle, Rgba col)
+{
+    if (!m || !m->a) return;
+    float turn_x = cosf(angle), turn_y = sinf(angle), pivot = (float)m->w * 0.5f;
+    int margin = (int)ceilf((float)m->h * fabsf(turn_y)) + 1;
+    for (int j = -margin; j < m->h + margin; j++) {
+        int py = y + j;
+        if (py < 0 || py >= c->h) continue;
+        uint32_t *row = c->px + (size_t)py * (size_t)c->w;
+        for (int i = -margin; i < m->w + margin; i++) {
+            int px = x + i;
+            if (px < 0 || px >= c->w) continue;
+            float dx = (float)i + 0.5f - pivot, dy = (float)j + 0.5f;
+            float u = dx * turn_x + dy * turn_y + pivot - 0.5f, v = dy * turn_x - dx * turn_y - 0.5f;
+            int left = (int)floorf(u), top = (int)floorf(v);
+            float fx = u - (float)left, fy = v - (float)top;
+            float cover = lerpf(lerpf(mask_at(m, left, top), mask_at(m, left + 1, top), fx),
+                                lerpf(mask_at(m, left, top + 1), mask_at(m, left + 1, top + 1), fx), fy);
+            if (cover > 0.5f) blend_col(&row[px], col, cover * (1.f / 255.f));
+        }
+    }
+}

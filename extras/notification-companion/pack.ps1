@@ -4,10 +4,10 @@ param(
     [string]$TimestampUri
 )
 $ErrorActionPreference = 'Stop'
-$project = Join-Path $PSScriptRoot 'LiteDock.NoticeCompanion.csproj'
+$project = Join-Path $PSScriptRoot 'Dock.NoticeCompanion.csproj'
 $Out = [System.IO.Path]::GetFullPath($Out)
 New-Item -ItemType Directory -Force $Out | Out-Null
-$stage = Join-Path $env:TEMP ("litedock-notifications-" + [guid]::NewGuid())
+$stage = Join-Path $env:TEMP ("dock-notifications-" + [guid]::NewGuid())
 New-Item -ItemType Directory $stage | Out-Null
 try {
     dotnet publish $project -c Release -r win-x64 --self-contained false -o $stage
@@ -40,7 +40,7 @@ try {
         ForEach-Object { Join-Path $_.FullName 'x64' } |
         Where-Object { Test-Path (Join-Path $_ 'MakeAppx.exe') } | Select-Object -First 1
     if (-not $tools) { throw 'Windows SDK packaging tools are required.' }
-    $name = if ($CertificateThumbprint) { 'LiteDock.Notifications.msix' } else { 'LiteDock.Notifications.unsigned.msix' }
+    $name = if ($CertificateThumbprint) { 'Dock.Notifications.msix' } else { 'Dock.Notifications.unsigned.msix' }
     $file = Join-Path $Out $name
     & (Join-Path $tools 'MakeAppx.exe') pack /o /d $stage /p $file
     if ($LASTEXITCODE -ne 0) { throw 'MSIX packaging failed' }

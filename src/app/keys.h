@@ -1,5 +1,5 @@
-#ifndef LITEDOCK_KEYS_H
-#define LITEDOCK_KEYS_H
+#ifndef DOCK_KEYS_H
+#define DOCK_KEYS_H
 
 #include "core/common.h"
 

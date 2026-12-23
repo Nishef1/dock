@@ -1,5 +1,5 @@
-#ifndef LITEDOCK_CANVAS_H
-#define LITEDOCK_CANVAS_H
+#ifndef DOCK_CANVAS_H
+#define DOCK_CANVAS_H
 
 #include "image.h"
 
@@ -24,6 +24,7 @@ void canvas_rrect_shadow(Canvas *c, float x, float y, float w, float h, float r,
 void canvas_image(Canvas *c, const Image *src, float x, float y, float size,
                   float alpha, float brightness);
 void canvas_mask(Canvas *c, const Mask *m, int x, int y, Rgba col);
+void canvas_mask_swung(Canvas *c, const Mask *m, int x, int y, float angle, Rgba col);
 void canvas_mask_hclip(Canvas *c, const Mask *m, int x, int y, int left, int right, Rgba col);
 bool text_reads_rtl(const wchar_t *text);
 void canvas_present(Canvas *c, HWND hwnd, int x, int y);

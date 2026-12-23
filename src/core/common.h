@@ -1,5 +1,5 @@
-#ifndef LITEDOCK_COMMON_H
-#define LITEDOCK_COMMON_H
+#ifndef DOCK_COMMON_H
+#define DOCK_COMMON_H
 
 #ifndef UNICODE
 #define UNICODE
