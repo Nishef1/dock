@@ -643,6 +643,12 @@ try {
     $center = WinRect "DockPopup"
     if (-not $center) { Diagnose "The notification center was not visible" }
     Shot "09d-notification-center" (Pad $center 8)
+    [W]::Click($center.Right - 72, $center.Top + 51)
+    if (-not (WaitNoticeTrace "notice: cleared local=\d+ windows=1")) {
+        Diagnose "Clear all did not empty the notification center"
+    }
+    Start-Sleep -Milliseconds 300
+    Shot "09e-notification-center-cleared" (Pad $center 8)
     CloseNoticeCenter
 } finally {
     $pipe.Dispose()

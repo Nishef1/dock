@@ -20,5 +20,6 @@ void notice_frame(float dt);
 bool notice_busy(void);
 int notice_windows(HWND *out, int cap);
 void notice_appearance_changed(void);
+void notice_apply(void);
 
 #endif

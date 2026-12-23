@@ -3,6 +3,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <math.h>
+#include <string.h>
 
 typedef struct NoticePose { float opacity, shift; } NoticePose;
 typedef struct NoticePoint { int x, y; } NoticePoint;
@@ -78,6 +79,29 @@ static inline bool notice_new_ids(const uint32_t *before, unsigned old_count,
 static inline bool notice_should_banner(bool new_id, bool enabled, bool center_open, bool fullscreen)
 {
     return new_id && enabled && !center_open && !fullscreen;
+}
+
+static inline bool notice_xml_has_actions(const char *xml)
+{
+    if (!xml) return false;
+    if (strstr(xml, "<input") || strstr(xml, "scenario=\"incomingCall\"") ||
+        strstr(xml, "scenario=\"alarm\"") || strstr(xml, "scenario=\"reminder\"")) return true;
+    for (const char *at = strstr(xml, "<action "); at; at = strstr(at + 1, "<action ")) {
+        const char *end = strchr(at, '>'), *menu = strstr(at, "placement=\"contextMenu\"");
+        if (!end || !menu || menu > end) return true;
+    }
+    return false;
+}
+
+typedef struct NoticeAge { unsigned value; char unit; } NoticeAge;
+
+static inline NoticeAge notice_age(uint64_t now, uint64_t time)
+{
+    uint64_t minutes = now > time ? (now - time) / UINT64_C(600000000) : 0;
+    if (!time || !minutes) return (NoticeAge){0, time ? 'n' : 0};
+    if (minutes < 60) return (NoticeAge){(unsigned)minutes, 'm'};
+    if (minutes < 60 * 24) return (NoticeAge){(unsigned)(minutes / 60), 'h'};
+    return (NoticeAge){(unsigned)(minutes / (60 * 24)), 'd'};
 }
 
 #define NOTICE_RING_SECONDS 1.4f

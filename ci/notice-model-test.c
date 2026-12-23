@@ -58,5 +58,17 @@ int main(void)
     assert(!notice_should_banner(true, true, true, false));
     assert(!notice_should_banner(true, true, false, true));
     assert(notice_should_banner(true, true, false, false));
+    assert(!notice_xml_has_actions(NULL));
+    assert(!notice_xml_has_actions("<toast><visual/></toast>"));
+    assert(!notice_xml_has_actions("<toast><actions><action content=\"Settings\" placement=\"contextMenu\"/></actions></toast>"));
+    assert(notice_xml_has_actions("<actions><action content=\"Reply\"/><action placement=\"contextMenu\"/></actions>"));
+    assert(notice_xml_has_actions("<toast scenario=\"incomingCall\"/>"));
+    assert(notice_xml_has_actions("<actions><input id=\"reply\" type=\"text\"/></actions>"));
+    const uint64_t minute = UINT64_C(600000000), now = minute * 60 * 24 * 40;
+    assert(notice_age(now, 0).unit == 0);
+    assert(notice_age(now, now - minute / 2).unit == 'n' && notice_age(now, now + minute).unit == 'n');
+    assert(notice_age(now, now - minute * 59).value == 59 && notice_age(now, now - minute * 59).unit == 'm');
+    assert(notice_age(now, now - minute * 60).value == 1 && notice_age(now, now - minute * 60).unit == 'h');
+    assert(notice_age(now, now - minute * 60 * 49).value == 2 && notice_age(now, now - minute * 60 * 49).unit == 'd');
     return 0;
 }

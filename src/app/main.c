@@ -521,6 +521,7 @@ void app_reload(void)
     edges_apply();
     usage_apply();
     search_apply();
+    notice_apply();
     settings_sync();
     popup_appearance_changed();
     notice_appearance_changed();
@@ -554,6 +555,7 @@ void app_set_config(const Config *c)
     edges_apply();
     usage_apply();
     search_apply();
+    notice_apply();
     if (changed_display) check_fullscreen();
     restart_glass_timer();
     SetTimer(m.wnd, T_SAVE, 400, NULL);

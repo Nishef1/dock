@@ -23,6 +23,7 @@ bool dock_sliding(void);
 bool dock_animating(void);
 bool dock_edge_hit(POINT point);
 HWND dock_hwnd(void);
+bool dock_show_app(const wchar_t *app_id, const wchar_t *name);
 bool dock_bottom_shelf(RECT *out);
 
 #endif

@@ -50,7 +50,15 @@ src/
                             shared by media.c and notice_history.c
               notice_history.[ch] the notifications still in Windows' notification
                             center, read again only when Windows' journal changes. Ids the
-                            bell has already shown are kept in notices.bin
+                            bell has already shown are kept in notices.bin, and an entry
+                            can be removed from Windows. With notice_replace on,
+                            ui/notice.c hides Windows' popup as it uncloaks and shows a
+                            Dock banner. Popups with buttons, reply boxes, alarms and
+                            calls stay with Windows, because only Windows can answer them.
+                            With notice_sound on as well, Windows' notification sounds
+                            point to a copy of res/notice.wav that Windows' sandboxed
+                            popup may read, while Dock runs; the earlier sounds
+                            are kept beside them as DockPrevious and return on exit
               radios.c      Wi-Fi and Bluetooth on/off (Windows.Devices.Radios),
                             paired Bluetooth devices
               wifi.c        nearby networks and joining them (wlanapi, loaded on demand)

@@ -2587,6 +2587,18 @@ static LRESULT CALLBACK dock_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 
 HWND dock_hwnd(void) { return d.hwnd; }
 
+bool dock_show_app(const wchar_t *app_id, const wchar_t *name)
+{
+    for (int i = 0; i < d.count; i++) {
+        const Item *it = &d.items[i];
+        if (!it->nwin || !IsWindow(it->wins[0])) continue;
+        if ((!app_id[0] || _wcsicmp(it->match_aumid, app_id)) && (!name[0] || _wcsicmp(it->label, name))) continue;
+        apps_activate(it->wins[0]);
+        return true;
+    }
+    return false;
+}
+
 bool dock_busy(void) { return d.dirty || d.animating || d.need_capture; }
 
 bool dock_sliding(void)

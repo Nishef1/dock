@@ -114,6 +114,8 @@ file(CONFIGURE OUTPUT ${GEN}/assets.rc CONTENT
 210 RCDATA \"${INTER_TTF}/Inter-SemiBold.ttf\"
 211 RCDATA \"${CMAKE_CURRENT_SOURCE_DIR}/res/flag-ir.png\"
 " @ONLY)
+set_source_files_properties(${GEN}/assets.rc PROPERTIES OBJECT_DEPENDS
+  "${CMAKE_CURRENT_SOURCE_DIR}/res/notice.wav;${CMAKE_CURRENT_SOURCE_DIR}/res/flag-ir.png")
 
 set(DOCK_SOURCES
   src/app/main.c

@@ -97,6 +97,7 @@ const Setting kSettings[] = {
     { "menubar", "tray_apps", NULL, SET_BOOL, OFF(mb_tray_apps), 1, 0, 1, 1, "", NULL, NULL, L"Show Windows tray apps", GROUP_MENUBAR },
     { "menubar", "tray_limit", NULL, SET_FLOAT, OFF(mb_tray_limit), 10, 1, 16, 1, "", NULL, NULL, L"Maximum Windows tray icons", GROUP_MENUBAR },
     { "menubar", "drive_notices", NULL, SET_BOOL, OFF(drive_notices), 1, 0, 1, 1, "", NULL, NULL, L"Show a banner when a drive is connected", GROUP_MENUBAR },
+    { "menubar", "notice_replace", NULL, SET_BOOL, OFF(notice_replace), 1, 0, 1, 1, "", NULL, NULL, L"Show Windows notifications as Dock banners", GROUP_MENUBAR },
     { "menubar", "notice_sound", NULL, SET_BOOL, OFF(notice_sound), 1, 0, 1, 1, "", NULL, NULL, L"Play notification sound", GROUP_MENUBAR },
     { "menubar", "notice_position", NULL, SET_ENUM, OFF(notice_position), 0, 0, 5, 1, "",
       "top-right|top-left|top-center|bottom-right|bottom-left|bottom-center",

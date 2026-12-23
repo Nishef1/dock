@@ -3,14 +3,17 @@
 #include "ui.h"
 #include "popup.h"
 #include "app/app.h"
+#include "dock/dock.h"
 #include "menubar/menubar.h"
 #include "core/platform.h"
 #include "shell/shell.h"
 #include "system/notice_history.h"
 #include <shellapi.h>
 #include <dbt.h>
+#include <dwmapi.h>
 #include <windowsx.h>
 #include <mmsystem.h>
+#include <aclapi.h>
 #include <math.h>
 #include <stdio.h>
 #include <stddef.h>
@@ -30,7 +33,7 @@ typedef struct NoticeCard {
     NoticePoint movement;
     wchar_t drive;
     RECT close, open;
-    wchar_t source[64], title[96], body[192];
+    NoticeEntry entry;
 } NoticeCard;
 
 static NoticeCard cards[NOTICE_STACK];
@@ -38,22 +41,31 @@ static NoticeCard *order[NOTICE_STACK];
 static int count;
 
 #define NOTICE_LOCAL_LIMIT 16
+#define NOTICE_POPUP_FRESH (UINT64_C(15) * 10000000)
 #define NOTICE_WIRE_HISTORY 0x4c444e01u
 #define NOTICE_WIRE_VERSION 0x4c444e02u
 #define NOTICE_WIRE_BANNER 1u
+#define NOTICE_WIRE_HEADER (offsetof(NoticeSnapshot, count) + sizeof(uint32_t))
 
 typedef enum NoticeSource { NOTICE_SOURCE_NONE, NOTICE_SOURCE_WINDOWS, NOTICE_SOURCE_COMPANION } NoticeSource;
 
-_Static_assert(offsetof(NoticeEntry, flags) == 708 && sizeof(NoticeEntry) == 712 &&
-               offsetof(NoticeSnapshot, entries) == 12, "Notice wire format");
+_Static_assert(offsetof(NoticeEntry, flags) == 708 && offsetof(NoticeEntry, app) == 712 &&
+               NOTICE_WIRE_HEADER == 12, "Notice wire format");
 
-static void show(const wchar_t *source, const wchar_t *title, const wchar_t *body, wchar_t drive, bool from_app);
+static void show(const NoticeEntry *entry, wchar_t drive, bool from_app);
+static void restack(bool redraw);
 static void drop_app_banners(void);
 static void expose_cards(void);
+static void open_windows_notifications(void);
 
 static struct {
-    HANDLE stop, thread;
+    HANDLE stop, wake, thread;
     HWND window;
+    NoticeHistory *history;
+    uint32_t removed[NOTICE_LIMIT];
+    unsigned removed_count;
+    HWND popup;
+    bool popup_native;
     SRWLOCK lock;
     NoticeSnapshot pending;
     NoticeSource source;
@@ -62,13 +74,113 @@ static struct {
 
 static NoticeSnapshot windows;
 static NoticeSource windows_source;
-static uint32_t seen[NOTICE_LIMIT];
-static unsigned seen_count;
+static uint32_t seen[NOTICE_LIMIT], known[NOTICE_LIMIT];
+static unsigned seen_count, known_count;
 static NoticeEntry local[NOTICE_LOCAL_LIMIT];
 static unsigned local_count;
 static bool unread_local, unread_windows;
 static float ring_time;
 static bool center_open;
+static HWINEVENTHOOK popup_watch, popup_shown;
+static DWORD popup_pid;
+
+#define NOTICE_APPS 24
+
+typedef struct NoticeApp {
+    wchar_t id[256], name[64], path[PATH_CAP];
+    IconMips icon;
+    bool ready;
+} NoticeApp;
+
+static NoticeApp apps[NOTICE_APPS];
+static unsigned apps_count;
+
+typedef struct SystemNotice { const wchar_t *id, *glyph, *page; } SystemNotice;
+
+static const SystemNotice kSystemNotices[] = {
+    {L"Windows.Defender.SecurityCenter", GL_SHIELD, L"windowsdefender:"},
+    {L"Windows.SystemToast.SecurityAndMaintenance", GL_SHIELD, L"windowsdefender:"},
+    {L"Windows.SystemToast.WindowsUpdate", GL_REFRESH, L"ms-settings:windowsupdate"},
+    {L"Windows.SystemToast.DefaultAudioEndpoint", GL_VOLUME, L"ms-settings:sound"},
+    {L"Windows.SystemToast.WiFiNetworkManager", GL_WIFI, L"ms-settings:network-wifi"},
+    {L"Windows.SystemToast.StartupApp", GL_ROCKET, L"ms-settings:startupapps"},
+    {L"Windows.SystemToast.TimeZoneChange", GL_CLOCK, L"ms-settings:dateandtime"},
+    {L"Windows.SystemToast.", GL_SETTINGS, L"ms-settings:"},
+};
+
+static const SystemNotice *system_notice(const wchar_t *id)
+{
+    for (size_t i = 0; i < ARRAYSIZE(kSystemNotices); i++)
+        if (!_wcsnicmp(id, kSystemNotices[i].id, wcslen(kSystemNotices[i].id))) return &kSystemNotices[i];
+    return NULL;
+}
+
+static bool app_named(const wchar_t *name, const wchar_t *path, void *output)
+{
+    NoticeApp *a = output;
+    if (_wcsicmp(name, a->name)) return true;
+    wcsncpy(a->path, path, PATH_CAP - 1);
+    return false;
+}
+
+static void load_apps(void)
+{
+    for (unsigned i = 0; WaitForSingleObject(bridge.stop, 0) == WAIT_TIMEOUT; i++) {
+        AcquireSRWLockShared(&bridge.lock);
+        bool pending = i < apps_count;
+        ReleaseSRWLockShared(&bridge.lock);
+        if (!pending) return;
+        NoticeApp *a = &apps[i];
+        if (a->ready) continue;
+        if (!a->id[0] || swprintf(a->path, PATH_CAP, L"shell:AppsFolder\\%ls", a->id) < 0 ||
+            !icon_load_without_shadow(a->path, 128, &a->icon)) {
+            a->path[0] = 0;
+            if (a->name[0] && !system_notice(a->id)) apps_visit_start(app_named, a);
+            if (a->path[0]) icon_load_without_shadow(a->path, 128, &a->icon);
+        }
+        trace("notice: app resolved=%d icon=%d", a->path[0] != 0, a->icon.levels > 0);
+        AcquireSRWLockExclusive(&bridge.lock);
+        a->ready = true;
+        ReleaseSRWLockExclusive(&bridge.lock);
+        popup_invalidate();
+        PostMessageW(bridge.window, WM_NOTICE_SNAPSHOT, 0, 0);
+    }
+}
+
+static const NoticeApp *entry_app(const NoticeEntry *e)
+{
+    const NoticeApp *found = NULL;
+    bool asked = false;
+    AcquireSRWLockExclusive(&bridge.lock);
+    for (unsigned i = 0; i < apps_count && !asked; i++) {
+        if (wcscmp(apps[i].id, e->app) || wcscmp(apps[i].name, e->source)) continue;
+        asked = true;
+        if (apps[i].ready) found = &apps[i];
+    }
+    if (!asked && bridge.thread && apps_count < NOTICE_APPS) {
+        NoticeApp *a = &apps[apps_count++];
+        wcscpy(a->id, e->app);
+        wcscpy(a->name, e->source);
+        SetEvent(bridge.wake);
+    }
+    ReleaseSRWLockExclusive(&bridge.lock);
+    return found;
+}
+
+static bool serve_requests(void)
+{
+    uint32_t ids[NOTICE_LIMIT];
+    AcquireSRWLockExclusive(&bridge.lock);
+    unsigned n = bridge.removed_count;
+    memcpy(ids, bridge.removed, n * sizeof ids[0]);
+    bridge.removed_count = 0;
+    ReleaseSRWLockExclusive(&bridge.lock);
+    unsigned done = 0;
+    for (unsigned i = 0; i < n; i++) done += notice_history_remove(bridge.history, ids[i]);
+    if (n) trace("notice: removed %u of %u from Windows", done, n);
+    load_apps();
+    return n != 0;
+}
 
 static void push_snapshot(const NoticeSnapshot *next, NoticeSource source)
 {
@@ -92,8 +204,10 @@ static bool read_pipe(HANDLE pipe, HANDLE ready, void *buffer, DWORD bytes)
         DWORD got = 0;
         if (!ReadFile(pipe, at, bytes, &got, &op)) {
             if (GetLastError() != ERROR_IO_PENDING) return false;
-            HANDLE wait[] = {bridge.stop, ready};
-            if (WaitForMultipleObjects(2, wait, FALSE, INFINITE) != WAIT_OBJECT_0+1) {
+            HANDLE wait[] = {bridge.stop, ready, bridge.wake};
+            DWORD signal;
+            while ((signal = WaitForMultipleObjects(3, wait, FALSE, INFINITE)) == WAIT_OBJECT_0+2) serve_requests();
+            if (signal != WAIT_OBJECT_0+1) {
                 CancelIoEx(pipe, &op);
                 GetOverlappedResult(pipe, &op, &got, TRUE);
                 return false;
@@ -105,6 +219,43 @@ static bool read_pipe(HANDLE pipe, HANDLE ready, void *buffer, DWORD bytes)
         bytes -= got;
     }
     return true;
+}
+
+static bool popup_active(void)
+{
+    AcquireSRWLockShared(&bridge.lock);
+    HWND popup = bridge.popup_native ? NULL : bridge.popup;
+    ReleaseSRWLockShared(&bridge.lock);
+    DWORD cloaked = 0;
+    return popup && SUCCEEDED(DwmGetWindowAttribute(popup, DWMWA_CLOAKED, &cloaked, sizeof cloaked)) && !cloaked;
+}
+
+static bool replace_popups(NoticeSnapshot *next, uint32_t *bannered)
+{
+    FILETIME clock;
+    GetSystemTimeAsFileTime(&clock);
+    uint64_t now = (uint64_t)clock.dwHighDateTime << 32 | clock.dwLowDateTime;
+    uint32_t last = *bannered;
+    bool found = false;
+    for (unsigned i = 0; i < next->count; i++) {
+        NoticeEntry *e = &next->entries[i];
+        if (e->id <= last || e->time + NOTICE_POPUP_FRESH < now) continue;
+        found = true;
+        if (e->id > *bannered) *bannered = e->id;
+        if (notice_history_has_actions(e->id)) {
+            AcquireSRWLockExclusive(&bridge.lock);
+            bridge.popup_native = true;
+            HWND popup = bridge.popup;
+            ReleaseSRWLockExclusive(&bridge.lock);
+            ShowWindowAsync(popup, SW_SHOWNOACTIVATE);
+            trace("notice: Windows popup kept for its buttons");
+        } else {
+            e->flags |= NOTICE_WIRE_BANNER;
+            entry_app(e);
+        }
+    }
+    if (found) load_apps();
+    return found;
 }
 
 static DWORD WINAPI read_snapshots(void *arg)
@@ -121,52 +272,62 @@ static DWORD WINAPI read_snapshots(void *arg)
         free(next);
         return 0;
     }
-    NoticeHistory *history = notice_history_open();
+    NoticeHistory *history = bridge.history = notice_history_open();
     uint64_t shown = 0;
+    uint32_t bannered = 0;
+    bool waiting = false;
+    HANDLE rest[] = {bridge.stop, bridge.wake};
+    DWORD signal;
     do {
         HANDLE pipe = CreateFileW(path, GENERIC_READ, 0, NULL, OPEN_EXISTING,
                                   FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, NULL);
         if (pipe == INVALID_HANDLE_VALUE) {
             uint64_t stamp = notice_history_stamp(history);
-            if (stamp != shown && WaitForSingleObject(bridge.stop, shown ? 250 : 0) == WAIT_TIMEOUT) {
+            bool popup = popup_active();
+            waiting = waiting && popup;
+            if ((stamp != shown || waiting) &&
+                WaitForSingleObject(bridge.stop, shown && !popup ? 250 : 0) == WAIT_TIMEOUT) {
                 notice_history_read(history, next);
+                bool found = popup && replace_popups(next, &bannered);
+                if (waiting && !found && stamp == shown) goto rest;
+                if (found) waiting = false;
                 push_snapshot(next, NOTICE_SOURCE_WINDOWS);
                 SecureZeroMemory(next, sizeof *next);
                 shown = stamp;
             }
-            continue;
-        }
-        bool had_snapshot = false;
-        while (read_pipe(pipe, ready, next, (DWORD)offsetof(NoticeSnapshot, entries))) {
-            if ((next->version != NOTICE_WIRE_VERSION && next->version != NOTICE_WIRE_HISTORY) ||
-                next->connected > 1 || next->count > NOTICE_LIMIT || (!next->connected && next->count)) break;
-            if (next->version == NOTICE_WIRE_VERSION) {
-                if (!read_pipe(pipe, ready, next->entries, (DWORD)(next->count * sizeof next->entries[0]))) break;
-            } else {
-                bool complete = true;
+        } else {
+            bool had_snapshot = false;
+            while (read_pipe(pipe, ready, next, (DWORD)NOTICE_WIRE_HEADER)) {
+                if ((next->version != NOTICE_WIRE_VERSION && next->version != NOTICE_WIRE_HISTORY) ||
+                    next->connected > 1 || next->count > NOTICE_LIMIT || (!next->connected && next->count)) break;
+                DWORD bytes = next->version == NOTICE_WIRE_VERSION ? (DWORD)offsetof(NoticeEntry, app)
+                                                                    : (DWORD)offsetof(NoticeEntry, flags);
+                unsigned got = 0;
+                memset(next->entries, 0, next->count * sizeof next->entries[0]);
+                while (got < next->count && read_pipe(pipe, ready, &next->entries[got], bytes)) got++;
+                if (got < next->count) break;
                 for (unsigned i = 0; i < next->count; i++) {
-                    next->entries[i].flags = 0;
-                    if (!read_pipe(pipe, ready, &next->entries[i], (DWORD)offsetof(NoticeEntry, flags))) {
-                        complete = false;
-                        break;
-                    }
+                    NoticeEntry *e = &next->entries[i];
+                    e->source[ARRAYSIZE(e->source)-1] = 0;
+                    e->title[ARRAYSIZE(e->title)-1] = 0;
+                    e->body[ARRAYSIZE(e->body)-1] = 0;
                 }
-                if (!complete) break;
+                push_snapshot(next, NOTICE_SOURCE_COMPANION);
+                had_snapshot = true;
             }
-            for (unsigned i = 0; i < next->count; i++) {
-                NoticeEntry *e = &next->entries[i];
-                e->source[ARRAYSIZE(e->source)-1] = 0;
-                e->title[ARRAYSIZE(e->title)-1] = 0;
-                e->body[ARRAYSIZE(e->body)-1] = 0;
-            }
-            push_snapshot(next, NOTICE_SOURCE_COMPANION);
-            had_snapshot = true;
+            CloseHandle(pipe);
+            if (had_snapshot && WaitForSingleObject(bridge.stop, 0) == WAIT_TIMEOUT) push_snapshot(NULL, NOTICE_SOURCE_NONE);
+            shown = 0;
         }
-        CloseHandle(pipe);
-        if (had_snapshot && WaitForSingleObject(bridge.stop, 0) == WAIT_TIMEOUT) push_snapshot(NULL, NOTICE_SOURCE_NONE);
-        shown = 0;
-    } while (WaitForSingleObject(bridge.stop, 2000) == WAIT_TIMEOUT);
+    rest:
+        signal = WaitForMultipleObjects(2, rest, FALSE, popup_active() ? 150 : 2000);
+        if (signal == WAIT_OBJECT_0+1) {
+            waiting = waiting || popup_active();
+            if (serve_requests() && shown) shown = 1;
+        }
+    } while (signal != WAIT_OBJECT_0);
     notice_history_close(history);
+    bridge.history = NULL;
     SecureZeroMemory(next, sizeof *next);
     free(next);
     CloseHandle(ready);
@@ -194,6 +355,7 @@ static void load_seen(void)
 
 static void mark_seen(void)
 {
+    for (unsigned i = 0; i < local_count; i++) local[i].flags = 0;
     unread_local = unread_windows = false;
     ring_time = 0.f;
     if (!windows.connected || (seen_count == windows.count && !unseen_windows())) return;
@@ -205,15 +367,134 @@ static void mark_seen(void)
     file_write(path, (const char *)seen, (int)(seen_count * sizeof seen[0]));
 }
 
+static bool notice_popup(HWND h)
+{
+    wchar_t cls[40], path[MAX_PATH];
+    RECT r;
+    if (!GetClassNameW(h, cls, ARRAYSIZE(cls)) || wcscmp(cls, L"Windows.UI.Core.CoreWindow") ||
+        !(GetWindowLongPtrW(h, GWL_EXSTYLE) & WS_EX_TOPMOST) || h == GetForegroundWindow() ||
+        !GetWindowRect(h, &r)) return false;
+    MONITORINFO mi = { .cbSize = sizeof mi };
+    if (!GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTOPRIMARY), &mi)) return false;
+    int width = r.right - r.left, unit = (int)win_dpi(h);
+    if (width < unit * 3 || width > unit * 5 || r.bottom - r.top > (mi.rcMonitor.bottom - mi.rcMonitor.top) * 2 / 3)
+        return false;
+    window_process_path(h, path, ARRAYSIZE(path));
+    return text_ends_with(path, L"\\ShellExperienceHost.exe");
+}
+
+static void CALLBACK popup_event(HWINEVENTHOOK hook, DWORD event, HWND h, LONG object, LONG child, DWORD thread, DWORD time)
+{
+    (void)hook; (void)thread; (void)time;
+    if (object != OBJID_WINDOW || child != CHILDID_SELF || !app.cfg.notice_replace ||
+        !windows.connected || windows_source != NOTICE_SOURCE_WINDOWS) return;
+    if (event == EVENT_OBJECT_SHOW) {
+        if (h == bridge.popup && popup_active()) ShowWindowAsync(h, SW_HIDE);
+        return;
+    }
+    if (!notice_popup(h)) return;
+    ShowWindowAsync(h, SW_HIDE);
+    DWORD pid = 0;
+    GetWindowThreadProcessId(h, &pid);
+    if (pid != popup_pid) {
+        if (popup_shown) UnhookWinEvent(popup_shown);
+        popup_shown = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, NULL, popup_event, pid, 0, WINEVENT_OUTOFCONTEXT);
+        popup_pid = pid;
+    }
+    AcquireSRWLockExclusive(&bridge.lock);
+    bridge.popup = h;
+    bridge.popup_native = false;
+    ReleaseSRWLockExclusive(&bridge.lock);
+    SetEvent(bridge.wake);
+    trace("notice: Windows popup hidden");
+}
+
+static const void *notice_wave(DWORD *bytes)
+{
+    HRSRC resource = FindResourceW(app.inst, MAKEINTRESOURCEW(207), MAKEINTRESOURCEW(10));
+    HGLOBAL data = resource ? LoadResource(app.inst, resource) : NULL;
+    if (bytes) *bytes = data ? SizeofResource(app.inst, resource) : 0;
+    return data ? LockResource(data) : NULL;
+}
+
+static bool share_with_windows_popup(wchar_t *path)
+{
+    BYTE packages[SECURITY_MAX_SID_SIZE];
+    DWORD size = sizeof packages;
+    PACL before = NULL, after = NULL;
+    PSECURITY_DESCRIPTOR descriptor = NULL;
+    EXPLICIT_ACCESSW access = { .grfAccessPermissions = GENERIC_READ, .grfAccessMode = SET_ACCESS };
+    access.Trustee.TrusteeForm = TRUSTEE_IS_SID;
+    access.Trustee.ptstrName = (LPWSTR)packages;
+    bool ok = CreateWellKnownSid(WinBuiltinAnyPackageSid, NULL, packages, &size) &&
+              !GetNamedSecurityInfoW(path, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, NULL, NULL, &before, NULL, &descriptor) &&
+              !SetEntriesInAclW(1, &access, before, &after) &&
+              !SetNamedSecurityInfoW(path, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, NULL, NULL, after, NULL);
+    if (after) LocalFree(after);
+    if (descriptor) LocalFree(descriptor);
+    return ok;
+}
+
+static void replace_windows_sound(bool on)
+{
+    static const wchar_t *const kEvents[] = {L"Notification.Default", L"Notification.IM", L"Notification.Mail",
+                                             L"Notification.Reminder"};
+    static const wchar_t kPrevious[] = L"DockPrevious";
+    static bool replaced;
+    wchar_t folder[PATH_CAP], wave_path[PATH_CAP], key[128], current[PATH_CAP], previous[PATH_CAP];
+    if (on == replaced || !app_data_path(NULL, folder) || !app_data_path(L"notice.wav", wave_path)) return;
+    if (on) {
+        DWORD bytes = 0;
+        const void *wave = notice_wave(&bytes);
+        CreateDirectoryW(folder, NULL);
+        if (!wave || !file_write(wave_path, wave, (int)bytes) ||
+            !share_with_windows_popup(wave_path)) return;
+    }
+    replaced = on;
+    for (size_t i = 0; i < ARRAYSIZE(kEvents); i++) {
+        swprintf(key, ARRAYSIZE(key), L"AppEvents\\Schemes\\Apps\\.Default\\%ls\\.Current", kEvents[i]);
+        DWORD size = sizeof current, type = REG_SZ;
+        if (RegGetValueW(HKEY_CURRENT_USER, key, NULL, RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND,
+                         &type, current, &size)) continue;
+        bool ours = !_wcsicmp(current, wave_path);
+        if (on && !ours) {
+            if (!RegSetKeyValueW(HKEY_CURRENT_USER, key, kPrevious, type, current, size))
+                RegSetKeyValueW(HKEY_CURRENT_USER, key, NULL, REG_SZ, wave_path,
+                                (DWORD)((wcslen(wave_path) + 1) * sizeof(wchar_t)));
+        } else if (!on) {
+            size = sizeof previous;
+            bool saved = !RegGetValueW(HKEY_CURRENT_USER, key, kPrevious, RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND,
+                                       &type, previous, &size);
+            if (ours && saved && RegSetKeyValueW(HKEY_CURRENT_USER, key, NULL, type, previous, size)) continue;
+            RegDeleteKeyValueW(HKEY_CURRENT_USER, key, kPrevious);
+        }
+    }
+    trace("notice: Windows sound replaced=%d", on);
+}
+
+void notice_apply(void)
+{
+    replace_windows_sound(bridge.thread && app.cfg.notice_replace && app.cfg.notice_sound);
+}
+
 void notice_listen(HWND window)
 {
     if (!window || bridge.thread) return;
     load_seen();
     bridge.stop = CreateEventW(NULL, TRUE, FALSE, NULL);
-    if (!bridge.stop) return;
+    bridge.wake = CreateEventW(NULL, FALSE, FALSE, NULL);
+    if (!bridge.stop || !bridge.wake) return;
     bridge.window = window;
     bridge.thread = CreateThread(NULL, 0, read_snapshots, NULL, 0, NULL);
-    if (!bridge.thread) { CloseHandle(bridge.stop); bridge.stop = NULL; }
+    if (!bridge.thread) {
+        CloseHandle(bridge.stop);
+        CloseHandle(bridge.wake);
+        bridge.stop = bridge.wake = NULL;
+        return;
+    }
+    popup_watch = SetWinEventHook(EVENT_OBJECT_UNCLOAKED, EVENT_OBJECT_UNCLOAKED, NULL, popup_event, 0, 0,
+                                  WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+    notice_apply();
 }
 
 static void bump_badge(void)
@@ -229,7 +510,11 @@ void notice_snapshot_changed(void)
     for (unsigned i = 0; i < old_count; i++) old_ids[i] = windows.entries[i].id;
     bool was_connected = windows.connected != 0, was_unread = notice_unread();
     AcquireSRWLockExclusive(&bridge.lock);
-    if (!bridge.posted) { ReleaseSRWLockExclusive(&bridge.lock); return; }
+    if (!bridge.posted) {
+        ReleaseSRWLockExclusive(&bridge.lock);
+        if (count) restack(true);
+        return;
+    }
     was_connected = was_connected && windows_source == bridge.source;
     windows_source = bridge.source;
     windows.connected = bridge.pending.connected;
@@ -254,14 +539,13 @@ void notice_snapshot_changed(void)
         unsigned selected[NOTICE_STACK], n = 0;
         for (unsigned i = 0; i < windows.count && n < NOTICE_STACK; i++) {
             const NoticeEntry *e = &windows.entries[i];
-            if (notice_should_banner(notice_new_id(old_ids, old_count, e->id),
+            if (notice_should_banner(windows_source == NOTICE_SOURCE_WINDOWS || notice_new_id(old_ids, old_count, e->id),
                                      (e->flags & NOTICE_WIRE_BANNER) != 0, center_open, app.fullscreen))
                 selected[n++] = i;
         }
         if (n) {
             while (n) {
-                const NoticeEntry *e = &windows.entries[selected[--n]];
-                show(e->source, e->title, e->body, 0, true);
+                show(&windows.entries[selected[--n]], 0, true);
             }
             expose_cards();
         }
@@ -280,62 +564,204 @@ void notice_badge_frame(float dt)
     ring_time = fmaxf(0.f, ring_time - dt / NOTICE_RING_SECONDS);
 }
 
+#define NOTICE_CHROME 104.f
+#define NOTICE_ROW 72.f
+
+typedef struct CenterView {
+    int first;
+    NoticeEntry opened;
+} CenterView;
+
+static bool entry_local(const NoticeEntry *e) { return e >= local && e < local + NOTICE_LOCAL_LIMIT; }
+
+static bool entry_new(const NoticeEntry *e)
+{
+    return entry_local(e) ? e->flags != 0 : notice_new_id(known, known_count, e->id);
+}
+
+static unsigned center_entries(NoticeEntry **out)
+{
+    unsigned n = 0, l = 0, w = 0;
+    while (l < local_count || w < windows.count)
+        out[n++] = w == windows.count || (l < local_count && local[l].time >= windows.entries[w].time)
+                       ? &local[l++] : &windows.entries[w++];
+    return n;
+}
+
+static void forget_apps(void)
+{
+    AcquireSRWLockExclusive(&bridge.lock);
+    bool idle = true;
+    for (unsigned i = 0; i < apps_count; i++) idle = idle && apps[i].ready;
+    if (idle) {
+        while (apps_count) icon_free(&apps[--apps_count].icon);
+        memset(apps, 0, sizeof apps);
+    }
+    ReleaseSRWLockExclusive(&bridge.lock);
+}
+
+static void forget_entry(NoticeEntry *e)
+{
+    NoticeEntry *list = entry_local(e) ? local : windows.entries;
+    unsigned *left = entry_local(e) ? &local_count : &windows.count;
+    if (list != local) {
+        AcquireSRWLockExclusive(&bridge.lock);
+        if (bridge.removed_count < NOTICE_LIMIT) bridge.removed[bridge.removed_count++] = e->id;
+        ReleaseSRWLockExclusive(&bridge.lock);
+        SetEvent(bridge.wake);
+    }
+    (*left)--;
+    memmove(e, e + 1, (size_t)(list + *left - e) * sizeof *e);
+    SecureZeroMemory(list + *left, sizeof *e);
+}
+
+static void forget_all(void)
+{
+    trace("notice: cleared local=%u windows=%u", local_count, windows.count);
+    while (windows.count) forget_entry(&windows.entries[windows.count - 1]);
+    while (local_count) forget_entry(&local[local_count - 1]);
+}
+
+static void forget_id(uint32_t id)
+{
+    for (unsigned i = 0; id && i < windows.count; i++)
+        if (windows.entries[i].id == id) { forget_entry(&windows.entries[i]); return; }
+}
+
+static void open_entry(const NoticeEntry *e)
+{
+    const SystemNotice *system = system_notice(e->app);
+    const NoticeApp *a = entry_app(e);
+    bool opened = dock_show_app(e->app, e->source);
+    if (!opened && a && a->path[0]) opened = open_uri(a->path);
+    if (!opened && system) opened = open_uri(system->page);
+    trace("notice: opened from the center=%d", opened);
+    if (opened) forget_id(e->id);
+    else open_windows_notifications();
+}
+
+static void draw_entry_icon(Canvas *c, const UiTheme *t, const NoticeEntry *e, const wchar_t *glyph,
+                            float x, float y, float size)
+{
+    const NoticeApp *a = entry_app(e);
+    if (a && a->icon.levels) {
+        canvas_image(c, icon_pick(&a->icon, size), x, y, size, 1.f, 1.f);
+        return;
+    }
+    const SystemNotice *system = system_notice(e->app);
+    canvas_rrect(c, x, y, size, size, size*.27f, t->tile_on, t->sep, size*.017f);
+    ui_draw_glyph(c, system ? system->glyph : glyph, x+size*.5f, y+size*.5f, (int)lroundf(size*.52f), t->accent);
+}
+
+static void entry_age(const NoticeEntry *e, wchar_t *out, size_t cap)
+{
+    FILETIME now;
+    GetSystemTimeAsFileTime(&now);
+    NoticeAge age = notice_age((uint64_t)now.dwHighDateTime << 32 | now.dwLowDateTime, e->time);
+    out[0] = 0;
+    if (age.unit == 'n') swprintf(out, cap, L"now");
+    else if (age.unit) swprintf(out, cap, L"%u%lc ago", age.value, (wint_t)age.unit);
+}
+
+static void center_row(Popup *p, Ui *u, NoticeEntry *e, int row, float x, float y, float w, float h)
+{
+    CenterView *view = p->ctx;
+    float s = u->s, close_x = x+w-18.f*s, close_y = y+17.f*s;
+    int id = 100 + row;
+    bool over = ui_inside(u, x, y, w, h), fresh = entry_new(e);
+    UiMotion motion = ui_control_motion(u, id, over, over && u->active == id && u->down);
+    Rgba fill = fresh ? u->th.accent : u->th.hover;
+    if (fresh) fill.a *= .13f;
+    canvas_rrect(u->c, x, y, w, h, 12.f*s, fill, u->th.sep, .6f*s);
+    Rgba lit = u->th.hover;
+    lit.a *= motion.hover + motion.press;
+    canvas_rrect(u->c, x, y, w, h, 12.f*s, lit, lit, 0.f);
+    draw_entry_icon(u->c, &u->th, e, GL_BELL, x+11.f*s, y+(h-36.f*s)*.5f, 36.f*s);
+
+    bool over_close = over && ui_inside(u, close_x-12.f*s, close_y-12.f*s, 24.f*s, 24.f*s);
+    bool remove = over && ui_round_button(u, 200 + row, close_x, close_y, 9.f*s, GL_CLOSE, false, true);
+    wchar_t age[24];
+    entry_age(e, age, ARRAYSIZE(age));
+    int small_px = (int)lroundf(11.f*s);
+    float tx = x+58.f*s, right = x+w-12.f*s;
+    float edge = over ? close_x-14.f*s : age[0] ? right-ui_text_w(age, small_px, FW_NORMAL)-8.f*s : right;
+    if (!over) ui_draw_text(u->c, age, right, y+15.f*s, small_px, FW_NORMAL, u->th.text2, UI_RIGHT, 0.f);
+    ui_draw_text(u->c, e->source, tx, y+15.f*s, small_px, FW_MEDIUM, u->th.text2, UI_LEFT, edge-tx);
+    if (fresh) canvas_rrect(u->c, right-8.f*s, y+36.f*s, 8.f*s, 8.f*s, 4.f*s, u->th.accent, u->th.accent, 0.f);
+    float room = right-tx-(fresh ? 16.f*s : 0.f);
+    ui_draw_text(u->c, e->title, tx, y+(e->body[0] ? 32.f : 39.f)*s, (int)lroundf(13.f*s),
+                 fresh ? FW_SEMIBOLD : FW_MEDIUM, u->th.text, UI_LEFT, room);
+    ui_draw_text(u->c, e->body, tx, y+49.f*s, (int)lroundf(12.f*s), FW_NORMAL, u->th.text2, UI_LEFT, room);
+
+    if (remove) {
+        forget_entry(e);
+        u->again = true;
+    } else if (!over_close && ui_hit(u, id, x, y, w, h)) {
+        view->opened = *e;
+        p->result = 4;
+        p->done = true;
+    }
+}
+
 static void center_draw(Popup *p, Ui *u)
 {
-    int *first = p->ctx;
-    unsigned total = local_count + windows.count;
-    float s = u->s, ox = p->ox, oy = p->oy;
-    float width = p->w * s;
-    float row_h = 71.f * s;
-    int visible = (int)((p->h - 105.f) / 71.f);
-    if (visible < 1) visible = 1;
-    int max_first = total > (unsigned)visible ? (int)total - visible : 0;
-    if (u->wheel > 0.f || u->key == VK_UP) (*first)--;
-    if (u->wheel < 0.f || u->key == VK_DOWN) (*first)++;
-    if (u->key == VK_PRIOR) *first -= visible;
-    if (u->key == VK_NEXT) *first += visible;
-    if (*first < 0) *first = 0;
-    if (*first > max_first) *first = max_first;
-    ui_draw_glyph(u->c, GL_BELL, ox+26.f*s, oy+28.f*s, (int)lroundf(18.f*s), u->th.accent);
-    ui_draw_text(u->c, L"Notifications", ox+45.f*s, oy+28.f*s, (int)lroundf(19.f*s),
-                 FW_SEMIBOLD, u->th.text, UI_LEFT, width-150.f*s);
-    if (ui_round_button(u, 1, ox+width-29.f*s, oy+28.f*s, 13.f*s, GL_CLOSE, false, true))
-        p->done = true;
-    if (!total) {
-        ui_draw_text(u->c, windows.connected ? L"No notifications" : L"Windows history not connected", ox+width*.5f, oy+90.f*s, (int)lroundf(15.f*s),
-                     FW_SEMIBOLD, u->th.text, UI_CENTER, width-24.f*s);
-        ui_draw_text(u->c, windows.connected ? L"You're all caught up." : L"Set up Windows access to show existing notifications.",
-                     ox+width*.5f, oy+120.f*s, (int)lroundf(11.f*s), FW_NORMAL,
-                     u->th.text2, UI_CENTER, width-24.f*s);
+    CenterView *view = p->ctx;
+    NoticeEntry *entries[NOTICE_LIMIT + NOTICE_LOCAL_LIMIT];
+    unsigned total = center_entries(entries), fresh = 0;
+    for (unsigned i = 0; i < total; i++) fresh += entry_new(entries[i]);
+    float s = u->s, ox = p->ox, oy = p->oy, width = p->w * s, row_h = NOTICE_ROW * s;
+    int visible = (int)fmaxf(1.f, (p->h - NOTICE_CHROME + 1.f) / NOTICE_ROW);
+    int max_first = (int)total > visible ? (int)total - visible : 0;
+    if (u->wheel > 0.f || u->key == VK_UP) view->first--;
+    if (u->wheel < 0.f || u->key == VK_DOWN) view->first++;
+    if (u->key == VK_PRIOR) view->first -= visible;
+    if (u->key == VK_NEXT) view->first += visible;
+    if (view->first > max_first) view->first = max_first;
+    if (view->first < 0) view->first = 0;
+
+    float head = oy+26.f*s;
+    int title_px = (int)lroundf(17.f*s), small_px = (int)lroundf(12.f*s);
+    ui_draw_text(u->c, L"Notifications", ox+18.f*s, head, title_px, FW_SEMIBOLD, u->th.text, UI_LEFT, 0.f);
+    if (fresh) {
+        wchar_t label[24];
+        swprintf(label, ARRAYSIZE(label), L"%u new", fresh);
+        float tag_x = ox+28.f*s+ui_text_w(L"Notifications", title_px, FW_SEMIBOLD);
+        float tag_w = ui_text_w(label, small_px, FW_SEMIBOLD)+16.f*s;
+        canvas_rrect(u->c, tag_x, head-10.f*s, tag_w, 20.f*s, 10.f*s, u->th.accent, u->th.accent, 0.f);
+        ui_draw_text(u->c, label, tag_x+tag_w*.5f, head, small_px, FW_SEMIBOLD, u->th.on_accent, UI_CENTER, 0.f);
     }
-    for (int row = 0; row < visible && (unsigned)(row+*first) < total; row++) {
-        unsigned i = (unsigned)(row+*first);
-        const NoticeEntry *e = i < local_count ? &local[i] : &windows.entries[i-local_count];
-        float y = oy+52.f*s+row*row_h;
-        float x = ox+14.f*s, w = width-28.f*s;
-        canvas_rrect(u->c, x, y, w, row_h-7.f*s, 12.f*s, u->th.hover, u->th.sep, .6f*s);
-        float tx = x+12.f*s, room = w-24.f*s;
-        ui_draw_text(u->c, e->source, tx, y+13.f*s, (int)lroundf(10.f*s),
-                     FW_SEMIBOLD, u->th.accent, UI_LEFT, room);
-        ui_draw_text(u->c, e->title, tx, y+31.f*s, (int)lroundf(13.f*s),
-                     FW_SEMIBOLD, u->th.text, UI_LEFT, room);
-        ui_draw_text(u->c, e->body, tx, y+49.f*s, (int)lroundf(11.f*s),
-                     FW_NORMAL, u->th.text2, UI_LEFT, room);
+    bool clear = total && ui_link(u, 1, ox+width-10.f*s, head, L"Clear all", small_px, UI_RIGHT);
+
+    if (!total) {
+        float middle = oy+(p->h*.5f-4.f)*s;
+        ui_draw_glyph(u->c, GL_BELL, ox+width*.5f, middle-30.f*s, (int)lroundf(24.f*s), u->th.text3);
+        ui_draw_text(u->c, windows.connected ? L"No notifications" : L"Windows history not connected",
+                     ox+width*.5f, middle, (int)lroundf(14.f*s), FW_SEMIBOLD, u->th.text, UI_CENTER, width-24.f*s);
+        ui_draw_text(u->c, windows.connected ? L"You're all caught up." : L"Set up Windows access to show existing notifications.",
+                     ox+width*.5f, middle+22.f*s, small_px, FW_NORMAL, u->th.text2, UI_CENTER, width-24.f*s);
+    }
+    for (int row = 0; row < visible && (unsigned)(row+view->first) < total; row++) {
+        unsigned before = local_count + windows.count;
+        center_row(p, u, entries[row+view->first], row, ox+12.f*s, oy+52.f*s+(float)row*row_h, width-24.f*s, row_h-7.f*s);
+        if (local_count + windows.count != before) break;
     }
     if (max_first) {
-        float track = visible * row_h - 7.f*s;
-        float thumb = fmaxf(16.f*s, track * visible / (float)total);
-        float y = oy+52.f*s+(track-thumb)*(*first)/(float)max_first;
-        canvas_rrect(u->c, ox+width-8.f*s, y, 3.f*s, thumb, 1.5f*s, u->th.text2, u->th.text2, 0.f);
+        float track = (float)visible * row_h - 7.f*s;
+        float thumb = fmaxf(16.f*s, track * (float)visible / (float)total);
+        float y = oy+52.f*s+(track-thumb)*(float)view->first/(float)max_first;
+        canvas_rrect(u->c, ox+width-7.f*s, y, 3.f*s, thumb, 1.5f*s, u->th.text3, u->th.text3, 0.f);
+    }
+    if (clear) {
+        forget_all();
+        u->again = true;
     }
     float footer_y = oy+(p->h-23.f)*s;
-    if (ui_link(u, 2, ox+12.f*s, footer_y, L"Windows notifications", (int)lroundf(12.f*s), UI_LEFT)) {
+    if (ui_link(u, 2, ox+10.f*s, footer_y, L"Windows notifications", small_px, UI_LEFT)) {
         p->result = 1;
         p->done = true;
     }
-    if (p->w >= 300.f && ui_link(u, 3, ox+width-12.f*s, footer_y,
-                                windows.connected ? L"Banner settings" : L"Set up access",
-                                (int)lroundf(12.f*s), UI_RIGHT)) {
+    if (p->w >= 300.f && ui_link(u, 3, ox+width-10.f*s, footer_y,
+                                windows.connected ? L"Banner settings" : L"Set up access", small_px, UI_RIGHT)) {
         p->result = windows.connected ? 2 : 3;
         p->done = true;
     }
@@ -384,14 +810,15 @@ void notice_center(RECT anchor, bool open_native_if_disconnected)
     popup_work_area(&anchor, &area);
     HWND bar = menubar_hwnd();
     float scale = (float)win_dpi(bar) / 96.f;
-    int first = 0;
+    CenterView view = {0};
+    unsigned total = local_count + windows.count;
     Popup p = {0};
     p.draw = center_draw;
-    p.ctx = &first;
+    p.ctx = &view;
     p.anchor = anchor;
     p.place = POP_BELOW_RIGHT;
     p.w = fminf(380.f, (area.right-area.left)/scale-20.f);
-    p.h = fminf(windows.connected || local_count ? 460.f : 185.f, (area.bottom-anchor.bottom)/scale-20.f);
+    p.h = fminf(total ? NOTICE_CHROME + NOTICE_ROW * fminf((float)total, 6.f) : 190.f, (area.bottom-anchor.bottom)/scale-20.f);
     if (p.w < 180.f || p.h < 178.f) {
         open_windows_notifications();
         return;
@@ -404,6 +831,9 @@ void notice_center(RECT anchor, bool open_native_if_disconnected)
         return;
     }
     center_open = true;
+    known_count = seen_count;
+    memcpy(known, seen, seen_count * sizeof seen[0]);
+    if (apps_count == NOTICE_APPS) forget_apps();
     trace("notice: center opened local=%u windows=%u connected=%u", local_count, windows.count, windows.connected);
     mark_seen();
     while (popup_step(&p)) {}
@@ -412,16 +842,18 @@ void notice_center(RECT anchor, bool open_native_if_disconnected)
     if (p.result == 1) open_windows_notifications();
     if (p.result == 2) open_uri(L"ms-settings:notifications");
     if (p.result == 3) open_notification_setup();
+    if (p.result == 4) open_entry(&view.opened);
 }
 
-static void add_history(const wchar_t *source, const wchar_t *title, const wchar_t *body)
+static void add_history(const NoticeEntry *entry)
 {
     if (local_count < NOTICE_LOCAL_LIMIT) local_count++;
     memmove(local+1, local, (local_count-1)*sizeof local[0]);
-    memset(local, 0, sizeof local[0]);
-    wcsncpy(local[0].source, source, ARRAYSIZE(local[0].source)-1);
-    wcsncpy(local[0].title, title, ARRAYSIZE(local[0].title)-1);
-    wcsncpy(local[0].body, body, ARRAYSIZE(local[0].body)-1);
+    local[0] = *entry;
+    FILETIME now;
+    GetSystemTimeAsFileTime(&now);
+    local[0].time = (uint64_t)now.dwHighDateTime << 32 | now.dwLowDateTime;
+    local[0].flags = !center_open;
     if (center_open) popup_invalidate();
     else {
         unread_local = true;
@@ -452,13 +884,20 @@ static void release_card(NoticeCard *card)
 void notice_shutdown(void)
 {
     while (count) release_card(order[--count]);
+    replace_windows_sound(false);
+    if (popup_watch) UnhookWinEvent(popup_watch);
+    if (popup_shown) UnhookWinEvent(popup_shown);
+    popup_watch = popup_shown = NULL;
     if (bridge.thread) {
         SetEvent(bridge.stop);
         WaitForSingleObject(bridge.thread, INFINITE);
         CloseHandle(bridge.thread);
         CloseHandle(bridge.stop);
-        bridge.thread = bridge.stop = NULL;
+        CloseHandle(bridge.wake);
+        bridge.thread = bridge.stop = bridge.wake = NULL;
     }
+    while (apps_count) icon_free(&apps[--apps_count].icon);
+    SecureZeroMemory(apps, sizeof apps);
     SecureZeroMemory(&windows, sizeof windows);
     SecureZeroMemory(&bridge.pending, sizeof bridge.pending);
 }
@@ -486,17 +925,19 @@ static void paint(NoticeCard *card)
     }
     ui_panel(c, &g, card->x, card->y, p, p, w, h, 18.f*s, s);
     glass_free(&g);
-    float tx = p + 54.f*s, right = p+w-42.f*s;
-    float cx = p+w-21.f*s, cy = p+19.f*s;
-    canvas_rrect(c, p+13.f*s, p+14.f*s, 31.f*s, 31.f*s, 9.f*s, t.tile_on, t.sep, s);
-    ui_draw_glyph(c, card->drive ? GL_DISK : card->from_app ? GL_BELL : GL_ENVELOPE, p+28.5f*s, p+29.5f*s,
-                  (int)roundf(18.f*s), t.accent);
-    ui_draw_text(c, card->source, tx, p+17.f*s,
-                 (int)roundf(11.f*s), FW_MEDIUM, t.text2, UI_LEFT, right-tx);
-    ui_draw_text(c, card->title, tx, p+36.f*s, (int)roundf(14.f*s), FW_SEMIBOLD, t.text, UI_LEFT, right-tx);
-    ui_draw_text(c, card->body, tx, p+57.f*s, (int)roundf(12.f*s), FW_NORMAL, t.text2, UI_LEFT, p+w-15.f*s-tx);
-    canvas_rrect(c, cx-10.f*s, cy-10.f*s, 20.f*s, 20.f*s, 10.f*s, t.hover, t.sep, 0.f);
-    ui_draw_glyph(c, GL_CLOSE, cx, cy, (int)roundf(10.f*s), t.text2);
+    const NoticeEntry *e = &card->entry;
+    float tx = p + 64.f*s, right = p+w-15.f*s, icon = 40.f*s;
+    float cx = p+w-20.f*s, cy = p+18.f*s;
+    draw_entry_icon(c, &t, e, card->drive ? GL_DISK : card->from_app ? GL_BELL : GL_ENVELOPE,
+                    p+13.f*s, p+18.5f*s, icon);
+    int small_px = (int)roundf(11.f*s);
+    ui_draw_text(c, e->source, tx, p+18.f*s, small_px, FW_MEDIUM, t.text2, UI_LEFT, cx-16.f*s-tx);
+    ui_draw_text(c, e->title, tx, p+(e->body[0] ? 37.f : 45.f)*s, (int)roundf(14.f*s), FW_SEMIBOLD, t.text, UI_LEFT, right-tx);
+    ui_draw_text(c, e->body, tx, p+57.f*s, (int)roundf(12.f*s), FW_NORMAL, t.text2, UI_LEFT, right-tx);
+    if (card->tracking) {
+        canvas_rrect(c, cx-10.f*s, cy-10.f*s, 20.f*s, 20.f*s, 10.f*s, t.hover, t.sep, 0.f);
+        ui_draw_glyph(c, GL_CLOSE, cx, cy, (int)roundf(10.f*s), t.text);
+    } else ui_draw_text(c, L"now", right, p+18.f*s, small_px, FW_NORMAL, t.text2, UI_RIGHT, 0.f);
     card->close = (RECT){(LONG)(cx-14.f*s),(LONG)(cy-14.f*s),(LONG)(cx+14.f*s),(LONG)(cy+14.f*s)};
     if (card->drive) {
         float ay = p+71.f*s, aw = 67.f*s, ah = 23.f*s;
@@ -609,11 +1050,16 @@ static LRESULT CALLBACK notice_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             TRACKMOUSEEVENT t = { sizeof t, TME_LEAVE, h, 0 };
             card->tracking = TrackMouseEvent(&t) != 0;
             if (card->tracking) KillTimer(h, NOTICE_EXPIRE);
+            paint(card);
+            present(card, true);
         }
         return 0;
     case WM_MOUSELEAVE:
         card->tracking = false;
-        if (!card->closing) SetTimer(h, NOTICE_EXPIRE, 2000, NULL);
+        if (card->closing) return 0;
+        SetTimer(h, NOTICE_EXPIRE, 2000, NULL);
+        paint(card);
+        present(card, true);
         return 0;
     case WM_LBUTTONUP: {
         POINT p = { GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
@@ -622,6 +1068,11 @@ static LRESULT CALLBACK notice_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             wchar_t path[] = {card->drive, L':', L'\\', 0};
             if (local_drive(card->drive)) open_uri(path);
             dismiss(card);
+        } else if (!card->drive && !card->closing) {
+            NoticeEntry entry = card->entry;
+            bool from_app = card->from_app;
+            dismiss(card);
+            if (from_app) open_entry(&entry);
         }
         return 0;
     }
@@ -631,34 +1082,31 @@ static LRESULT CALLBACK notice_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 
 static void play_notice_sound(void)
 {
-    if (!app.cfg.notice_sound) return;
-    HRSRC resource = FindResourceW(app.inst, MAKEINTRESOURCEW(207), MAKEINTRESOURCEW(10));
-    HGLOBAL data = resource ? LoadResource(app.inst, resource) : NULL;
-    const void *wave = data ? LockResource(data) : NULL;
+    const void *wave = app.cfg.notice_sound ? notice_wave(NULL) : NULL;
     if (wave) PlaySoundW((LPCWSTR)wave, NULL, SND_MEMORY | SND_ASYNC | SND_NODEFAULT | SND_NOSTOP);
 }
 
 static void expose_cards(void)
 {
     restack(false);
-    bool shown = false;
+    bool shown = false, sounded = false;
     for (int i = 0; i < count; i++) {
         NoticeCard *card = order[i];
         if (card->visible) continue;
         card->visible = true;
         shown = true;
+        sounded = sounded || (card->from_app && windows_source == NOTICE_SOURCE_WINDOWS);
         ShowWindow(card->hwnd, SW_SHOWNOACTIVATE);
         SetTimer(card->hwnd, NOTICE_EXPIRE, NOTICE_LIFE, NULL);
         trace("notice: %ls", card->drive ? L"drive connected" : card->from_app ? L"app banner shown" : L"preview shown");
     }
-    if (shown) { play_notice_sound(); app_wake(); }
+    if (shown && !sounded) play_notice_sound();
+    if (shown) app_wake();
 }
 
-static void show(const wchar_t *source, const wchar_t *title, const wchar_t *body, wchar_t drive, bool from_app)
+static void show(const NoticeEntry *entry, wchar_t drive, bool from_app)
 {
-    if (!source[0]) source = L"Windows app";
-    if (!title[0]) title = L"New notification";
-    if (!from_app) add_history(source, title, body);
+    if (!from_app) add_history(entry);
     if (app.fullscreen && (drive || from_app)) return;
     static bool registered;
     if (!registered) {
@@ -681,9 +1129,9 @@ static void show(const wchar_t *source, const wchar_t *title, const wchar_t *bod
     if (!card->hwnd) return;
     card->drive = drive;
     card->from_app = from_app;
-    wcsncpy(card->source, source, ARRAYSIZE(card->source)-1);
-    wcsncpy(card->title, title, ARRAYSIZE(card->title)-1);
-    wcsncpy(card->body, body, ARRAYSIZE(card->body)-1);
+    card->entry = *entry;
+    if (!card->entry.source[0]) wcscpy(card->entry.source, L"Windows app");
+    if (!card->entry.title[0]) wcscpy(card->entry.title, L"New notification");
     card->dpi = (float)win_dpi(card->hwnd) / 96.f;
     float s = card->dpi;
     card->pad = (int)roundf(25.f*s);
@@ -731,7 +1179,8 @@ void notice_frame(float dt)
 
 void notice_preview(void)
 {
-    show(APP_NAME, L"Test email notification", L"Preview only. No inbox was accessed.", 0, false);
+    show(&(NoticeEntry){ .source = APP_NAME, .title = L"Test email notification",
+                         .body = L"Preview only. No inbox was accessed." }, 0, false);
 }
 
 void notice_device_event(WPARAM event, LPARAM detail)
@@ -756,8 +1205,8 @@ void notice_device_event(WPARAM event, LPARAM detail)
         wchar_t letter = (wchar_t)(L'A'+i);
         if (!local_drive(letter)) continue;
         seen |= UINT32_C(1) << i;
-        wchar_t title[48];
-        swprintf(title, ARRAYSIZE(title), L"Drive %lc: connected", letter);
-        show(L"File Explorer", title, L"The drive is ready to open in File Explorer.", letter, false);
+        NoticeEntry entry = { .source = L"File Explorer", .body = L"The drive is ready to open in File Explorer." };
+        swprintf(entry.title, ARRAYSIZE(entry.title), L"Drive %lc: connected", letter);
+        show(&entry, letter, false);
     }
 }
