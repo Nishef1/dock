@@ -38,6 +38,8 @@ src/
                             buttons, toggles, sliders, lists, text fields, the glass
                             panel; the font choice
               icons.[ch]    Phosphor SVG icons rasterised with NanoSVG
+              hover_region.h the area around the pointer where nothing under it
+                            changes, so moving inside one button repaints nothing
               popup.[ch]    a glass popup window with its own modal loop; switching
                             between menu bar items while one is open
               menu.[ch]     shows any HMENU (an app's real menu or our own) as a

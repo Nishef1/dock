@@ -292,7 +292,9 @@ float ui_state_motion(Ui *u, int id, bool on)
 
 bool ui_round_button(Ui *u, int id, float cx, float cy, float r, const wchar_t *glyph, bool on, bool enabled)
 {
-    bool inside = enabled && (u->mx - cx) * (u->mx - cx) + (u->my - cy) * (u->my - cy) <= r * r;
+    bool near_button = ui_inside(u, cx - r, cy - r, 2.f * r, 2.f * r);
+    if (near_button) u->steady = HOVER_NOWHERE;
+    bool inside = enabled && near_button && (u->mx - cx) * (u->mx - cx) + (u->my - cy) * (u->my - cy) <= r * r;
     Rgba idle = u->th.dark ? u->th.tile_on : rgba(0.f, 0.f, 0.f, 0.08f);
     float lit = ui_state_motion(u, id, on);
     Rgba fill = {
@@ -415,7 +417,7 @@ bool ui_text_field(Ui *u, int id, float x, float y, float w, float h, wchar_t *b
             else if (ch >= 32 && n < cap - 1) { buf[n++] = ch; buf[n] = 0; }
         }
         u->nchars = 0;
-        u->again = true;
+        u->caret = ui_caret_phase();
     }
     Rgba bg = u->th.field;
     canvas_rrect(u->c, x, y, w, h, fminf(h * 0.5f, 11.f * s), bg, focused ? u->th.accent : u->th.sep,
@@ -450,7 +452,7 @@ bool ui_text_field(Ui *u, int id, float x, float y, float w, float h, wchar_t *b
     } else if (placeholder) {
         ui_draw_text(u->c, placeholder, tx, cy, px, FW_NORMAL, u->th.text2, UI_LEFT, x + w - tx - 8.f * s);
     }
-    if (focused && (GetTickCount() / 530u) % 2u == 0u) {
+    if (focused && u->caret == 1u) {
         float cx = fminf(tx + tw + 1.f * s, x + w - 8.f * s);
         canvas_fill_rect(u->c, cx, cy - 8.f * s, fmaxf(1.f, 1.2f * s), 16.f * s, u->th.accent);
     }

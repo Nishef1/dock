@@ -3,6 +3,7 @@
 
 #include "render/canvas.h"
 #include "render/glass.h"
+#include "hover_region.h"
 
 #define GL_WIFI        L"\xE701"
 #define GL_BLUETOOTH   L"\xE702"
@@ -147,15 +148,24 @@ typedef struct Ui {
     int      key;
     bool     key_control;
     bool     again;
+    unsigned caret;
+    HoverRegion steady;
     bool     consumed, animate_controls;
     UiMotion motion[64];
 } Ui;
 
 void ui_card(Ui *u, float x, float y, float w, float h);
 
-static inline bool ui_inside(const Ui *u, float x, float y, float w, float h)
+static inline bool ui_inside(Ui *u, float x, float y, float w, float h)
 {
-    return u->mx >= x && u->mx < x + w && u->my >= y && u->my < y + h;
+    return hover_test(&u->steady, u->mx, u->my, x, y, x + w, y + h);
+}
+
+#define UI_CARET_MS 530u
+
+static inline unsigned ui_caret_phase(void)
+{
+    return 1u + (unsigned)(GetTickCount64() / UI_CARET_MS % 2u);
 }
 
 bool ui_row(Ui *u, int id, float x, float y, float w, float h, const wchar_t *glyph,

@@ -186,6 +186,12 @@ static int next_row(const MenuCtx *m, int from, int dir)
     return from;
 }
 
+static bool row_in_view(const MenuCtx *m, int i, float viewport)
+{
+    float row = m->row_y[i] - m->pad - m->scroll;
+    return row >= -0.01f && row + (m->it[i].sep ? m->sep_h : m->row_h) <= viewport + 0.01f;
+}
+
 static void draw_menu(Popup *p, Ui *u)
 {
     MenuCtx *m = (MenuCtx *)p->ctx;
@@ -253,12 +259,14 @@ static void draw_menu(Popup *p, Ui *u)
     bool moved = fabsf(u->mx - m->lmx) > 0.5f || fabsf(u->my - m->lmy) > 0.5f;
     m->lmx = u->mx;
     m->lmy = u->my;
+    for (int i = 0; moved && i < m->n; i++)
+        if (!m->it[i].sep && row_in_view(m, i, viewport) &&
+            ui_inside(u, x, p->oy + (m->row_y[i] - m->scroll) * s, w, m->row_h * s))
+            m->sel = m->it[i].disabled ? -1 : i;
 
     for (int i = 0; i < m->n; i++) {
         MItem *it = &m->it[i];
-        float row = m->row_y[i] - m->pad - m->scroll;
-        float full = it->sep ? m->sep_h : m->row_h;
-        if (row < -0.01f || row + full > viewport + 0.01f) continue;
+        if (!row_in_view(m, i, viewport)) continue;
         float y = p->oy + (m->row_y[i] - m->scroll) * s;
         if (o->bar && !m->task_manager_logged && !wcscmp(it->text, L"Task Manager") &&
             GetEnvironmentVariableW(L"LITEDOCK_TRACE", NULL, 0)) {
@@ -285,7 +293,6 @@ static void draw_menu(Popup *p, Ui *u)
             continue;
         }
         bool inside = ui_inside(u, x, y, w, h);
-        if (inside && moved) m->sel = it->disabled ? -1 : i;
         if (inside && !it->disabled && it->sub) {
             if (m->hover_row != i) { m->hover_row = i; m->hover_since = GetTickCount64(); }
             else if (GetTickCount64() - m->hover_since > 160) m->want_sub = i;

@@ -1,4 +1,5 @@
 #include "ui/menu_geometry.h"
+#include "ui/hover_region.h"
 #include "search/spotlight_layout.h"
 #include "shell/workspace_policy.h"
 #include "render/appearance.h"
@@ -13,8 +14,35 @@
 #include <assert.h>
 #include <stdio.h>
 
+static void test_hover_region(void)
+{
+    static const HoverRegion targets[] = {
+        {0, 0, 40, 200}, {50, 0, 90, 40}, {90, 0, 130, 40}, {50, 50, 90, 90}, {90, 50, 130, 90}, {100, 60, 110, 70}};
+    enum { TARGETS = sizeof targets / sizeof *targets };
+    for (int my = -5; my < 210; my += 9)
+        for (int mx = -5; mx < 140; mx += 7) {
+            HoverRegion steady = HOVER_EVERYWHERE;
+            for (int i = 0; i < TARGETS; i++) {
+                const HoverRegion *t = &targets[i];
+                bool inside = hover_test(&steady, (float)mx, (float)my, t->left, t->top, t->right, t->bottom);
+                assert(inside == hover_contains(t, (float)mx, (float)my));
+            }
+            assert(hover_contains(&steady, (float)mx, (float)my));
+            for (int y = -5; y < 210; y += 3)
+                for (int x = -5; x < 140; x++) {
+                    if (!hover_contains(&steady, (float)x, (float)y)) continue;
+                    for (int i = 0; i < TARGETS; i++)
+                        assert(hover_contains(&targets[i], (float)x, (float)y) ==
+                               hover_contains(&targets[i], (float)mx, (float)my));
+                }
+        }
+    HoverRegion nowhere = HOVER_NOWHERE;
+    assert(!hover_contains(&nowhere, 0.f, 0.f));
+}
+
 int main(void)
 {
+    test_hover_region();
     assert(spotlight_windows_options(false, L"C:\\Apps\\Telegram.lnk"));
     assert(spotlight_windows_options(false, L"shell:AppsFolder\\WindowsTerminal"));
     assert(!spotlight_windows_options(false, L"steam://run/420"));

@@ -2584,7 +2584,7 @@ static void draw_tray_panel(Popup *p, Ui *u)
         TrayMirrorEntry *item = &b.tray[indices[pos]];
         float y = p->oy + (5.f + row*34.f)*s, cy = y + 17.f*s;
         bool hot = ui_inside(u, x, y, w, 34.f*s);
-        bool pin = hot && u->mx >= x + w - 32.f*s;
+        bool pin = hot && ui_inside(u, x + w - 32.f*s, y, 32.f*s, 34.f*s);
         if (hot || (u->key && pos == panel->selected))
             canvas_rrect(u->c, x, y, w, 34.f*s, 9.f*s, u->th.hover, u->th.hover, 0.f);
         if (!b.fly_active || b.fly_id != item->id)

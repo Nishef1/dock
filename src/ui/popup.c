@@ -605,7 +605,11 @@ static void render(Popup *p)
         u->hot = 0;
         u->again = false;
         u->consumed = false;
+        u->caret = 0;
+        u->steady = HOVER_EVERYWHERE;
+        bool input = u->pressed || u->released || u->context_click || u->wheel != 0.f || u->key || u->nchars;
         p->draw(p, u);
+        if (input) u->steady = HOVER_NOWHERE;
         bool resized = fabsf(p->w - w0) >= 0.5f || fabsf(p->h - h0) >= 0.5f;
         bool first_surface = !p->painted && p->first_glass && !p->glass.when &&
                              p->surface_style != STYLE_SOLID;
@@ -743,13 +747,15 @@ static void feed(Popup *p, const MSG *m)
     Ui *u = &p->ui;
     switch (m->message) {
     case WM_MOUSEMOVE:
-        u->mx = (float)GET_X_LPARAM(m->lParam);
-        u->my = (float)GET_Y_LPARAM(m->lParam);
         if (!p->tracking) {
             TRACKMOUSEEVENT tme = { sizeof tme, TME_LEAVE, p->hwnd, 0 };
             TrackMouseEvent(&tme);
             p->tracking = true;
         }
+        if (!p->dirty && !u->down && hover_contains(&u->steady, (float)GET_X_LPARAM(m->lParam),
+                                                   (float)GET_Y_LPARAM(m->lParam))) return;
+        u->mx = (float)GET_X_LPARAM(m->lParam);
+        u->my = (float)GET_Y_LPARAM(m->lParam);
         if (p->place == POP_FULLSCREEN && p->plain && !u->down) return;
         break;
     case WM_MOUSELEAVE:
@@ -936,7 +942,8 @@ bool popup_step(Popup *p)
             if ((double)(t1.QuadPart - t0.QuadPart) / (double)freq.QuadPart < 0.0005) Sleep(1);
         }
     } else {
-        DWORD timeout = p->ui.again ? 33u : INFINITE;
+        DWORD timeout = p->ui.again ? 33u :
+                        p->ui.caret ? UI_CARET_MS - (DWORD)(GetTickCount64() % UI_CARET_MS) : INFINITE;
         if (p->tick_ms > 0) {
             uint64_t now = GetTickCount64();
             if (!p->tick_deadline) p->tick_deadline = now + (unsigned)p->tick_ms;
@@ -947,7 +954,7 @@ bool popup_step(Popup *p)
         DWORD r = MsgWaitForMultipleObjectsEx(0, NULL, timeout, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
         if (r == WAIT_TIMEOUT && p->parent) p->dirty = true;
     }
-    if (p->ui.again) p->dirty = true;
+    if (p->ui.again || (p->ui.caret && p->ui.caret != ui_caret_phase())) p->dirty = true;
     pump();
     return !p->done;
 }

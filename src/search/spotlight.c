@@ -333,11 +333,9 @@ static void draw_home_grid(Popup *p, Ui *u, float y, bool moved, bool ctrl)
     }
     ui_draw_text(u->c, title, left, p->oy+(y+9.f)*s,
                  (int)lroundf(12.f*s), FW_SEMIBOLD, u->th.text, UI_LEFT, 0.f);
-    if (moved && u->mx >= left && u->my >= top) {
-        int col = (int)((u->mx-left)/cell), row = (int)((u->my-top)/height);
-        if (col < S.home_columns && row*S.home_columns+col < S.nrows)
-            S.sel = row*S.home_columns+col;
-    }
+    for (int i = 0; i < S.nrows; i++)
+        if (ui_inside(u, left+(i%S.home_columns)*cell, top+(i/S.home_columns)*height, cell, height) && moved)
+            S.sel = i;
     int budget = S.nrows;
     int target = -1, source = -1;
     if (S.dragging) {
@@ -585,6 +583,11 @@ static void file_preview(Popup *p, Ui *u, const Row *r, float x, float y, float 
     }
 }
 
+static bool starts_section(int i)
+{
+    return i == 0 || S.rows[i].app != S.rows[i-1].app || S.rows[i].action != S.rows[i-1].action;
+}
+
 static void draw(Popup *p, Ui *u)
 {
     Canvas *c = u->c;
@@ -743,9 +746,18 @@ static void draw(Popup *p, Ui *u)
     float start = y;
     int budget = MAX_RESULTS;
     if (grid) draw_home_grid(p, u, y, moved, ctrl);
+    float row_top = y;
+    for (int i = 0; !grid && moved && i < S.nrows; i++) {
+        if (starts_section(i)) row_top += SP_SECTION_DIP;
+        if (ui_inside(u, ox + 8.f*s, oy + row_top*s, (list - 16.f)*s, SP_ROW_DIP*s)) {
+            S.sel = i;
+            S.action_focus = -1;
+        }
+        row_top += SP_ROW_DIP;
+    }
     for (int i = 0; !grid && i < S.nrows; i++) {
         const Row *r = &S.rows[i];
-        if (i == 0 || r->app != S.rows[i-1].app || r->action != S.rows[i-1].action) {
+        if (starts_section(i)) {
             const wchar_t *head = r->action ? L"Actions" : r->app ? (empty ? L"Removed apps" : L"Applications") : L"Files and Folders";
             ui_draw_text(c, head, ox + 18.f * s, oy + (y + 12.f) * s, (int)lroundf(11.f * s), FW_SEMIBOLD, u->th.text2, UI_LEFT, 0.f);
             y += SP_SECTION_DIP;
@@ -759,10 +771,6 @@ static void draw(Popup *p, Ui *u)
             S.row_position_logged = true;
         }
         bool inside = ui_inside(u, rx, ry, rw, rh);
-        if (inside && moved) {
-            S.sel = i;
-            S.action_focus = -1;
-        }
         bool sel = i == S.sel;
         if (sel) {
             canvas_rrect(c, rx, ry + 1.f*s, rw, rh - 2.f*s, 11.f*s, u->th.tile_on, rim, s);
