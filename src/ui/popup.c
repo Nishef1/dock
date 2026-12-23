@@ -37,6 +37,7 @@ static void capture(Popup *p);
 static Popup *g_stack[MAX_STACK];
 static int g_depth;
 static PVOID volatile g_notify;
+static HWND g_return_window;
 static bool g_registered;
 
 bool popup_any_open(void) { return g_depth > 0; }
@@ -231,6 +232,19 @@ static void capture(Popup *p)
     glass_capture_reduced(&p->glass, rc, capture_blur(p), ex, n, capture_divisor(p));
 }
 
+static void remember_return_window(void)
+{
+    HWND fg = GetForegroundWindow();
+    if (!app_owns(fg)) g_return_window = NULL;
+    else if (!(GetWindowLongW(fg, GWL_EXSTYLE) & WS_EX_TOOLWINDOW)) g_return_window = fg;
+}
+
+static void restore_foreground(void)
+{
+    HWND target = g_return_window && IsWindow(g_return_window) ? g_return_window : app.last_app;
+    if (target && IsWindow(target)) SetForegroundWindow(target);
+}
+
 bool popup_open(Popup *p)
 {
     register_class();
@@ -283,6 +297,7 @@ bool popup_open(Popup *p)
          (p->first_glass && !measure_first && !p->glass.clean)))
         SetTimer(p->hwnd, TIMER_POPUP_GLASS, 130, NULL);
     if (!p->no_activate) {
+        remember_return_window();
         apps_activate(p->hwnd);
         SetFocus(p->hwnd);
     }
@@ -303,8 +318,8 @@ void popup_close(Popup *p)
     if (p->hwnd) {
         KillTimer(p->hwnd, TIMER_POPUP_GLASS);
         bool fade = p->switch_to < 0 && p->shown_alpha > 0;
-        if (fade && !p->parent && GetForegroundWindow() == p->hwnd && g_depth == 0 && app.last_app && IsWindow(app.last_app))
-            SetForegroundWindow(app.last_app);
+        if (fade && !p->parent && GetForegroundWindow() == p->hwnd && g_depth == 0)
+            restore_foreground();
         if (fade && p->on_alpha) p->on_alpha(p, -1);
         if (fade) {
             int travel = (p->plain || p->parent) ? 0 : (int)lroundf((p->place == POP_BELOW_CENTER ? 13.f : 9.f)*p->s);

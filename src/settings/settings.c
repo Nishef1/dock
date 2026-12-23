@@ -215,12 +215,7 @@ static int slot_of(int setting)
 static void apply(Config *c)
 {
     if (c->max_size < c->icon_size) c->max_size = c->icon_size;
-    bool foreground = w.wnd && GetForegroundWindow() == w.wnd;
     app_set_config(c);
-    if (foreground && w.wnd && IsWindow(w.wnd) && GetForegroundWindow() != w.wnd) {
-        SetForegroundWindow(w.wnd);
-        SetWindowPos(w.wnd, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-    }
 }
 
 static void sync_field(int setting, int slot)
