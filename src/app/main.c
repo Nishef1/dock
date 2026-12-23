@@ -362,8 +362,8 @@ static void guard_refresh(void)
         taskbar_autohide(false);
         return;
     }
-    if (!guard.owned && !IsWindowVisible(target)) return;
     taskbar_autohide(GetSystemMetrics(SM_CMONITORS) == 1);
+    if (!guard.owned && !IsWindowVisible(target)) return;
     if (taskbar_window_action(true, IsWindowVisible(target) != 0, guard.owned == target) == TASKBAR_WINDOW_HIDE &&
         ShowWindowAsync(target, SW_HIDE)) {
         guard.owned = target;

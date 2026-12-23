@@ -47,7 +47,7 @@ enum {
     ID_AUTOHIDE, ID_INTELLIHIDE, ID_MAGNIFY, ID_POS_LEFT, ID_POS_BOTTOM, ID_POS_RIGHT,
     ID_SETTINGS, ID_EXIT, ID_TOGGLE_TASKBAR, ID_ADD_SEPARATOR, ID_REMOVE_SEPARATOR,
     ID_PICK_APP, ID_EDIT_ICON, ID_RESET_ICON, ID_RUN_AS_ADMIN, ID_VSCODE_PROJECTS, ID_APP_RECENT, ID_END_TASK,
-    ID_VSCODE_ROOT, ID_VSCODE_NEW, ID_PROJECT_PREV, ID_PROJECT_NEXT, ID_SHORTCUT0 = 200,
+    ID_VSCODE_ROOT, ID_VSCODE_NEW, ID_PROJECT_PREV, ID_PROJECT_NEXT, ID_ICONS_ORIGINAL, ID_ICONS_TILES, ID_SHORTCUT0 = 200,
     ID_WINDOW0 = 300,
     ID_FILE0 = 400, ID_PROJECT0 = 1000
 };
@@ -2028,6 +2028,12 @@ static void show_menu(int idx)
             AppendMenuW(posm, MF_STRING | (d.pos == POS_RIGHT ? MF_CHECKED : 0), ID_POS_RIGHT, L"Right");
             AppendMenuW(m, MF_POPUP, (UINT_PTR)posm, L"Position on Screen");
         }
+        HMENU styles = CreatePopupMenu();
+        if (styles) {
+            AppendMenuW(styles, MF_STRING | (cfg()->icon_tiles ? 0 : MF_CHECKED), ID_ICONS_ORIGINAL, L"Original");
+            AppendMenuW(styles, MF_STRING | (cfg()->icon_tiles ? MF_CHECKED : 0), ID_ICONS_TILES, L"Colour Tiles");
+            AppendMenuW(m, MF_POPUP, (UINT_PTR)styles, L"Icon Style");
+        }
         AppendMenuW(m, MF_STRING | (cfg()->autohide ? MF_CHECKED : 0), ID_AUTOHIDE, L"Automatically Hide Dock\tCtrl+Alt+D");
         AppendMenuW(m, MF_STRING | (cfg()->intellihide ? MF_CHECKED : 0), ID_INTELLIHIDE, L"IntelliHide on Overlap");
         AppendMenuW(m, MF_STRING | (cfg()->magnify ? MF_CHECKED : 0), ID_MAGNIFY, L"Magnification");
@@ -2151,6 +2157,8 @@ static void show_menu(int idx)
     case ID_POS_LEFT:  c.position = POS_LEFT;    set_and_sync(&c); break;
     case ID_POS_BOTTOM:c.position = POS_BOTTOM;  set_and_sync(&c); break;
     case ID_POS_RIGHT: c.position = POS_RIGHT;   set_and_sync(&c); break;
+    case ID_ICONS_ORIGINAL: c.icon_tiles = 0;    set_and_sync(&c); break;
+    case ID_ICONS_TILES: c.icon_tiles = 1;       set_and_sync(&c); break;
     case ID_TOGGLE_TASKBAR: app_toggle_taskbar(); break;
     case ID_SETTINGS:  app_open_settings(); break;
     case ID_EXIT:      app_quit(); break;
@@ -2636,8 +2644,8 @@ void dock_apply(bool apps_changed)
         apps_changed = true;
     }
     if (apps_changed) rebuild_items();
-    if (last_tiles != (int)cfg()->icon_tiles) {
-        last_tiles = (int)cfg()->icon_tiles;
+    if (last_tiles != cfg()->icon_tiles) {
+        last_tiles = cfg()->icon_tiles;
         d.icon_px = 0;
     }
     if (cfg()->style != last_style) {

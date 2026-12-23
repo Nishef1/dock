@@ -1,13 +1,31 @@
 #include "system/tray_pixels.h"
 #include "system/tray_input.h"
+#include "system/badge_memory.h"
 #ifdef NDEBUG
 #undef NDEBUG
 #endif
 #include <assert.h>
 #include <stdio.h>
 
+static void test_badge_memory(void)
+{
+    static BadgeMemory memory;
+    TrayBitmap none = {0}, tick = {2, {1, 2, 3, 4}}, cross = {2, {4, 3, 2, 1}};
+    assert(!badge_recall(NULL, 1, 10) && !badge_knows_app(NULL, 1));
+    assert(badge_learn(&memory, 1, 10, &tick) && !badge_learn(&memory, 1, 10, &tick));
+    assert(badge_learn(&memory, 1, 11, &none));
+    assert(badge_recall(&memory, 1, 10) && tray_bitmap_equal(badge_recall(&memory, 1, 10), &tick));
+    assert(!badge_recall(&memory, 1, 11) && !badge_recall(&memory, 1, 12) && !badge_recall(&memory, 2, 10));
+    assert(badge_memory_valid(&memory, badge_memory_bytes(2)) && !badge_memory_valid(&memory, badge_memory_bytes(1)));
+    assert(badge_learn(&memory, 1, 10, &cross) && !badge_recall(&memory, 1, 10));
+    assert(!badge_learn(&memory, 1, 10, &tick) && !badge_recall(&memory, 1, 10));
+    for (uint64_t state = 0; state < BADGE_RECORDS; state++) assert(badge_learn(&memory, 3, state, &tick));
+    assert(memory.count == BADGE_RECORDS && !badge_knows_app(&memory, 1) && badge_recall(&memory, 3, 0));
+}
+
 int main(void)
 {
+    test_badge_memory();
     uint32_t px[TRAY_PX * TRAY_PX];
     assert(tray_pointer_stayed(-1918, 1024, -1920, 1024, 30));
     assert(!tray_pointer_stayed(-1890, 1024, -1920, 1024, 30));

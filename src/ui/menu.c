@@ -68,7 +68,7 @@ static const SymbolRule kSymbolRules[] = {
     {L"Close", true, GL_CLOSE_CIRCLE}, {L"End Task", false, GL_FORCE_QUIT},
     {L"Quit ", true, GL_EXIT}, {L"Task Manager", false, GL_CPU},
     {L"Pin to Dock", false, GL_PIN}, {L"Remove ", true, GL_REMOVE_CIRCLE}, {L"Dock Options", false, GL_SLIDERS},
-    {L"Choose Icon", true, GL_IMAGE}, {L"Use Default Icon", false, GL_UNDO},
+    {L"Choose Icon", true, GL_IMAGE}, {L"Icon Style", false, GL_IMAGE}, {L"Use Default Icon", false, GL_UNDO},
     {L"Add App or File", true, GL_ADD_WINDOW}, {L"Add System Shortcut", false, GL_COMMAND},
     {L"Add Separator", true, GL_MINUS}, {L"Position on Screen", false, GL_DOCK_POSITION},
     {L"Automatically Hide Dock", false, GL_HIDE}, {L"IntelliHide on Overlap", false, GL_OVERLAP},

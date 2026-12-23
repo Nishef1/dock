@@ -1,5 +1,6 @@
 #include "tray_host.h"
 #include "tray_input.h"
+#include "badge_memory.h"
 #include "core/platform.h"
 #include "render/canvas.h"
 #include "render/icon_source.h"
@@ -13,6 +14,9 @@
 #define HOST_ICONS 64
 #define HOST_OVERLAYS 32
 #define HOST_SYNC_TIMER 1
+#define HOST_BADGE_TIMER 2
+#define HOST_BADGE_SETTLE_MS 800
+#define BADGE_FILE L"badges.bin"
 #define TASKBAR_SET_OVERLAY (WM_USER + 79)
 #define TASKBAND_PROP L"TaskbandHWND"
 
@@ -35,14 +39,11 @@ typedef struct WireTray {
     WireIcon icon;
 } WireTray;
 
-typedef struct TrayBitmap {
-    int size;
-    uint32_t px[TRAY_PX * TRAY_PX];
-} TrayBitmap;
-
 typedef struct HostIcon {
     uint32_t serial;
     HWND owner;
+    DWORD pid;
+    uint64_t app;
     UINT uid, callback, version;
     GUID guid;
     bool hidden;
@@ -53,6 +54,8 @@ typedef struct HostIcon {
 
 typedef struct HostOverlay {
     HWND window;
+    DWORD pid;
+    bool recalled;
     TrayBitmap art;
 } HostOverlay;
 
@@ -78,6 +81,8 @@ static struct {
     int count, overlay_count;
     HostIcon icons[HOST_ICONS];
     HostOverlay overlays[HOST_OVERLAYS];
+    BadgeMemory *badges;
+    bool badge_pending;
 } H;
 
 static HANDLE wire_handle(DWORD value)
@@ -108,6 +113,30 @@ static bool bitmap_from_icon(HICON icon, TrayBitmap *out)
     out->size = ok ? size : 0;
     image_free(&image);
     return ok;
+}
+
+static uint64_t window_app(HWND window)
+{
+    wchar_t path[MAX_PATH] = L"";
+    window_process_path(window, path, ARRAYSIZE(path));
+    if (!path[0]) return 0;
+    CharLowerW(path);
+    return badge_hash(path, wcslen(path) * sizeof *path);
+}
+
+static void settle_badges_soon(bool restart)
+{
+    if (H.badge_pending && !restart) return;
+    H.badge_pending = SetTimer(H.host, HOST_BADGE_TIMER, HOST_BADGE_SETTLE_MS, NULL) != 0;
+}
+
+static bool badge_app(const HostIcon *icon)
+{
+    if (!icon->app) return false;
+    if (badge_knows_app(H.badges, icon->app)) return true;
+    for (int i = 0; i < H.overlay_count; i++)
+        if (H.overlays[i].pid == icon->pid) return true;
+    return false;
 }
 
 static int find_icon(HWND owner, UINT uid, const GUID *guid)
@@ -144,6 +173,7 @@ static HostChange apply_icon(DWORD message, const WireIcon *wire)
     bool drawn = message != NIM_DELETE && (wire->uFlags & NIF_ICON) && wire->hIcon &&
                  bitmap_from_icon((HICON)wire_handle(wire->hIcon), &art);
     HostChange change = HOST_SAME;
+    bool badge_state = false;
     AcquireSRWLockExclusive(&lock);
     int i = find_icon(owner, wire->uID, guid);
     if (message == NIM_DELETE) {
@@ -163,6 +193,10 @@ static HostChange apply_icon(DWORD message, const WireIcon *wire)
         }
         if (i >= 0) {
             HostIcon *icon = &H.icons[i];
+            if (icon->owner != owner) {
+                GetWindowThreadProcessId(owner, &icon->pid);
+                icon->app = window_app(owner);
+            }
             icon->owner = owner;
             icon->uid = wire->uID;
             if (guid) icon->guid = *guid;
@@ -182,24 +216,107 @@ static HostChange apply_icon(DWORD message, const WireIcon *wire)
                 memcpy(icon->art.px, art.px, (size_t)art.size * (size_t)art.size * sizeof *art.px);
                 icon->lightness = tray_pixels_lightness(art.px, art.size);
                 if (change == HOST_SAME) change = HOST_PAINT;
+                badge_state = badge_app(icon);
             }
         }
     }
     ReleaseSRWLockExclusive(&lock);
+    if (badge_state) settle_badges_soon(false);
     return change;
+}
+
+static const HostIcon *process_icon(DWORD pid)
+{
+    for (int i = 0; i < H.count; i++)
+        if (H.icons[i].pid == pid && H.icons[i].app && H.icons[i].art.size) return &H.icons[i];
+    return NULL;
+}
+
+static uint64_t icon_state(const HostIcon *icon)
+{
+    return badge_hash(icon->art.px, tray_bitmap_bytes(&icon->art));
+}
+
+static bool learn_badges(void)
+{
+    bool changed = false;
+    for (int i = 0; i < H.overlay_count; i++) {
+        const HostOverlay *overlay = &H.overlays[i];
+        const HostIcon *icon = overlay->recalled ? NULL : process_icon(overlay->pid);
+        if (!icon) continue;
+        if (!H.badges && !(H.badges = calloc(1, sizeof *H.badges))) return false;
+        changed |= badge_learn(H.badges, icon->app, icon_state(icon), &overlay->art);
+    }
+    return changed;
+}
+
+static bool recall_badges(void)
+{
+    bool changed = false;
+    for (int i = H.overlay_count - 1; i >= 0; i--)
+        if (H.overlays[i].recalled) {
+            H.overlays[i] = H.overlays[--H.overlay_count];
+            changed = true;
+        }
+    int reported = H.overlay_count;
+    for (int i = 0; i < H.count && H.overlay_count < HOST_OVERLAYS; i++) {
+        const HostIcon *icon = &H.icons[i];
+        if (process_icon(icon->pid) != icon) continue;
+        bool known = false;
+        for (int k = 0; k < reported; k++) known |= H.overlays[k].pid == icon->pid;
+        const TrayBitmap *badge = known ? NULL : badge_recall(H.badges, icon->app, icon_state(icon));
+        if (!badge) continue;
+        H.overlays[H.overlay_count++] = (HostOverlay){NULL, icon->pid, true, *badge};
+        changed = true;
+    }
+    return changed;
+}
+
+static void settle_badges(void)
+{
+    KillTimer(H.host, HOST_BADGE_TIMER);
+    H.badge_pending = false;
+    AcquireSRWLockExclusive(&lock);
+    bool learned = learn_badges();
+    bool changed = recall_badges();
+    int recalled = 0;
+    for (int i = 0; i < H.overlay_count; i++) recalled += H.overlays[i].recalled;
+    ReleaseSRWLockExclusive(&lock);
+    wchar_t file[PATH_CAP], folder[PATH_CAP];
+    if (learned && app_data_path(NULL, folder) && app_data_path(BADGE_FILE, file)) {
+        CreateDirectoryW(folder, NULL);
+        file_write(file, (const char *)H.badges, (int)badge_memory_bytes(H.badges->count));
+    }
+    trace("tray host: badges learned=%d recalled=%d", (int)learned, recalled);
+    if (changed) PostMessageW(H.listener, H.message, 0, 0);
+}
+
+static void load_badges(void)
+{
+    wchar_t file[PATH_CAP];
+    int size = 0;
+    char *data = app_data_path(BADGE_FILE, file) ? file_read(file, &size) : NULL;
+    if (data && badge_memory_valid((const BadgeMemory *)data, (size_t)size) &&
+        (H.badges = calloc(1, sizeof *H.badges))) memcpy(H.badges, data, (size_t)size);
+    free(data);
 }
 
 static void apply_overlay(HWND window, HICON icon)
 {
-    TrayBitmap art;
+    TrayBitmap art = {0};
     bool drawn = icon && bitmap_from_icon(icon, &art);
+    DWORD pid = 0;
+    GetWindowThreadProcessId(window, &pid);
     AcquireSRWLockExclusive(&lock);
-    for (int i = H.overlay_count - 1; i >= 0; i--)
-        if (H.overlays[i].window == window || !IsWindow(H.overlays[i].window))
+    for (int i = H.overlay_count - 1; i >= 0; i--) {
+        const HostOverlay *overlay = &H.overlays[i];
+        if (overlay->window == window || (overlay->recalled ? overlay->pid == pid : !IsWindow(overlay->window)))
             H.overlays[i] = H.overlays[--H.overlay_count];
-    if (drawn && H.overlay_count < HOST_OVERLAYS)
-        H.overlays[H.overlay_count++] = (HostOverlay){window, art};
+    }
+    if (pid && H.overlay_count < HOST_OVERLAYS)
+        H.overlays[H.overlay_count++] = (HostOverlay){window, pid, false, art};
     ReleaseSRWLockExclusive(&lock);
+    settle_badges_soon(true);
     trace("tray host: overlay window=%p shown=%d", (void *)window, (int)drawn);
     PostMessageW(H.listener, H.message, 0, 0);
 }
@@ -268,6 +385,10 @@ static LRESULT CALLBACK host_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         host_sync();
         return 0;
     }
+    if (msg == WM_TIMER && wp == HOST_BADGE_TIMER && h == H.host) {
+        settle_badges();
+        return 0;
+    }
     if (msg == WM_COPYDATA) {
         const COPYDATASTRUCT *data = (const COPYDATASTRUCT *)lp;
         HostChange change = HOST_SAME;
@@ -315,6 +436,7 @@ static DWORD WINAPI host_run(void *unused)
             ChangeWindowMessageFilterEx(H.tasks, TASKBAR_SET_OVERLAY, MSGFLT_ALLOW, NULL);
             SetPropW(H.host, TASKBAND_PROP, H.tasks);
         }
+        load_badges();
         host_sync();
         SetTimer(H.host, HOST_SYNC_TIMER, 400, NULL);
     }
@@ -327,6 +449,8 @@ static DWORD WINAPI host_run(void *unused)
         DestroyWindow(H.host);
     }
     H.host = H.zone = H.tasks = H.real = NULL;
+    free(H.badges);
+    H.badges = NULL;
     return 0;
 }
 
@@ -514,11 +638,14 @@ bool tray_host_activate(uint32_t source, bool context, POINT anchor)
 int tray_host_overlay(HWND window, uint32_t px[TRAY_PX * TRAY_PX])
 {
     int size = 0;
+    DWORD pid = 0;
     AcquireSRWLockShared(&lock);
+    if (H.overlay_count) GetWindowThreadProcessId(window, &pid);
     for (int i = 0; i < H.overlay_count; i++) {
-        if (H.overlays[i].window != window) continue;
-        size = H.overlays[i].art.size;
-        memcpy(px, H.overlays[i].art.px, (size_t)size * (size_t)size * sizeof *px);
+        const HostOverlay *overlay = &H.overlays[i];
+        if (overlay->recalled ? overlay->pid != pid : overlay->window != window) continue;
+        size = overlay->art.size;
+        memcpy(px, overlay->art.px, tray_bitmap_bytes(&overlay->art));
         break;
     }
     ReleaseSRWLockShared(&lock);

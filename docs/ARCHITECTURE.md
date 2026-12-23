@@ -59,6 +59,9 @@ src/
                             counts as blocked. A rule that blocks Dock alone looks the same.
               stats.c       CPU, memory, GPU, disk and network load with a short history
                             (PDH counters), on one low-priority thread
+              badge_memory.h which status badge an app showed with each of its tray
+                            icons, so a badge returns after Dock restarts without
+                            the app sending it again; unclear pairs are not used
               weather.c     forecasts and city search from Open-Meteo (WinHTTP + cJSON)
   shell/      icons.c       large shell icons as mip chains with soft shadows
               apps.c        running windows, app matching (exe and AppUserModelID),
