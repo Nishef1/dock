@@ -64,7 +64,7 @@ static bool icon_worker_start(IconWorker *worker)
     if (size) si.lpAttributeList = malloc(size);
     bool initialized = si.lpAttributeList && InitializeProcThreadAttributeList(si.lpAttributeList, 1, 0, &size);
     PROCESS_INFORMATION process = {0};
-    wchar_t command[] = L"LiteDock --launcher-icon-worker";
+    wchar_t command[] = L"Dock --launcher-icon-worker";
     if (initialized && errors != INVALID_HANDLE_VALUE &&
         CreatePipe(&read_request, &write_request, &sa, 4096) &&
         CreatePipe(&read_reply, &write_reply, &sa, 65536) &&

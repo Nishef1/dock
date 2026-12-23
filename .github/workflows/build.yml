@@ -51,7 +51,7 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: LiteDock
+          name: Dock
           path: |
             build/dock.exe
             LICENSE
@@ -91,7 +91,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v7
         with:
-          name: LiteDock
+          name: Dock
           path: dist
 
       - name: Publish
@@ -101,13 +101,13 @@ jobs:
         run: |
           cd dist
           (cd build 2>/dev/null && mv dock.exe ..) || true
-          zip -q LiteDock.zip dock.exe LICENSE THIRD_PARTY_NOTICES.md
+          zip -q Dock.zip dock.exe LICENSE THIRD_PARTY_NOTICES.md
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            gh release create "$GITHUB_REF_NAME" dock.exe LiteDock.zip -R "$REPO" \
+            gh release create "$GITHUB_REF_NAME" dock.exe Dock.zip -R "$REPO" \
               --title "Dock $GITHUB_REF_NAME" --generate-notes --latest
           else
             gh release delete latest -R "$REPO" --cleanup-tag --yes || true
-            gh release create latest dock.exe LiteDock.zip -R "$REPO" \
+            gh release create latest dock.exe Dock.zip -R "$REPO" \
               --target "$GITHUB_SHA" --title "Dock (latest build)" --latest \
               --notes "Built automatically from ${GITHUB_SHA::7} on main. Download **dock.exe** and run it."
           fi

@@ -25,7 +25,7 @@ see `CMakeLists.txt`), so nothing has to
 be installed. Nothing is vendored into this repository. The
 licenses ask binary releases to carry their notices, so
 [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md) ships next to `dock.exe` in
-`LiteDock.zip`.
+`Dock.zip`.
 
 ## Windows system libraries
 

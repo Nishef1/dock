@@ -27,10 +27,10 @@ static char *https_get(const wchar_t *host, const wchar_t *path, wchar_t *err, i
 {
     char *body = NULL;
     size_t len = 0;
-    HINTERNET s = WinHttpOpen(L"LiteDock/" APP_VERSION, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+    HINTERNET s = WinHttpOpen(L"Dock/" APP_VERSION, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
                               WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     if (!s)
-        s = WinHttpOpen(L"LiteDock/" APP_VERSION, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+        s = WinHttpOpen(L"Dock/" APP_VERSION, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
                         WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     HINTERNET c = s ? WinHttpConnect(s, host, INTERNET_DEFAULT_HTTPS_PORT, 0) : NULL;
     HINTERNET r = c ? WinHttpOpenRequest(c, L"GET", path, NULL, WINHTTP_NO_REFERER,
