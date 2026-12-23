@@ -26,6 +26,14 @@ public static class W {
     } while (clock.ElapsedMilliseconds < ms);
   }
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, IntPtr title);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, IntPtr title);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr GetProp(IntPtr h, string name);
+  public static IntPtr WindowsTaskbar() {
+    IntPtr h = IntPtr.Zero;
+    do h = FindWindowEx(IntPtr.Zero, h, "Shell_TrayWnd", IntPtr.Zero);
+    while (h != IntPtr.Zero && GetProp(h, "Dock.ShellHost") != IntPtr.Zero);
+    return h;
+  }
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
   [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint message, IntPtr w, IntPtr l);
   [DllImport("shell32.dll", CharSet=CharSet.Unicode)] static extern int SHParseDisplayName(string name, IntPtr bind, out IntPtr id, uint flags, out uint attrs);
@@ -152,7 +160,7 @@ function SetIni($key, $value) {
 
 function WaitTaskbarVisibility([bool]$visible) {
     for ($i = 0; $i -lt 64; $i++) {
-        $shell = [W]::FindWindow("Shell_TrayWnd", [IntPtr]::Zero)
+        $shell = [W]::WindowsTaskbar()
         if ($shell -ne [IntPtr]::Zero -and [W]::IsWindowVisible($shell) -eq $visible) { return $true }
         Start-Sleep -Milliseconds 125
     }
@@ -229,9 +237,9 @@ function Diagnose($why) {
 
 $env:DOCK_TRACE = Join-Path $env:RUNNER_TEMP "dock-trace.txt"
 [W]::SetCursorPos(400, 300) | Out-Null
-$taskbarPresent = [W]::FindWindow("Shell_TrayWnd", [IntPtr]::Zero) -ne [IntPtr]::Zero
+$taskbarPresent = [W]::WindowsTaskbar() -ne [IntPtr]::Zero
 $taskbarWasAutoHidden = $taskbarPresent -and [W]::TaskbarAutoHide()
-$taskbarWasVisible = $taskbarPresent -and [W]::IsWindowVisible([W]::FindWindow("Shell_TrayWnd", [IntPtr]::Zero))
+$taskbarWasVisible = $taskbarPresent -and [W]::IsWindowVisible([W]::WindowsTaskbar())
 $testQuota = $false
 if ($env:GITHUB_ACTIONS -eq "true") {
     $usageDirectory = Join-Path ([Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)) "Dock"
@@ -1186,7 +1194,7 @@ if ($taskbarPresent) {
 }
 if (Test-Path $ini) { "dock.ini was created:"; Get-Content $ini | Select-Object -First 12 }
 
-if ($taskbarPresent -and [W]::IsWindowVisible([W]::FindWindow("Shell_TrayWnd", [IntPtr]::Zero))) {
+if ($taskbarPresent -and [W]::IsWindowVisible([W]::WindowsTaskbar())) {
     $guardBaseline = [W]::TaskbarAutoHide()
     SetIni "monitor" "primary"
     SetIni "windows_taskbar_hide" "1"
@@ -1198,7 +1206,7 @@ if ($taskbarPresent -and [W]::IsWindowVisible([W]::FindWindow("Shell_TrayWnd", [
             }
             [W]::SetCursorPos(($screen.Width / 2), ($screen.Height - 1)) | Out-Null
             Start-Sleep -Milliseconds 700
-            if ([W]::IsWindowVisible([W]::FindWindow("Shell_TrayWnd", [IntPtr]::Zero))) {
+            if ([W]::IsWindowVisible([W]::WindowsTaskbar())) {
                 Diagnose "Complete taskbar hide revealed the taskbar at the screen edge"
             }
             if ($force) {
