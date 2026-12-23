@@ -449,9 +449,14 @@ static bool make_launchpad_icon(int px, IconMips *out)
     return ok && icon_from_image(&base, out);
 }
 
-static bool load_windows_art_path(const wchar_t *path, IconMips *mips)
+static bool wants_tile(const Item *it)
 {
-    return cfg()->icon_tiles ? icon_load_without_shadow(path, d.icon_px, mips) : icon_load(path, d.icon_px, mips);
+    return cfg()->icon_tiles && !it->recycle_bin;
+}
+
+static bool load_windows_art_path(Item *it, const wchar_t *path)
+{
+    return wants_tile(it) ? icon_load_without_shadow(path, d.icon_px, &it->icon) : icon_load(path, d.icon_px, &it->icon);
 }
 
 static bool load_windows_art(Item *it)
@@ -459,46 +464,138 @@ static bool load_windows_art(Item *it)
     if (it->match_aumid[0] && _wcsnicmp(it->path, L"shell:AppsFolder", 16) != 0) {
         wchar_t app[512];
         int n = swprintf(app, ARRAYSIZE(app), L"shell:AppsFolder\\%ls", it->match_aumid);
-        if (n > 0 && n < (int)ARRAYSIZE(app) && load_windows_art_path(app, &it->icon)) return true;
+        if (n > 0 && n < (int)ARRAYSIZE(app) && load_windows_art_path(it, app)) return true;
     }
-    if (load_windows_art_path(it->path, &it->icon)) return true;
-    return it->match_exe[0] && _wcsicmp(it->path, it->match_exe) &&
-           load_windows_art_path(it->match_exe, &it->icon);
+    if (load_windows_art_path(it, it->path)) return true;
+    return it->match_exe[0] && _wcsicmp(it->path, it->match_exe) && load_windows_art_path(it, it->match_exe);
 }
 
-static void make_icon_tile(IconMips *target, const Image *src)
+typedef struct IconArt {
+    float center_x, center_y, extent;
+    bool fills_tile;
+} IconArt;
+
+static bool measure_icon_art(const Image *src, IconArt *art)
 {
-    if (!src->px || src->w != src->h) return;
     int left = src->w, top = src->h, right = 0, bottom = 0;
+    uint64_t covered = 0;
     for (int y = 0; y < src->h; y++) for (int x = 0; x < src->w; x++) {
-        if (!(src->px[(size_t)y * (size_t)src->w + (size_t)x] >> 24)) continue;
+        uint32_t alpha = src->px[(size_t)y * (size_t)src->w + (size_t)x] >> 24;
+        if (alpha < 128) continue;
+        covered += alpha;
         if (x < left) left = x;
         if (y < top) top = y;
         if (x >= right) right = x + 1;
         if (y >= bottom) bottom = y + 1;
     }
-    int bound = (right - left) > (bottom - top) ? (right - left) : (bottom - top);
-    if (bound < 1 || left >= right || top >= bottom) return;
+    if (left >= right || top >= bottom) return false;
+    float w = (float)(right - left), h = (float)(bottom - top);
+    art->center_x = (float)(left + right) * 0.5f;
+    art->center_y = (float)(top + bottom) * 0.5f;
+    art->extent = fmaxf(w, h);
+    art->fills_tile = fminf(w, h) >= art->extent * 0.95f && (float)covered >= 255.f * w * h * 0.90f;
+    return true;
+}
+
+static void draw_icon_art(Canvas *c, const Image *src, const IconArt *art, float center, float extent)
+{
+    float scale = extent / art->extent;
+    canvas_image(c, src, center - art->center_x * scale, center - art->center_y * scale,
+                 (float)src->w * scale, 1.f, 1.f);
+}
+
+static void saturate_image(Image *image, float amount)
+{
+    size_t count = (size_t)image->w * (size_t)image->h;
+    for (size_t i = 0; i < count; i++) {
+        uint32_t p = image->px[i], out = p & 0xff000000u;
+        float alpha = (float)(p >> 24);
+        float r = (float)((p >> 16) & 255u), g = (float)((p >> 8) & 255u), b = (float)(p & 255u);
+        float light = 0.299f * r + 0.587f * g + 0.114f * b;
+        float channels[3] = { b, g, r };
+        for (int k = 0; k < 3; k++)
+            out |= (uint32_t)lroundf(clampf(light + (channels[k] - light) * amount, 0.f, alpha)) << (8 * k);
+        image->px[i] = out;
+    }
+}
+
+static bool draw_icon_glow(Canvas *c, const Image *src, const IconArt *art, float tile, float alpha)
+{
+    enum { GLOW_TILE = 64, GLOW_SIDE = GLOW_TILE * 2 };
+    Canvas glow = {0};
+    if (!canvas_resize(&glow, GLOW_SIDE, GLOW_SIDE)) return false;
+    canvas_clear(&glow);
+    draw_icon_art(&glow, src, art, GLOW_SIDE * 0.5f, GLOW_TILE * 1.6f);
+    GdiFlush();
+    Image soft = { GLOW_SIDE, GLOW_SIDE, glow.px };
+    image_blur(&soft, 18);
+    saturate_image(&soft, 1.1f);
+    canvas_image(c, &soft, (float)c->w * 0.5f - tile, (float)c->h * 0.5f - tile, tile * 2.f, alpha, 1.f);
+    canvas_free(&glow);
+    return true;
+}
+
+static void draw_icon_shadow(Canvas *c, const Image *src, const IconArt *art, float extent)
+{
+    Canvas shade = {0};
+    if (!canvas_resize(&shade, c->w, c->h)) return;
+    canvas_clear(&shade);
+    draw_icon_art(&shade, src, art, (float)c->w * 0.5f, extent);
+    GdiFlush();
+    size_t count = (size_t)c->w * (size_t)c->h;
+    for (size_t i = 0; i < count; i++) shade.px[i] &= 0xff000000u;
+    Image soft = { c->w, c->h, shade.px };
+    image_blur(&soft, c->w / 28 + 1);
+    canvas_image(c, &soft, 0.f, (float)c->h * 0.012f, (float)c->w, 0.35f, 1.f);
+    canvas_free(&shade);
+}
+
+static bool clip_to_squircle(const Canvas *c, float tile, Image *out)
+{
+    Canvas shape = {0};
+    if (!canvas_resize(&shape, c->w, c->h) || !image_alloc(out, c->w, c->h)) {
+        canvas_free(&shape);
+        return false;
+    }
+    canvas_clear(&shape);
+    shape.smooth = true;
+    float inset = ((float)c->w - tile) * 0.5f;
+    Rgba white = {1.f, 1.f, 1.f, 1.f};
+    canvas_rrect(&shape, inset, inset, tile, tile, tile * 0.41f, white, white, 0.f);
+    GdiFlush();
+    size_t count = (size_t)c->w * (size_t)c->h;
+    for (size_t i = 0; i < count; i++) {
+        uint32_t cover = shape.px[i] >> 24, p = c->px[i], clipped = 0;
+        for (int shift = 0; shift < 32; shift += 8)
+            clipped |= (((p >> shift) & 255u) * cover + 127u) / 255u << shift;
+        out->px[i] = clipped;
+    }
+    canvas_free(&shape);
+    return true;
+}
+
+static void make_icon_tile(IconMips *target, const Image *src)
+{
+    IconArt art;
+    if (!src->px || src->w != src->h || !measure_icon_art(src, &art)) return;
     int px = 32;
     while (px < d.icon_px && px < 512) px *= 2;
     Canvas cv = {0};
     if (!canvas_resize(&cv, px, px)) return;
     canvas_clear(&cv);
-    float side = (float)px, inset = side * 0.045f, w = side - 2.f * inset;
-    Rgba fill = {0.94f, 0.95f, 0.97f, 1.f}, outline = {1.f, 1.f, 1.f, 0.82f};
-    canvas_rrect(&cv, inset, inset, w, w, side * 0.23f, fill, outline, fmaxf(1.f, side * 0.009f));
-    float scale = side * 0.70f / (float)bound;
-    canvas_image(&cv, src, (side - (float)(left + right) * scale) * 0.5f,
-                 (side - (float)(top + bottom) * scale) * 0.5f, (float)src->w * scale, 1.f, 1.f);
+    float side = (float)px, tile = side * 0.91f, extent = tile * (art.fills_tile ? 1.02f : 0.80f);
+    canvas_fill_rect(&cv, 0.f, 0.f, side, side, (Rgba){0.137f, 0.137f, 0.141f, 1.f});
+    bool drawn = draw_icon_glow(&cv, src, &art, tile, art.fills_tile ? 1.f : 0.28f);
+    if (drawn && !art.fills_tile) draw_icon_shadow(&cv, src, &art, extent);
+    if (drawn) draw_icon_art(&cv, src, &art, side * 0.5f, extent);
+    GdiFlush();
     Image image = {0};
-    bool ok = image_alloc(&image, px, px);
-    if (ok) memcpy(image.px, cv.px, (size_t)px * (size_t)px * sizeof *image.px);
-    canvas_free(&cv);
     IconMips framed = {0};
-    if (ok && icon_from_image(&image, &framed)) {
+    if (drawn && clip_to_squircle(&cv, tile, &image) && icon_from_image(&image, &framed)) {
         icon_free(target);
         *target = framed;
     }
+    canvas_free(&cv);
     image_free(&image);
 }
 
@@ -530,7 +627,7 @@ static void load_missing_icons(void)
             it->has_icon = true;
         else {
             it->has_icon = (it->path[0] && load_windows_art(it)) || fallback_window_icon(it);
-            if (it->has_icon && cfg()->icon_tiles) make_icon_tile(&it->icon, &it->icon.lv[0]);
+            if (it->has_icon && wants_tile(it)) make_icon_tile(&it->icon, &it->icon.lv[0]);
         }
     }
 }

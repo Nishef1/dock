@@ -20,14 +20,6 @@ static const GUID kIID_IPersistFile = {0x0000010B,0x0000,0x0000,{0xC0,0x00,0x00,
 static const GUID kIID_IPropStore   = {0x886D8EEB,0x8CF2,0x4446,{0x8D,0x02,0xCD,0xBA,0x1D,0xBD,0xCF,0x99}};
 static const PROPERTYKEY kPKEY_AUMID = {{0x9F4C2855,0x9F79,0x4B39,{0xA8,0xD0,0xE1,0xD4,0x2D,0xE1,0xD5,0xF3}}, 5};
 
-static bool ends_with_i(const wchar_t *s, const wchar_t *suffix)
-{
-    size_t a = wcslen(s), b = wcslen(suffix);
-    return a >= b && _wcsicmp(s + a - b, suffix) == 0;
-}
-
-
-
 static int sys_icon_index(const wchar_t *path)
 {
     SHFILEINFOW fi;
@@ -224,7 +216,7 @@ bool icon_load_without_shadow(const wchar_t *path, int max_px, IconMips *out)
 
 bool icon_load_file(const wchar_t *path, int max_px, IconMips *out)
 {
-    if (!ends_with_i(path, L".ico")) return false;
+    if (!text_ends_with(path, L".ico")) return false;
     int size = 32;
     while (size < max_px && size < 512) size *= 2;
     HICON h = (HICON)LoadImageW(NULL, path, IMAGE_ICON, size, size, LR_LOADFROMFILE);
@@ -320,7 +312,7 @@ static void display_name(const wchar_t *path, wchar_t *out, int cap)
         wcsncpy(out, s ? s + 1 : path, (size_t)cap - 1);
         out[cap - 1] = 0;
     }
-    if (ends_with_i(out, L".exe") || ends_with_i(out, L".lnk"))
+    if (text_ends_with(out, L".exe") || text_ends_with(out, L".lnk"))
         out[wcslen(out) - 4] = 0;
 }
 
@@ -336,7 +328,7 @@ static void resolve_link(const wchar_t *lnk, Item *it)
             wchar_t raw[MAX_PATH] = L"", tgt[MAX_PATH] = L"";
             if (SUCCEEDED(IShellLinkW_GetPath(sl, raw, MAX_PATH, NULL, 0)) && raw[0]) {
                 ExpandEnvironmentStringsW(raw, tgt, MAX_PATH);
-                if (ends_with_i(tgt, L".exe")) wcsncpy(it->match_exe, tgt, MAX_PATH - 1);
+                if (text_ends_with(tgt, L".exe")) wcsncpy(it->match_exe, tgt, MAX_PATH - 1);
             }
             IPropertyStore *ps = NULL;
             if (SUCCEEDED(IShellLinkW_QueryInterface(sl, &kIID_IPropStore, (void **)&ps)) && ps) {
@@ -364,16 +356,16 @@ void item_resolve(Item *it)
     if (_wcsnicmp(p, L"shell:AppsFolder\\", 17) == 0) {
         wcsncpy(it->match_aumid, p + 17, 255);
         it->match_aumid[255] = 0;
-    } else if (ends_with_i(p, L".lnk")) {
+    } else if (text_ends_with(p, L".lnk")) {
         resolve_link(p, it);
-    } else if (ends_with_i(p, L".exe")) {
+    } else if (text_ends_with(p, L".exe")) {
         wcsncpy(it->match_exe, p, MAX_PATH - 1);
         it->match_exe[MAX_PATH - 1] = 0;
     }
     CharLowerW(it->match_exe);
 
     if (!it->label[0]) {
-        const wchar_t *exe = ends_with_i(p, L".exe") ? p : NULL;
+        const wchar_t *exe = text_ends_with(p, L".exe") ? p : NULL;
         if (!exe || !exe_description(exe, it->label, 128))
             display_name(p, it->label, 128);
     }
