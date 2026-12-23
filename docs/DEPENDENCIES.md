@@ -40,6 +40,7 @@ there is nothing to install or redistribute.
 | `comctl32`, `uxtheme` | Common controls initialisation |
 | `comdlg32` | The "Add App…" and "Add Folder…" pickers in the settings window |
 | `iphlpapi` | Which network is up (Ethernet or Wi-Fi) and the bytes it moves |
+| `ws2_32` | Detecting a firewall that rejects outbound connections |
 | `pdh` | Graphics and disk load for the usage monitor |
 | `winhttp` | Downloading the weather and searching cities |
 | Core Audio (`mmdevapi`, through COM) | Volume, mute and the output device |

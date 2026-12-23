@@ -39,7 +39,7 @@ src/
               menu.[ch]     shows any HMENU (an app's real menu or our own) as a
                             Dock menu, with submenus and keyboard navigation
   system/     system.h      one header for what the panels read and change
-              audio.c       volume, mute, output devices (Core Audio)
+              audio.c       volume, mute, output devices, microphone mute (Core Audio)
               radios.c      Wi-Fi and Bluetooth on/off (Windows.Devices.Radios),
                             paired Bluetooth devices
               wifi.c        nearby networks and joining them (wlanapi, loaded on demand)
@@ -47,7 +47,12 @@ src/
                             (a gamma ramp), dark mode
               power.c       battery, power mode, battery saver
               input.c       keyboard layouts, media keys
-              net.c         which network is up: Ethernet, Wi-Fi or none (iphlpapi)
+              net.c         which network is up: Ethernet, Wi-Fi or none (iphlpapi), and
+                            whether a firewall rejects outbound traffic. Windows still
+                            reports internet access behind a VPN kill switch, so a
+                            worker attempts one TCP connection to the reserved address
+                            192.0.2.1 with a one-hop limit. Only an access-denied error
+                            counts as blocked. A rule that blocks Dock alone looks the same.
               stats.c       CPU, memory, GPU, disk and network load with a short history
                             (PDH counters), on one low-priority thread
               weather.c     forecasts and city search from Open-Meteo (WinHTTP + cJSON)

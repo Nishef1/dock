@@ -25,13 +25,13 @@ static IMMDeviceEnumerator *enumerator(void)
     return e;
 }
 
-static IAudioEndpointVolume *endpoint(void)
+static IAudioEndpointVolume *endpoint(EDataFlow flow)
 {
     IMMDeviceEnumerator *e = enumerator();
     if (!e) return NULL;
     IMMDevice *dev = NULL;
     IAudioEndpointVolume *v = NULL;
-    if (SUCCEEDED(IMMDeviceEnumerator_GetDefaultAudioEndpoint(e, eRender, eMultimedia, &dev)) && dev) {
+    if (SUCCEEDED(IMMDeviceEnumerator_GetDefaultAudioEndpoint(e, flow, eMultimedia, &dev)) && dev) {
         IMMDevice_Activate(dev, &kIID_Volume, CLSCTX_ALL, NULL, (void **)&v);
         IMMDevice_Release(dev);
     }
@@ -146,7 +146,7 @@ void audio_watch(HWND target, UINT message)
 
 bool audio_get(float *volume, bool *mute)
 {
-    IAudioEndpointVolume *v = endpoint();
+    IAudioEndpointVolume *v = endpoint(eRender);
     if (!v) return false;
     float lv = 0.f;
     BOOL m = FALSE;
@@ -202,7 +202,7 @@ static void volume_chime(void)
 
 static void volume_apply(float value, bool relative)
 {
-    IAudioEndpointVolume *v = endpoint();
+    IAudioEndpointVolume *v = endpoint(eRender);
     if (!v) return;
     BOOL muted = FALSE;
     HRESULT state = IAudioEndpointVolume_GetMute(v, &muted);
@@ -230,13 +230,32 @@ void audio_step_volume(float delta) { if (delta) volume_apply(delta, true); }
 
 void audio_set_mute(bool mute)
 {
-    IAudioEndpointVolume *v = endpoint();
+    IAudioEndpointVolume *v = endpoint(eRender);
     if (!v) return;
     float level = 0.f;
     bool changed = SUCCEEDED(IAudioEndpointVolume_SetMute(v, mute ? TRUE : FALSE, NULL)) &&
                    SUCCEEDED(IAudioEndpointVolume_GetMasterVolumeLevelScalar(v, &level));
     IAudioEndpointVolume_Release(v);
     if (changed) menubar_volume_changed(level, mute);
+}
+
+bool audio_mic_get(bool *mute)
+{
+    IAudioEndpointVolume *mic = endpoint(eCapture);
+    if (!mic) return false;
+    BOOL muted = FALSE;
+    bool read = SUCCEEDED(IAudioEndpointVolume_GetMute(mic, &muted));
+    IAudioEndpointVolume_Release(mic);
+    *mute = muted != FALSE;
+    return read;
+}
+
+void audio_mic_set_mute(bool mute)
+{
+    IAudioEndpointVolume *mic = endpoint(eCapture);
+    if (!mic) return;
+    IAudioEndpointVolume_SetMute(mic, mute ? TRUE : FALSE, NULL);
+    IAudioEndpointVolume_Release(mic);
 }
 
 int audio_outputs(AudioDevice *out, int cap)

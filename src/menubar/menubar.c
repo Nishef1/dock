@@ -396,6 +396,8 @@ static float status_icon_size(void) { return roundf(font_px() * 1.30f); }
 
 static float bar_gap(void) { return roundf(cfg()->mb_gap * b.s); }
 
+static const Rgba bar_alert = { 1.f, 0.27f, 0.23f, 1.f };
+
 static bool status_control(ElKind kind)
 {
     return kind == EL_TRAY_OVERFLOW || kind == EL_WIFI || kind == EL_VOLUME ||
@@ -1384,7 +1386,7 @@ static void draw_battery(Canvas *c, float x, float y, float h, Rgba col)
     canvas_rrect(c, x, by, w, bh, 3.f * s, none, dim, fmaxf(1.f, s));
     canvas_rrect(c, x + w + 1.f * s, by + bh * 0.32f, 1.6f * s, bh * 0.36f, 0.8f * s, dim, dim, 0.f);
     float fw = (w - 4.f * s) * (float)b.battery / 100.f;
-    Rgba fill = b.battery <= 15 && !b.charging ? (Rgba){ 1.f, 0.27f, 0.23f, 1.f } : col;
+    Rgba fill = b.battery <= 15 && !b.charging ? bar_alert : col;
     if (b.charging) fill = (Rgba){ 0.20f, 0.78f, 0.35f, 1.f };
     if (fw > 0.5f) canvas_rrect(c, x + 2.f * s, by + 2.f * s, fw, bh - 4.f * s, 1.6f * s, fill, fill, 0.f);
 }
@@ -1736,8 +1738,7 @@ static void render(void)
             continue;
         }
         if (status_control(e->kind)) {
-            Rgba ink = text;
-            if (e->kind == EL_WIFI && !b.net.online) ink.a *= 0.65f;
+            Rgba ink = e->kind == EL_WIFI && !b.net.online ? bar_alert : text;
             ui_draw_glyph(c, e->text, e->x + e->w * 0.5f, cy, (int)status_icon_size(), ink);
             continue;
         }

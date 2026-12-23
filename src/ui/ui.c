@@ -320,7 +320,7 @@ bool ui_round_button(Ui *u, int id, float cx, float cy, float r, const wchar_t *
 }
 
 int ui_toggle_tile(Ui *u, int id, float x, float y, float w, float h, const wchar_t *glyph,
-                   const wchar_t *title, const wchar_t *status, bool on, bool enabled)
+                   const wchar_t *title, const wchar_t *status, bool on, bool enabled, bool detail)
 {
     float s = u->s, r = 14.f * s;
     bool inside = ui_inside(u, x, y, w, h);
@@ -340,11 +340,14 @@ int ui_toggle_tile(Ui *u, int id, float x, float y, float w, float h, const wcha
     int px = (int)lroundf(12.5f * s);
     float maxw = x + w - tx - 6.f * s;
     if (status && status[0]) {
-        ui_draw_text(u->c, title, tx, by - 7.5f * s, px, FW_SEMIBOLD, enabled ? u->th.text : u->th.text3, UI_LEFT, maxw);
+        ui_draw_text(u->c, title, tx, by - 7.5f * s, px, FW_SEMIBOLD, enabled ? u->th.text : u->th.text3, UI_LEFT,
+                     maxw - (detail ? 14.f * s : 0.f));
         ui_draw_text(u->c, status, tx, by + 8.f * s, (int)lroundf(11.f * s), FW_NORMAL, u->th.text2, UI_LEFT, maxw);
     } else {
         ui_draw_text(u->c, title, tx, by, px, FW_SEMIBOLD, enabled ? u->th.text : u->th.text3, UI_LEFT, maxw);
     }
+    if (detail)
+        ui_draw_glyph(u->c, GL_RIGHT, x + w - 12.f * s, by - 7.5f * s, (int)lroundf(9.f * s), u->th.text3);
     if (hit_button) return 1;
     if (enabled && clicked(u, id * 4 + 2, inside)) return 2;
     return 0;

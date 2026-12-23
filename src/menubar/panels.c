@@ -28,6 +28,13 @@ static Rgba col4(float r, float g, float b, float a) { Rgba c = { r, g, b, a }; 
 #define GL_ACCESSIBILITY L"\xF158"
 #define GL_CAPTIONS      L"\xF159"
 #define GL_NEARBY        L"\xF15A"
+#define GL_MIC           L"\xF15B"
+#define GL_MIC_OFF       L"\xF15C"
+#define GL_AWAKE         L"\xF15D"
+#define GL_APPEARANCE    L"\xF15E"
+#define GL_CAST          L"\xF15F"
+#define GL_CLIPBOARD     L"\xF160"
+#define GL_QUIET         L"\xF161"
 
 
 static struct {
@@ -39,7 +46,7 @@ static struct {
     float      vol;
     float      sound_visual, brightness_visual;
     LARGE_INTEGER sound_at, brightness_at;
-    bool       mute, have_audio, have_system_volume;
+    bool       mute, have_audio, have_system_volume, mic_mute, have_mic;
     float      system_volume;
     AudioDevice outs[12];
     int        nouts;
@@ -77,11 +84,12 @@ static const Config *cfg(void) { return &app.cfg; }
 static void read_system(void)
 {
     int view = S.view;
-    if (view == PANEL_CONTROL || view == PANEL_WINDOWS || view == PANEL_SOUND) S.have_audio = audio_get(&S.vol, &S.mute);
+    if (view == PANEL_CONTROL || view == PANEL_SOUND) S.have_audio = audio_get(&S.vol, &S.mute);
     if (view == PANEL_CONTROL) {
         battery_read(&S.bat);
         S.have_bright = display_brightness(&S.bright);
         S.dark = dark_mode();
+        S.have_mic = audio_mic_get(&S.mic_mute);
     }
     if (view == PANEL_BATTERY) {
         battery_read(&S.bat);
@@ -93,8 +101,8 @@ static void read_system(void)
         S.wifi_ok = S.wifi_on_now || wifi_available();
         net_read(&S.net);
     }
+    if (view == PANEL_CONTROL || view == PANEL_SOUND) S.nouts = audio_outputs(S.outs, 12);
     if (view == PANEL_SOUND) {
-        S.nouts = audio_outputs(S.outs, 12);
         S.have_system_volume = audio_system_sounds(&S.system_volume, false);
     }
     if (view == PANEL_WIFI) S.nnets = wifi_list(S.nets, 32);
@@ -427,13 +435,31 @@ static float draw_media(Popup *p, Ui *u, float y, float width)
     return y + 130.f;
 }
 
+static bool panel_heading(Ui *u, int id, float x, float cy, float w, const wchar_t *title, const wchar_t *detail)
+{
+    float s = u->s;
+    int px = (int)lroundf(12.5f * s), small = (int)lroundf(11.f * s);
+    bool inside = ui_inside(u, x, cy - 12.f * s, w, 24.f * s);
+    bool hit = ui_hit(u, id, x, cy - 12.f * s, w, 24.f * s);
+    float after = x + ui_text_w(title, px, FW_SEMIBOLD) + 8.f * s;
+    float room = x + w - after - 16.f * s;
+    ui_draw_text(u->c, title, x, cy, px, FW_SEMIBOLD, u->th.text, UI_LEFT, 0.f);
+    ui_draw_text(u->c, detail, after, cy, small, FW_NORMAL, u->th.text2, UI_LEFT, room);
+    ui_draw_glyph(u->c, GL_RIGHT, after + fminf(room, ui_text_w(detail, small, FW_NORMAL)) + 8.f * s, cy,
+                  (int)lroundf(9.f * s), inside ? u->th.text : u->th.text3);
+    return hit;
+}
+
 static bool draw_quick_sound(Popup *p, Ui *u, float y, float W)
 {
     float s = u->s, ox = p->ox, oy = p->oy;
 #define PX(v) (ox + (v) * s)
 #define PY(v) (oy + (v) * s)
-    ui_card(u, PX(12), PY(y), (W - 24.f) * s, 66.f * s);
-    if (ui_link(u, 50, PX(26), PY(y + 18), L"Sound", (int)lroundf(12.5f * s), UI_LEFT)) {
+    ui_card(u, PX(12), PY(y), (W - 24.f) * s, (S.have_audio ? 66.f : 36.f) * s);
+    const wchar_t *output = S.have_audio ? L"" : L"No sound output";
+    for (int i = 0; i < S.nouts; i++)
+        if (S.outs[i].is_default) output = S.outs[i].name;
+    if (panel_heading(u, 50, PX(26), PY(y + 18), (W - 80.f) * s, L"Sound", output)) {
         S.sound_parent = S.view;
         go(PANEL_SOUND);
         return true;
@@ -454,8 +480,6 @@ static bool draw_quick_sound(Popup *p, Ui *u, float y, float W)
         ui_slider_draw(u, sx, PY(y + 32), sw, sh, NULL, shown);
         panel_volume_icon(u->c, PX(35.f), PY(y + 43.f), s, shown, u->th.text);
         draw_level_percent(u, PX(W - 24.f), PY(y + 43.f), v);
-    } else {
-        ui_draw_text(u->c, L"No sound output", PX(26), PY(y + 44), (int)lroundf(11.f * s), FW_NORMAL, u->th.text2, UI_LEFT, 0.f);
     }
 #undef PX
 #undef PY
@@ -475,6 +499,9 @@ static const WindowsControl windows_controls[] = {
     {L"Night light", GL_BRIGHTNESS, L"ms-settings:nightlight", 0, 0, -1},
     {L"Nearby sharing", GL_NEARBY, L"ms-settings:nearbysharing", 0, 0, -1},
     {L"Wired display", GL_MONITOR, NULL, 0, 'P', -1},
+    {L"Cast", GL_CAST, NULL, 0, 'K', -1},
+    {L"Clipboard", GL_CLIPBOARD, NULL, 0, 'V', -1},
+    {L"Do not disturb", GL_QUIET, L"ms-settings:notifications", 0, 0, -1},
     {L"Windows Settings", GL_SETTINGS, L"ms-settings:", 0, 0, -1}
 };
 
@@ -496,7 +523,7 @@ static void draw_windows_controls(Popup *p, Ui *u)
     float s = u->s, ox = p->ox, oy = p->oy;
     const float width = 320.f, gap = 8.f, inset = 12.f, tile_h = 64.f;
     p->w = width;
-    p->h = 307.f;
+    p->h = 316.f;
     if (header(u, p, L"Windows Controls", 0, false, NULL)) {
         go(PANEL_CONTROL);
         return;
@@ -529,126 +556,120 @@ static void draw_windows_controls(Popup *p, Ui *u)
         if (q->panel == PANEL_BATTERY)
             trace("control center: windows power %d %d", p->x+(int)lroundf(cx), p->y+(int)lroundf(y+h*.5f));
     }
-    if (draw_quick_sound(p, u, 208.f, width)) return;
     const int settings = (int)ARRAYSIZE(windows_controls) - 1;
-    if (ui_row(u, 4610, ox+12.f*s, oy+278.f*s, (width-24.f)*s, 24.f*s,
+    if (ui_row(u, 4610, ox+12.f*s, oy+280.f*s, (width-24.f)*s, 26.f*s,
                windows_controls[settings].glyph, windows_controls[settings].label, NULL, false, true, false))
         choose_windows_control(p, settings);
 }
 
-static void draw_control(Popup *p, Ui *u)
+enum { TILE_ETHERNET, TILE_WIFI, TILE_BLUETOOTH, TILE_DARK, TILE_WARM, TILE_AWAKE, TILE_MIC, TILE_AIRPLANE, TILE_COUNT };
+
+typedef struct ControlTile {
+    const wchar_t *glyph, *title, *status;
+    int  panel;
+    bool shown, on, enabled;
+} ControlTile;
+
+static bool awake, airplane, restore_wifi, restore_bt;
+
+static void set_airplane(bool on, int wifi, int bt)
 {
-    float s = u->s, W = 320.f;
-    float ox = p->ox, oy = p->oy;
+    airplane = on;
+    if (on) {
+        restore_wifi = wifi == 1;
+        restore_bt = bt == 1;
+    }
+    if (restore_wifi) radio_set(RADIO_WIFI, !on);
+    if (restore_bt) radio_set(RADIO_BLUETOOTH, !on);
+}
+
+static void toggle_control(int kind, bool on, int wifi, int bt)
+{
+    switch (kind) {
+    case TILE_WIFI:      radio_set(RADIO_WIFI, on); break;
+    case TILE_BLUETOOTH: radio_set(RADIO_BLUETOOTH, on); break;
+    case TILE_DARK:      dark_mode_set(on); S.dark = on; break;
+    case TILE_WARM:      night_shift_set(on ? S.warm : 0.f); break;
+    case TILE_AWAKE:
+        awake = on;
+        SetThreadExecutionState(on ? ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED : ES_CONTINUOUS);
+        break;
+    case TILE_MIC:       S.mic_mute = !on; audio_mic_set_mute(!on); break;
+    case TILE_AIRPLANE:  set_airplane(on, wifi, bt); break;
+    }
+}
+
+static bool draw_control_tiles(Popup *p, Ui *u, float *y, float W)
+{
+    const float inset = 12.f, gap = 8.f, tile_h = 52.f;
+    float s = u->s, half = (W - inset * 2.f - gap) * 0.5f;
+    int wifi = radio_state(RADIO_WIFI), bt = radio_state(RADIO_BLUETOOTH), connected = 0;
+    bool wifi_on = wifi == 1 || (wifi < 0 && S.wifi_on_now);
+    bool wireless = S.net.kind == NET_WIFI && S.cur_ssid[0];
+    if (wifi == 1 || bt == 1) airplane = false;
+    for (int i = 0; i < S.nbt; i++) connected += S.bts[i].connected;
+    wchar_t devices[32];
+    swprintf(devices, ARRAYSIZE(devices), connected == 1 ? L"%d device" : L"%d devices", connected);
+#define ON_OFF(on) ((on) ? L"On" : L"Off")
+    const bool has_wifi = S.wifi_ok || wifi >= 0;
+    const ControlTile tiles[TILE_COUNT] = {
+        [TILE_ETHERNET] = { S.net.online && S.net.kind == NET_ETHERNET ? GL_ETHERNET : GL_NET_OFF, L"Ethernet",
+                            S.net.kind == NET_ETHERNET ? net_status_text(&S.net) : L"Cable unplugged", PANEL_WIFI,
+                            S.net.has_ethernet || !has_wifi, S.net.kind == NET_ETHERNET && S.net.online, true },
+        [TILE_WIFI] = { wifi_on ? GL_WIFI : GL_WIFI_OFF, L"Wi-Fi",
+                        !wifi_on ? L"Off" : wireless && !S.net.online ? net_status_text(&S.net) :
+                        S.cur_ssid[0] ? S.cur_ssid : L"Not connected", PANEL_WIFI, has_wifi, wifi_on, wifi >= 0 },
+        [TILE_BLUETOOTH] = { GL_BLUETOOTH, L"Bluetooth", bt == 1 && connected ? devices : ON_OFF(bt == 1),
+                             PANEL_BLUETOOTH, bt >= 0, bt == 1, true },
+        [TILE_DARK] = { GL_APPEARANCE, L"Dark Mode", ON_OFF(S.dark), -1, true, S.dark, true },
+        [TILE_WARM] = { GL_MOON, L"Night Shift", ON_OFF(night_shift() > 0.f), -1, true, night_shift() > 0.f, true },
+        [TILE_AWAKE] = { GL_AWAKE, L"Keep Awake", ON_OFF(awake), -1, true, awake, true },
+        [TILE_MIC] = { S.mic_mute ? GL_MIC_OFF : GL_MIC, L"Microphone", S.mic_mute ? L"Muted" : L"On", -1,
+                       S.have_mic, !S.mic_mute, true },
+        [TILE_AIRPLANE] = { GL_AIRPLANE, L"Airplane", ON_OFF(airplane), -1, wifi >= 0 || bt >= 0, airplane, true },
+    };
+#undef ON_OFF
+    int count = 0, slot = 0;
+    for (int i = 0; i < TILE_COUNT; i++) count += tiles[i].shown;
+    bool wide = count & 1;
+    for (int i = 0; i < TILE_COUNT; i++) {
+        const ControlTile *tile = &tiles[i];
+        if (!tile->shown) continue;
+        float x = p->ox + (inset + (float)slot * (half + gap)) * s;
+        float top = p->oy + *y * s, w = (wide ? W - inset * 2.f : half) * s;
+        int hit = ui_toggle_tile(u, 30 + i, x, top, w, tile_h * s, tile->glyph, tile->title, tile->status,
+                                 tile->on, tile->enabled, tile->panel >= 0);
+        if (hit && tile->panel >= 0 && (hit == 2 || i == TILE_ETHERNET)) {
+            go(tile->panel);
+            return true;
+        }
+        if (hit) toggle_control(i, !tile->on, wifi, bt);
+        if (!wide && slot == 0) { slot = 1; continue; }
+        wide = false;
+        slot = 0;
+        *y += tile_h + gap;
+    }
+    *y += 2.f;
+    return false;
+}
+
+static void draw_display_controls(Popup *p, Ui *u, float *y, float W)
+{
+    float s = u->s, ox = p->ox, oy = p->oy;
 #define PX(v) (ox + (v) * s)
 #define PY(v) (oy + (v) * s)
-    int wifi = radio_state(RADIO_WIFI), bt = radio_state(RADIO_BLUETOOTH);
-
-    const float start = 46.f;
-    if (ui_row(u, 4609, PX(12), PY(10), (W-24.f)*s, 30.f*s, GL_MONITOR,
-               L"Windows Controls", NULL, false, true, false)) {
-        go(PANEL_WINDOWS);
-        return;
-    }
-    trace("control center: windows tab %d %d", p->x+(int)lroundf(PX(W*.5f)), p->y+(int)lroundf(PY(25.f)));
-    enum { R_ETH, R_WIFI, R_BT };
-    int rows[3], nrows = 0;
-    if (S.net.has_ethernet) rows[nrows++] = R_ETH;
-    if (S.wifi_ok || wifi >= 0 || !S.net.has_ethernet) rows[nrows++] = R_WIFI;
-    rows[nrows++] = R_BT;
-    float cw = (W - 36.f) / 2.f, ch = 8.f + 60.f * (float)nrows;
-    ui_card(u, PX(12), PY(start), cw * s, ch * s);
-    for (int row = 0; row < nrows; row++) {
-        int kind = rows[row];
-        float cy = start + 34.f + (float)row * 60.f;
-        const wchar_t *title, *status, *glyph;
-        wchar_t buf[96];
-        bool on, can;
-        if (kind == R_ETH) {
-            title = L"Ethernet";
-            glyph = S.net.kind == NET_ETHERNET && !S.net.connected && !S.net.link ? GL_NET_OFF : GL_ETHERNET;
-            on = S.net.kind == NET_ETHERNET && S.net.link;
-            can = true;
-            status = on ? (S.net.connected ? L"Connected" : L"No internet") : L"Cable unplugged";
-        } else if (kind == R_WIFI) {
-            title = L"Wi-Fi";
-            glyph = GL_WIFI;
-            on = wifi == 1 || (wifi < 0 && S.wifi_on_now);
-            can = wifi >= 0;
-            status = !on ? (wifi < 0 && !S.wifi_on_now ? L"Not available" : L"Off") : S.cur_ssid[0] ? S.cur_ssid : L"Not connected";
-        } else {
-            title = L"Bluetooth";
-            glyph = GL_BLUETOOTH;
-            on = bt == 1;
-            can = bt >= 0;
-            int conn = 0;
-            for (int i = 0; i < S.nbt; i++) conn += S.bts[i].connected;
-            if (!can) status = L"Not available";
-            else if (!on) status = L"Off";
-            else if (conn) { swprintf(buf, 96, conn == 1 ? L"%d device" : L"%d devices", conn); status = buf; }
-            else status = L"On";
-        }
-        if (ui_round_button(u, 10 + row, PX(12 + 14 + 15), PY(cy), 15.f * s, glyph, on, can)) {
-            if (kind == R_WIFI) radio_set(RADIO_WIFI, !on);
-            else if (kind == R_BT) radio_set(RADIO_BLUETOOTH, !on);
-            else { go(PANEL_WIFI); return; }
-        }
-        float tx = 12 + 14 + 30 + 9;
-        ui_draw_text(u->c, title, PX(tx), PY(cy - 7.5f), (int)lroundf(12.5f * s), FW_SEMIBOLD, u->th.text, UI_LEFT, (cw - tx + 4.f) * s);
-        ui_draw_text(u->c, status, PX(tx), PY(cy + 8), (int)lroundf(11.f * s), FW_NORMAL, u->th.text2, UI_LEFT, (cw - tx + 4.f) * s);
-        float rx = PX(12 + 14 + 32), ry = PY(cy - 22);
-        bool in = ui_inside(u, rx, ry, (cw - 34.f) * s, 44.f * s);
-        if (in) u->hot = 20 + row;
-        if (in && u->pressed && !u->consumed) { u->active = 20 + row; u->consumed = true; }
-        if (u->active == 20 + row && u->released) {
-            u->active = 0;
-            if (in) { go(kind == R_BT ? PANEL_BLUETOOTH : PANEL_WIFI); return; }
-        }
-    }
-
-    float rx = 12.f + cw + 12.f;
-    float th = (ch - 10.f) * 0.5f;
-    int t = ui_toggle_tile(u, 30, PX(rx), PY(start), cw * s, th * s, GL_MOON, L"Windows", S.dark ? L"Dark mode on" : L"Dark mode off", S.dark, true);
-    if (t) { dark_mode_set(!S.dark); S.dark = !S.dark; }
-    float ns = night_shift();
-    t = ui_toggle_tile(u, 31, PX(rx), PY(start + th + 10), cw * s, th * s, GL_BRIGHTNESS, L"Night Shift", ns > 0 ? L"On" : L"Off", ns > 0, true);
-    if (t) night_shift_set(ns > 0 ? 0.f : S.warm);
-    float y = start + ch + 12.f;
-
-    static bool awake, airplane, restore_wifi, restore_bt;
-    float tile_h = 52.f;
-    int t2 = ui_toggle_tile(u, 32, PX(12), PY(y), cw * s, tile_h * s, GL_BRIGHTNESS, L"Keep Awake", awake ? L"On" : L"Off", awake, true);
-    if (t2) {
-        awake = !awake;
-        SetThreadExecutionState(awake ? ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED : ES_CONTINUOUS);
-    }
-    t2 = ui_toggle_tile(u, 33, PX(rx), PY(y), cw * s, tile_h * s, GL_AIRPLANE, L"Airplane Mode", airplane ? L"On" : L"Off", airplane, wifi >= 0 || bt >= 0);
-    if (t2) {
-        airplane = !airplane;
-        if (airplane) {
-            restore_wifi = wifi == 1;
-            restore_bt = bt == 1;
-            if (restore_wifi) radio_set(RADIO_WIFI, false);
-            if (restore_bt) radio_set(RADIO_BLUETOOTH, false);
-        } else {
-            if (restore_wifi) radio_set(RADIO_WIFI, true);
-            if (restore_bt) radio_set(RADIO_BLUETOOTH, true);
-        }
-    }
-    y += tile_h + 12.f;
-
-    bool warm_row = night_shift() > 0;
-    float dh = 34.f + (S.have_bright ? 32.f : 0.f) + (warm_row ? 32.f : 0.f) + (!S.have_bright && !warm_row ? 18.f : 0.f);
-    ui_card(u, PX(12), PY(y), (W - 24.f) * s, dh * s);
-    ui_draw_text(u->c, L"Dock theme", PX(26), PY(y + 18), (int)lroundf(12.5f * s), FW_SEMIBOLD, u->th.text, UI_LEFT, 0.f);
+    bool warm = night_shift() > 0.f;
+    float height = 36.f + (S.have_bright ? 30.f : 0.f) + (warm ? 30.f : 0.f);
+    ui_card(u, PX(12), PY(*y), (W - 24.f) * s, height * s);
+    ui_draw_text(u->c, L"Dock theme", PX(26), PY(*y + 18.f), (int)lroundf(12.5f * s), FW_SEMIBOLD, u->th.text, UI_LEFT, 0.f);
     static const wchar_t *const themes[] = { L"Auto", L"Light", L"Dark" };
     float segment = (W - 126.f) / 3.f;
     for (int i = 0; i < (int)ARRAYSIZE(themes); i++) {
         float cx = PX(108.f + (i + 0.5f) * segment);
         if (app.cfg.theme == i)
-            canvas_rrect(u->c, cx - (segment * .5f - 1.f) * s, PY(y + 6.f), (segment - 2.f) * s, 24.f * s,
+            canvas_rrect(u->c, cx - (segment * .5f - 1.f) * s, PY(*y + 6.f), (segment - 2.f) * s, 24.f * s,
                          12.f * s, u->th.tile_on, u->th.sep, s);
-        if (ui_link(u, 410 + i, cx, PY(y + 18.f), themes[i], (int)lroundf(12.f * s), UI_CENTER) && app.cfg.theme != i) {
+        if (ui_link(u, 410 + i, cx, PY(*y + 18.f), themes[i], (int)lroundf(12.f * s), UI_CENTER) && app.cfg.theme != i) {
             Config next = app.cfg;
             next.theme = i;
             app_set_config(&next);
@@ -656,56 +677,66 @@ static void draw_control(Popup *p, Ui *u)
             u->again = true;
         }
     }
-    float sy = y + 32.f;
+    float sy = *y + 34.f, sx = PX(54.f), sw = (W - 118.f) * s, sh = 22.f * s;
     if (S.have_bright) {
-        float sx = PX(54.f), sw = (W - 118.f)*s, sh = 22.f*s;
         if (ui_slider_input(u, 40, sx, PY(sy), sw, sh, &S.bright)) display_set_brightness(S.bright);
         float shown = animate_level(p, u, S.bright, u->active == 40, &S.brightness_visual, &S.brightness_at);
         ui_slider_draw(u, sx, PY(sy), sw, sh, NULL, shown);
-        Rgba sun = panel_load_color(shown * 100.f, u->th.text2);
-        sun.a = 0.40f + shown * 0.60f;
-        ui_draw_glyph(u->c, GL_BRIGHTNESS, PX(35.f), PY(sy + 11.f), (int)lroundf((14.f + shown*5.f)*s), sun);
+        Rgba sun = u->th.text;
+        sun.a *= 0.45f + shown * 0.55f;
+        ui_draw_glyph(u->c, GL_BRIGHTNESS, PX(35.f), PY(sy + 11.f), (int)lroundf((14.f + shown * 5.f) * s), sun);
         draw_level_percent(u, PX(W - 24.f), PY(sy + 11.f), S.bright);
-        sy += 32.f;
+        sy += 30.f;
     }
-    if (warm_row) {
-        ui_draw_glyph(u->c, GL_MOON, PX(35.f), PY(sy + 11.f), (int)lroundf(15.f*s), u->th.text2);
-        if (ui_slider(u, 41, PX(54), PY(sy), (W - 78.f) * s, 22.f * s, NULL, &S.warm)) {
-            if (S.warm < 0.05f) S.warm = 0.05f;
+    if (warm) {
+        ui_draw_glyph(u->c, GL_MOON, PX(35.f), PY(sy + 11.f), (int)lroundf(15.f * s), u->th.text);
+        if (ui_slider(u, 41, sx, PY(sy), sw, sh, NULL, &S.warm)) {
+            S.warm = fmaxf(S.warm, 0.05f);
             night_shift_set(S.warm);
         }
-        sy += 32.f;
+        draw_level_percent(u, PX(W - 24.f), PY(sy + 11.f), S.warm);
     }
-    if (!S.have_bright && !warm_row)
-        ui_draw_text(u->c, L"Use the monitor controls to adjust brightness", PX(26), PY(y + 38), (int)lroundf(11.f * s),
-                     FW_NORMAL, u->th.text2, UI_LEFT, (W - 52.f) * s);
-    y += dh + 10.f;
-
-    if (draw_quick_sound(p, u, y, W)) return;
-    y += 76.f;
-
-    y = draw_media(p, u, y, W);
-
-    struct { const wchar_t *g, *label; } q[4] = {
-        { GL_CAMERA, L"Screenshot" }, { GL_LOCK, L"Lock" }, { GL_POWER_PLUG, S.bat.ups ? L"UPS" : L"Power" }, { GL_SETTINGS, APP_NAME } };
-    float qw = (W - 24.f) / 4.f;
-    for (int i = 0; i < 4; i++) {
-        float cx = 12.f + qw * ((float)i + 0.5f);
-        if (ui_round_button(u, 70 + i, PX(cx), PY(y + 20), 18.f * s, q[i].g, false, true)) {
-            p->done = true;
-            if (i == 0) { popup_cancel_all(); Sleep(120); send_chord(VK_LWIN, VK_SHIFT, 'S'); }
-            else if (i == 1) LockWorkStation();
-            else if (i == 2) { p->done = false; S.power_parent = PANEL_CONTROL; go(PANEL_BATTERY); return; }
-            else app_open_settings();
-            return;
-        }
-        ui_draw_text(u->c, q[i].label, PX(cx), PY(y + 48), (int)lroundf(10.5f * s), FW_NORMAL, u->th.text2, UI_CENTER, 0.f);
-    }
-    y += 62.f;
-    p->w = W;
-    p->h = y;
+    *y += height + 10.f;
 #undef PX
 #undef PY
+}
+
+static void draw_control(Popup *p, Ui *u)
+{
+    const float W = 320.f;
+    float s = u->s, y = 12.f;
+    if (draw_control_tiles(p, u, &y, W)) return;
+    draw_display_controls(p, u, &y, W);
+    if (draw_quick_sound(p, u, y, W)) return;
+    y += S.have_audio ? 76.f : 46.f;
+
+    MediaState media;
+    media_state(&media);
+    if (media.token) y = draw_media(p, u, y, W);
+
+    enum { ACT_SCREENSHOT, ACT_LOCK, ACT_POWER, ACT_WINDOWS, ACT_SETTINGS };
+    const struct { const wchar_t *glyph, *label; } actions[] = {
+        { GL_CAMERA, L"Capture" }, { GL_LOCK, L"Lock" }, { GL_POWER_PLUG, S.bat.ups ? L"UPS" : L"Power" },
+        { GL_APPS, L"Windows" }, { GL_SETTINGS, L"Settings" } };
+    float column = (W - 24.f) / (float)ARRAYSIZE(actions);
+    for (int i = 0; i < (int)ARRAYSIZE(actions); i++) {
+        float cx = p->ox + (12.f + column * ((float)i + 0.5f)) * s, cy = p->oy + (y + 20.f) * s;
+        if (i == ACT_WINDOWS)
+            trace("control center: windows tab %d %d", p->x + (int)lroundf(cx), p->y + (int)lroundf(cy));
+        bool hit = ui_round_button(u, 70 + i, cx, cy, 18.f * s, actions[i].glyph, false, true);
+        ui_draw_text(u->c, actions[i].label, cx, p->oy + (y + 48.f) * s, (int)lroundf(10.5f * s), FW_NORMAL,
+                     u->th.text2, UI_CENTER, 0.f);
+        if (!hit) continue;
+        if (i == ACT_POWER) { S.power_parent = PANEL_CONTROL; go(PANEL_BATTERY); return; }
+        if (i == ACT_WINDOWS) { go(PANEL_WINDOWS); return; }
+        p->done = true;
+        if (i == ACT_SCREENSHOT) { popup_cancel_all(); Sleep(120); send_chord(VK_LWIN, VK_SHIFT, 'S'); }
+        else if (i == ACT_LOCK) LockWorkStation();
+        else app_open_settings();
+        return;
+    }
+    p->w = W;
+    p->h = y + 62.f;
 }
 
 
@@ -725,14 +756,15 @@ static void draw_wifi(Popup *p, Ui *u)
         bool up = S.net.kind == NET_ETHERNET && S.net.link;
         float rx = ox + 6.f * s, ry = oy + y * s, rh = 40.f * s;
         float icx = rx + 22.f * s, icy = ry + rh * 0.5f;
-        disc(u->c, icx, icy, 13.f * s, up ? u->th.accent : u->th.tile_on);
-        ui_draw_glyph(u->c, up ? GL_ETHERNET : GL_NET_OFF, icx, icy, (int)lroundf(14.f * s), up ? u->th.on_accent : u->th.text2);
+        bool online = up && S.net.online;
+        disc(u->c, icx, icy, 13.f * s, online ? u->th.accent : u->th.tile_on);
+        ui_draw_glyph(u->c, online ? GL_ETHERNET : GL_NET_OFF, icx, icy, (int)lroundf(14.f * s), online ? u->th.on_accent : u->th.text2);
         ui_draw_text(u->c, S.net.name[0] ? S.net.name : L"Ethernet", rx + 44.f * s, icy - 8.f * s, (int)lroundf(12.5f * s),
                      FW_SEMIBOLD, u->th.text, UI_LEFT, (W - 70.f) * s);
         wchar_t line[160], sp[24];
         net_speed_text(S.net.speed, sp, 24);
         if (!up) wcscpy(line, L"Cable unplugged");
-        else swprintf(line, 160, L"%ls%ls%ls%ls%ls", S.net.connected ? L"Connected" : L"No internet",
+        else swprintf(line, 160, L"%ls%ls%ls%ls%ls", net_status_text(&S.net),
                       sp[0] ? L" \x00B7 " : L"", sp, S.net.ip[0] ? L" \x00B7 " : L"", S.net.ip);
         ui_draw_text(u->c, line, rx + 44.f * s, icy + 8.f * s, (int)lroundf(11.f * s), FW_NORMAL, u->th.text2, UI_LEFT, (W - 70.f) * s);
         y += 46.f;
@@ -2145,7 +2177,8 @@ static void draw(Popup *p, Ui *u)
     else if (S.view == PANEL_SOUND && u->active != 500 && GetTickCount64() - S.read_at >= 250) {
         S.have_audio = audio_get(&S.vol, &S.mute);
         S.read_at = GetTickCount64();
-    } else if (S.view == PANEL_WIFI && GetTickCount64() - S.read_at > 1800) read_system();
+    } else if ((S.view == PANEL_WIFI || (S.view == PANEL_CONTROL && !u->active)) &&
+               GetTickCount64() - S.read_at > 1800) read_system();
     switch (S.view) {
     case PANEL_CONTROL:   draw_control(p, u); break;
     case PANEL_WINDOWS:   draw_windows_controls(p, u); break;

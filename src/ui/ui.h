@@ -173,7 +173,7 @@ UiMotion ui_control_motion(Ui *u, int id, bool hover, bool press);
 float ui_state_motion(Ui *u, int id, bool on);
 bool ui_round_button(Ui *u, int id, float cx, float cy, float r, const wchar_t *glyph, bool on, bool enabled);
 int  ui_toggle_tile(Ui *u, int id, float x, float y, float w, float h, const wchar_t *glyph,
-                    const wchar_t *title, const wchar_t *status, bool on, bool enabled);
+                    const wchar_t *title, const wchar_t *status, bool on, bool enabled, bool detail);
 bool ui_slider_input(Ui *u, int id, float x, float y, float w, float h, float *value);
 void ui_slider_draw(Ui *u, float x, float y, float w, float h, const wchar_t *glyph, float value);
 bool ui_slider(Ui *u, int id, float x, float y, float w, float h, const wchar_t *glyph, float *value);

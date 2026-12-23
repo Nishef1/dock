@@ -1,4 +1,5 @@
 #include "system.h"
+#include "core/platform.h"
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <iphlpapi.h>
@@ -53,6 +54,10 @@ static void read_now(NetState *out)
         dst.sin_addr.s_addr = 0x01010101u;
         if (GetBestInterfaceEx((struct sockaddr *)&dst, &route_if) != NO_ERROR) route_if = 0;
     }
+    for (const IP_ADAPTER_ADDRESSES *a = list; a && route_if; a = a->Next)
+        if (a->IfIndex == route_if)
+            out->vpn = a->IfType == IF_TYPE_PROP_VIRTUAL || a->IfType == IF_TYPE_TUNNEL ||
+                       has_word(a->Description ? a->Description : L"", L"TAP-");
     const IP_ADAPTER_ADDRESSES *pick = NULL, *phys_eth_up = NULL;
     int best = -1;
     for (int pass = 0; pass < 2 && !pick; pass++) {
@@ -118,6 +123,58 @@ static INIT_ONCE once = INIT_ONCE_STATIC_INIT;
 static NetState cache;
 static ULONGLONG cache_at;
 static ConnectivityGet connectivity;
+static LONG probing;
+static bool blocked;
+
+static bool outbound_blocked(void)
+{
+    SOCKET probe = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (probe == INVALID_SOCKET) return false;
+    DWORD one_hop = 1;
+    u_long nonblocking = 1;
+    SOCKADDR_IN target = { .sin_family = AF_INET, .sin_port = htons(443) };
+    target.sin_addr.s_addr = htonl(0xC0000201u);
+    setsockopt(probe, IPPROTO_IP, IP_TTL, (const char *)&one_hop, sizeof one_hop);
+    ioctlsocket(probe, FIONBIO, &nonblocking);
+    int error = 0;
+    if (connect(probe, (const struct sockaddr *)&target, sizeof target) == SOCKET_ERROR) {
+        error = WSAGetLastError();
+        if (error == WSAEWOULDBLOCK) {
+            fd_set failed;
+            FD_ZERO(&failed);
+            FD_SET(probe, &failed);
+            struct timeval limit = { 0, 250000 };
+            int size = sizeof error;
+            if (select(0, NULL, NULL, &failed, &limit) != 1 ||
+                getsockopt(probe, SOL_SOCKET, SO_ERROR, (char *)&error, &size) != 0) error = 0;
+        }
+    }
+    closesocket(probe);
+    return error == WSAEACCES;
+}
+
+static DWORD WINAPI probe_worker(void *unused)
+{
+    (void)unused;
+    bool now = outbound_blocked();
+    EnterCriticalSection(&lock);
+    bool changed = now != blocked;
+    blocked = now;
+    if (changed) cache_at = 0;
+    LeaveCriticalSection(&lock);
+    InterlockedExchange(&probing, 0);
+    if (changed) {
+        trace("network: outbound traffic %s", now ? "blocked" : "allowed");
+        system_changed();
+    }
+    return 0;
+}
+
+static void probe_start(void)
+{
+    if (InterlockedCompareExchange(&probing, 1, 0) != 0) return;
+    if (!QueueUserWorkItem(probe_worker, NULL, WT_EXECUTELONGFUNCTION)) InterlockedExchange(&probing, 0);
+}
 
 static void WINAPI connectivity_changed(void *context, ConnectivityHint hint)
 {
@@ -139,6 +196,8 @@ static BOOL CALLBACK init_lock(PINIT_ONCE o, PVOID p, PVOID *c)
 {
     (void)o; (void)p; (void)c;
     InitializeCriticalSection(&lock);
+    WSADATA sockets;
+    WSAStartup(MAKEWORD(2, 2), &sockets);
     HMODULE ip = GetModuleHandleW(L"iphlpapi.dll");
     connectivity = (ConnectivityGet)(void *)GetProcAddress(ip, "GetNetworkConnectivityHint");
     ConnectivityNotify notify =
@@ -155,11 +214,21 @@ void net_read(NetState *out)
     EnterCriticalSection(&lock);
     if (!cache_at || now - cache_at > 2000) {
         read_now(&cache);
-        cache.online = internet_access(cache.connected);
+        cache.blocked = cache.connected && blocked;
+        cache.online = !cache.blocked && internet_access(cache.connected);
+        if (cache.connected) probe_start();
         cache_at = now;
     }
     *out = cache;
     LeaveCriticalSection(&lock);
+}
+
+const wchar_t *net_status_text(const NetState *net)
+{
+    if (net->kind == NET_NONE || !net->link) return net->has_ethernet ? L"Cable unplugged" : L"Not connected";
+    if (net->blocked) return L"Firewall block";
+    if (!net->online) return L"No internet";
+    return net->vpn ? L"Connected \x00B7 VPN" : L"Connected";
 }
 
 void net_speed_text(unsigned long long bps, wchar_t *out, int cap)

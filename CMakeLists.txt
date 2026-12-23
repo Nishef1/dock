@@ -169,7 +169,7 @@ set(LITEDOCK_SOURCES
 add_executable(dock WIN32 ${LITEDOCK_SOURCES})
 target_include_directories(dock PRIVATE src res ${nanosvg_SOURCE_DIR}/src)
 target_compile_definitions(dock PRIVATE UNICODE _UNICODE)
-target_link_libraries(dock PRIVATE inih cjson fzy winhttp iphlpapi pdh
+target_link_libraries(dock PRIVATE inih cjson fzy winhttp iphlpapi ws2_32 pdh
   user32 gdi32 shell32 ole32 oleaut32 dwmapi version advapi32 comctl32 comdlg32 uxtheme uuid winmm shlwapi windowscodecs setupapi cfgmgr32)
 
 if(MSVC)

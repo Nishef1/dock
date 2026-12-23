@@ -21,6 +21,8 @@ void audio_bin_emptied(void);
 void audio_set_volume(float v);
 void audio_step_volume(float delta);
 void audio_set_mute(bool mute);
+bool audio_mic_get(bool *mute);
+void audio_mic_set_mute(bool mute);
 int  audio_outputs(AudioDevice *out, int cap);
 bool audio_set_default(const wchar_t *id);
 
@@ -55,7 +57,7 @@ enum { NET_NONE = 0, NET_ETHERNET, NET_WIFI };
 typedef struct NetState {
     int     kind;
     bool    connected;
-    bool    online;
+    bool    online, blocked, vpn;
     bool    link;
     bool    has_ethernet, has_wifi;
     wchar_t name[64];
@@ -65,6 +67,7 @@ typedef struct NetState {
 } NetState;
 
 void net_read(NetState *out);
+const wchar_t *net_status_text(const NetState *net);
 void net_speed_text(unsigned long long bps, wchar_t *out, int cap);
 
 
