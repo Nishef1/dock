@@ -2145,7 +2145,7 @@ static BOOL CALLBACK minimize_others(HWND h, LPARAM lp)
     if (pid != (DWORD)lp && pid != GetCurrentProcessId() && IsWindowVisible(h) &&
         !GetWindow(h, GW_OWNER) && !IsIconic(h) && !(GetWindowLongPtrW(h, GWL_EXSTYLE) & WS_EX_TOOLWINDOW) &&
         GetWindowTextLengthW(h) > 0 && !window_is_desktop(h))
-        ShowWindowAsync(h, SW_MINIMIZE);
+        apps_minimize(h);
     return TRUE;
 }
 
@@ -2186,7 +2186,7 @@ static void run_generic(int cmd, HWND target)
     const Generic *g = &kGeneric[which][i];
     if (!g->text) return;
     if (which == 3 && g->m1 == 0) {
-        if (g->key == 1) ShowWindowAsync(target, SW_MINIMIZE);
+        if (g->key == 1) apps_minimize(target);
         else ShowWindowAsync(target, IsZoomed(target) ? SW_RESTORE : SW_MAXIMIZE);
         return;
     }
@@ -2265,14 +2265,14 @@ static void do_command(int cmd, HWND target)
     case ID_SLEEP: case ID_HIBERNATE: case ID_RESTART: case ID_SHUTDOWN: case ID_LOCK: case ID_SIGNOUT: power(cmd, NULL); break;
     case ID_TOGGLE_TASKBAR: app_toggle_taskbar(); break;
     case ID_QUIT_LITEDOCK: app_quit(); break;
-    case ID_HIDE:         if (target) ShowWindowAsync(target, SW_MINIMIZE); break;
+    case ID_HIDE:         if (target) apps_minimize(target); break;
     case ID_HIDEOTHERS:
         if (target) {
             GetWindowThreadProcessId(target, &pid);
             EnumWindows(minimize_others, (LPARAM)pid);
         }
         break;
-    case ID_MINIMIZE:     if (target) ShowWindowAsync(target, SW_MINIMIZE); break;
+    case ID_MINIMIZE:     if (target) apps_minimize(target); break;
     case ID_ZOOM:         if (target) ShowWindowAsync(target, IsZoomed(target) ? SW_RESTORE : SW_MAXIMIZE); break;
     case ID_CLOSEWIN:     if (target) PostMessageW(target, WM_CLOSE, 0, 0); break;
     case ID_CHROME_NEW: case ID_CHROME_PRIVATE: case ID_CHROME_DOWNLOADS:

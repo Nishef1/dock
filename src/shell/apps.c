@@ -503,7 +503,11 @@ ScanResult apps_scan(Item *items, int *count, int cap, bool show_running,
 
 void apps_activate(HWND h)
 {
-    if (IsIconic(h)) ShowWindow(h, SW_RESTORE);
+    if (IsIconic(h) && !IsHungAppWindow(h)) ShowWindow(h, SW_RESTORE);
+    if (IsIconic(h)) {
+        SwitchToThisWindow(h, TRUE);
+        return;
+    }
     if (SetForegroundWindow(h)) return;
     HWND fg = GetForegroundWindow();
     DWORD me = GetCurrentThreadId();
@@ -530,15 +534,20 @@ bool apps_owns_window(const Item *it, HWND h)
     return false;
 }
 
+void apps_minimize(HWND h)
+{
+    if (!ShowWindowAsync(h, SW_MINIMIZE)) PostMessageW(h, WM_SYSCOMMAND, SC_MINIMIZE, 0);
+}
+
 void apps_click(Item *it)
 {
     if (it->nwin <= 0) return;
     HWND fg = GetForegroundWindow();
-    if (apps_owns_window(it, fg)) {
+    if (apps_owns_window(it, fg) && !IsIconic(fg)) {
         if (it->nwin > 1)
             apps_activate(it->wins[it->nwin - 1]);
         else
-            ShowWindowAsync(it->wins[0], SW_MINIMIZE);
+            apps_minimize(it->wins[0]);
     } else {
         apps_activate(it->wins[0]);
     }

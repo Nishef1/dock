@@ -2455,7 +2455,8 @@ static LRESULT CALLBACK dock_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 
     case WM_LBUTTONUP: {
         set_mouse(lp);
-        if (d.dragging) {
+        bool near_press = hypotf(d.mouse_u - d.drag_u0, d.mouse_v - d.drag_v0) < d.B * 0.5f;
+        if (d.dragging && (d.drag_moved || d.drag_remove || !near_press)) {
             d.dragging = false;
             ReleaseCapture();
             drag_finish();
@@ -2463,9 +2464,9 @@ static LRESULT CALLBACK dock_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             recheck_hover(h);
             return 0;
         }
-        d.drag_armed = false;
-        int idx = hit_test(d.mouse_u);
-        int was = d.pressed;
+        int idx = d.drag_armed && near_press ? d.drag_item : hit_test(d.mouse_u);
+        int was = d.dragging ? d.drag_item : d.pressed;
+        d.dragging = d.drag_armed = false;
         d.pressed = -1;
         ReleaseCapture();
         if (was >= 0 && was == idx) on_click(idx, (wp & (MK_SHIFT | MK_CONTROL)) != 0);

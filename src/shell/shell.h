@@ -29,6 +29,7 @@ bool apps_owns_window(const Item *it, HWND h);
 void apps_click(Item *it);
 void apps_close(Item *it);
 void apps_activate(HWND h);
+void apps_minimize(HWND h);
 enum { WORKSPACE_MAX = 8, WORKSPACE_APPS = 12 };
 typedef struct WorkspaceApps {
     int     count, current;
