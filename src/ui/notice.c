@@ -818,7 +818,7 @@ void notice_center(RECT anchor, bool open_native_if_disconnected)
     p.anchor = anchor;
     p.place = POP_BELOW_RIGHT;
     p.w = fminf(380.f, (area.right-area.left)/scale-20.f);
-    p.h = fminf(total ? NOTICE_CHROME + NOTICE_ROW * fminf((float)total, 6.f) : 190.f, (area.bottom-anchor.bottom)/scale-20.f);
+    p.h = fminf(fmaxf(190.f, NOTICE_CHROME + NOTICE_ROW * fminf((float)total, 6.f)), (area.bottom-anchor.bottom)/scale-20.f);
     if (p.w < 180.f || p.h < 178.f) {
         open_windows_notifications();
         return;
