@@ -53,6 +53,7 @@ static struct {
     volatile LONG busy;
     ScanFolders *pending;
     CategoryOverride overrides[LP_MAX];
+    uint64_t folders;
     unsigned catalog_stamp, policy_stamp, usage_stamp;
     int override_count;
     CategoryOverride policies[LP_MAX];
@@ -421,8 +422,19 @@ static void save_launches(void)
     file_write(path, (const char *)L.launches, (int)sizeof L.launches);
 }
 
+static uint64_t folders_mark(void)
+{
+    char apps[17], games[17];
+    lp_category_key(app.cfg.lp_folders, apps);
+    lp_category_key(app.cfg.lp_game_folders, games);
+    return strtoull(apps, NULL, 16) * 31u + strtoull(games, NULL, 16);
+}
+
+bool launchpad_folders_changed(void) { return folders_mark() != L.folders; }
+
 void launchpad_refresh(void)
 {
+    L.folders = folders_mark();
     L.usage_tracking = usage_tracking_enabled();
     if (!L.lock_ok) {
         InitializeCriticalSection(&L.lock);
@@ -839,7 +851,7 @@ int launchpad_find(const wchar_t *query, AppHit *out, int cap, bool include_hidd
     if (!L.lock_ok) launchpad_refresh();
     if (!L.policy_ready) reload_policy();
     static struct {
-        AppHit best[16];
+        AppHit best[LP_FIND_MAX];
         wchar_t query[128];
         unsigned catalog, policy, usage;
         int n, cap, page, total;
@@ -1496,17 +1508,18 @@ static void draw(Popup *p, Ui *u)
     wcscpy(before, L.query);
     bool enter = ui_text_field(u, 1, fx, fy, fw, fh, L.query, 96, L"Search", GL_SEARCH, false);
     const int views[] = { LP_ALL, LP_PINNED, LP_RECENT, LP_FREQUENT };
+    float tab = fminf(118.f*s, W/4.f), tabs_x = (W - tab*4.f)*0.5f, tabs_y = fy + fh + 6.f*s;
     bool view_changed = false;
     for (int i = 0; i < (int)ARRAYSIZE(views); i++) {
         int view = views[i];
-        if (ui_row(u, 70 + i, fx + (float)i*fw/4.f, fy + fh + 6.f*s, fw/4.f, 28.f*s,
+        if (ui_row(u, 70 + i, tabs_x + (float)i*tab, tabs_y, tab, 28.f*s,
                    NULL, category_label(view), NULL, false, true, L.float_category == view)) {
             L.float_category = view;
             view_changed = true;
         }
     }
     power_button(p, u, W - 106.f*s, 20.f*s);
-    bool on_field = ui_inside(u, fx, fy, fw, fh + 35.f*s) ||
+    bool on_field = ui_inside(u, fx, fy, fw, fh + 35.f*s) || ui_inside(u, tabs_x, tabs_y, tab*4.f, 28.f*s) ||
                     ui_inside(u, W - 106.f*s, 20.f*s, 84.f*s, 28.f*s);
 
     EnterCriticalSection(&L.lock);

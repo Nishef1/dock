@@ -19,7 +19,7 @@
 
 #define MAX_APPS  8
 #define MAX_FILES 8
-#define MAX_RESULTS (MAX_APPS + MAX_FILES)
+#define MAX_RESULTS LP_FIND_MAX
 
 enum { SP_MODE_ALL, SP_MODE_APPS, SP_MODE_FILES, SP_MODE_ACTIONS };
 enum { SP_OPEN = 1, SP_PIN, SP_HIDE, SP_REVEAL, SP_ADMIN, SP_WINDOWS, SP_COPY, SP_PROPERTIES, SP_MORE };
@@ -929,7 +929,7 @@ static void show_launcher(void)
     S.home_icon_rows = 0;
     static ULONGLONG last_refresh;
     ULONGLONG now = GetTickCount64();
-    if (!last_refresh || now - last_refresh >= 15000) {
+    if (!last_refresh || now - last_refresh >= 15000 || launchpad_folders_changed()) {
         launchpad_refresh();
         last_refresh = now;
     }
@@ -948,7 +948,7 @@ static void show_launcher(void)
     mi.cbSize = sizeof mi;
     GetMonitorInfoW(hm, &mi);
     float s = (float)win_dpi(NULL) / 96.f;
-    float width = spotlight_width((float)(mi.rcWork.right - mi.rcWork.left) / s);
+    float width = spotlight_width((float)(mi.rcWork.right - mi.rcWork.left) / s, app.cfg.lp_width);
     int bw = (int)lroundf(width * s);
     int cx = (mi.rcMonitor.left + mi.rcMonitor.right) / 2;
     int top = mi.rcMonitor.top + (mi.rcMonitor.bottom - mi.rcMonitor.top) * 22 / 100;
@@ -956,8 +956,7 @@ static void show_launcher(void)
     S.max_rows = spotlight_row_cap(height - SP_SECTION_DIP);
     if (S.max_rows > MAX_FILES) S.max_rows = MAX_FILES;
     S.home_columns = spotlight_home_columns(width);
-    int rows = (int)((height - SP_FIELD_DIP - SP_FOOTER_DIP - SP_SECTION_DIP - 18.f) / SP_TILE_DIP);
-    S.home_cap = S.home_columns * (rows < 1 ? 1 : rows > 3 ? 3 : rows);
+    S.home_cap = S.home_columns * spotlight_home_rows(fminf(height - 6.f, app.cfg.lp_height), S.home_columns, MAX_RESULTS);
     Popup p;
     memset(&p, 0, sizeof p);
     p.draw = draw;
@@ -995,4 +994,12 @@ static void show_launcher(void)
 }
 
 void spotlight_toggle(void) { show_launcher(); }
-void spotlight_apps(void) { show_launcher(); }
+
+void spotlight_apps(void)
+{
+    if (app.cfg.launchpad_floating) show_launcher();
+    else if (S.open) {
+        S.grid_requested = true;
+        show_launcher();
+    } else launchpad_grid();
+}

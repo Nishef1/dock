@@ -175,17 +175,17 @@ const Setting kSettings[] = {
     { "dock", "preview_hover_delay",      "preview_delay",            SET_FLOAT, OFF(preview_delay),      500,  0,    5000, 50, "ms", NULL, NULL, L"Preview hover delay", GROUP_BEHAVIOUR },
     { "dock", "scroll_cycle",       NULL,            SET_BOOL,  OFF(scroll_cycle),       1,    0,    1,    1,  "",   NULL, NULL, L"Scroll over an icon to cycle its windows", GROUP_BEHAVIOUR },
     { "dock", "launchpad_icon",     NULL,            SET_BOOL,  OFF(launchpad_icon),     1,    0,    1,    1,  "",   NULL, NULL, L"Launchpad icon in the dock", GROUP_LAUNCHPAD },
-    { "dock", "launchpad_width", NULL, SET_FLOAT, OFF(lp_width), 790, 540, 1160, 10, "px", NULL, NULL, L"Floating width", GROUP_LAUNCHPAD },
-    { "dock", "launchpad_height", NULL, SET_FLOAT, OFF(lp_height), 455, 360, 780, 10, "px", NULL, NULL, L"Floating height", GROUP_LAUNCHPAD },
-    { "dock", "launchpad_floating", NULL, SET_BOOL, OFF(launchpad_floating), 1, 0, 1, 1, "", NULL, NULL, L"Open Launchpad as a floating panel", GROUP_LAUNCHPAD },
+    { "dock", "launchpad_width", NULL, SET_FLOAT, OFF(lp_width), 790, 540, 1160, 10, "px", NULL, NULL, L"Launcher width", GROUP_LAUNCHPAD },
+    { "dock", "launchpad_height", NULL, SET_FLOAT, OFF(lp_height), 455, 360, 780, 10, "px", NULL, NULL, L"Launcher height", GROUP_LAUNCHPAD },
+    { "dock", "launchpad_floating", NULL, SET_BOOL, OFF(launchpad_floating), 1, 0, 1, 1, "", NULL, NULL, L"Open the Launchpad icon as a floating panel", GROUP_LAUNCHPAD },
     { "dock", "vscode_projects",    NULL,            SET_TEXT,  OFF(vscode_projects),    0,    0, MAX_PATH, 0, "", "", NULL, L"VS Code projects folder", GROUP_APPS },
     { "dock", "launchpad_folders",  NULL,            SET_TEXT,  OFF(lp_folders),         0,    0,    1024, 0,  "",   "", NULL, L"Extra app folders, separated by |", GROUP_LAUNCHPAD },
     { "dock", "launchpad_game_folders", NULL, SET_TEXT, OFF(lp_game_folders), 0, 0, 1024, 0, "", "", NULL, L"Game folders, separated by |", GROUP_LAUNCHPAD },
-    { "dock", "launchpad_group_1", NULL, SET_TEXT, OFF(lp_group_names[0]), 0, 0, 40, 0, "", "Projects", NULL, L"First custom category", GROUP_LAUNCHPAD },
-    { "dock", "launchpad_group_2", NULL, SET_TEXT, OFF(lp_group_names[1]), 0, 0, 40, 0, "", "Favorites", NULL, L"Second custom category", GROUP_LAUNCHPAD },
+    { "dock", "launchpad_group_1", NULL, SET_TEXT, OFF(lp_group_names[0]), 0, 0, 40, 0, "", "Projects", NULL, L"First custom category in App list", GROUP_LAUNCHPAD },
+    { "dock", "launchpad_group_2", NULL, SET_TEXT, OFF(lp_group_names[1]), 0, 0, 40, 0, "", "Favorites", NULL, L"Second custom category in App list", GROUP_LAUNCHPAD },
 
     { "dock", "popup_speed",        NULL,            SET_FLOAT, OFF(popup_speed),        200,  0,    800,  10, "ms", NULL, NULL, L"Menus and panels open in", GROUP_ANIM },
-    { "dock", "launchpad_speed",    NULL,            SET_FLOAT, OFF(lp_speed),           380,  100,  1200, 10, "ms", NULL, NULL, L"Launchpad pages slide in", GROUP_LAUNCHPAD },
+    { "dock", "launchpad_speed",    NULL,            SET_FLOAT, OFF(lp_speed),           380,  100,  1200, 10, "ms", NULL, NULL, L"Full-screen pages slide in", GROUP_LAUNCHPAD },
     { "stats", "menubar",           NULL,            SET_BOOL,  OFF(st_menubar),         1,    0,    1,    1,  "",   NULL, NULL, L"Show usage in the menu bar", GROUP_STATS },
     { "stats", "style",             NULL,            SET_ENUM,  OFF(st_style),           1,    0,    3,    1,  "",
       "bars|percent|both|meter", L"Bars|Percent only|Bars and percent|Percent in meter", L"Menu bar shows", GROUP_STATS },
@@ -230,6 +230,72 @@ const Setting kSettings[] = {
 };
 const int kSettingCount = (int)(sizeof kSettings / sizeof kSettings[0]);
 
+
+bool setting_applies(const Config *c, const Setting *s)
+{
+    static const struct { size_t setting, parent; int value; bool equal; } rules[] = {
+        { OFF(auto_separator), OFF(show_running), 1, true },
+        { OFF(windows_taskbar_autohide), OFF(windows_taskbar_hide), 0, true },
+        { OFF(intellihide), OFF(autohide), 0, true },
+        { OFF(intellihide), OFF(reserve_space), 0, true },
+        { OFF(reserve_space), OFF(autohide), 0, true },
+        { OFF(max_size), OFF(magnify), 1, true },
+        { OFF(magnify_range), OFF(magnify), 1, true },
+        { OFF(magnify_curve), OFF(magnify), 1, true },
+        { OFF(bounce_height), OFF(bounce), 1, true },
+        { OFF(bounce_duration), OFF(bounce), 1, true },
+        { OFF(bounce_count), OFF(bounce), 1, true },
+        { OFF(preview_peek), OFF(previews), 1, true },
+        { OFF(preview_delay), OFF(previews), 1, true },
+        { OFF(lp_width), OFF(launchpad_floating), 1, true },
+        { OFF(lp_height), OFF(launchpad_floating), 1, true },
+        { OFF(lp_speed), OFF(launchpad_floating), 0, true },
+        { OFF(calendar2), OFF(mb_calendar), 2, false },
+        { OFF(mb_reserve_space), OFF(mb_autohide), 0, true },
+        { OFF(mb_system_icon), OFF(mb_system), 1, true },
+        { OFF(mb_input_name), OFF(mb_input), 1, true },
+        { OFF(mb_tray_limit), OFF(mb_tray_apps), 1, true },
+        { OFF(mb_tray_gap), OFF(mb_tray_apps), 1, true },
+        { OFF(mb_ai_provider), OFF(mb_ai_usage), 1, true },
+        { OFF(mb_ai_sound), OFF(mb_ai_usage), 1, true },
+        { OFF(mb_seconds), OFF(mb_clock), 1, true },
+        { OFF(mb_date_color), OFF(mb_date), 1, true },
+        { OFF(mb_date_template), OFF(mb_date), 1, true },
+        { OFF(mb_date_template), OFF(mb_calendar), 1, false },
+        { OFF(mb_solar_template), OFF(mb_date), 1, true },
+        { OFF(mb_solar_template), OFF(mb_calendar), 0, false },
+        { OFF(mb_weather_position), OFF(weather), 1, true },
+        { OFF(st_style), OFF(st_menubar), 1, true },
+        { OFF(st_cpu), OFF(st_menubar), 1, true },
+        { OFF(st_ram), OFF(st_menubar), 1, true },
+        { OFF(st_disk), OFF(st_menubar), 1, true },
+        { OFF(st_net), OFF(st_menubar), 1, true },
+        { OFF(st_marker[0]), OFF(st_cpu), 1, true },
+        { OFF(st_display[0]), OFF(st_cpu), 1, true },
+        { OFF(st_color[0]), OFF(st_cpu), 1, true },
+        { OFF(st_marker[1]), OFF(st_ram), 1, true },
+        { OFF(st_display[1]), OFF(st_ram), 1, true },
+        { OFF(st_color[1]), OFF(st_ram), 1, true },
+        { OFF(st_display[2]), OFF(st_gpu), 1, true },
+        { OFF(st_color[2]), OFF(st_gpu), 1, true },
+        { OFF(st_display[3]), OFF(st_disk), 1, true },
+        { OFF(st_color[3]), OFF(st_disk), 1, true },
+        { OFF(st_net_mode), OFF(st_net), 1, true },
+        { OFF(st_color[4]), OFF(st_net), 1, true },
+        { OFF(st_color[5]), OFF(st_gpu_temp), 1, true },
+        { OFF(sr_scope), OFF(sr_enabled), 1, true },
+        { OFF(sr_hidden), OFF(sr_enabled), 1, true },
+        { OFF(sr_exclude), OFF(sr_enabled), 1, true },
+    };
+    for (size_t i = 0; i < sizeof rules / sizeof rules[0]; i++) {
+        if (rules[i].setting != s->offset) continue;
+        for (int k = 0; k < kSettingCount; k++)
+            if (kSettings[k].offset == rules[i].parent &&
+                (((int)setting_get(c, &kSettings[k]) == rules[i].value) != rules[i].equal ||
+                 !setting_applies(c, &kSettings[k]))) return false;
+    }
+    return true;
+}
 
 const wchar_t *setting_text(const Config *c, const Setting *s)
 {

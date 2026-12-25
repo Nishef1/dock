@@ -21,10 +21,10 @@ static inline bool spotlight_windows_options(bool internal_action, const wchar_t
     return !internal_action && path && path[0] && !wcsstr(path, L"://");
 }
 
-static inline float spotlight_width(float work)
+static inline float spotlight_width(float work, float wanted)
 {
     float margin = work >= 256.f ? 32.f : 0.f;
-    return work - margin < 680.f ? work - margin : 680.f;
+    return work - margin < wanted ? work - margin : wanted;
 }
 
 static inline bool spotlight_filters(bool has_query, int mode)
@@ -39,8 +39,16 @@ static inline float spotlight_home_height(int rows)
 
 static inline int spotlight_home_columns(float width)
 {
-    int columns = (int)((width - 24.f) / 96.f);
-    return columns < 1 ? 1 : columns > 5 ? 5 : columns;
+    int tight = (int)((width - 24.f) / 96.f), wide = (int)((width - 24.f) / 120.f);
+    int columns = wide > 5 ? wide : tight > 5 ? 5 : tight;
+    return columns < 1 ? 1 : columns;
+}
+
+static inline int spotlight_home_rows(float height, int columns, int cap)
+{
+    int rows = (int)((height - spotlight_home_height(0)) / SP_TILE_DIP);
+    if (rows > cap / columns) rows = cap / columns;
+    return rows < 1 ? 1 : rows;
 }
 
 static inline int spotlight_grid_move(int selected, int count, int columns, int dx, int dy)

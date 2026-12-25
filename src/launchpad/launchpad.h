@@ -6,6 +6,7 @@
 
 void launchpad_grid(void);
 void launchpad_refresh(void);
+bool launchpad_folders_changed(void);
 bool launchpad_trim_idle_icons(void);
 void launchpad_add_folder(HWND owner, bool games);
 
@@ -18,6 +19,7 @@ typedef struct AppHit {
     uint32_t launches;
     uint64_t last;
 } AppHit;
+enum { LP_FIND_MAX = 32 };
 enum { LP_RESULT_PIN = 1, LP_RESULT_HIDE = 2, LP_RESULT_RANK = 4 };
 int  launchpad_result_policy(const wchar_t *path);
 bool launchpad_result_option(const wchar_t *path, int option);

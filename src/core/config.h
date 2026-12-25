@@ -96,6 +96,7 @@ extern const wchar_t *const kGroupTitles[GROUP_COUNT];
 extern const Setting kSettings[];
 extern const int     kSettingCount;
 
+bool  setting_applies(const Config *c, const Setting *s);
 float setting_get(const Config *c, const Setting *s);
 void  setting_put(Config *c, const Setting *s, float v);
 const wchar_t *setting_text(const Config *c, const Setting *s);

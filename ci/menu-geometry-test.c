@@ -51,10 +51,10 @@ int main(void)
     assert(spotlight_same_target(L"C:\\Apps\\Telegram.exe", L"C:\\Apps\\Telegram.exe"));
     assert(!spotlight_same_target(L"C:\\Apps\\Telegram.exe", L"C:\\Apps\\Terminal.exe"));
     assert(!spotlight_same_target(L"", L"C:\\Apps\\Telegram.exe"));
-    assert(spotlight_width(1920.f) == 680.f);
-    assert(spotlight_width(640.f) == 608.f);
-    assert(spotlight_width(320.f) == 288.f);
-    assert(spotlight_width(250.f) <= 250.f);
+    assert(spotlight_width(1920.f, 790.f) == 790.f);
+    assert(spotlight_width(640.f, 790.f) == 608.f);
+    assert(spotlight_width(320.f, 790.f) == 288.f);
+    assert(spotlight_width(250.f, 790.f) <= 250.f);
     assert(!spotlight_filters(false, 0));
     assert(spotlight_filters(true, 0));
     assert(spotlight_filters(false, 2));
@@ -62,6 +62,13 @@ int main(void)
     assert(spotlight_row_cap(180.f) < spotlight_row_cap(600.f));
     assert(spotlight_home_columns(600.f) == 5);
     assert(spotlight_home_columns(288.f) == 2);
+    assert(spotlight_home_columns(680.f) == 5);
+    assert(spotlight_home_columns(790.f) == 6);
+    assert(spotlight_home_columns(1160.f) == 9);
+    assert(spotlight_home_rows(455.f, 6, 32) == 3);
+    assert(spotlight_home_rows(595.f, 6, 32) == 4);
+    assert(spotlight_home_rows(780.f, 9, 32) == 3);
+    assert(spotlight_home_rows(100.f, 5, 32) == 1);
     assert(spotlight_grid_move(1, 8, 5, 0, 1) == 6);
     assert(spotlight_grid_move(4, 8, 5, 0, 1) == 7);
     assert(spotlight_grid_move(7, 8, 5, 0, 1) == 7);

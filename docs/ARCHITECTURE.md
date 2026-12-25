@@ -136,6 +136,11 @@ docs/                       this file and DEPENDENCIES.md
   the next one glides in from its side, so neither is drawn again while it moves.
   Dock and menu bar glass captures wait until popups settle, and frames that only
   move the menu bar highlight, volume or system icon reuse the last drawn glass.
+  Captures that keep finding the same picture slow down to at most every two
+  seconds, then every four; a window change brings the chosen rate back.
+- **Settings that apply.** `setting_applies()` in `core/config.c` lists which
+  settings depend on another one. The settings window hides a setting while its
+  parent makes it ineffective; its stored value is kept.
 - **Our own menus.** Every menu bar item opens a Dock popup (`ui/popup.c`), never
   a Windows flyout. An app's real menu bar is read with `GetMenu()` and shown through
   `ui/menu.c`; the chosen command is posted back to the app as `WM_COMMAND`.

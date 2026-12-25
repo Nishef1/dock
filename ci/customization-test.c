@@ -9,6 +9,13 @@
 
 #define CHECK(x) do { if (!(x)) { fprintf(stderr, "Line %d: %s\n", __LINE__, #x); return false; } } while (0)
 
+static bool applies(const Config *c, const char *key)
+{
+    for (int i = 0; i < kSettingCount; i++)
+        if (!strcmp(kSettings[i].key, key)) return setting_applies(c, &kSettings[i]);
+    return false;
+}
+
 static void check_launchpad_category(void *ctx, const char *key, const char *value)
 {
     if (!strcmp(key, "0123456789abcdef") && (!strcmp(value, "7") || !strcmp(value, "3"))) *(bool *)ctx = true;
@@ -107,6 +114,17 @@ static bool test_settings(const wchar_t *path)
     CHECK(config_set(path, "dock", "preview_hover_delay", L"1000"));
     CHECK(config_load(path, &cfg, apps, &n, 4) && (int)cfg.preview_delay == 1000);
     CHECK(cfg.launchpad_floating);
+    Config shown = cfg;
+    shown.st_menubar = shown.st_cpu = shown.windows_taskbar_hide = true;
+    shown.reserve_space = shown.autohide = false;
+    shown.mb_calendar = 2;
+    CHECK(applies(&shown, "launchpad_width") && !applies(&shown, "launchpad_speed"));
+    CHECK(!applies(&shown, "windows_taskbar_autohide") && !applies(&shown, "calendar2"));
+    CHECK(applies(&shown, "cpu_color") && applies(&shown, "intellihide") && applies(&shown, "icon_size"));
+    shown.st_menubar = shown.launchpad_floating = false;
+    shown.reserve_space = true;
+    CHECK(!applies(&shown, "cpu_color") && !applies(&shown, "intellihide"));
+    CHECK(!applies(&shown, "launchpad_width") && applies(&shown, "launchpad_speed"));
     CHECK(config_set_launchpad_size(path, &cfg, 946.f, 623.f, 3u));
     CHECK(config_load(path, &cfg, apps, &n, 4) && cfg.lp_width == 946.f && cfg.lp_height == 623.f);
     CHECK(config_set_launchpad_size(path, &cfg, 960.f, 455.f, 1u));

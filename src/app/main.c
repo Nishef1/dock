@@ -201,14 +201,16 @@ static bool load_config(void)
     return true;
 }
 
-enum { GLASS_STILL_CAPTURES = 10, GLASS_STILL_SLOWDOWN = 4, GLASS_STILL_LIMIT_MS = 2000 };
+enum { GLASS_STILL_CAPTURES = 10, GLASS_IDLE_CAPTURES = 40, GLASS_STILL_SLOWDOWN = 4, GLASS_STILL_LIMIT_MS = 2000 };
 
 static UINT glass_period(void)
 {
     UINT base = (UINT)app.cfg.glass_refresh;
-    if (glass_still_captures() < GLASS_STILL_CAPTURES) return base;
-    UINT slow = base * GLASS_STILL_SLOWDOWN;
-    if (slow > GLASS_STILL_LIMIT_MS) slow = GLASS_STILL_LIMIT_MS;
+    unsigned still = glass_still_captures();
+    if (still < GLASS_STILL_CAPTURES) return base;
+    UINT rest = still < GLASS_IDLE_CAPTURES ? 1 : 2;
+    UINT slow = base * GLASS_STILL_SLOWDOWN * rest;
+    if (slow > GLASS_STILL_LIMIT_MS * rest) slow = GLASS_STILL_LIMIT_MS * rest;
     return slow > base ? slow : base;
 }
 
@@ -553,7 +555,7 @@ void app_set_config(const Config *c)
     usage_apply();
     search_apply();
     notice_apply();
-    if (changed_display) check_fullscreen();
+    check_fullscreen();
     restart_glass_timer();
     SetTimer(m.wnd, T_SAVE, 400, NULL);
     app_wake();
