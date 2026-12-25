@@ -446,7 +446,7 @@ static bool make_launchpad_icon(int px, IconMips *out)
     bool ok = image_alloc(&base, T, T);
     if (ok) memcpy(base.px, c.px, (size_t)T * (size_t)T * 4u);
     canvas_free(&c);
-    return ok && icon_from_image(&base, out);
+    return ok && icon_from_image(&base, true, out);
 }
 
 static bool wants_tile(const Item *it)
@@ -591,7 +591,7 @@ static void make_icon_tile(IconMips *target, const Image *src)
     GdiFlush();
     Image image = {0};
     IconMips framed = {0};
-    if (drawn && clip_to_squircle(&cv, tile, &image) && icon_from_image(&image, &framed)) {
+    if (drawn && clip_to_squircle(&cv, tile, &image) && icon_from_image(&image, true, &framed)) {
         icon_free(target);
         *target = framed;
     }
@@ -612,7 +612,7 @@ static bool fallback_window_icon(Item *it)
     }
     Image image = {0};
     if (!icon_render_hicon(icon, &image) && !icon_render_hicon(LoadIconW(NULL, IDI_APPLICATION), &image)) return false;
-    bool ok = icon_from_image(&image, &it->icon);
+    bool ok = icon_from_image(&image, true, &it->icon);
     image_free(&image);
     return ok;
 }

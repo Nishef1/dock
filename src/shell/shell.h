@@ -10,7 +10,7 @@ bool icon_load_timed(const wchar_t *path, int max_px, IconMips *out, IconLoadTim
 bool icon_load_without_shadow(const wchar_t *path, int max_px, IconMips *out);
 bool icon_load_file(const wchar_t *path, int max_px, IconMips *out);
 void icon_free(IconMips *m);
-bool icon_from_image(Image *base, IconMips *out);
+bool icon_from_image(Image *base, bool shadow, IconMips *out);
 const Image *icon_pick(const IconMips *m, float size);
 bool exe_description(const wchar_t *exe, wchar_t *out, int cap);
 void item_resolve(Item *it);

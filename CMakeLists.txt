@@ -130,6 +130,7 @@ set(DOCK_SOURCES
   src/shell/app_task.c
   src/shell/folders.c
   src/shell/icons.c
+  src/shell/icon_store.c
   src/shell/icon_worker.c
   src/dock/dock.c
   src/dock/preview.c

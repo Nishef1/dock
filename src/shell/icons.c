@@ -243,9 +243,9 @@ static bool icon_levels(Image *base, bool shadow, IconMips *out)
     return true;
 }
 
-bool icon_from_image(Image *base, IconMips *out)
+bool icon_from_image(Image *base, bool shadow, IconMips *out)
 {
-    return icon_levels(base, true, out);
+    return icon_levels(base, shadow, out);
 }
 
 void icon_free(IconMips *m)

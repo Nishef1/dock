@@ -7,6 +7,7 @@
 #include "menubar/menubar.h"
 #include "core/platform.h"
 #include "shell/shell.h"
+#include "shell/icon_store.h"
 #include "shell/icon_worker.h"
 #include "ui/popup.h"
 #include <shlobj.h>
@@ -41,7 +42,7 @@ typedef struct IconSlot {
     IconMips mips;
     unsigned touched, demand;
     int      px, state;
-    bool     ok;
+    bool     ok, stale;
 } IconSlot;
 
 static struct {
@@ -475,7 +476,7 @@ enum { ICON_CACHE = 192, ICON_EMPTY = 0, ICON_WAIT, ICON_LOAD, ICON_READY };
 static IconSlot icon_cache[ICON_CACHE];
 static SRWLOCK icon_lock = SRWLOCK_INIT;
 static unsigned icon_clock, icon_revision, icon_demand = 1;
-static unsigned icon_workers, announced_demand, icon_batch_loaded, icon_batch_peak;
+static unsigned icon_workers, announced_demand, icon_batch_loaded, icon_batch_stored, icon_batch_peak;
 static ULONGLONG icon_batch_start;
 static IconLoadTiming icon_batch_timing;
 
@@ -513,6 +514,16 @@ static unsigned icons_version(void)
     return v;
 }
 
+static int take_stale_icon(void)
+{
+    for (int i = 0; i < ICON_CACHE; i++)
+        if (icon_cache[i].state == ICON_READY && icon_cache[i].stale) {
+            icon_cache[i].stale = false;
+            return i;
+        }
+    return -1;
+}
+
 static DWORD WINAPI icon_worker(void *arg)
 {
     (void)arg;
@@ -538,15 +549,21 @@ static DWORD WINAPI icon_worker(void *arg)
             if (lp_icon_before(cur->demand, cur->touched, best->demand, best->touched, icon_demand))
                 slot = i;
         }
+        bool refresh = slot < 0 && !batch && (slot = take_stale_icon()) >= 0;
+        if (slot < 0 && batch) {
+            ReleaseSRWLockExclusive(&icon_lock);
+            popup_invalidate();
+            batch = 0;
+            continue;
+        }
         if (slot < 0) {
             bool complete = --icon_workers == 0;
-            unsigned count = icon_batch_loaded, peak = icon_batch_peak;
+            unsigned count = icon_batch_loaded, stored = icon_batch_stored, peak = icon_batch_peak;
             ULONGLONG began = icon_batch_start;
             IconLoadTiming sums = icon_batch_timing;
             ReleaseSRWLockExclusive(&icon_lock);
-            if (batch) popup_invalidate();
-            if (complete && count) trace("launchpad: decoded %u queued icons in %llu ms (%u workers)",
-                                         count, GetTickCount64() - began, peak);
+            if (complete && count) trace("launchpad: loaded %u queued icons (%u stored) in %llu ms (%u workers)",
+                                         count, stored, GetTickCount64() - began, peak);
             if (complete && count && profiling && freq.QuadPart) {
                 double ms = 1000.0 / (double)freq.QuadPart;
                 trace("launchpad: icon stages %u samples (worker sums): lookup=%.1fms fetch=%.1fms pixels=%.1fms resize=%.1fms",
@@ -555,16 +572,21 @@ static DWORD WINAPI icon_worker(void *arg)
             break;
         }
         IconSlot *item = &icon_cache[slot];
-        item->state = ICON_LOAD;
+        if (!refresh) item->state = ICON_LOAD;
         wcscpy(path, item->path);
         px = item->px;
         ReleaseSRWLockExclusive(&icon_lock);
 
         IconMips data = {0};
         IconLoadTiming timing = {0};
-        IconWorkerResult result = icon_worker_load(&worker, path, (unsigned)px, &data, profiling ? &timing : NULL);
+        char key[17];
+        lp_category_key(path, key);
+        bool stale = false;
+        bool stored = !refresh && icon_store_read(key, path, px, &data, &stale);
+        IconWorkerResult result = stored ? ICON_WORKER_READY :
+            icon_worker_load(&worker, path, (unsigned)px, &data, profiling ? &timing : NULL);
         bool ok = result == ICON_WORKER_READY;
-        if (ok) isolated++;
+        if (ok) isolated += !stored;
         else if (result == ICON_WORKER_ERROR) {
             if (!fallback_tried) {
                 fallback_tried = true;
@@ -572,8 +594,14 @@ static DWORD WINAPI icon_worker(void *arg)
             }
             ok = SUCCEEDED(co) && icon_load_timed(path, px, &data, profiling ? &timing : NULL);
         }
+        if (ok && !stored) icon_store_write(key, &data);
+        if (refresh) {
+            icon_free(&data);
+            continue;
+        }
         AcquireSRWLockExclusive(&icon_lock);
         icon_batch_loaded++;
+        icon_batch_stored += stored;
         if (profiling) {
             icon_batch_timing.lookup += timing.lookup;
             icon_batch_timing.acquire += timing.acquire;
@@ -582,6 +610,7 @@ static DWORD WINAPI icon_worker(void *arg)
         }
         item->mips = data;
         item->ok = ok;
+        item->stale = stale;
         item->state = ICON_READY;
         icon_revision++;
         unsigned demand = item->demand;
@@ -646,7 +675,7 @@ static IconSlot *icon_for(const wchar_t *path, int px, int *budget, bool visible
             if (h) {
                 if (!icon_workers) {
                     icon_batch_start = GetTickCount64();
-                    icon_batch_loaded = icon_batch_peak = 0;
+                    icon_batch_loaded = icon_batch_stored = icon_batch_peak = 0;
                     icon_batch_timing = (IconLoadTiming){0};
                 }
                 if (++icon_workers > icon_batch_peak) icon_batch_peak = icon_workers;

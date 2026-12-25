@@ -1,5 +1,6 @@
 #include "launchpad/icon_queue.h"
 #include "shell/icon_worker_policy.h"
+#include "shell/icon_store.h"
 #include "launchpad/catalog.h"
 #include "ui/menu_geometry.h"
 #include <string.h>
@@ -79,5 +80,21 @@ int main(void)
     assert(menu_drag_span(790, -900, 1, 540, 1160) == 540);
     assert(menu_drag_span(790, 900, 1, 540, 1160) == 1160);
     assert(menu_drag_span(455, 200, 0, 360, 780) == 455);
+    static IconStoreEntry store[ICON_STORE_ENTRIES];
+    assert(icon_store_find(store, "") == -1);
+    for (int i = 0; i < ICON_STORE_ENTRIES; i++) {
+        store[i].key[0] = (char)(1 + i / 16);
+        store[i].key[1] = (char)(1 + i % 16);
+        store[i].saved = 1000u + (unsigned)i;
+    }
+    store[70].saved = 5;
+    assert(icon_store_find(store, store[200].key) == 200);
+    assert(icon_store_find(store, "missing") == -1);
+    assert(icon_store_slot(store, store[200].key) == 200);
+    assert(icon_store_slot(store, "missing") == 70);
+    const uint64_t hour = UINT64_C(36000000000);
+    assert(!icon_store_stale(hour, 24 * hour));
+    assert(icon_store_stale(hour, 26 * hour));
+    assert(icon_store_stale(2 * hour, hour));
     return 0;
 }

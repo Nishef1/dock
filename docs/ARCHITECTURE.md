@@ -79,6 +79,7 @@ src/
                             the app sending it again; unclear pairs are not used
               weather.c     forecasts and city search from Open-Meteo (WinHTTP + cJSON)
   shell/      icons.c       large shell icons as mip chains with soft shadows
+              icon_store.c  launcher icons kept on disk between openings
               apps.c        running windows, app matching (exe and AppUserModelID),
                             launch, activate, close
               folders.c     shell: folders, Recycle Bin
@@ -207,6 +208,13 @@ so that Windows can release their system image lists when a batch ends.
 The dock still owns and bounds its display icon cache. Child startup or
 pipe failure falls back to the existing in-process decoder. The smoke
 test checks child use, process exit, icon rendering and resident memory.
+
+Asking Windows for an icon costs about 20 ms, so `shell/icon_store.c` keeps the
+finished pixels of up to 256 icons per size in `icons-64.bin` and similar files
+under `%LOCALAPPDATA%\Dock`. A stored icon needs no child process and no extra
+resident memory, because only the requested pixels are read. An entry older than
+its program or shortcut file is ignored. After a day an entry is still shown,
+then decoded again in the background for the next time.
 
 ### AI indicators
 
