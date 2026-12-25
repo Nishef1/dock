@@ -102,7 +102,7 @@
 typedef struct UiTheme {
     bool dark;
     Rgba text, text2, text3;
-    Rgba accent, on_accent;
+    Rgba accent, on_accent, select, on_select;
     Rgba hover, pressed, sep;
     Rgba tile, tile_on, field, track;
 } UiTheme;

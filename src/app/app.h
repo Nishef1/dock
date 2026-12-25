@@ -10,7 +10,7 @@ typedef struct App {
     Config    cfg;
     AppEntry  apps[APP_MAX_ITEMS];
     int       napps;
-    wchar_t   cfg_path[MAX_PATH];
+    wchar_t   cfg_path[PATH_CAP];
     bool      dark;
     bool      transparency;
     bool      fullscreen;

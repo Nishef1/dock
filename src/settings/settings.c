@@ -883,6 +883,7 @@ static void frame(void)
     ui_theme(&u->th, app.dark);
     u->th.accent = app.dark ? rgb(0.04f, 0.52f, 1.f) : rgb(0.f, 0.48f, 1.f);
     u->th.on_accent = rgb(1.f, 1.f, 1.f);
+    u->th.select = u->th.accent;
     u->animate_controls = true;
     u->again = false;
     u->consumed = false;

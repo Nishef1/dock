@@ -60,15 +60,6 @@ static inline bool tray_context_retry(bool issued, bool shell_visible, bool curr
     return !issued && !shell_visible && current;
 }
 
-static inline long tray_absolute_axis(long spot, long origin, long span)
-{
-    if (span < 1) return 0;
-    int64_t delta = (int64_t)spot - origin;
-    if (delta < 0) delta = 0;
-    if (delta >= span) delta = span - 1;
-    return (long)((delta * 65536 + 32768) / span);
-}
-
 static inline bool tray_axis_matches(long inner_lo, long inner_hi, long outer_lo, long outer_hi)
 {
     return inner_hi > inner_lo && outer_hi > outer_lo &&

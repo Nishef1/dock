@@ -618,7 +618,6 @@ bool tray_host_activate(uint32_t source, bool context, POINT anchor)
     bool twice = !context && source == last_source && now - last_click <= GetDoubleClickTime();
     last_source = context || twice ? 0 : source;
     last_click = now;
-    if (context) SetCursorPos(anchor.x, anchor.y);
     UINT steps[3] = {context ? WM_RBUTTONDOWN : twice ? WM_LBUTTONDBLCLK : WM_LBUTTONDOWN,
                      context ? WM_RBUTTONUP : WM_LBUTTONUP,
                      context ? WM_CONTEXTMENU : NIN_SELECT};

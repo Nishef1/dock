@@ -111,6 +111,10 @@ docs/                       this file and DEPENDENCIES.md
 - **Live changes.** The settings window and the right-click menus call
   `app_set_config()`, which applies the change at once and saves `dock.ini` 400 ms
   later. Editing `dock.ini` by hand is picked up through a directory watch.
+- **One place for state.** `dock.ini` and `launches.bin` (what was opened from the
+  launcher, and when) live in `%LOCALAPPDATA%\Dock`, so every copy of the program
+  shares them and a restart keeps them. The first run adopts a `dock.ini` found
+  beside the program.
 - **Zero idle cost.** The loop in `app/main.c` only renders while something is
   moving (`dock_busy()`, `menubar_busy()`); otherwise it sleeps in
   `MsgWaitForMultipleObjectsEx`. Frames are paced to the display with `DwmFlush`.

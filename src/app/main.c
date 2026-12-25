@@ -47,7 +47,7 @@ static struct {
     bool          background_pending, overlap_pending;
     UINT          glass_timer_ms;
     FILETIME      cfg_time;
-    wchar_t       cfg_dir[MAX_PATH];
+    wchar_t       cfg_dir[PATH_CAP];
     HANDLE        dir_change;
     HWINEVENTHOOK hook_fg, hook_loc;
     LARGE_INTEGER freq, last;
@@ -162,23 +162,20 @@ int app_surface_style(int style)
 
 static void choose_config_path(void)
 {
-    wchar_t exe[MAX_PATH];
-    GetModuleFileNameW(NULL, exe, MAX_PATH);
-    wchar_t *s = wcsrchr(exe, L'\\');
-    if (s) *s = 0;
-    swprintf(app.cfg_path, MAX_PATH, L"%ls\\dock.ini", exe);
-    if (GetFileAttributesW(app.cfg_path) == INVALID_FILE_ATTRIBUTES && !config_write_default(app.cfg_path)) {
-        wchar_t dir[MAX_PATH];
-        if (SUCCEEDED(SHGetFolderPathW(NULL, CSIDL_APPDATA, NULL, 0, dir))) {
-            swprintf(app.cfg_path, MAX_PATH, L"%ls\\Dock", dir);
-            CreateDirectoryW(app.cfg_path, NULL);
-            swprintf(app.cfg_path, MAX_PATH, L"%ls\\Dock\\dock.ini", dir);
-            if (GetFileAttributesW(app.cfg_path) == INVALID_FILE_ATTRIBUTES) config_write_default(app.cfg_path);
+    if (!app_data_path(NULL, m.cfg_dir) || !app_data_path(L"dock.ini", app.cfg_path)) return;
+    CreateDirectoryW(m.cfg_dir, NULL);
+    if (GetFileAttributesW(app.cfg_path) != INVALID_FILE_ATTRIBUTES) return;
+    wchar_t beside[PATH_CAP];
+    DWORD n = GetModuleFileNameW(NULL, beside, PATH_CAP);
+    wchar_t *name = n && n < PATH_CAP ? wcsrchr(beside, L'\\') : NULL;
+    if (name && name + ARRAYSIZE(L"\\dock.ini") <= beside + PATH_CAP) {
+        wcscpy(name, L"\\dock.ini");
+        if (CopyFileW(beside, app.cfg_path, TRUE)) {
+            trace("dock.ini: adopted the copy beside the program");
+            return;
         }
     }
-    wcsncpy(m.cfg_dir, app.cfg_path, MAX_PATH - 1);
-    s = wcsrchr(m.cfg_dir, L'\\');
-    if (s) *s = 0;
+    config_write_default(app.cfg_path);
 }
 
 static void apply_font_options(const Config *next)

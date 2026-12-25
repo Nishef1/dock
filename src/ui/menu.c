@@ -213,7 +213,6 @@ static void draw_menu(Popup *p, Ui *u)
         m->hover_row = m->sel = -1;
     }
     int prior = m->sel;
-    u->th.accent = (Rgba){ 0.14f, 0.35f, 0.79f, 1.f };
 
     if (u->key == VK_DOWN) m->sel = next_row(m, m->sel < 0 ? -1 : m->sel, 1);
     else if (u->key == VK_UP) m->sel = next_row(m, m->sel < 0 ? 0 : m->sel, -1);
@@ -417,7 +416,7 @@ static bool confirm_button(Ui *u, int id, float x, float y, float width, const w
     Rgba fill = u->active == id ? u->th.pressed : inside ? u->th.hover : u->th.tile;
     Rgba ink = id == 2 ? (u->th.dark ? (Rgba){1.f, 0.50f, 0.48f, 1.f}
                                     : (Rgba){0.67f, 0.10f, 0.13f, 1.f}) : u->th.text;
-    canvas_rrect(u->c, x, y, width, h, 9.f*s, fill, selected ? u->th.accent : u->th.sep,
+    canvas_rrect(u->c, x, y, width, h, 9.f*s, fill, selected ? u->th.select : u->th.sep,
                  (selected ? 1.5f : 0.75f)*s);
     ui_draw_text(u->c, text, x + width*0.5f, y + h*0.5f, (int)lroundf(13.f*s),
                  FW_SEMIBOLD, ink, UI_CENTER, width - 18.f*s);

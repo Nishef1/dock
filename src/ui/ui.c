@@ -15,6 +15,8 @@ static Rgba rgba(float r, float g, float b, float a) { Rgba c = { r, g, b, a }; 
 void ui_theme(UiTheme *t, bool dark)
 {
     t->dark = dark;
+    t->select = rgba(0.14f, 0.35f, 0.79f, 1.f);
+    t->on_select = rgba(1.f, 1.f, 1.f, 1.f);
     if (dark) {
         t->accent = rgba(0.49f, 0.66f, 1.f, 1.f);
         t->on_accent = rgba(0.06f, 0.10f, 0.19f, 1.f);
@@ -217,9 +219,9 @@ static bool row(Ui *u, int id, float x, float y, float w, float h, const wchar_t
     float s = u->s;
     bool inside = ui_inside(u, x, y, w, h);
     bool hi = enabled && (selected || inside);
-    if (hi) canvas_rrect(u->c, x, y, w, h, 8.f * s, u->th.accent, u->th.accent, 0.f);
-    Rgba col = !enabled ? u->th.text3 : hi ? u->th.on_accent : u->th.text;
-    Rgba col2 = !enabled ? u->th.text3 : hi ? u->th.on_accent : u->th.text2;
+    if (hi) canvas_rrect(u->c, x, y, w, h, 8.f * s, u->th.select, u->th.select, 0.f);
+    Rgba col = !enabled ? u->th.text3 : hi ? u->th.on_select : u->th.text;
+    Rgba col2 = !enabled ? u->th.text3 : hi ? u->th.on_select : u->th.text2;
     int px = (int)lroundf(13.f * s);
     float cy = y + h * 0.5f, tx = x + 22.f * s;
     if (checked) ui_draw_glyph(u->c, GL_CHECK, x + 11.f * s, cy, (int)lroundf(11.f * s), col);

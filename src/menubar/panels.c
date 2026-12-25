@@ -810,7 +810,7 @@ static void draw_wifi(Popup *p, Ui *u)
                 float rx = ox + 6.f * s, ry = oy + y * s, rw = (W - 12.f) * s, rh = 30.f * s;
                 bool hit = ui_row(u, 200 + i, rx, ry, rw, rh, NULL, n->ssid, NULL, false, true, false);
                 bool hi = ui_inside(u, rx, ry, rw, rh);
-                Rgba ic = hi ? u->th.on_accent : u->th.text;
+                Rgba ic = hi ? u->th.on_select : u->th.text;
                 float icx = rx + 22.f * s, icy = ry + rh * 0.5f;
                 if (n->connected) disc(u->c, icx, icy, 11.f * s, u->th.accent);
                 ui_draw_glyph(u->c, GL_WIFI, icx, icy, (int)lroundf(12.f * s), n->connected ? u->th.on_accent : ic);

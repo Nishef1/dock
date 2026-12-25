@@ -715,8 +715,8 @@ static void draw(Popup *p, Ui *u)
     bool shortcuts = (chip - 58.f) * s >= ui_text_w(L"Actions", mode_px, FW_NORMAL) +
                                           ui_text_w(L"Ctrl+3", mode_px, FW_NORMAL);
     UiTheme original = u->th;
-    u->th.accent = u->th.tile_on;
-    u->th.on_accent = u->th.text;
+    u->th.select = u->th.tile_on;
+    u->th.on_select = u->th.text;
     for (int i = 0; filters && i < (int)ARRAYSIZE(modes); i++) {
         wchar_t key[16]; swprintf(key, ARRAYSIZE(key), L"Ctrl+%d", i);
         if (ui_row(u, 701+i, ox + (10.f + chip*i)*s, oy + (y+4.f)*s, (chip-4.f)*s, 28.f*s,

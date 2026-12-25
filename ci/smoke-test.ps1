@@ -96,7 +96,7 @@ public static class W {
 "@
 New-Item -ItemType Directory -Force -Path $Out | Out-Null
 $exe = (Resolve-Path $Exe).Path
-$ini = Join-Path (Split-Path $exe) "dock.ini"
+$ini = Join-Path $env:LOCALAPPDATA "Dock\dock.ini"
 $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
 
 $wp = Join-Path $env:RUNNER_TEMP "wallpaper.bmp"
