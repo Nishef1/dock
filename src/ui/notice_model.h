@@ -81,14 +81,26 @@ static inline bool notice_should_banner(bool new_id, bool enabled, bool center_o
     return new_id && enabled && !center_open && !fullscreen;
 }
 
+static inline bool notice_tag_has(const char *start, const char *end, const char *needle)
+{
+    const char *hit = strstr(start, needle);
+    return hit && hit < end;
+}
+
 static inline bool notice_xml_has_actions(const char *xml)
 {
     if (!xml) return false;
     if (strstr(xml, "<input") || strstr(xml, "scenario=\"incomingCall\"") ||
-        strstr(xml, "scenario=\"alarm\"") || strstr(xml, "scenario=\"reminder\"")) return true;
+        strstr(xml, "scenario=\"alarm\"")) return true;
     for (const char *at = strstr(xml, "<action "); at; at = strstr(at + 1, "<action ")) {
-        const char *end = strchr(at, '>'), *menu = strstr(at, "placement=\"contextMenu\"");
-        if (!end || !menu || menu > end) return true;
+        const char *end = strchr(at, '>');
+        if (!end) return true;
+        if (notice_tag_has(at, end, "placement=\"contextMenu\"")) continue;
+        if (notice_tag_has(at, end, "activationType=\"system\"") &&
+            notice_tag_has(at, end, "arguments=\"dismiss\"")) continue;
+        if (notice_tag_has(at, end, "activationType=\"background\"") &&
+            notice_tag_has(at, end, "arguments=\"3|")) continue;
+        return true;
     }
     return false;
 }

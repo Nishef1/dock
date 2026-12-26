@@ -30,6 +30,8 @@ int main(void)
     assert(settings_section("menubar", "drive_notices", false) == 3);
     assert(settings_section("menubar", "show_volume", false) == 1);
     assert(settings_section("menubar", "status_order", false) == 1);
+    assert(settings_section("menubar", "ai_usage_claude", false) == 1);
+    assert(settings_section("menubar", "ai_usage_sound", false) == 1);
     assert(settings_section("menubar", "persian_template", true) == 0);
     assert(settings_section("menubar", "weather_lon", true) == 1);
     assert(settings_section("menubar", "second_calendar", true) == 0);

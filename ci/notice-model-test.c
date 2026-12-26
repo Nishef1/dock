@@ -62,6 +62,11 @@ int main(void)
     assert(!notice_xml_has_actions("<toast><visual/></toast>"));
     assert(!notice_xml_has_actions("<toast><actions><action content=\"Settings\" placement=\"contextMenu\"/></actions></toast>"));
     assert(notice_xml_has_actions("<actions><action content=\"Reply\"/><action placement=\"contextMenu\"/></actions>"));
+    assert(!notice_xml_has_actions("<toast scenario=\"reminder\"><actions><action activationType=\"background\" content=\"Close\" arguments=\"3|1|Default|Chrome|0|https://example/|id\"/><action content=\"Go to Chrome notification settings\" placement=\"contextMenu\" activationType=\"foreground\" arguments=\"2|1|Default|Chrome|0|https://example/|id\"/></actions></toast>"));
+    assert(!notice_xml_has_actions("<toast scenario=\"reminder\"><actions><action activationType=\"system\" content=\"Dismiss\" arguments=\"dismiss\"/></actions></toast>"));
+    assert(notice_xml_has_actions("<toast scenario=\"reminder\"><actions><action activationType=\"foreground\" content=\"Snooze\" arguments=\"snooze\"/></actions></toast>"));
+    assert(notice_xml_has_actions("<toast scenario=\"reminder\"><actions><action activationType=\"background\" content=\"Reply\" arguments=\"1|1|Default|Chrome|0|https://example/|id\"/></actions></toast>"));
+    assert(notice_xml_has_actions("<toast scenario=\"alarm\"/>"));
     assert(notice_xml_has_actions("<toast scenario=\"incomingCall\"/>"));
     assert(notice_xml_has_actions("<actions><input id=\"reply\" type=\"text\"/></actions>"));
     const uint64_t minute = UINT64_C(600000000), now = minute * 60 * 24 * 40;

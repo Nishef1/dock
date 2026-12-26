@@ -201,19 +201,6 @@ static bool load_config(void)
     return true;
 }
 
-enum { GLASS_STILL_CAPTURES = 10, GLASS_IDLE_CAPTURES = 40, GLASS_STILL_SLOWDOWN = 4, GLASS_STILL_LIMIT_MS = 2000 };
-
-static UINT glass_period(void)
-{
-    UINT base = (UINT)app.cfg.glass_refresh;
-    unsigned still = glass_still_captures();
-    if (still < GLASS_STILL_CAPTURES) return base;
-    UINT rest = still < GLASS_IDLE_CAPTURES ? 1 : 2;
-    UINT slow = base * GLASS_STILL_SLOWDOWN * rest;
-    if (slow > GLASS_STILL_LIMIT_MS * rest) slow = GLASS_STILL_LIMIT_MS * rest;
-    return slow > base ? slow : base;
-}
-
 static void restart_glass_timer(void)
 {
     bool glass = app.cfg.style == STYLE_GLASS || app.cfg.style == STYLE_FROSTED ||
@@ -230,8 +217,9 @@ static void usage_apply(void)
     bool bar = app.cfg.mb_enabled && app.cfg.st_menubar;
     int mode = app.cfg.st_display[2];
     bool vram = app.cfg.st_gpu && (mode == 2 || mode == 3);
-    stats_want(bar, app.cfg.st_gpu || (bar && app.cfg.st_gpu_temp),
-               bar && (app.cfg.st_gpu_temp || vram),
+    bool has_nv = stats_has_nv();
+    stats_want(bar, app.cfg.st_gpu || (has_nv && bar && app.cfg.st_gpu_temp), app.cfg.st_net,
+               has_nv && bar && (app.cfg.st_gpu_temp || vram),
                (int)app.cfg.st_interval);
 }
 
@@ -798,13 +786,20 @@ static LRESULT CALLBACK app_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             if (wp == T_BACKGROUND) {
                 m.background_pending = false;
                 if (m.glass_timer_ms > (UINT)app.cfg.glass_refresh) restart_glass_timer();
+                dock_background_changed();
+                menubar_background_changed();
             } else if (m.background_pending || dock_animating()) return 0;
-            else if (glass_period() != m.glass_timer_ms) {
-                m.glass_timer_ms = glass_period();
-                SetTimer(m.wnd, T_GLASS, m.glass_timer_ms, NULL);
+            else {
+                UINT base = (UINT)app.cfg.glass_refresh;
+                ULONGLONG now = GetTickCount64();
+                UINT dp = dock_glass_poll(base, now);
+                UINT mp = menubar_glass_poll(base, now);
+                UINT next = dp && mp ? (dp < mp ? dp : mp) : (dp ? dp : (mp ? mp : base));
+                if (next != m.glass_timer_ms) {
+                    m.glass_timer_ms = next;
+                    SetTimer(m.wnd, T_GLASS, m.glass_timer_ms, NULL);
+                }
             }
-            dock_background_changed();
-            menubar_background_changed();
         }
         return 0;
     case WM_OPEN_SEARCH:

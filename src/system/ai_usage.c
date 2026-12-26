@@ -470,9 +470,9 @@ void ai_usage_reset_short(const AiUsageProvider *provider, int64_t now, wchar_t 
     else swprintf(label, cap, L"%lldm", minutes < 0 ? 0 : minutes);
 }
 
-bool ai_usage_provider_visible(const AiUsageProvider *provider, int64_t now)
+bool ai_usage_provider_visible(const AiUsageProvider *provider, bool enabled, int64_t now)
 {
-    return ai_provider_visible(ai_usage_remaining(provider, now));
+    return ai_provider_visible(enabled, provider->installed, ai_usage_remaining(provider, now));
 }
 
 void ai_usage_percent(double remaining, wchar_t *label, size_t cap)

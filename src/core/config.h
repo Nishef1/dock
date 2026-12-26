@@ -26,7 +26,7 @@ typedef struct Config {
     bool  drive_notices, autohide, intellihide, show_running, reserve_space, hide_on_fullscreen;
     bool  windows_taskbar_autohide, windows_taskbar_hide;
     float hide_delay, glass_refresh;
-    int notice_position, notice_direction, mb_ai_provider;
+    int notice_position, notice_direction;
     bool notice_sound, notice_replace;
     bool  mb_enabled, mb_seconds, mb_date, mb_battery, mb_app_menus, mb_accessory_battery;
     float mb_height;
@@ -34,7 +34,7 @@ typedef struct Config {
     int   mb_clock_position, mb_weather_position;
     bool  mb_workspaces;
     bool  mb_clock, mb_weekday, mb_system, mb_app_name, mb_input, mb_input_name, mb_wifi, mb_volume, mb_search, mb_control;
-    bool  mb_volume_feedback, mb_solar_words, mb_reserve_space, mb_now_playing, mb_ai_usage, mb_ai_sound;
+    bool  mb_volume_feedback, mb_solar_words, mb_reserve_space, mb_now_playing, mb_ai_usage, mb_ai_sound, mb_ai_providers[4];
     bool  mb_tray_apps;
     float mb_gap, mb_tray_limit, mb_tray_gap;
     wchar_t mb_order[192];

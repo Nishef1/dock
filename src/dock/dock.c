@@ -890,7 +890,7 @@ static void capture_background(bool first_frame)
     HWND self[8];
     int n = app_windows(self, 8);
     int before = style();
-    if (glass_capture(&d.glass, rc, (int)roundf(blur * d.scale), self, n)) d.dirty = true;
+    if (glass_capture_reduced(&d.glass, rc, (int)roundf(blur * d.scale), self, n, 2)) d.dirty = true;
     if (before != style()) update_theme();
 }
 
@@ -1337,9 +1337,10 @@ static void start_bounce(Item *it)
 
 static void rebuild_items(void)
 {
-    static Item old[APP_MAX_ITEMS];
     int oldn = d.count;
-    memcpy(old, d.items, sizeof(Item) * (size_t)oldn);
+    Item *old = oldn ? malloc(sizeof(Item) * (size_t)oldn) : NULL;
+    if (oldn && !old) return;
+    if (old) memcpy(old, d.items, sizeof(Item) * (size_t)oldn);
     bool used[APP_MAX_ITEMS];
     memset(used, 0, sizeof used);
 
@@ -1423,6 +1424,7 @@ static void rebuild_items(void)
     }
     for (int j = 0; j < oldn; j++)
         if (old[j].has_icon) icon_free(&old[j].icon);
+    free(old);
     d.count = n;
     bool has_bin = false;
     for (int i = 0; i < n && !has_bin; i++) has_bin = d.items[i].recycle_bin;
@@ -1553,7 +1555,8 @@ static bool show_stack(Item *it)
 {
     wchar_t dir[MAX_PATH], pattern[MAX_PATH + 4];
     if (is_recycle_bin(it->path) || !folder_path(it->path, dir, MAX_PATH)) return false;
-    static StackFile files[256];
+    StackFile *files = calloc(256, sizeof *files);
+    if (!files) return false;
     int n = 0;
     swprintf(pattern, MAX_PATH + 4, L"%ls\\*", dir);
     WIN32_FIND_DATAW fd;
@@ -1589,6 +1592,7 @@ static bool show_stack(Item *it)
         swprintf(full, MAX_PATH * 2, L"%ls\\%ls", dir, files[cmd - ID_FILE0].name);
         ShellExecuteW(NULL, L"open", full, NULL, dir, SW_SHOWNORMAL);
     }
+    free(files);
     return true;
 }
 
@@ -2626,6 +2630,18 @@ void dock_background_changed(void)
     if (st != STYLE_GLASS && st != STYLE_FROSTED) return;
     d.need_capture = true;
     app_wake();
+}
+
+UINT dock_glass_poll(UINT base, ULONGLONG now)
+{
+    int st = app_surface_style(cfg()->style);
+    if (!d.hwnd || app.fullscreen || (st != STYLE_GLASS && st != STYLE_FROSTED) ||
+        !IsWindowVisible(d.hwnd) || (d.hide_target > 0.5f && d.hide_amt > 0.995f) || popup_covers(d.hwnd)) return 0;
+    if (glass_due(&d.glass, base, now)) {
+        d.need_capture = true;
+        app_wake();
+    }
+    return glass_period_for(&d.glass, base);
 }
 
 void dock_theme_changed(void)

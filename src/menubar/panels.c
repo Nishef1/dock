@@ -1927,7 +1927,7 @@ static void draw_metric(Popup *p, Ui *u, int kind)
         }
         p->h = 420.f;
     }
-    if (kind == STAT_GPU) {
+    if (kind == STAT_GPU && stats_has_nv()) {
         wchar_t temp[24] = L"Unavailable";
         if (st->valid && st->gpu_celsius >= 0)
             swprintf(temp, ARRAYSIZE(temp), L"%d°C", st->gpu_celsius);
@@ -1940,7 +1940,7 @@ static void draw_metric(Popup *p, Ui *u, int kind)
             changed = true;
         }
         p->h = 406.f;
-    } else if (kind == STAT_CPU || kind == STAT_DISK) {
+    } else if (kind == STAT_CPU || kind == STAT_DISK || kind == STAT_GPU) {
         ui_draw_text(u->c, L"Temperature sensor not available", x + 16.f*s, y + 431.f*s,
                      (int)lroundf(11.f*s), FW_NORMAL, u->th.text2, UI_LEFT, 0);
         p->h = 449.f;
@@ -2143,7 +2143,8 @@ static void draw_ai_usage(Popup *p, Ui *u)
         ai_usage_request(true);
     float bottom = 48.f;
     for (int i = 0; i < usage.count; i++)
-        if (ai_usage_provider_visible(&usage.provider[i], now))
+        if (ai_usage_provider_visible(&usage.provider[i],
+                                      i >= AI_BUILTIN_PROVIDERS || app.cfg.mb_ai_providers[i], now))
             bottom = draw_usage_provider(p, u, &usage, i, now, bottom);
     if (footer_link(u, p, 4401, bottom-2.f, L"Open usage folder…")) {
         wchar_t path[PATH_CAP];

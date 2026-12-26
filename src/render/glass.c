@@ -14,9 +14,21 @@ void glass_free(Glass *g)
     memset(g, 0, sizeof *g);
 }
 
-static unsigned still_captures;
+UINT glass_period_for(const Glass *g, UINT base)
+{
+    if (!g || g->still < 10u) return base;
+    UINT rest = g->still < 40u ? 1u : 2u;
+    UINT slow = base * 4u * rest;
+    if (slow > 2000u * rest) slow = 2000u * rest;
+    return slow > base ? slow : base;
+}
 
-unsigned glass_still_captures(void) { return still_captures; }
+bool glass_due(const Glass *g, UINT base, ULONGLONG now)
+{
+    if (!g || !g->when) return true;
+    UINT period = glass_period_for(g, base);
+    return now - g->when + 16u >= period;
+}
 
 static bool ensure_dib(Glass *g, int w, int h)
 {
@@ -91,8 +103,7 @@ bool glass_capture_reduced(Glass *g, RECT rc, int blur_px, const HWND *exclude, 
     if (clean && screen) {
         if (divisor == 1) ok = BitBlt(g->dc, 0, 0, w, h, screen, rc.left, rc.top, SRCCOPY);
         else {
-            SetStretchBltMode(g->dc, HALFTONE);
-            SetBrushOrgEx(g->dc, 0, 0, NULL);
+            SetStretchBltMode(g->dc, COLORONCOLOR);
             ok = StretchBlt(g->dc, 0, 0, w, h, screen, rc.left, rc.top, full_w, full_h, SRCCOPY);
         }
     }
@@ -109,7 +120,7 @@ bool glass_capture_reduced(Glass *g, RECT rc, int blur_px, const HWND *exclude, 
     for (size_t i = 0; i < n; i += 13) sum = (sum ^ (px[i] & 0xFFFFFFu)) * 16777619u;
     bool same = g->src.px && g->src.w == w && g->src.h == h && sum == g->sum &&
                 blur_px == g->blur && EqualRect(&rc, &g->rc);
-    still_captures = same ? still_captures + 1 : 0;
+    g->still = same ? g->still + 1u : 0u;
     if (same) {
         if (captured) trace("glass timing: capture=%llu us unchanged buffer=%dx%d",
                             (unsigned long long)(captured - capture_started), w, h);

@@ -318,7 +318,8 @@ static DWORD WINAPI worker(void *arg)
             }
             next.count = n; next.index = selected; next.token = token;
             RtObject *thumbnail = NULL;
-            media_snapshot(held, &next, &thumbnail);
+            bool want_thumb = art_ready || now >= art_retry;
+            media_snapshot(held, &next, want_thumb ? &thumbnail : NULL);
             if (action && action != MEDIA_SOURCE && at == token && unchanged) {
                 AcquireSRWLockShared(&m.lock);
                 bool valid = (m.panel || m.bar) && generation == m.generation;
@@ -328,7 +329,7 @@ static DWORD WINAPI worker(void *arg)
                     if (!rejected) {
                         rt_drop(thumbnail);
                         thumbnail = NULL;
-                        media_snapshot(held, &next, &thumbnail);
+                        media_snapshot(held, &next, want_thumb ? &thumbnail : NULL);
                     }
                 }
             }
@@ -382,7 +383,7 @@ static DWORD WINAPI worker(void *arg)
         ReleaseSRWLockExclusive(&m.lock);
         if (redraw_panel) popup_invalidate();
         if (redraw_bar) PostMessageW(redraw_bar, WM_MEDIA_CHANGED, 0, 0);
-        WaitForSingleObject(m.wake, panel ? 500 : next.token ? 1000 : 2000);
+        WaitForSingleObject(m.wake, panel ? 500 : next.playing ? 1500 : next.token ? 3000 : 4000);
     }
 }
 

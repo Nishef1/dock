@@ -275,13 +275,17 @@ static DWORD WINAPI read_snapshots(void *arg)
     NoticeHistory *history = bridge.history = notice_history_open();
     uint64_t shown = 0;
     uint32_t bannered = 0;
+    unsigned pipe_wait = 0;
     bool waiting = false;
     HANDLE rest[] = {bridge.stop, bridge.wake};
     DWORD signal;
     do {
-        HANDLE pipe = CreateFileW(path, GENERIC_READ, 0, NULL, OPEN_EXISTING,
-                                  FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, NULL);
+        HANDLE pipe = INVALID_HANDLE_VALUE;
+        if (!pipe_wait)
+            pipe = CreateFileW(path, GENERIC_READ, 0, NULL, OPEN_EXISTING,
+                               FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, NULL);
         if (pipe == INVALID_HANDLE_VALUE) {
+            pipe_wait = pipe_wait ? pipe_wait - 1u : 4u;
             uint64_t stamp = notice_history_stamp(history);
             bool popup = popup_active();
             waiting = waiting && popup;
@@ -316,12 +320,14 @@ static DWORD WINAPI read_snapshots(void *arg)
                 had_snapshot = true;
             }
             CloseHandle(pipe);
+            pipe_wait = 0;
             if (had_snapshot && WaitForSingleObject(bridge.stop, 0) == WAIT_TIMEOUT) push_snapshot(NULL, NOTICE_SOURCE_NONE);
             shown = 0;
         }
     rest:
         signal = WaitForMultipleObjects(2, rest, FALSE, popup_active() ? 150 : 2000);
         if (signal == WAIT_OBJECT_0+1) {
+            pipe_wait = 0;
             waiting = waiting || popup_active();
             if (serve_requests() && shown) shown = 1;
         }
@@ -440,9 +446,9 @@ static void replace_windows_sound(bool on)
     static const wchar_t *const kEvents[] = {L"Notification.Default", L"Notification.IM", L"Notification.Mail",
                                              L"Notification.Reminder"};
     static const wchar_t kPrevious[] = L"DockPrevious";
-    static bool replaced;
+    static bool replaced, checked;
     wchar_t folder[PATH_CAP], wave_path[PATH_CAP], key[128], current[PATH_CAP], previous[PATH_CAP];
-    if (on == replaced || !app_data_path(NULL, folder) || !app_data_path(L"notice.wav", wave_path)) return;
+    if ((checked && on == replaced) || !app_data_path(NULL, folder) || !app_data_path(L"notice.wav", wave_path)) return;
     if (on) {
         DWORD bytes = 0;
         const void *wave = notice_wave(&bytes);
@@ -450,6 +456,7 @@ static void replace_windows_sound(bool on)
         if (!wave || !file_write(wave_path, wave, (int)bytes) ||
             !share_with_windows_popup(wave_path)) return;
     }
+    checked = true;
     replaced = on;
     for (size_t i = 0; i < ARRAYSIZE(kEvents); i++) {
         swprintf(key, ARRAYSIZE(key), L"AppEvents\\Schemes\\Apps\\.Default\\%ls\\.Current", kEvents[i]);
@@ -472,19 +479,44 @@ static void replace_windows_sound(bool on)
     trace("notice: Windows sound replaced=%d", on);
 }
 
-void notice_apply(void)
+static void stop_bridge(void)
 {
-    replace_windows_sound(bridge.thread && app.cfg.notice_replace && app.cfg.notice_sound);
+    if (popup_watch) UnhookWinEvent(popup_watch);
+    if (popup_shown) UnhookWinEvent(popup_shown);
+    popup_watch = popup_shown = NULL;
+    popup_pid = 0;
+    if (bridge.thread) {
+        SetEvent(bridge.stop);
+        WaitForSingleObject(bridge.thread, INFINITE);
+        CloseHandle(bridge.thread);
+        CloseHandle(bridge.stop);
+        CloseHandle(bridge.wake);
+        bridge.thread = bridge.stop = bridge.wake = NULL;
+    }
+    bridge.popup = NULL;
+    bridge.popup_native = false;
+    bridge.posted = false;
+    bridge.source = NOTICE_SOURCE_NONE;
+    windows_source = NOTICE_SOURCE_NONE;
+    unread_windows = false;
+    while (apps_count) icon_free(&apps[--apps_count].icon);
+    SecureZeroMemory(apps, sizeof apps);
+    SecureZeroMemory(&windows, sizeof windows);
+    SecureZeroMemory(&bridge.pending, sizeof bridge.pending);
 }
 
-void notice_listen(HWND window)
+static void start_bridge(void)
 {
-    if (!window || bridge.thread) return;
+    if (!bridge.window || bridge.thread) return;
     load_seen();
     bridge.stop = CreateEventW(NULL, TRUE, FALSE, NULL);
     bridge.wake = CreateEventW(NULL, FALSE, FALSE, NULL);
-    if (!bridge.stop || !bridge.wake) return;
-    bridge.window = window;
+    if (!bridge.stop || !bridge.wake) {
+        if (bridge.stop) CloseHandle(bridge.stop);
+        if (bridge.wake) CloseHandle(bridge.wake);
+        bridge.stop = bridge.wake = NULL;
+        return;
+    }
     bridge.thread = CreateThread(NULL, 0, read_snapshots, NULL, 0, NULL);
     if (!bridge.thread) {
         CloseHandle(bridge.stop);
@@ -494,6 +526,25 @@ void notice_listen(HWND window)
     }
     popup_watch = SetWinEventHook(EVENT_OBJECT_UNCLOAKED, EVENT_OBJECT_UNCLOAKED, NULL, popup_event, 0, 0,
                                   WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+}
+
+void notice_apply(void)
+{
+    if (app.cfg.notice_replace) {
+        start_bridge();
+        replace_windows_sound(bridge.thread && app.cfg.notice_sound);
+    } else {
+        replace_windows_sound(false);
+        drop_app_banners();
+        stop_bridge();
+        menubar_repaint();
+    }
+}
+
+void notice_listen(HWND window)
+{
+    if (!window) return;
+    bridge.window = window;
     notice_apply();
 }
 
@@ -885,21 +936,7 @@ void notice_shutdown(void)
 {
     while (count) release_card(order[--count]);
     replace_windows_sound(false);
-    if (popup_watch) UnhookWinEvent(popup_watch);
-    if (popup_shown) UnhookWinEvent(popup_shown);
-    popup_watch = popup_shown = NULL;
-    if (bridge.thread) {
-        SetEvent(bridge.stop);
-        WaitForSingleObject(bridge.thread, INFINITE);
-        CloseHandle(bridge.thread);
-        CloseHandle(bridge.stop);
-        CloseHandle(bridge.wake);
-        bridge.thread = bridge.stop = bridge.wake = NULL;
-    }
-    while (apps_count) icon_free(&apps[--apps_count].icon);
-    SecureZeroMemory(apps, sizeof apps);
-    SecureZeroMemory(&windows, sizeof windows);
-    SecureZeroMemory(&bridge.pending, sizeof bridge.pending);
+    stop_bridge();
 }
 
 static bool local_drive(wchar_t letter)

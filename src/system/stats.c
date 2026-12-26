@@ -24,7 +24,7 @@
 static CRITICAL_SECTION lock;
 static INIT_ONCE once = INIT_ONCE_STATIC_INIT;
 static Stats cur;
-static volatile LONG want, holds, running, use_gpu, use_nv, cpu_details, gpu_details, disk_details, interval = 1000;
+static volatile LONG want, holds, running, use_gpu, use_net, use_nv, cpu_details, gpu_details, disk_details, interval = 1000;
 static HANDLE wake_ev;
 
 static void read_dimms(Stats *s)
@@ -119,6 +119,31 @@ static void nv_open(NvReader *nv)
     if (count(&n) != 0 || n != 1 || handle(0, &nv->device) != 0) return;
     nv->temperature = (NvTemperature)(void *)GetProcAddress(nv->dll, "nvmlDeviceGetTemperature");
     nv->memory = (NvGetMemory)(void *)GetProcAddress(nv->dll, "nvmlDeviceGetMemoryInfo");
+}
+
+bool stats_has_nv(void)
+{
+    static LONG cached = -1;
+    LONG v = InterlockedCompareExchange(&cached, -1, -1);
+    if (v >= 0) return v != 0;
+    LONG found = 0;
+    DISPLAY_DEVICEW dd = { .cb = sizeof dd };
+    for (DWORD i = 0; EnumDisplayDevicesW(NULL, i, &dd, 0); i++) {
+        if (dd.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE) {
+            if (wcsstr(dd.DeviceString, L"NVIDIA")) {
+                wchar_t path[MAX_PATH];
+                UINT n = GetSystemDirectoryW(path, MAX_PATH);
+                if (n && n + ARRAYSIZE(L"\\nvml.dll") < MAX_PATH) {
+                    wcscpy(path + n, L"\\nvml.dll");
+                    found = GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES;
+                }
+            }
+            break;
+        }
+        dd.cb = sizeof dd;
+    }
+    InterlockedExchange(&cached, found);
+    return found != 0;
 }
 
 static void nv_read(NvReader *nv, Stats *s)
@@ -422,9 +447,9 @@ static float read_gpu(Reader *r, Stats *details)
     float best = -1.f;
     if (PdhGetFormattedCounterArrayW(r->gpu, PDH_FMT_DOUBLE, &bytes, &count, items) == ERROR_SUCCESS) {
         typedef struct { const wchar_t *key; double sum; } Eng;
-        Eng *eng = (Eng *)calloc(count ? count : 1, sizeof *eng);
+        Eng eng[16];
         int ne = 0, best_at = -1;
-        for (DWORD i = 0; eng && i < count; i++) {
+        for (DWORD i = 0; i < count; i++) {
             if (items[i].FmtValue.CStatus != PDH_CSTATUS_VALID_DATA && items[i].FmtValue.CStatus != PDH_CSTATUS_NEW_DATA)
                 continue;
             const wchar_t *key = wcsstr(items[i].szName, L"luid_");
@@ -432,7 +457,12 @@ static float read_gpu(Reader *r, Stats *details)
             int at = -1;
             for (int e = 0; e < ne; e++)
                 if (!wcscmp(eng[e].key, key)) { at = e; break; }
-            if (at < 0) { at = ne++; eng[at].key = key; eng[at].sum = 0.0; }
+            if (at < 0) {
+                if (ne == (int)ARRAYSIZE(eng)) continue;
+                at = ne++;
+                eng[at].key = key;
+                eng[at].sum = 0.0;
+            }
             eng[at].sum += items[i].FmtValue.doubleValue;
         }
         for (int e = 0; e < ne; e++)
@@ -442,7 +472,6 @@ static float read_gpu(Reader *r, Stats *details)
             wcsncpy(luid, eng[best_at].key, 26);
             gpu_details_fill(items, count, luid, details);
         }
-        free(eng);
     }
     free(items);
     return best > 100.f ? 100.f : best;
@@ -503,7 +532,7 @@ static DWORD WINAPI thread(void *arg)
     read_cpu(&r);
     s.gpu_celsius = -1;
     s.vram_total = s.vram_used = 0;
-    read_net(&r, &s);
+    if (InterlockedCompareExchange(&use_net, 0, 0)) read_net(&r, &s);
     WaitForSingleObject(wake_ev, 300);
     ULONGLONG process_at = 0;
     bool dimms_read = false;
@@ -559,8 +588,8 @@ static DWORD WINAPI thread(void *arg)
             PdhCollectQueryData(r.qg);
             r.gpu_last = read_gpu(&r, InterlockedCompareExchange(&gpu_details, 0, 0) ? &s : NULL);
         }
-        if (held || InterlockedCompareExchange(&use_nv, 0, 0)) {
-            if (r.tick % 3 == 0 || !r.nv.attempted) nv_read(&r.nv, &s);
+        if (InterlockedCompareExchange(&use_nv, 0, 0)) {
+            if (r.tick % 4 == 0 || !r.nv.attempted) nv_read(&r.nv, &s);
         } else {
             s.gpu_celsius = -1;
             s.vram_total = s.vram_used = 0;
@@ -568,7 +597,8 @@ static DWORD WINAPI thread(void *arg)
         r.tick++;
         s.pct[STAT_GPU] = r.gpu ? (gpu_shown ? r.gpu_last : s.pct[STAT_GPU]) : -1.f;
         s.pct[STAT_DISK] = read_disk(&r);
-        read_net(&r, &s);
+        if (held || InterlockedCompareExchange(&use_net, 0, 0)) read_net(&r, &s);
+        else { s.net_down = s.net_up = 0.0; s.net_valid = false; }
         for (int k = 0; k < STAT_COUNT; k++) HISTORY_PUSH(s.hist[k], s.pct[k] < 0.f ? 0.f : s.pct[k]);
         HISTORY_PUSH(s.net_hist_down, s.net_down);
         HISTORY_PUSH(s.net_hist_up, s.net_up);
@@ -598,10 +628,11 @@ static void update(void)
     }
 }
 
-void stats_want(bool on, bool gpu, bool nv_telemetry, int interval_ms)
+void stats_want(bool on, bool gpu, bool net, bool nv_telemetry, int interval_ms)
 {
     LONG ms = interval_ms >= 500 && interval_ms <= 5000 ? interval_ms : 1000;
     bool changed = InterlockedExchange(&use_gpu, gpu ? 1 : 0) != (gpu ? 1 : 0);
+    changed |= InterlockedExchange(&use_net, net ? 1 : 0) != (net ? 1 : 0);
     changed |= InterlockedExchange(&use_nv, nv_telemetry ? 1 : 0) != (nv_telemetry ? 1 : 0);
     changed |= InterlockedExchange(&interval, ms) != ms;
     changed |= InterlockedExchange(&want, on ? 1 : 0) != (on ? 1 : 0);

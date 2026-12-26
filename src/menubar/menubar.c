@@ -363,7 +363,7 @@ static HMENU app_menu(void)
 enum { USAGE_PCT = 1, USAGE_AMOUNT = 2, USAGE_BAR = 4, USAGE_METER = 8, USAGE_GRAPH = 16 };
 enum { ST_NETWORK = STAT_COUNT };
 
-static bool gpu_temp_on(int kind) { return kind == STAT_GPU && cfg()->st_gpu_temp; }
+static bool gpu_temp_on(int kind) { return kind == STAT_GPU && cfg()->st_gpu_temp && stats_has_nv(); }
 
 static int usage_style(int kind)
 {
@@ -962,7 +962,7 @@ static void rebuild(void)
     if (cfg()->st_menubar) {
         if (cfg()->st_net) add(EL_STATS, L"", true, ST_NETWORK, false);
         if (cfg()->st_disk) add(EL_STATS, L"", true, STAT_DISK, false);
-        if (cfg()->st_gpu || cfg()->st_gpu_temp) add(EL_STATS, L"", true, STAT_GPU, false);
+        if (cfg()->st_gpu || (cfg()->st_gpu_temp && stats_has_nv())) add(EL_STATS, L"", true, STAT_GPU, false);
         if (cfg()->st_ram) add(EL_STATS, L"", true, STAT_RAM, false);
         if (cfg()->st_cpu) add(EL_STATS, L"", true, STAT_CPU, false);
     }
@@ -978,8 +978,9 @@ static void rebuild(void)
     if (cfg()->mb_ai_usage && b.ai.count) {
         int64_t now = ai_usage_now();
         for (int i = b.ai.count-1; i >= 0; i--)
-            if ((!cfg()->mb_ai_provider || i == cfg()->mb_ai_provider - 1) &&
-                ai_usage_provider_visible(&b.ai.provider[i], now)) add(EL_AI_USAGE, L"", true, i, false);
+            if (ai_usage_provider_visible(&b.ai.provider[i],
+                                          i >= AI_BUILTIN_PROVIDERS || cfg()->mb_ai_providers[i], now))
+                add(EL_AI_USAGE, L"", true, i, false);
     }
 
     float s = b.s, gap = bar_gap();
@@ -2488,7 +2489,8 @@ static void stats_context_menu(int index)
         AppendMenuW(net, MF_STRING | (cfg()->st_net_mode ? MF_CHECKED : 0), 4101, L"Adapter totals");
         AppendMenuW(menu, MF_POPUP, (UINT_PTR)net, L"Network");
     }
-    AppendMenuW(menu, MF_STRING | (cfg()->st_gpu_temp ? MF_CHECKED : 0), 4102, L"GPU temperature (NVIDIA)");
+    if (stats_has_nv())
+        AppendMenuW(menu, MF_STRING | (cfg()->st_gpu_temp ? MF_CHECKED : 0), 4102, L"GPU temperature (NVIDIA)");
     AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
     AppendMenuW(menu, MF_STRING, 4103, L"Usage Settings\x2026");
     MenuOpts opts = {0};
@@ -3135,6 +3137,14 @@ void menubar_background_changed(void)
 {
     if (!b.shown || !captured_style(app_surface_style(cfg()->mb_style))) return;
     b.need_capture = true;
+}
+
+UINT menubar_glass_poll(UINT base, ULONGLONG now)
+{
+    if (!b.shown || app.fullscreen || !captured_style(app_surface_style(cfg()->mb_style)) ||
+        popup_covers(b.hwnd) || (hiding() && b.reveal <= 0.01f)) return 0;
+    if (glass_due(&b.glass, base, now)) b.need_capture = true;
+    return glass_period_for(&b.glass, base);
 }
 
 void menubar_theme_changed(void)

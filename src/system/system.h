@@ -129,7 +129,8 @@ typedef struct Stats {
     wchar_t cpu_name[96], gpu_name[96];
 } Stats;
 
-void stats_want(bool on, bool gpu, bool nv_telemetry, int interval_ms);
+bool stats_has_nv(void);
+void stats_want(bool on, bool gpu, bool net, bool nv_telemetry, int interval_ms);
 void stats_cpu_details(bool on);
 void stats_gpu_details(bool on);
 void stats_disk_details(bool on);

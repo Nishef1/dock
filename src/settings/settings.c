@@ -639,6 +639,7 @@ static float draw_settings_box(float bx, float y, float bw, int part, const wcha
     for (int i = 0; i < kSettingCount && n < 64; i++) {
         const Setting *s = &kSettings[i];
         if (!setting_applies(&app.cfg, s)) continue;
+        if (!stats_has_nv() && (s->offset == offsetof(Config, st_gpu_temp) || s->offset == offsetof(Config, st_color[5]))) continue;
         if (s->group == group && (part < 0 || settings_section(s->section, s->key, group == GROUP_WEATHER) == part) &&
             (!searching || settings_match(w.query, s->title, search_group, s->key))) rows[n++] = i;
     }
