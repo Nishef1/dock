@@ -42,7 +42,7 @@ static bool test_settings(const wchar_t *path)
     CHECK(fclose(f) == 0);
     CHECK(config_load(path, &cfg, apps, &n, 4) && n == 3 && apps[1].separator);
     CHECK(cfg.sr_windows_key);
-    CHECK(!cfg.sr_quicklook);
+    CHECK(!cfg.sr_quicklook && !cfg.follow_pointer);
     CHECK(config_set(path, "search", "windows_key", L"0"));
     CHECK(config_load(path, &cfg, apps, &n, 4) && cfg.sr_windows_key);
     CHECK(config_set(path, "search", "launcher_windows_key", L"0"));

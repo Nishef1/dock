@@ -38,6 +38,7 @@ bool  animate(float *v, float *vel, float target, float dt, float duration, bool
 
 int   display_list(wchar_t (*names)[CCHDEVICENAME], int cap);
 void  display_select(const wchar_t *name);
+void  display_follow(POINT pt);
 bool  display_selected_available(void);
 
 bool  is_fullscreen_window(HWND h);

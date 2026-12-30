@@ -17,8 +17,10 @@ src/
   app/        main.c        entry point, message loop, frame pacing, config file watch,
                             event hooks, single instance, shared App state (app.h)
               tray.[ch]     the usage icon in the notification area
-              edges.[ch]    hot corners and revealing the hidden menu bar (a low-level
-                            mouse hook, installed only when one of them is in use)
+              edges.[ch]    hot corners on every monitor, revealing the hidden menu bar
+                            and moving the dock to another display (a 32 ms pointer
+                            sample that runs only when one of them is in use); the
+                            geometry is in edges_model.h
               keys.[ch]     the only keyboard watch: Windows key, volume keys and
                             layout switches, from one low-level hook on its own
                             thread. Do not add raw keyboard input: Windows then
@@ -85,11 +87,16 @@ src/
               folders.c     shell: folders, Recycle Bin
   dock/       dock.[ch]     layout, magnification, positions, drag and drop, stacks,
                             menus, bounce, badges, auto-hide, app bar
+              drop_target.[ch] the OLE drop target that reports hovering files, so an
+                            icon can spring open during a drag
               preview.[ch]  live window thumbnails above a hovered icon (DWM thumbnails)
   launchpad/  launchpad.[ch] the full-screen app grid: lists shell:AppsFolder and the
                             chosen folders on a worker thread, search and pages
   menubar/    menubar.[ch]  the top bar: layout, the front app and its menus, status
                             items, auto-hide
+              app_menus.[ch] top-level menus of apps without a classic menu, read
+                            through UI Automation on an on-demand worker
+              layouts.[ch]  saved window layouts, kept in layouts.ini
               panels.[ch]   the panels behind the bar items: Control Center, Network,
                             sound, Bluetooth, battery, keyboard, weather, calendar,
                             Activity
@@ -98,8 +105,10 @@ src/
   search/     index.[ch]    Dock's own file index: a background scan, a cache file,
                             live updates (ReadDirectoryChangesW) and fuzzy queries (fzy)
               spotlight.[ch] the search window: apps from Launchpad, files from the index
-              calculator.h  arithmetic and unit conversions for a typed query
-              quicklook.[ch] the file preview popup
+              calculator.h  arithmetic, percentages, functions, number bases and unit
+                            conversions for a typed query
+              quicklook.[ch] the file preview popup; its text and key rules are in
+                            quicklook_model.h
   settings/   settings.[ch] the settings window, drawn macOS-style with ui/ and built
                             from the schema
 ci/smoke-test.ps1           runs the exe on the CI desktop, opens every panel and takes
@@ -177,7 +186,12 @@ docs/                       this file and DEPENDENCIES.md
   once its window is gone, so a save prompt keeps it listed. The
   switcher frees its thumbnails, icons and surfaces as soon as it closes. Windows
   run as administrator keep the Windows switcher, because Windows does not give
-  their keys to Dock's hook.
+  their keys to Dock's hook. `alt_tab_mode = apps` groups windows by app and
+  the down arrow shows one app's windows; Alt+backtick, matched by scan code so it
+  works on every layout, cycles the front app's windows.
+- **Minimized windows.** `minimized_windows` adds a dock tile for each minimized
+  window beside the Recycle Bin. A tile shows the DWM thumbnail while Windows still
+  holds the window's picture and the app icon otherwise.
 - **One on-screen indicator.** Volume, keyboard layout, brightness, Caps Lock and
   media keys all use `ui/volume_hud.c`, drawn on the shared popup glass and sprung
   in from its current size. Brightness comes from a power-setting notification, so
@@ -187,13 +201,33 @@ docs/                       this file and DEPENDENCIES.md
 - **Window layouts.** The `Window` menu places windows from the monitor work area
   with `apps_place()`, which allows for the invisible resize border and leaves a
   window that cannot resize at its size. The rectangles are pure functions in
-  `menubar/window_layout.h`. The menu also lists minimized windows.
+  `menubar/window_layout.h`. The menu also lists minimized windows. Saved layouts
+  hold up to five snapshots; a window is matched by program and by a hash of its
+  title, so titles are not written to disk. Restoring never starts an app.
+- **Menus of modern apps.** When `GetMenu()` finds nothing, `menubar/app_menus.c`
+  walks the front window's UI Automation tree with limits on time, elements and each
+  call, and caches the titles per window. Choosing one opens the app's own menu in
+  its window. Chromium and Firefox windows are skipped, because any UI Automation
+  client makes them build a full accessibility tree. Those apps, and any app
+  without a readable menu bar, keep the generic menus.
+- **Full-screen suspension.** While `app.fullscreen` is set, `check_fullscreen()`
+  stops the glass, clock, AI usage, Recycle Bin and pointer timers and the usage
+  readings, and `index_pause()` holds the index scan and its change watchers. Leaving
+  full screen restarts them; if Windows dropped file changes meanwhile, the watcher
+  asks for a new scan.
+- **Displays.** `follow_pointer` moves the dock and menu bar when the pointer rests on
+  the dock's edge of another monitor; there is only ever one dock window. Control
+  Center reads the brightness of further monitors over DDC/CI on a worker when it
+  opens.
 - **Launcher answers.** Arithmetic and unit conversions are evaluated from the query
   as it is typed, with no background work. Rows whose path starts with `dock://` are
   Dock commands; they run after the launcher has closed, and emptying the Recycle
   Bin keeps the Windows confirmation. Quick Look opens with `Space` once the arrow
   keys have picked a file, or with `Ctrl+Y`, so `Space` still types otherwise. Its
-  picture comes from the shell thumbnail and is freed when it closes.
+  picture comes from the shell thumbnail and is freed when it closes. With
+  `global_quicklook` on, the keyboard hook also takes `Space` while a File Explorer or
+  desktop file list has focus, but not within a second of typing, and gives it back
+  when nothing is selected.
 - **Sound sessions and icon styles.** The Sound panel reads per-app audio sessions
   only while it is open, at most once a second and never during a slider drag. The
   Dark and Tinted icon styles recolour the loaded artwork into the tile that

@@ -47,5 +47,22 @@ int main(void)
     RECT empty = { 0, 0, 0, 0 };
     CHECK(same(window_layout_transfer(half, empty, to), 1000, 0, 3000, 1600));
 
+    SavedWindow note = { { -20, 10, 500, 400 }, SAVED_MAXIMIZED, saved_title(L"Notes"), L"C:\\Apps, Tools\\note.exe" };
+    SavedWindow read = {0};
+    wchar_t line[SAVED_LINE];
+    saved_window_write(&note, line);
+    CHECK(saved_window_read(line, &read));
+    CHECK(same(read.bounds, -20, 10, 500, 400) && read.state == SAVED_MAXIMIZED && read.title == note.title);
+    CHECK(!wcscmp(read.exe, note.exe));
+    CHECK(!saved_window_read(L"1,2,3", &read));
+    CHECK(!saved_window_read(L"10,10,5,5,0,1,C:\\a.exe", &read));
+    CHECK(!saved_window_read(L"1,2,3,4,9,1,C:\\a.exe", &read));
+
+    SavedWindow saved[3] = { { .title = 1, .exe = L"a.exe" }, { .title = 2, .exe = L"a.exe" }, { .title = 3, .exe = L"b.exe" } };
+    SavedWindow open[3] = { { .title = 2, .exe = L"A.EXE" }, { .title = 9, .exe = L"a.exe" }, { .title = 3, .exe = L"c.exe" } };
+    int pair[SAVED_WINDOWS];
+    saved_windows_pair(saved, 3, open, 3, pair);
+    CHECK(pair[0] == 1 && pair[1] == 0 && pair[2] == -1);
+
     return failures ? 1 : 0;
 }

@@ -54,6 +54,8 @@ static struct {
     ULONGLONG  apps_at;
     float      bright;
     bool       have_bright, dark;
+    DisplayLevel displays[DISPLAY_LEVELS];
+    int        ndisplays;
     float      warm;
     bool first_read_pending, stats_on;
     WifiNet    nets[32];
@@ -99,6 +101,7 @@ static void read_system(void)
     if (view == PANEL_CONTROL) {
         battery_read(&S.bat);
         S.have_bright = display_brightness(&S.bright);
+        S.ndisplays = display_levels(S.displays);
         S.dark = dark_mode();
         S.have_mic = audio_mic_get(&S.mic_mute);
     }
@@ -712,7 +715,7 @@ static void draw_display_controls(Popup *p, Ui *u, float *y, float W)
 #define PX(v) (ox + (v) * s)
 #define PY(v) (oy + (v) * s)
     bool warm = night_shift() > 0.f;
-    float height = 36.f + (S.have_bright ? 30.f : 0.f) + (warm ? 30.f : 0.f);
+    float height = 36.f + (S.have_bright ? 30.f : 0.f) + (float)S.ndisplays * 46.f + (warm ? 30.f : 0.f);
     ui_card(u, PX(12), PY(*y), (W - 24.f) * s, height * s);
     ui_draw_text(u->c, L"Dock theme", PX(26), PY(*y + 18.f), (int)lroundf(12.5f * s), FW_SEMIBOLD, u->th.text, UI_LEFT, 0.f);
     static const wchar_t *const themes[] = { L"Auto", L"Light", L"Dark" };
@@ -739,6 +742,16 @@ static void draw_display_controls(Popup *p, Ui *u, float *y, float W)
         sun.a *= 0.45f + shown * 0.55f;
         ui_draw_glyph(u->c, GL_BRIGHTNESS, PX(35.f), PY(sy + 11.f), (int)lroundf((14.f + shown * 5.f) * s), sun);
         draw_level_percent(u, PX(W - 24.f), PY(sy + 11.f), S.bright);
+        sy += 30.f;
+    }
+    for (int i = 0; i < S.ndisplays; i++) {
+        DisplayLevel *display = &S.displays[i];
+        ui_draw_text(u->c, display->name, PX(26.f), PY(sy + 8.f), (int)lroundf(11.f * s), FW_NORMAL, u->th.text2,
+                     UI_LEFT, (W - 52.f) * s);
+        sy += 16.f;
+        ui_draw_glyph(u->c, GL_MONITOR, PX(35.f), PY(sy + 11.f), (int)lroundf(15.f * s), u->th.text);
+        if (ui_slider(u, 440 + i, sx, PY(sy), sw, sh, NULL, &display->level)) display_set_level(i, display->level);
+        draw_level_percent(u, PX(W - 24.f), PY(sy + 11.f), display->level);
         sy += 30.f;
     }
     if (warm) {
@@ -2335,6 +2348,7 @@ int panel_show(int which, const PanelHost *h)
     go(which);
     S.sound_at.QuadPart = S.brightness_at.QuadPart = 0;
     if (which == PANEL_WIFI) wifi_scan();
+    if (which == PANEL_CONTROL) display_levels_refresh();
     if (which == PANEL_CONTROL || which == PANEL_BLUETOOTH) radio_refresh();
     if (!S.read_at) read_system();
     if (which == PANEL_WEATHER && config_has_place(cfg())) {

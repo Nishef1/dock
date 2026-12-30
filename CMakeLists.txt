@@ -138,6 +138,8 @@ set(DOCK_SOURCES
   src/dock/drop_target.c
   src/app/edges.c
   src/app/keys.c
+  src/menubar/app_menus.c
+  src/menubar/layouts.c
   src/menubar/menubar.c
   src/menubar/panels.c
   src/launchpad/launchpad.c
@@ -248,6 +250,10 @@ if(BUILD_TESTING)
   add_executable(calculator-test ci/calculator-test.c)
   target_include_directories(calculator-test PRIVATE src)
   add_test(NAME calculator COMMAND calculator-test)
+  add_executable(edges-test ci/edges-test.c)
+  target_include_directories(edges-test PRIVATE src)
+  target_link_libraries(edges-test PRIVATE user32)
+  add_test(NAME edges COMMAND edges-test)
   add_executable(quicklook-test ci/quicklook-test.c)
   target_include_directories(quicklook-test PRIVATE src)
   add_test(NAME quicklook COMMAND quicklook-test)

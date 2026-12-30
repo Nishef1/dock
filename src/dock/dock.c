@@ -2976,12 +2976,17 @@ void dock_fullscreen_changed(void)
 {
     if (app.fullscreen) {
         d.edge_hover = false;
+        KillTimer(d.hwnd, TIMER_BIN_POLL);
         ShowWindow(d.hwnd, SW_HIDE);
         place_backdrop(0, 0, 0, 0, false);
     } else {
         ShowWindow(d.hwnd, SW_SHOWNOACTIVATE);
         d.need_capture = true;
         d.dirty = true;
+        if (d.bin_wanted) {
+            SetTimer(d.hwnd, TIMER_BIN_POLL, BIN_POLL_MS, NULL);
+            schedule_bin_query();
+        }
         dock_edge_update();
     }
 }

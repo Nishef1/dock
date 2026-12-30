@@ -43,6 +43,7 @@ bool app_startup_enabled(void);
 void app_set_startup(bool on);
 
 bool app_owns(HWND h);
+void app_displays_changed(void);
 void app_frame_now(void);
 void app_frame_submission(HWND window, bool submitted);
 bool app_busy(void);

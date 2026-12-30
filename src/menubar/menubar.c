@@ -20,6 +20,8 @@
 #include "render/icon_source.h"
 #include "shell/shell.h"
 #include "window_layout.h"
+#include "app_menus.h"
+#include "layouts.h"
 #include "shell/workspace_policy.h"
 #include "system/system.h"
 #include "system/tray_mirror.h"
@@ -42,6 +44,7 @@
 #define WM_APP_SCALE    (WM_APP + 4)
 #define WM_APP_WORKSPACE (WM_APP + 5)
 #define WM_APP_VOLUME (WM_APP + 6)
+#define WM_APP_MENUS (WM_APP + 7)
 #define TIMER_TICK    1
 #define TIMER_WEATHER 2
 #define WEATHER_EVERY (15u * 60u * 1000u)
@@ -94,6 +97,7 @@ enum {
     ID_APP_WINDOW = 1000,
     ID_LAYOUT = 1200, ID_ARRANGE = 1220, ID_NEXT_DISPLAY = 1230, ID_SHOW_DESKTOP, ID_TASK_VIEW,
     ID_MINIMIZED = 1300,
+    ID_LAYOUTS_SAVE = 1400, ID_LAYOUTS_FORGET, ID_LAYOUTS = 1410,
     ID_GENERIC = 2000
 };
 
@@ -369,6 +373,8 @@ static void clean_menu_text(const wchar_t *raw, wchar_t *clean, int cap)
     }
     clean[k] = 0;
 }
+
+enum { REAL_MENU = 1000 };
 
 static HMENU app_menu(void)
 {
@@ -950,7 +956,13 @@ static void rebuild(void)
     }
     if (!menu && cfg()->mb_app_menus && b.fg && !window_is_desktop(b.fg)) {
         static const wchar_t *generic[4] = { L"File", L"Edit", L"View", L"Window" };
-        for (int i = 0; i < 4; i++) add(EL_MENU, generic[i], false, -1 - i, false);
+        AppMenus real;
+        bool found = app_menus_read(b.fg, &real), window = false;
+        for (int i = 0; found && i < real.count; i++) {
+            window = window || !wcscmp(real.title[i], generic[3]);
+            add(EL_MENU, real.title[i], false, REAL_MENU + i, false);
+        }
+        for (int i = found ? 3 : 0; i < 4 && !window; i++) add(EL_MENU, generic[i], false, -1 - i, false);
     }
 
     add(EL_NOTICE, GL_BELL, true, 0, true);
@@ -1302,6 +1314,7 @@ static void refresh_facts(bool force)
 
 static void schedule_tick(void)
 {
+    if (app.fullscreen) return;
     SYSTEMTIME st;
     GetLocalTime(&st);
     SetTimer(b.hwnd, TIMER_TICK, 1000u - st.wMilliseconds + 5u, NULL);
@@ -2291,6 +2304,20 @@ static int arrangeable(HWND target, HWND out[ARRANGE_MAX])
     return count;
 }
 
+static HMENU layouts_menu(void)
+{
+    wchar_t label[LAYOUTS_MAX][LAYOUT_LABEL];
+    int slot[LAYOUTS_MAX], n = layouts_list(label, slot);
+    HMENU m = CreatePopupMenu();
+    add_item(m, 0, ID_LAYOUTS_SAVE, L"Save Current Layout");
+    if (!n) return m;
+    AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+    for (int i = 0; i < n; i++) add_item(m, 0, ID_LAYOUTS + slot[i], label[i]);
+    AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+    add_item(m, 0, ID_LAYOUTS_FORGET, L"Forget Saved Layouts");
+    return m;
+}
+
 static HMENU window_menu(HWND target)
 {
     HWND others[ARRANGE_MAX];
@@ -2318,6 +2345,7 @@ static HMENU window_menu(HWND target)
     add_item(arrange, several, ID_ARRANGE + ARRANGE_THIRDS, L"Three Columns");
     add_item(arrange, several, ID_ARRANGE + ARRANGE_SIDE, L"One Large and Two Small");
     AppendMenuW(m, MF_POPUP | several, (UINT_PTR)arrange, L"Arrange Windows");
+    AppendMenuW(m, MF_POPUP, (UINT_PTR)layouts_menu(), L"Saved Layouts");
     if (GetSystemMetrics(SM_CMONITORS) > 1) {
         AppendMenuW(m, MF_SEPARATOR, 0, NULL);
         add_item(m, on, ID_NEXT_DISPLAY, L"Move to Next Display");
@@ -2493,6 +2521,8 @@ static void do_command(int cmd, HWND target)
     case ID_SHOW_DESKTOP: send_chord(VK_LWIN, 0, 'D'); break;
     case ID_TASK_VIEW:    send_chord(VK_LWIN, 0, VK_TAB); break;
     case ID_NEXT_DISPLAY: move_to_next_display(target); break;
+    case ID_LAYOUTS_SAVE: layouts_save(settings_hwnd()); break;
+    case ID_LAYOUTS_FORGET: layouts_forget(); break;
     case ID_CHROME_NEW: case ID_CHROME_PRIVATE: case ID_CHROME_DOWNLOADS:
         if (chrome_window(target)) {
             if (GetForegroundWindow() != target) apps_activate(target);
@@ -2509,6 +2539,7 @@ static void do_command(int cmd, HWND target)
         break;
     default:
         if (cmd >= ID_LAYOUT && cmd < ID_LAYOUT + LAYOUT_COUNT) layout_window(cmd - ID_LAYOUT, target);
+        else if (cmd >= ID_LAYOUTS && cmd < ID_LAYOUTS + LAYOUTS_MAX) layouts_restore(cmd - ID_LAYOUTS, settings_hwnd());
         else if (cmd >= ID_MINIMIZED && cmd < ID_MINIMIZED + MINIMIZED_MAX) {
             HWND window = minimized[cmd - ID_MINIMIZED];
             if (window && IsWindow(window)) apps_activate(window);
@@ -2599,7 +2630,12 @@ static int open_one(int i, HWND target)
         break;
     }
     case EL_MENU:
-        if (e->index >= 0) {
+        if (e->index >= REAL_MENU) {
+            if (target) {
+                apps_activate(target);
+                app_menus_expand(target, e->index - REAL_MENU);
+            }
+        } else if (e->index >= 0) {
             HMENU bar = target ? GetMenu(target) : NULL;
             HMENU sub = bar ? GetSubMenu(bar, e->index) : NULL;
             if (sub) {
@@ -3161,6 +3197,14 @@ static LRESULT CALLBACK bar_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             app_wake();
         }
         return 0;
+    case WM_APP_MENUS:
+        if (b.shown && (HWND)wp == b.fg) {
+            b.hot = -1;
+            b.log_layout = true;
+            rebuild();
+            app_wake();
+        }
+        return 0;
     case WM_NOTICE_SNAPSHOT:
         notice_snapshot_changed();
         if (b.shown) { b.dirty = true; app_wake(); }
@@ -3372,11 +3416,13 @@ void menubar_fullscreen_changed(void)
     tray_schedule();
     if (app.fullscreen) {
         workspace_request(NULL, false);
+        KillTimer(b.hwnd, TIMER_TICK);
+        KillTimer(b.hwnd, TIMER_AI_USAGE);
         ShowWindow(b.hwnd, SW_HIDE);
         ShowWindow(b.backdrop, SW_HIDE);
     } else {
         ShowWindow(b.hwnd, SW_SHOWNOACTIVATE);
-        place();
+        menubar_apply();
     }
 }
 
@@ -3396,6 +3442,8 @@ void menubar_foreground_changed(HWND fg)
         app_name_of(fg, exe, b.app_name, 128);
     }
     refresh_app_icon(exe);
+    if (b.shown && cfg()->mb_app_menus && !app.fullscreen && !window_is_desktop(fg) && !app_menu())
+        app_menus_request(fg, b.hwnd, WM_APP_MENUS);
     read_lang(b.lang, ARRAYSIZE(b.lang), b.country);
     if (b.shown) {
         b.log_layout = true;

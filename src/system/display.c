@@ -1,4 +1,5 @@
 #include "system.h"
+#include "core/platform.h"
 #include <math.h>
 #include <string.h>
 
@@ -24,11 +25,11 @@ enum { BR_UNKNOWN, BR_PROBING, BR_PANEL, BR_DDC, BR_NONE };
 static struct {
     LONG  mode;
     float level;
-    float want;
+    volatile float want;
     LONG  writer;
     GetSchemeFn get_scheme; ReadIdxFn read_ac, read_dc; WriteIdxFn write_ac, write_dc; SetSchemeFn set_scheme;
     NumPhysFn nphys; GetPhysFn getphys; DestroyPhysFn destroy; GetBrFn getbr; SetBrFn setbr;
-} br;
+} br = { .want = -1.f };
 
 static bool on_battery_power(void)
 {
@@ -60,11 +61,11 @@ static void panel_write(float v)
     LocalFree(scheme);
 }
 
-static int ddc_each(bool write, float v, float *read)
+static HMONITOR primary_monitor(void) { return MonitorFromPoint((POINT){0, 0}, MONITOR_DEFAULTTOPRIMARY); }
+
+static int ddc_each(HMONITOR mon, bool write, float v, float *read)
 {
     if (!br.nphys) return 0;
-    POINT o = {0, 0};
-    HMONITOR mon = MonitorFromPoint(o, MONITOR_DEFAULTTOPRIMARY);
     DWORD n = 0;
     if (!br.nphys(mon, &n) || n == 0 || n > 8) return 0;
     PhysMon pm[8];
@@ -113,7 +114,7 @@ static DWORD WINAPI probe_thread(void *arg)
     float v = 0.5f;
     LONG mode = BR_NONE;
     if (lid && panel_read(&v)) mode = BR_PANEL;
-    else if (ddc_each(false, 0, &v) > 0) mode = BR_DDC;
+    else if (ddc_each(primary_monitor(), false, 0, &v) > 0) mode = BR_DDC;
     br.level = v;
     InterlockedExchange(&br.mode, mode);
     system_changed();
@@ -132,17 +133,134 @@ bool display_brightness(float *v)
     return br.mode == BR_PANEL || br.mode == BR_DDC;
 }
 
+static struct {
+    SRWLOCK      lock;
+    DisplayLevel shown[DISPLAY_LEVELS];
+    HMONITOR     monitor[DISPLAY_LEVELS];
+    float        want[DISPLAY_LEVELS];
+    int          count;
+    LONG         reading;
+} others;
+
+static BOOL CALLBACK list_other(HMONITOR monitor, HDC dc, LPRECT rect, LPARAM data)
+{
+    (void)dc; (void)rect;
+    HMONITOR *found = (HMONITOR *)data;
+    if (br.mode == BR_DDC && monitor == primary_monitor()) return TRUE;
+    for (int i = 0; i < DISPLAY_LEVELS; i++)
+        if (!found[i]) { found[i] = monitor; return i + 1 < DISPLAY_LEVELS; }
+    return FALSE;
+}
+
+static void monitor_name(HMONITOR monitor, wchar_t out[DISPLAY_NAME])
+{
+    enum { PATHS = 16, MODES = 48 };
+    MONITORINFOEXW info = { .cbSize = sizeof info };
+    DISPLAYCONFIG_PATH_INFO paths[PATHS];
+    DISPLAYCONFIG_MODE_INFO modes[MODES];
+    UINT32 path_count = PATHS, mode_count = MODES;
+    wcscpy(out, L"Display");
+    if (!GetMonitorInfoW(monitor, (MONITORINFO *)&info) ||
+        QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &path_count, paths, &mode_count, modes, NULL) != ERROR_SUCCESS) return;
+    for (UINT32 i = 0; i < path_count; i++) {
+        DISPLAYCONFIG_SOURCE_DEVICE_NAME source = { .header = { DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, sizeof source,
+                                                    paths[i].sourceInfo.adapterId, paths[i].sourceInfo.id } };
+        DISPLAYCONFIG_TARGET_DEVICE_NAME target = { .header = { DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME, sizeof target,
+                                                    paths[i].targetInfo.adapterId, paths[i].targetInfo.id } };
+        if (DisplayConfigGetDeviceInfo(&source.header) != ERROR_SUCCESS || wcscmp(source.viewGdiDeviceName, info.szDevice))
+            continue;
+        if (DisplayConfigGetDeviceInfo(&target.header) == ERROR_SUCCESS && target.monitorFriendlyDeviceName[0])
+            wcsncpy(out, target.monitorFriendlyDeviceName, DISPLAY_NAME - 1);
+        return;
+    }
+}
+
+static DWORD WINAPI read_others(void *arg)
+{
+    (void)arg;
+    for (int i = 0; i < 60 && br.mode < BR_PANEL; i++) Sleep(50);
+    HMONITOR found[DISPLAY_LEVELS] = {0};
+    EnumDisplayMonitors(NULL, NULL, list_other, (LPARAM)found);
+    DisplayLevel levels[DISPLAY_LEVELS] = {0};
+    int count = 0;
+    for (int i = 0; i < DISPLAY_LEVELS && found[i]; i++) {
+        if (ddc_each(found[i], false, 0.f, &levels[count].level) <= 0) continue;
+        monitor_name(found[i], levels[count].name);
+        found[count++] = found[i];
+    }
+    AcquireSRWLockExclusive(&others.lock);
+    others.count = count;
+    for (int i = 0; i < count; i++) {
+        others.shown[i] = levels[i];
+        others.monitor[i] = found[i];
+        others.want[i] = -1.f;
+    }
+    ReleaseSRWLockExclusive(&others.lock);
+    trace("display: %d more monitors with brightness", count);
+    InterlockedExchange(&others.reading, 0);
+    system_changed();
+    return 0;
+}
+
+void display_levels_refresh(void)
+{
+    if (GetSystemMetrics(SM_CMONITORS) < 2) {
+        AcquireSRWLockExclusive(&others.lock);
+        others.count = 0;
+        ReleaseSRWLockExclusive(&others.lock);
+        return;
+    }
+    if (InterlockedCompareExchange(&others.reading, 1, 0) != 0) return;
+    display_brightness(NULL);
+    HANDLE t = CreateThread(NULL, 0, read_others, NULL, 0, NULL);
+    if (t) CloseHandle(t);
+    else InterlockedExchange(&others.reading, 0);
+}
+
+int display_levels(DisplayLevel out[DISPLAY_LEVELS])
+{
+    AcquireSRWLockShared(&others.lock);
+    int count = others.count;
+    memcpy(out, others.shown, sizeof others.shown);
+    ReleaseSRWLockShared(&others.lock);
+    return count;
+}
+
+static bool write_other(void)
+{
+    HMONITOR monitor = NULL;
+    float want = -1.f;
+    AcquireSRWLockExclusive(&others.lock);
+    for (int i = 0; i < others.count && !monitor; i++) {
+        if (others.want[i] < 0.f) continue;
+        monitor = others.monitor[i];
+        want = others.want[i];
+        others.want[i] = -1.f;
+    }
+    ReleaseSRWLockExclusive(&others.lock);
+    if (monitor) ddc_each(monitor, true, want, NULL);
+    return monitor != NULL;
+}
+
 static DWORD WINAPI ddc_writer(void *arg)
 {
     (void)arg;
     for (;;) {
         float w = br.want;
-        if (w < 0) break;
         br.want = -1.f;
-        ddc_each(true, w, NULL);
+        if (w >= 0.f) ddc_each(primary_monitor(), true, w, NULL);
+        if (!write_other() && w < 0.f) break;
     }
     InterlockedExchange(&br.writer, 0);
     return 0;
+}
+
+static void start_writer(void)
+{
+    if (InterlockedCompareExchange(&br.writer, 1, 0) != 0) return;
+    HANDLE t = CreateThread(NULL, 0, ddc_writer, NULL, 0, NULL);
+    if (t) CloseHandle(t);
+    else InterlockedExchange(&br.writer, 0);
 }
 
 void display_brightness_watch(HWND window)
@@ -172,12 +290,16 @@ void display_set_brightness(float v)
     if (br.mode == BR_PANEL) panel_write(v);
     else if (br.mode == BR_DDC) {
         br.want = v;
-        if (InterlockedCompareExchange(&br.writer, 1, 0) == 0) {
-            HANDLE t = CreateThread(NULL, 0, ddc_writer, NULL, 0, NULL);
-            if (t) CloseHandle(t);
-            else InterlockedExchange(&br.writer, 0);
-        }
+        start_writer();
     }
+}
+
+void display_set_level(int index, float v)
+{
+    AcquireSRWLockExclusive(&others.lock);
+    if (index >= 0 && index < others.count) others.shown[index].level = others.want[index] = clampf(v, 0.f, 1.f);
+    ReleaseSRWLockExclusive(&others.lock);
+    start_writer();
 }
 
 

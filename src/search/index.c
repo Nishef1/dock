@@ -49,7 +49,7 @@ static struct {
     HANDLE   watch[MAX_ROOTS], watch_thread[MAX_ROOTS];
     int      nwatch;
     CRITICAL_SECTION qlock;
-    HANDLE   qevent, qthread;
+    HANDLE   qevent, qthread, awake;
     wchar_t  want[128];
     wchar_t  done[128];
     wchar_t  selected[MAX_PATH];
@@ -394,6 +394,18 @@ static int to_utf8(const wchar_t *w, char *out, int cap)
     return n > 0 ? n - 1 : 0;
 }
 
+static void wait_awake(void)
+{
+    if (!X.stop && X.awake) WaitForSingleObject(X.awake, INFINITE);
+}
+
+void index_pause(bool pause)
+{
+    if (!X.awake || X.stop) return;
+    if (pause) ResetEvent(X.awake);
+    else SetEvent(X.awake);
+}
+
 static void scan_tree(Index *ix, int top, volatile LONG *stop)
 {
     int scap = 4096, sp = 0;
@@ -405,6 +417,7 @@ static void scan_tree(Index *ix, int top, volatile LONG *stop)
     WIN32_FIND_DATAW fd;
     int done = 0;
     while (sp && !*stop) {
+        if (ix != &X.ix) wait_awake();
         int d = stack[--sp];
         if (!node_path(ix, d, dir, MAX_PATH * 2 - 4)) continue;
         size_t dl = wcslen(dir);
@@ -582,6 +595,7 @@ static DWORD WINAPI watch_main(void *arg)
         if (!ReadDirectoryChangesW(h, buf, 64 * 1024, TRUE, FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME,
                                    &got, NULL, NULL))
             break;
+        wait_awake();
         if (X.stop) break;
         if (got == 0) { rescan_soon(); continue; }
         if (X.scanning) continue;
@@ -916,9 +930,11 @@ static bool start_index(void)
         InitializeCriticalSection(&g_walk);
         InitializeSRWLock(&X.lock);
         InitializeCriticalSection(&X.qlock);
+        X.awake = CreateEventW(NULL, TRUE, TRUE, NULL);
         g_walk_ok = true;
     }
     X.stop = 0;
+    index_pause(app.fullscreen);
     X.saved_for_release = 0;
     X.last_used = GetTickCount64();
     X.check_on_miss = 0;
@@ -978,6 +994,7 @@ void index_shutdown(void)
 {
     if (!X.started) return;
     InterlockedExchange(&X.stop, 1);
+    if (X.awake) SetEvent(X.awake);
     stop_watchers();
     if (X.qthread) {
         SetEvent(X.qevent);

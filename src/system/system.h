@@ -167,6 +167,14 @@ int  bt_devices(BtDevice *out, int cap);
 void bt_battery_request(void);
 
 
+enum { DISPLAY_LEVELS = 4, DISPLAY_NAME = 64 };
+typedef struct DisplayLevel {
+    wchar_t name[DISPLAY_NAME];
+    float   level;
+} DisplayLevel;
+void display_levels_refresh(void);
+int  display_levels(DisplayLevel out[DISPLAY_LEVELS]);
+void display_set_level(int index, float v);
 bool display_brightness(float *v);
 void display_set_brightness(float v);
 void display_brightness_watch(HWND window);

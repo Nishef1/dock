@@ -36,6 +36,7 @@ static inline bool search_matches_folder(const char *name, int stem, const char 
 void index_apply(void);
 void index_shutdown(void);
 bool index_release_idle(void);
+void index_pause(bool pause);
 
 int  index_count(bool *scanning);
 

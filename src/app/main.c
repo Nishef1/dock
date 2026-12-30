@@ -207,7 +207,7 @@ static void restart_glass_timer(void)
 {
     bool glass = app.cfg.style == STYLE_GLASS || app.cfg.style == STYLE_FROSTED ||
                  (app.cfg.mb_enabled && (app.cfg.mb_style == STYLE_GLASS || app.cfg.mb_style == STYLE_FROSTED));
-    if (app.transparency && glass && app.cfg.glass_refresh >= 50.f) {
+    if (app.transparency && glass && app.cfg.glass_refresh >= 50.f && !app.fullscreen) {
         m.glass_timer_ms = (UINT)app.cfg.glass_refresh;
         SetTimer(m.wnd, T_GLASS, m.glass_timer_ms, NULL);
     } else
@@ -216,7 +216,7 @@ static void restart_glass_timer(void)
 
 static void usage_apply(void)
 {
-    bool bar = app.cfg.mb_enabled && app.cfg.st_menubar;
+    bool bar = app.cfg.mb_enabled && app.cfg.st_menubar && !app.fullscreen;
     int mode = app.cfg.st_display[2];
     bool vram = app.cfg.st_gpu && (mode == 2 || mode == 3);
     bool has_nv = stats_has_nv();
@@ -681,9 +681,24 @@ static void check_fullscreen(void)
         app.fullscreen = fs;
         dock_fullscreen_changed();
         menubar_fullscreen_changed();
+        restart_glass_timer();
+        usage_apply();
+        index_pause(fs);
+        edges_apply();
+        trace("game mode: %s", fs ? "suspended" : "resumed");
         app_wake();
     }
     dock_foreground_changed(fg);
+}
+
+void app_displays_changed(void)
+{
+    preview_hide();
+    dock_apply(false);
+    menubar_apply();
+    edges_apply();
+    check_fullscreen();
+    settings_sync();
 }
 
 static void background_changed_soon(bool moving)
@@ -869,13 +884,8 @@ static LRESULT CALLBACK app_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     case WM_DISPLAYCHANGE:
         if (dock_hwnd()) {
-            preview_hide();
             display_select(app.cfg.monitor);
-            dock_apply(false);
-            menubar_apply();
-            edges_apply();
-            check_fullscreen();
-            settings_sync();
+            app_displays_changed();
         }
         return 0;
     case WM_SETTINGCHANGE: {

@@ -2,6 +2,9 @@
 #define DOCK_WINDOW_LAYOUT_H
 
 #include <windows.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <wchar.h>
 
 enum {
     LAYOUT_LEFT = 0, LAYOUT_RIGHT, LAYOUT_TOP, LAYOUT_BOTTOM, LAYOUT_FILL, LAYOUT_CENTER,
@@ -77,6 +80,54 @@ static inline RECT window_layout_transfer(RECT window, RECT from, RECT to)
     if (y < to.top) y = to.top;
     RECT moved = { x, y, x + w, y + h };
     return moved;
+}
+
+enum { SAVED_NORMAL = 0, SAVED_MAXIMIZED, SAVED_MINIMIZED };
+enum { SAVED_WINDOWS = 40, SAVED_LINE = MAX_PATH + 80 };
+
+typedef struct SavedWindow {
+    RECT     bounds;
+    int      state;
+    unsigned title;
+    wchar_t  exe[MAX_PATH];
+} SavedWindow;
+
+static inline unsigned saved_title(const wchar_t *text)
+{
+    unsigned hash = 2166136261u;
+    while (*text) hash = (hash ^ (unsigned)*text++) * 16777619u;
+    return hash;
+}
+
+static inline void saved_window_write(const SavedWindow *window, wchar_t line[SAVED_LINE])
+{
+    swprintf(line, SAVED_LINE, L"%ld,%ld,%ld,%ld,%d,%u,%ls", window->bounds.left, window->bounds.top,
+             window->bounds.right, window->bounds.bottom, window->state, window->title, window->exe);
+}
+
+static inline bool saved_window_read(const wchar_t *line, SavedWindow *out)
+{
+    int path = 0;
+    if (swscanf(line, L"%ld,%ld,%ld,%ld,%d,%u,%n", &out->bounds.left, &out->bounds.top, &out->bounds.right,
+                &out->bounds.bottom, &out->state, &out->title, &path) != 6 || !path || !line[path]) return false;
+    if (out->bounds.right <= out->bounds.left || out->bounds.bottom <= out->bounds.top || out->state < SAVED_NORMAL ||
+        out->state > SAVED_MINIMIZED || wcslen(line + path) >= MAX_PATH) return false;
+    wcscpy(out->exe, line + path);
+    return true;
+}
+
+static inline void saved_windows_pair(const SavedWindow *saved, int count, const SavedWindow *open, int windows,
+                                      int pair[SAVED_WINDOWS])
+{
+    bool taken[SAVED_WINDOWS] = {0};
+    for (int i = 0; i < count; i++) pair[i] = -1;
+    for (int exact = 1; exact >= 0; exact--)
+        for (int i = 0; i < count; i++)
+            for (int k = 0; k < windows && pair[i] < 0; k++)
+                if (!taken[k] && !_wcsicmp(saved[i].exe, open[k].exe) && (!exact || saved[i].title == open[k].title)) {
+                    taken[k] = true;
+                    pair[i] = k;
+                }
 }
 
 #endif

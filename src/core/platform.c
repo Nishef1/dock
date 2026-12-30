@@ -231,6 +231,8 @@ void display_select(const wchar_t *name)
     EnumDisplayMonitors(NULL, NULL, find_displays, (LPARAM)&q);
 }
 
+void display_follow(POINT pt) { selected_display = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST); }
+
 bool display_selected_available(void) { return selected_display != NULL; }
 
 static HMONITOR display_info(MONITORINFO *info)
