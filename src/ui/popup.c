@@ -23,6 +23,9 @@ typedef struct PopupFade {
     Canvas canvas;
     int from, last_alpha, x, y, drift_x, drift_y, last_x, last_y;
     float seconds, progress;
+    Canvas zoomed;
+    float shrink;
+    POINTFLOAT pivot;
     RECT home;
     LARGE_INTEGER last_tick;
     unsigned frames;
@@ -148,6 +151,48 @@ void popup_work_area(const RECT *anchor, RECT *work)
     *work = mi.rcMonitor;
 }
 
+bool popup_elastic(void) { return app.cfg.easing == EASE_FLUID && !system_reduces_motion(); }
+
+static bool zooms(const Popup *p)
+{
+    return popup_elastic() && !p->plain && !p->instant && !p->glide && p->place != POP_FULLSCREEN;
+}
+
+static float zoom_of(const Popup *p)
+{
+    return zooms(p) && p->t < 1.f ? 1.f - (1.f - motion_panel_elastic(p->t)) * 0.12f : 1.f;
+}
+
+static POINTFLOAT pivot_of(const Popup *p)
+{
+    float left = p->ox, top = p->oy, w = (float)p->cw - 2.f * p->ox, h = (float)p->ch - 2.f * p->oy;
+    switch (p->place) {
+    case POP_ABOVE:        return (POINTFLOAT){ left + w * 0.5f, top + h };
+    case POP_CENTER:       return (POINTFLOAT){ left + w * 0.5f, top + h * 0.5f };
+    case POP_BELOW_CENTER: return (POINTFLOAT){ left + w * 0.5f, top };
+    case POP_BELOW_RIGHT:
+    case POP_LEFT:         return (POINTFLOAT){ left + w, top };
+    default:               return (POINTFLOAT){ left, top };
+    }
+}
+
+static float alpha_span(const Popup *p)
+{
+    if (p->glide) return 0.6f;
+    if (zooms(p)) return 0.3f;
+    return p->place == POP_BELOW_CENTER ? 0.72f : 1.f;
+}
+
+static bool present_zoomed(Popup *p, int x, int y, int a, float zoom)
+{
+    POINTFLOAT pivot = pivot_of(p);
+    bool scaled = zoom != 1.f && canvas_zoom(&p->zoomed, &p->cv, zoom, pivot.x, pivot.y);
+    if (!scaled) canvas_free(&p->zoomed);
+    if (!canvas_present_alpha(scaled ? &p->zoomed : &p->cv, p->hwnd, x, y, a)) return false;
+    p->shown_zoom = scaled ? zoom : 1.f;
+    return true;
+}
+
 static float open_travel(const Popup *p)
 {
     if (p->plain || p->parent || system_reduces_motion()) return 0.f;
@@ -160,7 +205,7 @@ static void resume_from_fade(Popup *p)
     for (int i = g_nfade - 1; i >= 0; i--) {
         PopupFade *fade = &g_fade[i];
         if (fade->finished || !EqualRect(&fade->home, &home)) continue;
-        float share = p->place == POP_BELOW_CENTER ? 0.72f : 1.f;
+        float share = alpha_span(p);
         float resumed = motion_fade_resume((float)fade->last_alpha / 255.f) * share;
         p->t = fmaxf(p->t, resumed);
         fade->finished = true;
@@ -283,11 +328,13 @@ bool popup_open(Popup *p)
     p->appearance_version = g_appearance_version;
     p->capture_requested = false;
     p->shown_alpha = 0;
+    p->shown_zoom = 1.f;
     p->shown_at.x = p->shown_at.y = INT_MIN;
     memset(&p->ui, 0, sizeof p->ui);
     p->ui.mx = p->ui.my = -1e6f;
     layout(p);
-    if (p->place != POP_BELOW_CENTER && !p->plain && !p->first_glass && app.cfg.fast_popups && p->t < 1.f)
+    if (p->place != POP_BELOW_CENTER && !p->plain && !p->first_glass && app.cfg.fast_popups && p->t < 1.f &&
+        !zooms(p))
         p->t = 0.24f;
     resume_from_fade(p);
     DWORD ex = WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | (p->no_activate ? WS_EX_NOACTIVATE : 0);
@@ -359,7 +406,11 @@ void popup_close(Popup *p)
             }
             int before = g_nfade;
             popup_fade_out(p->hwnd, &p->cv, p->shown_alpha, popup_anim_seconds(), dx, dy);
-            if (g_nfade > before) g_fade[before].home = (RECT){ p->x, p->y, p->x + p->cw, p->y + p->ch };
+            if (g_nfade > before) {
+                g_fade[before].home = (RECT){ p->x, p->y, p->x + p->cw, p->y + p->ch };
+                g_fade[before].shrink = zooms(p) ? 0.1f : 0.f;
+                g_fade[before].pivot = pivot_of(p);
+            }
         }
         else if (p->switch_to >= 0 && p->shown_alpha > 0) {
             g_handoff.window = p->hwnd;
@@ -371,6 +422,7 @@ void popup_close(Popup *p)
     }
     p->hwnd = NULL;
     canvas_free(&p->cv);
+    canvas_free(&p->zoomed);
     glass_free(&p->glass);
     image_free(&p->body);
     image_free(&p->glass_from);
@@ -410,15 +462,14 @@ static void advance(Popup *p)
     if (!frequency.QuadPart) QueryPerformanceFrequency(&frequency);
     QueryPerformanceCounter(&now);
     double elapsed = (double)(now.QuadPart - p->opened_at.QuadPart) / (double)frequency.QuadPart;
-    float secs = popup_anim_seconds();
+    float secs = popup_anim_seconds() * (zooms(p) ? 1.8f : 1.f);
     p->t = secs <= 0.f ? 1.f : fminf(1.f, fmaxf(p->t, p->open_from + (float)(elapsed / secs)));
 }
 
 static void pose(Popup *p, int *x, int *y, int *alpha)
 {
-    bool island = p->place == POP_BELOW_CENTER;
     float e = p->plain || p->parent ? ease_out(p->t)
-            : app.cfg.easing == EASE_FLUID ? motion_panel_elastic(p->t) : motion_panel_progress(p->t);
+            : popup_elastic() && !p->glide ? motion_panel_elastic(p->t) : motion_panel_progress(p->t);
     float d = (1.f - e) * open_travel(p);
     int dx = 0, dy = 0;
     if (p->glide) dx = -(int)lroundf((1.f - e) * p->glide);
@@ -431,7 +482,7 @@ static void pose(Popup *p, int *x, int *y, int *alpha)
     }
     *x = p->x + dx;
     *y = p->y + dy;
-    *alpha = (int)lroundf(255.f * smooth_step(fminf(1.f, p->t / (p->glide ? 0.6f : island ? 0.72f : 1.f))));
+    *alpha = (int)lroundf(255.f * smooth_step(fminf(1.f, p->t / alpha_span(p))));
 }
 
 static void record_presentation(Popup *p, int x, int y, int a)
@@ -450,8 +501,14 @@ static void animate_frame(Popup *p)
 {
     int x, y, a;
     pose(p, &x, &y, &a);
-    if (x == p->shown_at.x && y == p->shown_at.y && a == p->shown_alpha) return;
-    if (a != p->shown_alpha) {
+    float zoom = zoom_of(p);
+    if (x == p->shown_at.x && y == p->shown_at.y && a == p->shown_alpha && zoom == p->shown_zoom) return;
+    if (zoom != 1.f || p->shown_zoom != 1.f) {
+        if (!present_zoomed(p, x, y, a, zoom)) {
+            p->dirty = true;
+            return;
+        }
+    } else if (a != p->shown_alpha) {
         if (!layered_pose(&p->cv, p->hwnd, x, y, a)) {
             p->dirty = true;
             return;
@@ -536,6 +593,7 @@ void popup_fade_tick(void)
                       (unsigned long long)(uintptr_t)fade->h, fade->frames, fade->last_alpha);
             DestroyWindow(fade->h);
             canvas_free(&fade->canvas);
+            canvas_free(&fade->zoomed);
             *fade = g_fade[--g_nfade];
             continue;
         }
@@ -548,7 +606,10 @@ void popup_fade_tick(void)
         int y = fade->y + (int)lroundf((float)fade->drift_y * travel);
         bool final = fade->progress >= 1.f;
         if (final || alpha != fade->last_alpha || x != fade->last_x || y != fade->last_y) {
-            bool submitted = layered_pose(&fade->canvas, fade->h, x, y, alpha);
+            bool scaled = fade->shrink > 0.f && canvas_zoom(&fade->zoomed, &fade->canvas,
+                                                          1.f - fade->shrink * travel, fade->pivot.x, fade->pivot.y);
+            bool submitted = scaled ? canvas_present_alpha(&fade->zoomed, fade->h, x, y, alpha)
+                                    : layered_pose(&fade->canvas, fade->h, x, y, alpha);
             app_frame_submission(fade->h, submitted);
             if (submitted) {
                 fade->last_alpha = alpha;
@@ -722,12 +783,13 @@ static void render(Popup *p)
     }
     int x, y, a;
     pose(p, &x, &y, &a);
-    if (partial && x == p->shown_at.x && y == p->shown_at.y) {
+    float zoom = zoom_of(p);
+    if (partial && x == p->shown_at.x && y == p->shown_at.y && zoom == 1.f && p->shown_zoom == 1.f) {
         bool ok = true;
         for (int i = 0; i < p->nclip && i < 4; i++) ok &= canvas_present_rect(&p->cv, p->hwnd, x, y, a, &p->clip[i]);
         app_frame_submission(p->hwnd, ok);
     } else {
-        bool ok = canvas_present_alpha(&p->cv, p->hwnd, x, y, a);
+        bool ok = present_zoomed(p, x, y, a, zoom);
         app_frame_submission(p->hwnd, ok);
         if (!ok) {
             p->dirty = true;

@@ -79,7 +79,7 @@ int main(void)
     assert(motion_panel_elastic(0.f) == 0.f && motion_panel_elastic(1.f) == 1.f);
     float peak = 0.f;
     for (int i = 0; i <= 100; i++) peak = fmaxf(peak, motion_panel_elastic(i / 100.f));
-    assert(peak > 1.02f && peak < 1.12f);
+    assert(peak > 1.15f && peak < 1.25f);
     for (int i = 0; i <= 10; i++) {
         float opacity = i / 10.f, t = motion_fade_resume(opacity);
         assert(fabsf(t * t * (3.f - 2.f * t) - opacity) < 0.001f);

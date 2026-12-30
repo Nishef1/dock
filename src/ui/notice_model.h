@@ -4,6 +4,7 @@
 #include <stdbool.h>
 #include <math.h>
 #include <string.h>
+#include "core/motion.h"
 
 typedef struct NoticePose { float opacity, shift; } NoticePose;
 typedef struct NoticePoint { int x, y; } NoticePoint;
@@ -49,12 +50,12 @@ static inline NoticePoint notice_offset(int position, int direction)
     }
 }
 
-static inline NoticePose notice_pose(float time, bool closing)
+static inline NoticePose notice_pose(float time, bool closing, bool elastic)
 {
     float t = time < 0.f ? 0.f : time > 1.f ? 1.f : time;
     float inv = 1.f - t;
     float opacity = closing ? 1.f - t*t : 1.f - inv*inv*inv;
-    return (NoticePose){opacity, 1.f - opacity};
+    return (NoticePose){opacity, elastic && !closing ? 1.f - motion_panel_elastic(t) : 1.f - opacity};
 }
 
 static inline uint32_t notice_new_volumes(uint32_t already_seen, uint32_t arrived, bool remote)

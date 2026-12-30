@@ -998,7 +998,7 @@ static NoticeRect notice_area(void)
 static void present(NoticeCard *card, bool redraw)
 {
     float time = card->seconds > 0.f ? card->elapsed / card->seconds : 1.f;
-    NoticePose pose = notice_pose(time, card->closing);
+    NoticePose pose = notice_pose(time, card->closing, popup_elastic());
     int travel = system_reduces_motion() ? 0 : (int)roundf(28.f * card->dpi * pose.shift);
     int x = card->x + card->movement.x * travel, y = card->y + card->movement.y * travel;
     int alpha = (int)roundf(255.f * pose.opacity);

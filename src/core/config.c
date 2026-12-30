@@ -61,7 +61,7 @@ const Setting kSettings[] = {
       "cosine|gaussian|linear", L"Smooth (macOS)|Gaussian|Linear", L"Wave shape", GROUP_MAGNIFY },
     { "dock", "magnify_speed",      NULL,            SET_FLOAT, OFF(magnify_speed),      600,  40,  1000, 10,  "ms", NULL, NULL, L"Magnification speed", GROUP_MAGNIFY },
     { "dock", "easing",             NULL,            SET_ENUM,  OFF(easing),             0,    0,    2,    1,  "",
-      "smooth|spring|fluid", L"Smooth|Spring (slight overshoot)|Fluid (elastic)", L"Motion", GROUP_MAGNIFY },
+      "smooth|spring|fluid", L"Smooth|Spring (slight overshoot)|Elastic", L"Animation style", GROUP_ANIM },
 
     { "dock", "zoom_trigger", NULL, SET_ENUM, OFF(zoom_trigger), 0, 0, 1, 1, "",
       "hover|click", L"Hover|Click", L"Zoom trigger", GROUP_MAGNIFY },
@@ -86,6 +86,7 @@ const Setting kSettings[] = {
     { "menubar", "enabled",         NULL,            SET_BOOL,  OFF(mb_enabled),         1,    0,    1,    1,  "",   NULL, NULL, L"Show the menu bar", GROUP_MENUBAR },
     { "menubar", "app_icon", NULL, SET_BOOL, OFF(mb_app_icon), 1, 0, 1, 1, "", NULL, NULL, L"App icon beside its name", GROUP_MENUBAR },
     { "menubar", "height",          NULL,            SET_FLOAT, OFF(mb_height),          30,   20,   48,   1,  "px", NULL, NULL, L"Height", GROUP_MENUBAR },
+    { "menubar", "top_margin", NULL, SET_FLOAT, OFF(mb_top), 0, 0, 32, 1, "px", NULL, NULL, L"Distance from the top of the screen", GROUP_MENUBAR },
     { "menubar", "style", NULL, SET_ENUM, OFF(mb_style), 0, 0, 5, 1, "",
       "glass|frosted|blur|acrylic|solid|clear", L"Liquid Glass|Frosted glass|Windows blur|Windows acrylic|Solid|Clear", L"Style", GROUP_MENUBAR },
     { "menubar", "shape", NULL, SET_ENUM, OFF(mb_shape), 0, 0, 1, 1, "",

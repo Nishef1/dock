@@ -1357,6 +1357,8 @@ static void draw_glass_surface(Canvas *c, int style, bool dark, float x, float y
     }
 }
 
+static float island_inset(void) { return roundf(3.f * b.s); }
+
 static void draw_glass_bands(Canvas *c, int style, bool dark[3])
 {
     if (cfg()->mb_shape) {
@@ -1375,7 +1377,7 @@ static void draw_glass_bands(Canvas *c, int style, bool dark[3])
         left[e->band] = fminf(left[e->band], e->x);
         right[e->band] = fmaxf(right[e->band], e->x + e->w);
     }
-    float s = b.s, y = roundf(3.f * s), h = (float)b.win_h - 2.f * y;
+    float s = b.s, y = island_inset(), h = (float)b.win_h - 2.f * y;
     float pad = fminf(4.f * s, bar_gap() * 0.34f);
     bool captured = bar_has_glass();
     for (int i = 0; i < 3; i++) {
@@ -1945,16 +1947,17 @@ static void appbar_set(bool on)
     if (!b.appbar) return;
     abd.uEdge = ABE_TOP;
     abd.rc = b.mon;
-    abd.rc.bottom = abd.rc.top + b.win_h;
+    int taken = b.win_y - b.mon.top + b.win_h - (cfg()->mb_shape ? 0 : (int)island_inset());
+    abd.rc.bottom = abd.rc.top + taken;
     SHAppBarMessage(ABM_QUERYPOS, &abd);
-    abd.rc.bottom = abd.rc.top + b.win_h;
+    abd.rc.bottom = abd.rc.top + taken;
     SHAppBarMessage(ABM_SETPOS, &abd);
 }
 
 static int current_y(void)
 {
-    if (!hiding()) return b.mon.top;
-    return b.mon.top - (int)lroundf((1.f - b.reveal) * (float)(b.win_h + 2));
+    if (!hiding()) return b.win_y;
+    return b.win_y - (int)lroundf((1.f - b.reveal) * (float)(b.win_y - b.mon.top + b.win_h + 2));
 }
 
 static void place_backdrop(void)
@@ -1971,7 +1974,7 @@ static void place(void)
     display_area(&b.mon, NULL);
     b.s = (float)win_dpi(b.hwnd) / 96.f;
     b.win_x = b.mon.left;
-    b.win_y = b.mon.top;
+    b.win_y = b.mon.top + (int)lroundf(cfg()->mb_top * b.s);
     b.win_w = b.mon.right - b.mon.left;
     int time_text = bar_text_size(EL_CLOCK), weight = FW_SEMIBOLD;
     font_render_style(&time_text, &weight);
@@ -2890,7 +2893,7 @@ static void hide_check(void)
     if (!hiding() || !b.reveal_want) { KillTimer(b.hwnd, TIMER_HIDE); return; }
     POINT pt;
     GetCursorPos(&pt);
-    bool over = pt.y <= b.mon.top + b.win_h + (int)(6.f * b.s) && pt.x >= b.mon.left && pt.x < b.mon.right;
+    bool over = pt.y <= b.win_y + b.win_h + (int)(6.f * b.s) && pt.x >= b.mon.left && pt.x < b.mon.right;
     if (over || popup_any_open() || b.open >= 0) return;
     b.reveal_want = false;
     KillTimer(b.hwnd, TIMER_HIDE);

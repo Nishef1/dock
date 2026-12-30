@@ -35,6 +35,7 @@ bool layered_pose(const Canvas *c, HWND hwnd, int x, int y, int alpha);
 float corner_length(float x, float y, bool smooth);
 float sd_rrect(float px, float py, float cx, float cy, float hw, float hh, float r);
 
+bool canvas_zoom(Canvas *into, const Canvas *from, float zoom, float pivot_x, float pivot_y);
 void blit_scaled(uint32_t *dst, int dw, int dh, const Image *src,
                  float x0, float y0, float size, float alpha, float brightness);
 

@@ -372,14 +372,14 @@ static int make_spans(int o0, int n, float start, float k, int srcn,
     return total;
 }
 
-void blit_scaled(uint32_t *dst, int dw, int dh, const Image *src,
-                 float x0, float y0, float size, float alpha, float bright)
+static void blit_box(uint32_t *dst, int dw, int dh, const Image *src,
+                     float x0, float y0, float width, float height, float alpha, float bright)
 {
-    if (!src || !src->px || size < 0.25f || alpha <= 0.002f) return;
-    float k = (float)src->w / size;
+    if (!src || !src->px || width < 0.25f || height < 0.25f || alpha <= 0.002f) return;
+    float k = (float)src->w / width, ky = (float)src->h / height;
 
-    int ox0 = (int)floorf(x0), ox1 = (int)ceilf(x0 + size);
-    int oy0 = (int)floorf(y0), oy1 = (int)ceilf(y0 + size);
+    int ox0 = (int)floorf(x0), ox1 = (int)ceilf(x0 + width);
+    int oy0 = (int)floorf(y0), oy1 = (int)ceilf(y0 + height);
     if (ox0 < 0) ox0 = 0;
     if (oy0 < 0) oy0 = 0;
     if (ox1 > dw) ox1 = dw;
@@ -387,7 +387,7 @@ void blit_scaled(uint32_t *dst, int dw, int dh, const Image *src,
     int ow = ox1 - ox0, oh = oy1 - oy0;
     if (ow <= 0 || oh <= 0) return;
 
-    int stride = (int)ceilf(k) + 2;
+    int stride = (int)ceilf(fmaxf(k, ky)) + 2;
     BlitScratch *scratch = scratch_for_blit();
     if (!scratch || !reserve_spans(scratch, (size_t)(ow + oh), (size_t)(ow + oh) * (size_t)stride))
         return;
@@ -397,7 +397,7 @@ void blit_scaled(uint32_t *dst, int dw, int dh, const Image *src,
     float *rw = scratch->span_w + (size_t)ow * (size_t)stride;
 
     make_spans(ox0, ow, x0, k, src->w, cs, cc, cw, stride);
-    make_spans(oy0, oh, y0, k, src->h, rs, rc, rw, stride);
+    make_spans(oy0, oh, y0, ky, src->h, rs, rc, rw, stride);
 
     int smin = src->h, smax = 0;
     for (int i = 0; i < oh; i++) {
@@ -451,6 +451,23 @@ void blit_scaled(uint32_t *dst, int dw, int dh, const Image *src,
             if (a > 0.01f) blend(&drow[j], r * cm, g * cm, b * cm, a * alpha);
         }
     }
+}
+
+void blit_scaled(uint32_t *dst, int dw, int dh, const Image *src,
+                 float x0, float y0, float size, float alpha, float bright)
+{
+    blit_box(dst, dw, dh, src, x0, y0, size, size, alpha, bright);
+}
+
+bool canvas_zoom(Canvas *into, const Canvas *from, float zoom, float pivot_x, float pivot_y)
+{
+    if (!from->px || !canvas_resize(into, from->w, from->h)) return false;
+    canvas_clear(into);
+    GdiFlush();
+    Image source = { from->w, from->h, from->px };
+    blit_box(into->px, into->w, into->h, &source, pivot_x * (1.f - zoom), pivot_y * (1.f - zoom),
+             (float)from->w * zoom, (float)from->h * zoom, 1.f, 1.f);
+    return true;
 }
 
 void canvas_image(Canvas *c, const Image *src, float x, float y, float size,

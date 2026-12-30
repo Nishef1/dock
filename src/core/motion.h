@@ -92,8 +92,8 @@ static inline float motion_panel_elastic(float time)
 {
     if (time <= 0.f) return 0.f;
     if (time >= 1.f) return 1.f;
-    float end = 1.f - expf(-6.f) * cosf(7.f);
-    return (1.f - expf(-6.f * time) * cosf(7.f * time)) / end;
+    float end = 1.f - expf(-5.f) * cosf(9.f);
+    return (1.f - expf(-5.f * time) * cosf(9.f * time)) / end;
 }
 
 static inline float motion_fade_resume(float opacity)

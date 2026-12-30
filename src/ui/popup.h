@@ -58,7 +58,8 @@ struct Popup {
     int       switch_to;
 
     HWND      hwnd;
-    Canvas    cv;
+    Canvas    cv, zoomed;
+    float     shown_zoom;
     Glass     glass;
     Image     body, glass_from, before_click;
     float     s;
@@ -86,6 +87,7 @@ void popup_invalidate(void);
 void popup_appearance_changed(void);
 void popup_crossfade_from_current(Popup *p);
 void popup_fade_out(HWND h, Canvas *canvas, int from_alpha, float seconds, int drift_x, int drift_y);
+bool popup_elastic(void);
 bool popup_fading(void);
 bool popup_moving(void);
 void popup_fade_tick(void);
