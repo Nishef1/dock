@@ -96,15 +96,25 @@ static inline float motion_panel_elastic(float time)
     return (1.f - expf(-5.f * time) * cosf(9.f * time)) / end;
 }
 
-static inline float motion_morph(float from, float to, float time, float lag, float reach)
+#define MOTION_MENU_SECONDS   0.42f
+#define MOTION_MENU_FREQUENCY 18.f
+#define MOTION_MENU_DAMPING   0.8f
+
+static inline float motion_spring_at(float seconds, float frequency, float damping)
 {
-    float eased = motion_panel_elastic(lag < 1.f ? (time - lag) / (1.f - lag) : 1.f);
-    float span = to - from;
-    if (eased > 1.f) {
-        float share = span != 0.f ? fminf(0.3f, reach / fabsf(span)) : 0.f;
-        eased = 1.f + (eased - 1.f) * share;
-    }
-    return from + span * eased;
+    float value = 0.f, velocity = 0.f;
+    if (seconds > 0.f) motion_spring(&value, &velocity, 1.f, seconds, frequency, damping, 0.f);
+    return value;
+}
+
+static inline float motion_slice(float at, float extent, float source, float corner)
+{
+    float edge = fminf(corner, extent * 0.5f);
+    float scale = edge > 0.f ? corner / edge : 1.f;
+    if (at < edge) return at * scale;
+    if (at > extent - edge) return source - (extent - at) * scale;
+    float span = extent - 2.f * edge;
+    return corner + (at - edge) * (span > 0.f ? (source - 2.f * corner) / span : 0.f);
 }
 
 static inline float motion_fade_resume(float opacity)

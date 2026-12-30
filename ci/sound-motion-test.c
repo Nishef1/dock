@@ -80,10 +80,14 @@ int main(void)
     float peak = 0.f;
     for (int i = 0; i <= 100; i++) peak = fmaxf(peak, motion_panel_elastic(i / 100.f));
     assert(peak > 1.15f && peak < 1.25f);
-    assert(motion_morph(30.f, 300.f, 0.f, 0.f, 60.f) == 30.f);
-    assert(motion_morph(30.f, 300.f, 1.f, 0.08f, 60.f) == 300.f);
-    assert(motion_morph(30.f, 300.f, 0.15f, 0.f, 60.f) > motion_morph(30.f, 300.f, 0.15f, 0.08f, 60.f));
-    for (int i = 0; i <= 100; i++) assert(motion_morph(30.f, 900.f, i / 100.f, 0.f, 60.f) < 914.f);
+    float crest = 0.f;
+    for (int i = 0; i <= 420; i++) crest = fmaxf(crest, motion_spring_at(i / 1000.f, MOTION_MENU_FREQUENCY, MOTION_MENU_DAMPING));
+    assert(motion_spring_at(0.f, MOTION_MENU_FREQUENCY, MOTION_MENU_DAMPING) == 0.f && crest > 1.01f && crest < 1.02f);
+    assert(fabsf(motion_spring_at(MOTION_MENU_SECONDS, MOTION_MENU_FREQUENCY, MOTION_MENU_DAMPING) - 1.f) < 0.01f);
+    assert(motion_slice(10.f, 300.f, 500.f, 40.f) == 10.f);
+    assert(motion_slice(290.f, 300.f, 500.f, 40.f) == 490.f);
+    assert(motion_slice(150.f, 300.f, 500.f, 40.f) == 250.f);
+    assert(motion_slice(30.f, 60.f, 500.f, 40.f) <= 40.f && motion_slice(60.f, 60.f, 500.f, 40.f) == 500.f);
     for (int i = 0; i <= 10; i++) {
         float opacity = i / 10.f, t = motion_fade_resume(opacity);
         assert(fabsf(t * t * (3.f - 2.f * t) - opacity) < 0.001f);

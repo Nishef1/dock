@@ -160,8 +160,9 @@ docs/                       this file and DEPENDENCIES.md
   and apps do not bounce. Reopening a menu that is still fading resumes from its
   current opacity.
 - **Elastic menus.** With the Elastic animation style, the default, `ui/popup.c`
-  grows a popup's finished surface out of the control that opened it, width
-  leading height, and draws it back on close, and
+  grows a popup's glass out of the control that opened it on a spring, keeping
+  its corners, while the content stays in place and fades in; closing draws the
+  glass back into the control, and
   notification banners overshoot their resting place. Popups that carry live DWM
   thumbnails are not scaled. The top bar reserves only as far as it draws.
 - **One window switcher.** The keyboard hook in `app/keys.c` takes Alt+Tab while

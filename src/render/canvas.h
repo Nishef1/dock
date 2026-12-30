@@ -37,7 +37,8 @@ float sd_rrect(float px, float py, float cx, float cy, float hw, float hh, float
 
 typedef struct CanvasBox { float x, y, w, h; } CanvasBox;
 
-bool canvas_place(Canvas *into, const Canvas *from, CanvasBox box);
+bool canvas_morph(Canvas *into, const Canvas *content, const Image *surface, CanvasBox panel,
+                  float margin_x, float margin_y, float radius, float reveal);
 void blit_scaled(uint32_t *dst, int dw, int dh, const Image *src,
                  float x0, float y0, float size, float alpha, float brightness);
 

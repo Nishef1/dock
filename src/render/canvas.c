@@ -1,3 +1,4 @@
+#include "core/motion.h"
 #include "canvas.h"
 #include "font.h"
 #include <math.h>
@@ -372,14 +373,14 @@ static int make_spans(int o0, int n, float start, float k, int srcn,
     return total;
 }
 
-static void blit_box(uint32_t *dst, int dw, int dh, const Image *src,
-                     float x0, float y0, float width, float height, float alpha, float bright)
+void blit_scaled(uint32_t *dst, int dw, int dh, const Image *src,
+                 float x0, float y0, float size, float alpha, float bright)
 {
-    if (!src || !src->px || width < 0.25f || height < 0.25f || alpha <= 0.002f) return;
-    float k = (float)src->w / width, ky = (float)src->h / height;
+    if (!src || !src->px || size < 0.25f || alpha <= 0.002f) return;
+    float k = (float)src->w / size;
 
-    int ox0 = (int)floorf(x0), ox1 = (int)ceilf(x0 + width);
-    int oy0 = (int)floorf(y0), oy1 = (int)ceilf(y0 + height);
+    int ox0 = (int)floorf(x0), ox1 = (int)ceilf(x0 + size);
+    int oy0 = (int)floorf(y0), oy1 = (int)ceilf(y0 + size);
     if (ox0 < 0) ox0 = 0;
     if (oy0 < 0) oy0 = 0;
     if (ox1 > dw) ox1 = dw;
@@ -387,7 +388,7 @@ static void blit_box(uint32_t *dst, int dw, int dh, const Image *src,
     int ow = ox1 - ox0, oh = oy1 - oy0;
     if (ow <= 0 || oh <= 0) return;
 
-    int stride = (int)ceilf(fmaxf(k, ky)) + 2;
+    int stride = (int)ceilf(k) + 2;
     BlitScratch *scratch = scratch_for_blit();
     if (!scratch || !reserve_spans(scratch, (size_t)(ow + oh), (size_t)(ow + oh) * (size_t)stride))
         return;
@@ -397,7 +398,7 @@ static void blit_box(uint32_t *dst, int dw, int dh, const Image *src,
     float *rw = scratch->span_w + (size_t)ow * (size_t)stride;
 
     make_spans(ox0, ow, x0, k, src->w, cs, cc, cw, stride);
-    make_spans(oy0, oh, y0, ky, src->h, rs, rc, rw, stride);
+    make_spans(oy0, oh, y0, k, src->h, rs, rc, rw, stride);
 
     int smin = src->h, smax = 0;
     for (int i = 0; i < oh; i++) {
@@ -453,19 +454,46 @@ static void blit_box(uint32_t *dst, int dw, int dh, const Image *src,
     }
 }
 
-void blit_scaled(uint32_t *dst, int dw, int dh, const Image *src,
-                 float x0, float y0, float size, float alpha, float bright)
+bool canvas_morph(Canvas *into, const Canvas *content, const Image *surface, CanvasBox panel,
+                  float margin_x, float margin_y, float radius, float reveal)
 {
-    blit_box(dst, dw, dh, src, x0, y0, size, size, alpha, bright);
-}
-
-bool canvas_place(Canvas *into, const Canvas *from, CanvasBox box)
-{
-    if (!from->px || !canvas_resize(into, from->w, from->h)) return false;
+    int w = content->w, h = content->h;
+    if (!content->px || !surface->px || surface->w != w || surface->h != h || !canvas_resize(into, w, h))
+        return false;
     canvas_clear(into);
     GdiFlush();
-    Image source = { from->w, from->h, from->px };
-    blit_box(into->px, into->w, into->h, &source, box.x, box.y, box.w, box.h, 1.f, 1.f);
+    float left = roundf(panel.x - margin_x), top = roundf(panel.y - margin_y);
+    float width = roundf(panel.w + 2.f * margin_x), height = roundf(panel.h + 2.f * margin_y);
+    float corner = fmaxf(margin_x, margin_y) + radius;
+    float cx = panel.x + panel.w * 0.5f, cy = panel.y + panel.h * 0.5f;
+    float round = fminf(radius, fminf(panel.w, panel.h) * 0.5f);
+    int x0 = left > 0.f ? (int)left : 0, x1 = (int)fminf(left + width, (float)w);
+    int y0 = top > 0.f ? (int)top : 0, y1 = (int)fminf(top + height, (float)h);
+    for (int y = y0; y < y1; y++) {
+        int sy = (int)motion_slice((float)y + 0.5f - top, height, (float)h, corner);
+        const uint32_t *from = surface->px + (size_t)(sy < 0 ? 0 : sy >= h ? h - 1 : sy) * (size_t)w;
+        for (int x = x0; x < x1; x++) {
+            size_t at = (size_t)y * (size_t)w + (size_t)x;
+            int sx = (int)motion_slice((float)x + 0.5f - left, width, (float)w, corner);
+            uint32_t out = from[sx < 0 ? 0 : sx >= w ? w - 1 : sx];
+            uint32_t ink = content->px[at], plain = surface->px[at];
+            if (ink != plain && reveal > 0.f) {
+                float cover = 0.5f - sd_rrect((float)x + 0.5f, (float)y + 0.5f, cx, cy,
+                                              panel.w * 0.5f, panel.h * 0.5f, round);
+                float share = reveal * fminf(1.f, fmaxf(0.f, cover));
+                uint32_t mixed = 0;
+                for (int shift = 24; shift >= 0; shift -= 8) {
+                    int value = (int)((out >> shift) & 255u) +
+                                (int)((float)((int)((ink >> shift) & 255u) - (int)((plain >> shift) & 255u)) * share);
+                    int ceiling = shift == 24 ? 255 : (int)(mixed >> 24);
+                    value = value < 0 ? 0 : value > ceiling ? ceiling : value;
+                    mixed |= (uint32_t)value << shift;
+                }
+                out = mixed;
+            }
+            into->px[at] = out;
+        }
+    }
     return true;
 }
 

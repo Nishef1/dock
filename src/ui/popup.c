@@ -25,7 +25,10 @@ typedef struct PopupFade {
     float seconds, progress;
     Canvas zoomed;
     bool shrinks;
-    CanvasBox back;
+    CanvasBox rest, back;
+    Image surface;
+    POINTFLOAT margin;
+    float radius;
     RECT home;
     LARGE_INTEGER last_tick;
     unsigned frames;
@@ -171,11 +174,6 @@ static POINTFLOAT pivot_of(const Popup *p)
     }
 }
 
-static CanvasBox rest_box(const Popup *p)
-{
-    return (CanvasBox){ 0.f, 0.f, (float)p->cw, (float)p->ch };
-}
-
 static bool same_box(CanvasBox a, CanvasBox b) { return a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h; }
 
 static CanvasBox source_of(const Popup *p)
@@ -195,15 +193,33 @@ static CanvasBox source_of(const Popup *p)
                         fminf(fmaxf(cy - sh * 0.5f, 0.f), (float)p->ch - sh), sw, sh };
 }
 
+static CanvasBox panel_of(const Popup *p)
+{
+    return (CanvasBox){ p->ox, p->oy, (float)p->cw - 2.f * p->ox, (float)p->ch - 2.f * p->oy };
+}
+
+static CanvasBox between(CanvasBox a, CanvasBox b, float kx, float ky)
+{
+    return (CanvasBox){ a.x + (b.x - a.x) * kx, a.y + (b.y - a.y) * ky,
+                        a.w + (b.w - a.w) * kx, a.h + (b.h - a.h) * ky };
+}
+
 static CanvasBox box_at(const Popup *p, float time)
 {
-    if (!zooms(p) || time >= 1.f) return rest_box(p);
-    float w = (float)p->cw - 2.f * p->ox, h = (float)p->ch - 2.f * p->oy, reach = 60.f * p->s;
-    CanvasBox from = source_of(p);
-    float width = motion_morph(from.w, w, time, 0.f, reach), height = motion_morph(from.h, h, time, 0.08f, reach);
-    float left = motion_morph(from.x, p->ox, time, 0.f, reach), top = motion_morph(from.y, p->oy, time, 0.08f, reach);
-    float sx = width / w, sy = height / h;
-    return (CanvasBox){ left - p->ox * sx, top - p->oy * sy, (float)p->cw * sx, (float)p->ch * sy };
+    if (!zooms(p) || time >= 1.f) return panel_of(p);
+    float seconds = time * MOTION_MENU_SECONDS;
+    return between(source_of(p), panel_of(p), motion_spring_at(seconds, MOTION_MENU_FREQUENCY, MOTION_MENU_DAMPING),
+                   motion_spring_at(seconds - 0.02f, MOTION_MENU_FREQUENCY, MOTION_MENU_DAMPING));
+}
+
+static float smooth_step(float t)
+{
+    return t * t * (3.f - 2.f * t);
+}
+
+static float reveal_at(float time)
+{
+    return smooth_step(fminf(1.f, fmaxf(0.f, (motion_spring_at(time * MOTION_MENU_SECONDS, MOTION_MENU_FREQUENCY, MOTION_MENU_DAMPING) - 0.3f) / 0.65f)));
 }
 
 static float alpha_span(const Popup *p)
@@ -215,10 +231,11 @@ static float alpha_span(const Popup *p)
 
 static bool present_boxed(Popup *p, int x, int y, int a, CanvasBox box)
 {
-    bool scaled = !same_box(box, rest_box(p)) && canvas_place(&p->zoomed, &p->cv, box);
+    bool scaled = !same_box(box, panel_of(p)) &&
+                  canvas_morph(&p->zoomed, &p->cv, &p->body, box, p->ox, p->oy, p->radius * p->s, reveal_at(p->t));
     if (!scaled) canvas_free(&p->zoomed);
     if (!canvas_present_alpha(scaled ? &p->zoomed : &p->cv, p->hwnd, x, y, a)) return false;
-    p->shown_box = scaled ? box : rest_box(p);
+    p->shown_box = scaled ? box : panel_of(p);
     return true;
 }
 
@@ -357,7 +374,7 @@ bool popup_open(Popup *p)
     p->appearance_version = g_appearance_version;
     p->capture_requested = false;
     p->shown_alpha = 0;
-    p->shown_box = rest_box(p);
+    p->shown_box = (CanvasBox){ 0 };
     p->shown_at.x = p->shown_at.y = INT_MIN;
     memset(&p->ui, 0, sizeof p->ui);
     p->ui.mx = p->ui.my = -1e6f;
@@ -438,7 +455,14 @@ void popup_close(Popup *p)
             if (g_nfade > before) {
                 g_fade[before].home = (RECT){ p->x, p->y, p->x + p->cw, p->y + p->ch };
                 g_fade[before].shrinks = zooms(p);
-                if (zooms(p)) g_fade[before].back = box_at(p, 0.12f);
+                if (zooms(p)) {
+                    g_fade[before].rest = panel_of(p);
+                    g_fade[before].back = source_of(p);
+                    g_fade[before].radius = p->radius * p->s;
+                    g_fade[before].margin = (POINTFLOAT){ p->ox, p->oy };
+                    g_fade[before].surface = p->body;
+                    p->body = (Image){ 0 };
+                }
             }
         }
         else if (p->switch_to >= 0 && p->shown_alpha > 0) {
@@ -478,11 +502,6 @@ static float ease_out(float t)
     return 1.f - u * u * u;
 }
 
-static float smooth_step(float t)
-{
-    return t * t * (3.f - 2.f * t);
-}
-
 static void advance(Popup *p)
 {
     if (p->t >= 1.f) return;
@@ -491,7 +510,7 @@ static void advance(Popup *p)
     if (!frequency.QuadPart) QueryPerformanceFrequency(&frequency);
     QueryPerformanceCounter(&now);
     double elapsed = (double)(now.QuadPart - p->opened_at.QuadPart) / (double)frequency.QuadPart;
-    float secs = popup_anim_seconds() * (zooms(p) ? 2.2f : 1.f);
+    float secs = popup_anim_seconds() * (zooms(p) ? 2.1f : 1.f);
     p->t = secs <= 0.f ? 1.f : fminf(1.f, fmaxf(p->t, p->open_from + (float)(elapsed / secs)));
 }
 
@@ -530,7 +549,7 @@ static void animate_frame(Popup *p)
 {
     int x, y, a;
     pose(p, &x, &y, &a);
-    CanvasBox box = box_at(p, p->t), rest = rest_box(p);
+    CanvasBox box = box_at(p, p->t), rest = panel_of(p);
     if (x == p->shown_at.x && y == p->shown_at.y && a == p->shown_alpha && same_box(box, p->shown_box)) return;
     if (!same_box(box, rest) || !same_box(p->shown_box, rest)) {
         if (!present_boxed(p, x, y, a, box)) {
@@ -623,6 +642,7 @@ void popup_fade_tick(void)
             DestroyWindow(fade->h);
             canvas_free(&fade->canvas);
             canvas_free(&fade->zoomed);
+            image_free(&fade->surface);
             *fade = g_fade[--g_nfade];
             continue;
         }
@@ -635,10 +655,10 @@ void popup_fade_tick(void)
         int y = fade->y + (int)lroundf((float)fade->drift_y * travel);
         bool final = fade->progress >= 1.f;
         if (final || alpha != fade->last_alpha || x != fade->last_x || y != fade->last_y) {
-            float w = (float)fade->canvas.w, h = (float)fade->canvas.h, k = travel * 0.7f;
-            CanvasBox box = { fade->back.x * k, fade->back.y * k,
-                              w + (fade->back.w - w) * k, h + (fade->back.h - h) * k };
-            bool scaled = fade->shrinks && canvas_place(&fade->zoomed, &fade->canvas, box);
+            bool scaled = fade->shrinks &&
+                          canvas_morph(&fade->zoomed, &fade->canvas, &fade->surface,
+                                       between(fade->rest, fade->back, travel * 0.85f, travel * 0.85f),
+                                       fade->margin.x, fade->margin.y, fade->radius, fmaxf(0.f, 1.f - 2.f * travel));
             bool submitted = scaled ? canvas_present_alpha(&fade->zoomed, fade->h, x, y, alpha)
                                     : layered_pose(&fade->canvas, fade->h, x, y, alpha);
             app_frame_submission(fade->h, submitted);
@@ -814,7 +834,7 @@ static void render(Popup *p)
     }
     int x, y, a;
     pose(p, &x, &y, &a);
-    CanvasBox box = box_at(p, p->t), rest = rest_box(p);
+    CanvasBox box = box_at(p, p->t), rest = panel_of(p);
     if (partial && x == p->shown_at.x && y == p->shown_at.y && same_box(box, rest) && same_box(p->shown_box, rest)) {
         bool ok = true;
         for (int i = 0; i < p->nclip && i < 4; i++) ok &= canvas_present_rect(&p->cv, p->hwnd, x, y, a, &p->clip[i]);
