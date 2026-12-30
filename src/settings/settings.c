@@ -27,10 +27,13 @@
 #include <wctype.h>
 #include <stdlib.h>
 
-#define WIN_W      780.f
-#define WIN_H      580.f
-#define SIDE_W     216.f
-#define BAR_H      88.f
+#define WIN_W      880.f
+#define WIN_H      640.f
+#define SIDE_W     240.f
+#define BAR_H      64.f
+#define BAR_COMPACT_H 88.f
+#define PAGE_W     660.f
+#define ROW_H      44.f
 #define MIN_W      470.f
 #define MIN_H      325.f
 #define FOCUS_CAP  512
@@ -148,6 +151,7 @@ static void flush_visual(void)
 static Rgba rgba(float r, float g, float b, float a) { Rgba c = { r, g, b, a }; return c; }
 static Rgba rgb(float r, float g, float b) { return rgba(r, g, b, 1.f); }
 static float S(float v) { return v * w.s; }
+static float bar_height(void) { return S(w.compact ? BAR_COMPACT_H : BAR_H); }
 static float fit_scale(float dpi_scale, RECT work)
 {
     float width = (float)(work.right - work.left);
@@ -298,7 +302,7 @@ static void navigate_tab(int dir)
     int id = w.stops[k].id;
     if (w.stops[k].body) {
         float y = w.stops[k].y, h = w.stops[k].h;
-        if (y < S(BAR_H+4)) w.scroll = fmaxf(0.f, w.scroll + y - S(BAR_H+8));
+        if (y < bar_height() + S(4)) w.scroll = fmaxf(0.f, w.scroll + y - bar_height() - S(8));
         else if (y+h > w.cv.h-S(8)) w.scroll += y+h - w.cv.h + S(12);
     }
     change_focus(id);
@@ -391,10 +395,10 @@ static bool mac_popup(int id, float xr, float cy, const wchar_t *text, RECT *scr
     bool inside = ui_inside(u, x, y, ww, hh);
     bool hit = clicked(id, inside);
     bool hover = inside || u->active == id;
-    Rgba bg = u->th.dark ? rgba(1.f, 1.f, 1.f, hover ? 0.11f : 0.045f)
-                         : rgba(0.f, 0.f, 0.f, hover ? 0.065f : 0.025f);
-    canvas_rrect(u->c, x, y, ww, hh, S(6), bg, u->th.sep, S(0.75f));
-    ui_draw_text(u->c, text, x + S(9), cy, px13(), FW_NORMAL, u->th.text, UI_LEFT, ww - S(32));
+    Rgba bg = u->th.dark ? rgba(1.f, 1.f, 1.f, hover ? 0.12f : 0.f)
+                         : rgba(0.f, 0.f, 0.f, hover ? 0.065f : 0.f);
+    if (hover) canvas_rrect(u->c, x, y, ww, hh, S(7), bg, bg, 0.f);
+    ui_draw_text(u->c, text, x + ww - S(24), cy, px13(), FW_NORMAL, u->th.text2, UI_RIGHT, ww - S(32));
     ui_draw_glyph(u->c, GL_UPDOWN, x + ww - S(12), cy, (int)lroundf(S(12)), u->th.text2);
     if (hit && screen) {
         POINT a = { (LONG)x, (LONG)y }, b = { (LONG)(x + ww), (LONG)(y + hh) };
@@ -504,7 +508,7 @@ static int row_title(const Setting *s, float x, float y, float available, bool p
 
 static float row_height(const Setting *s, float bw)
 {
-    if (!row_stacked(s, bw)) return 40.f;
+    if (!row_stacked(s, bw)) return ROW_H;
     float wraps = 17.f * (row_title(s, 0.f, 0.f, bw - S(28.f), false) - 1);
     if (s->offset == offsetof(Config, weather_place)) return 94.f + wraps;
     return (is_wide(s) ? 76.f : 67.f) + wraps;
@@ -517,8 +521,8 @@ static void draw_row(int i, float bx, float y, float bw)
     float xl = bx + S(14), xr = bx + bw - S(14);
     bool stacked = row_stacked(s, bw);
     float label_width = stacked ? xr - xl : xr - xl - S(14.f + row_control_width(s));
-    int lines = row_title(s, xl, y + S(20.f), label_width, true);
-    float cy = y + S(stacked ? 47.f + 17.f * (lines - 1) : 20.f);
+    int lines = row_title(s, xl, y + S(ROW_H * .5f), label_width, true);
+    float cy = y + S(stacked ? 47.f + 17.f * (lines - 1) : ROW_H * .5f);
     int px = px13();
     Config cfg = app.cfg;
     float v = setting_get(&cfg, s);
@@ -630,6 +634,15 @@ static void draw_row(int i, float bx, float y, float bw)
     }
 }
 
+static void card(float x, float y, float wide, float tall)
+{
+    Ui *u = &w.u;
+    Rgba fill = u->th.dark ? rgba(1.f, 1.f, 1.f, .055f) : rgb(1.f, 1.f, 1.f);
+    Rgba edge = u->th.dark ? rgba(1.f, 1.f, 1.f, .07f) : rgba(0.f, 0.f, 0.f, .06f);
+    if (!u->th.dark) canvas_rrect_shadow(u->c, x, y, wide, tall, S(12), S(6), S(1.5f), .06f);
+    canvas_rrect(u->c, x, y, wide, tall, S(12), fill, edge, fmaxf(1.f, S(.75f)));
+}
+
 static float draw_settings_box(float bx, float y, float bw, int part, const wchar_t *heading, int group, bool searching, int *matched)
 {
     wchar_t crumb[128];
@@ -659,16 +672,16 @@ static float draw_settings_box(float bx, float y, float bw, int part, const wcha
     if (!n && !startup && !sample && !tray_copy && !icons) return y;
     if (heading || searching) {
         const wchar_t *title = searching ? search_group : heading;
-        ui_draw_text(w.u.c, title, bx + S(3), y + S(9), (int)lroundf(S(12)),
-                     FW_SEMIBOLD, w.u.th.text2, UI_LEFT, bw - S(6));
-        y += S(23);
+        ui_draw_text(w.u.c, title, bx + S(14), y + S(9), px13(),
+                     FW_SEMIBOLD, w.u.th.text, UI_LEFT, bw - S(20));
+        y += S(26);
     }
     float h = 0.f;
     for (int k = 0; k < n; k++) h += S(row_height(&kSettings[rows[k]], bw));
-    if (startup) h += S(40);
-    if (sample) h += S(40);
-    if (tray_copy || icons) h += S(40);
-    ui_card(&w.u, bx, y, bw, h);
+    if (startup) h += S(ROW_H);
+    if (sample) h += S(ROW_H);
+    if (tray_copy || icons) h += S(ROW_H);
+    card(bx, y, bw, h);
     float ry = y;
     for (int k = 0; k < n; k++) {
         if (k) ui_separator(&w.u, bx + S(14), ry, bw - S(28));
@@ -677,28 +690,28 @@ static float draw_settings_box(float bx, float y, float bw, int part, const wcha
     }
     if (startup) {
         if (n) ui_separator(&w.u, bx + S(14), ry, bw - S(28));
-        ui_draw_text(w.u.c, L"Start " APP_NAME L" with Windows", bx + S(14), ry + S(20), px13(), FW_NORMAL, w.u.th.text, UI_LEFT, 0.f);
+        ui_draw_text(w.u.c, L"Start " APP_NAME L" with Windows", bx + S(14), ry + S(ROW_H * .5f), px13(), FW_NORMAL, w.u.th.text, UI_LEFT, 0.f);
         bool on = app_startup_enabled();
-        if (mac_switch(ID_STARTUP, bx + bw - S(14), ry + S(20), on)) app_set_startup(!on);
+        if (mac_switch(ID_STARTUP, bx + bw - S(14), ry + S(ROW_H * .5f), on)) app_set_startup(!on);
     }
     if (sample) {
         if (n) ui_separator(&w.u, bx + S(14), ry, bw - S(28));
-        if (mac_button(ID_NOTICE_PREVIEW, bx + S(14), ry + S(20), L"Preview Notification", NULL, false, 0.f))
+        if (mac_button(ID_NOTICE_PREVIEW, bx + S(14), ry + S(ROW_H * .5f), L"Preview Notification", NULL, false, 0.f))
             w.act = ACT_NOTICE_PREVIEW;
-        ry += S(40);
+        ry += S(ROW_H);
     }
     if (icons) {
         if (n) ui_separator(&w.u, bx + S(14), ry, bw - S(28));
-        if (mac_button(ID_ICON_FOLDER, bx + S(14), ry + S(20), L"Open custom icon folder", GL_FOLDER, false, 0.f))
+        if (mac_button(ID_ICON_FOLDER, bx + S(14), ry + S(ROW_H * .5f), L"Open custom icon folder", GL_FOLDER, false, 0.f))
             w.act = ACT_ICON_FOLDER;
     }
     if (tray_copy) {
         if (n || sample) ui_separator(&w.u, bx + S(14), ry, bw - S(28));
         const wchar_t *label = w.tray_copy > 0 ? L"Copy Tray Diagnostics (copied)" :
                                w.tray_copy < 0 ? L"Copy Tray Diagnostics (retry)" : L"Copy Tray Diagnostics";
-        if (mac_button(ID_TRAY_COPY, bx + S(14), ry + S(20), label, NULL, false, 0.f)) w.act = ACT_TRAY_COPY;
+        if (mac_button(ID_TRAY_COPY, bx + S(14), ry + S(ROW_H * .5f), label, NULL, false, 0.f)) w.act = ACT_TRAY_COPY;
     }
-    return y + h + S(20);
+    return y + h + S(22);
 }
 
 static float draw_settings_group(float x, float y, float width, int group, bool searching, int *matched)
@@ -743,7 +756,7 @@ static float draw_apps(float bx, float y, float bw)
                  bx + S(2), y + S(8), (int)lroundf(S(12)), FW_NORMAL, u->th.text2, UI_LEFT, bw);
     y += S(24);
     float rh = S(34), h = fmaxf(1.f, (float)app.napps) * rh;
-    ui_card(&w.u, bx, y, bw, h);
+    card(bx, y, bw, h);
     for (int i = 0; i < app.napps; i++) {
         const AppEntry *e = &app.apps[i];
         float ry = y + (float)i * rh;
@@ -793,7 +806,7 @@ static float draw_apps(float bx, float y, float bw)
 }
 
 
-static void group_icon(int group, float cx, float cy)
+static void group_icon(int group, float cx, float cy, float size)
 {
     static const struct { const wchar_t *glyph; COLORREF color; } icons[GROUP_COUNT] = {
         { GL_BRUSH, RGB(10, 132, 255) }, { GL_DROP, RGB(50, 173, 230) }, { GL_ZOOM, RGB(94, 92, 230) },
@@ -804,12 +817,40 @@ static void group_icon(int group, float cx, float cy)
     Ui *u = &w.u;
     COLORREF c = icons[group].color;
     Rgba fill = rgb(GetRValue(c) / 255.f, GetGValue(c) / 255.f, GetBValue(c) / 255.f);
-    float side = S(22);
+    float side = S(size);
     u->c->smooth = true;
-    canvas_rrect(u->c, cx - side * .5f, cy - side * .5f, side, side, S(8), fill,
-                 rgba(1.f, 1.f, 1.f, .14f), S(.75f));
+    canvas_rrect_shadow(u->c, cx - side * .5f, cy - side * .5f, side, side, side * .28f, side * .12f, side * .04f, .22f);
+    canvas_rrect(u->c, cx - side * .5f, cy - side * .5f, side, side, side * .28f, fill,
+                 rgba(1.f, 1.f, 1.f, .22f), S(.75f));
     u->c->smooth = false;
-    ui_draw_glyph(u->c, icons[group].glyph, cx, cy, (int)lroundf(S(14)), rgb(1.f, 1.f, 1.f));
+    ui_draw_glyph(u->c, icons[group].glyph, cx, cy, (int)lroundf(side * .62f), rgb(1.f, 1.f, 1.f));
+}
+
+static float draw_hero(float x, float y, float wide)
+{
+    static const wchar_t *const about[GROUP_COUNT] = {
+        L"Style, theme, size and position of the Dock.",
+        L"Blur, tint and refraction of the Liquid Glass material.",
+        L"How icons grow under the pointer.",
+        L"How menus, panels and the Dock move.",
+        L"Hiding, startup and everyday actions.",
+        L"Items, layout and notifications of the top bar.",
+        L"Date formats and the weather forecast.",
+        L"Actions for each corner of the screen.",
+        L"The apps kept in the Dock and their order.",
+        L"Folders and layout of the app launcher.",
+        L"Processor, memory, graphics and network meters.",
+        L"What the launcher searches and how.",
+    };
+    Ui *u = &w.u;
+    float tall = S(76), text_x = x + S(72);
+    card(x, y, wide, tall);
+    group_icon(w.group, x + S(38), y + tall * .5f, 44.f);
+    ui_draw_text(u->c, kGroupTitles[w.group], text_x, y + S(29), (int)lroundf(S(15)), FW_SEMIBOLD,
+                 u->th.text, UI_LEFT, x + wide - text_x - S(14));
+    ui_draw_text(u->c, about[w.group], text_x, y + S(49), (int)lroundf(S(12)), FW_NORMAL,
+                 u->th.text2, UI_LEFT, x + wide - text_x - S(14));
+    return y + tall + S(22);
 }
 
 static void traffic_light(int id, float cx, float cy, Rgba col, const wchar_t *glyph, bool group_hover, bool enabled)
@@ -824,28 +865,29 @@ static void traffic_light(int id, float cx, float cy, Rgba col, const wchar_t *g
         ui_draw_glyph(u->c, glyph, cx, cy, (int)lroundf(S(9)), rgba(0.f, 0.f, 0.f, 0.6f));
 }
 
+static void search_field(float x, float y, float wide)
+{
+    ui_text_field(&w.u, ID_QUERY, x, y, wide, S(30), w.query, ARRAYSIZE(w.query),
+                  w.compact ? L"Search settings  (Ctrl+F)" : L"Search", GL_SEARCH, false);
+}
+
 static void draw_sidebar(float H)
 {
     Ui *u = &w.u;
-    float SW = S(SIDE_W);
-    Rgba bg = u->th.dark ? rgb(0.09f, 0.105f, 0.14f) : rgb(0.907f, 0.93f, 0.965f);
-    canvas_fill_rect(u->c, 0.f, 0.f, SW, H, bg);
-    canvas_fill_rect(u->c, SW - S(0.75f), 0.f, S(0.75f), H, u->th.dark ? rgba(0.f, 0.f, 0.f, 0.5f) : rgba(0.f, 0.f, 0.f, 0.08f));
+    float SW = S(SIDE_W), inset = S(8), pw = SW - inset, ph = H - 2.f * inset;
+    Rgba bg = u->th.dark ? rgb(0.149f, 0.153f, 0.165f) : rgb(0.992f, 0.992f, 0.996f);
+    Rgba edge = u->th.dark ? rgba(1.f, 1.f, 1.f, .09f) : rgba(0.f, 0.f, 0.f, .07f);
+    canvas_rrect_shadow(u->c, inset, inset, pw, ph, S(16), S(14), S(3), u->th.dark ? .30f : .09f);
+    canvas_rrect(u->c, inset, inset, pw, ph, S(16), bg, edge, fmaxf(1.f, S(.75f)));
 
-    bool hover = ui_inside(u, S(10), S(10), S(60), S(20));
-    traffic_light(ID_CLOSE, S(20), S(20), rgb(1.f, 0.37f, 0.34f), GL_CLOSE, hover, true);
-    traffic_light(ID_MIN, S(40), S(20), rgb(1.f, 0.74f, 0.18f), GL_MINUS, hover, true);
+    bool hover = ui_inside(u, S(16), S(16), S(60), S(22));
+    traffic_light(ID_CLOSE, S(26), S(27), rgb(1.f, 0.37f, 0.34f), GL_CLOSE, hover, true);
+    traffic_light(ID_MIN, S(46), S(27), rgb(1.f, 0.74f, 0.18f), GL_MINUS, hover, true);
 
-    float title_x = S(16);
-    if (w.logo.px) {
-        canvas_image(u->c, &w.logo, S(14), S(44), S(26), 1.f, 1.f);
-        title_x = S(47);
-    }
-    ui_draw_text(u->c, L"Dock Settings", title_x, S(57), (int)lroundf(S(14)), FW_SEMIBOLD,
-                 u->th.text, UI_LEFT, SW - title_x - S(16));
-    float y = S(79), rh = S(30);
+    float y = S(90), rh = S(29);
     for (int g = 0; g < GROUP_COUNT; g++) {
-        float x = S(10), wdt = SW - S(20);
+        if (g == GROUP_BEHAVIOUR || g == GROUP_APPS) y += S(12);
+        float x = S(16), wdt = SW - S(24);
         bool inside = ui_inside(u, x, y, wdt, rh);
         stop(ID_SIDE0 + g, x, y, wdt, rh);
         if (clicked(ID_SIDE0 + g, inside) && (g != w.group || w.query[0])) {
@@ -853,22 +895,19 @@ static void draw_sidebar(float H)
             w.key_id = ID_SIDE0 + g;
             u->again = true;
         }
-        bool sel = g == w.group;
-        Rgba tint = u->th.accent;
-        tint.a = u->th.dark ? 0.20f : 0.12f;
-        if (sel) {
-            canvas_rrect(u->c, x, y, wdt, rh, S(10), tint, u->th.sep, fmaxf(1.f, S(0.75f)));
-        } else if (inside) canvas_rrect(u->c, x, y, wdt, rh, S(10), u->th.hover, u->th.hover, 0.f);
-        group_icon(g, x + S(20), y + rh * 0.5f);
-        ui_draw_text(u->c, kGroupTitles[g], x + S(40), y + rh * 0.5f, px13(),
-                     sel ? FW_SEMIBOLD : FW_NORMAL, u->th.text, UI_LEFT, wdt - S(50));
-        outline(ID_SIDE0 + g, x, y, wdt, rh);
-        y += rh + S(2);
+        bool sel = g == w.group && !w.query[0];
+        if (sel) canvas_rrect(u->c, x, y, wdt, rh, S(8), u->th.accent, u->th.accent, 0.f);
+        else if (inside) canvas_rrect(u->c, x, y, wdt, rh, S(8), u->th.hover, u->th.hover, 0.f);
+        group_icon(g, x + S(18), y + rh * 0.5f, 20.f);
+        ui_draw_text(u->c, kGroupTitles[g], x + S(36), y + rh * 0.5f, px13(), FW_NORMAL,
+                     sel ? u->th.on_accent : u->th.text, UI_LEFT, wdt - S(44));
+        if (!sel) outline(ID_SIDE0 + g, x, y, wdt, rh);
+        y += rh + S(1);
     }
 
-    float by = H - S(30), bw = SW - S(28);
-    if (mac_button(ID_EDITINI, S(14), by, L"Open dock.ini", GL_FILE, false, bw)) w.act = ACT_EDITINI;
-    if (mac_button(ID_DEFAULTS, S(14), by - S(32), L"Restore Defaults", GL_UNDO, false, bw)) w.act = ACT_DEFAULTS;
+    float by = H - S(32), bw = SW - S(32);
+    if (mac_button(ID_EDITINI, S(20), by, L"Open dock.ini", GL_FILE, false, bw)) w.act = ACT_EDITINI;
+    if (mac_button(ID_DEFAULTS, S(20), by - S(30), L"Restore Defaults", GL_UNDO, false, bw)) w.act = ACT_DEFAULTS;
 }
 
 
@@ -893,7 +932,7 @@ static void frame(void)
     u->consumed = false;
     u->hot = 0;
 
-    Rgba bg = u->th.dark ? rgb(0.105f, 0.112f, 0.13f) : rgb(0.969f, 0.974f, 0.984f);
+    Rgba bg = u->th.dark ? rgb(0.106f, 0.108f, 0.118f) : rgb(0.949f, 0.949f, 0.965f);
     canvas_fill_rect(&w.cv, 0.f, 0.f, (float)W, (float)H, bg);
     w.act = ACT_NONE;
     w.visual_request = NULL;
@@ -901,24 +940,27 @@ static void frame(void)
     w.compact = settings_compact((float)W/w.s, (float)H/w.s);
     w.nstop = 0;
     w.body = false;
-    float SW = w.compact ? 0.f : S(SIDE_W), x0 = SW + S(w.compact ? 16.f : 28.f);
-    float bw = (float)W - x0 - S(w.compact ? 16.f : 28.f);
+    float SW = w.compact ? 0.f : S(SIDE_W), margin = S(w.compact ? 16.f : 28.f), bar = bar_height();
+    float room = (float)W - SW - 2.f * margin;
+    float bw = fminf(room, S(PAGE_W)), x0 = SW + margin + (room - bw) * .5f;
+    float find_x = w.compact ? x0 : S(20), find_y = w.compact ? S(46) : S(48);
+    float find_w = w.compact ? bw : S(SIDE_W) - S(32);
     float real_my = u->my;
     wchar_t prior[128]; wcscpy(prior, w.query);
-    ui_text_field(u, ID_QUERY, x0, S(46), bw, S(29), w.query, ARRAYSIZE(w.query),
-                  L"Search settings  (Ctrl+F)", GL_SEARCH, false);
-    stop(ID_QUERY, x0, S(46), bw, S(29));
+    search_field(find_x, find_y, find_w);
+    stop(ID_QUERY, find_x, find_y, find_w, S(30));
     if (wcscmp(prior, w.query)) { w.scroll = 0.f; w.ntext = 0; }
     bool searching = settings_query_active(w.query);
-    if (u->my < S(BAR_H) || u->mx < SW) u->my = -1e6f;
+    if (u->my < bar || u->mx < SW) u->my = -1e6f;
     w.body = true;
     float shift = 0.f;
     if (w.stretch.raw != 0.f || w.stretch.velocity != 0.f) {
         if (motion_elastic_settle(&w.stretch, ui_elapsed(&w.stretch_tick))) u->again = true;
         if (!system_reduces_motion()) shift = motion_elastic_offset(&w.stretch, S(48));
     }
-    float y = S(BAR_H) + S(8) - w.scroll - shift, top = y;
+    float y = bar + S(8) - w.scroll - shift, top = y;
     if (!searching) {
+        y = draw_hero(x0, y, bw);
         if (w.group == GROUP_APPS) y = draw_apps(x0, y, bw);
         y = draw_settings_group(x0, y, bw, w.group, false, NULL);
     } else {
@@ -932,18 +974,13 @@ static void frame(void)
     w.content_h = y - top;
     w.body = false;
     u->my = real_my;
-    canvas_fill_rect(&w.cv, SW, 0.f, (float)W - SW, S(BAR_H), bg);
+    canvas_fill_rect(&w.cv, SW, 0.f, (float)W - SW, bar, bg);
     ui_draw_text(&w.cv, searching ? L"Search results" : kGroupTitles[w.group],
-                 w.compact ? S(64) : x0, S(23), (int)lroundf(S(19)), FW_SEMIBOLD, u->th.text, UI_LEFT,
-                 w.compact ? (float)W - S(195) : bw);
-    bool was_pressed = u->pressed;
-    u->pressed = false;
-    ui_text_field(u, ID_QUERY, x0, S(46), bw, S(29), w.query, ARRAYSIZE(w.query),
-                  L"Search settings  (Ctrl+F)", GL_SEARCH, false);
-    u->pressed = was_pressed;
-    if (w.scroll > 0.5f) canvas_fill_rect(&w.cv, SW, S(BAR_H) - S(0.75f), (float)W - SW, S(0.75f), u->th.sep);
+                 w.compact ? S(64) : x0 + S(14), S(w.compact ? 23.f : 34.f), (int)lroundf(S(w.compact ? 19.f : 22.f)),
+                 FW_SEMIBOLD, u->th.text, UI_LEFT, w.compact ? (float)W - S(195) : bw - S(14));
+    if (w.scroll > 0.5f) canvas_fill_rect(&w.cv, SW, bar - S(0.75f), (float)W - SW, S(0.75f), u->th.sep);
 
-    float viewport = fmaxf(1.f, (float)H - S(BAR_H) - S(16));
+    float viewport = fmaxf(1.f, (float)H - bar - S(16));
     float max = fmaxf(0.f, w.content_h - viewport);
     float scroll = w.scroll;
     float wanted = w.scroll;
@@ -959,7 +996,7 @@ static void frame(void)
     if (fabsf(scroll - w.scroll) > 0.01f) u->again = true;
     if (max > 0.f) {
         float thumb = fmaxf(S(18), viewport * viewport / w.content_h);
-        float at = S(BAR_H + 8) + (viewport - thumb) * w.scroll / max;
+        float at = bar + S(8) + (viewport - thumb) * w.scroll / max;
         canvas_rrect(u->c, (float)W-S(5), at, S(2), thumb, S(1), u->th.track, u->th.track, 0.f);
     }
     u->wheel = 0.f;
@@ -973,6 +1010,10 @@ static void frame(void)
             w.act_anchor = a;
         }
     }
+    bool was_pressed = u->pressed;
+    u->pressed = false;
+    search_field(find_x, find_y, find_w);
+    u->pressed = was_pressed;
 
     HDC dc = GetDC(w.wnd);
     BitBlt(dc, 0, 0, W, H, w.cv.dc, 0, 0, SRCCOPY);
