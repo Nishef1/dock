@@ -309,12 +309,14 @@ float ui_state_motion(Ui *u, int id, bool on)
     return motion_step(u, id + 0x10000, on, false, true).hover;
 }
 
-bool ui_round_button(Ui *u, int id, float cx, float cy, float r, const wchar_t *glyph, bool on, bool enabled)
+static bool round_button(Ui *u, int id, float cx, float cy, float r, const wchar_t *glyph, bool on, bool enabled,
+                         bool plain)
 {
     bool near_button = ui_inside(u, cx - r, cy - r, 2.f * r, 2.f * r);
     if (near_button) u->steady = HOVER_NOWHERE;
     bool inside = enabled && near_button && (u->mx - cx) * (u->mx - cx) + (u->my - cy) * (u->my - cy) <= r * r;
     Rgba idle = u->th.dark ? u->th.tile_on : rgba(0.f, 0.f, 0.f, 0.08f);
+    if (plain) idle.a = 0.f;
     float lit = ui_state_motion(u, id, on);
     Rgba fill = {
         idle.r + (u->th.accent.r - idle.r) * lit, idle.g + (u->th.accent.g - idle.g) * lit,
@@ -331,8 +333,18 @@ bool ui_round_button(Ui *u, int id, float cx, float cy, float r, const wchar_t *
         gc.r += (u->th.on_accent.r - gc.r) * lit; gc.g += (u->th.on_accent.g - gc.g) * lit;
         gc.b += (u->th.on_accent.b - gc.b) * lit; gc.a += (u->th.on_accent.a - gc.a) * lit;
     }
-    ui_draw_glyph(u->c, glyph, cx, cy, (int)lroundf(extent * 0.95f), gc);
+    ui_draw_glyph(u->c, glyph, cx, cy, (int)lroundf(extent * (plain ? 1.3f : 0.95f)), gc);
     return hit;
+}
+
+bool ui_round_button(Ui *u, int id, float cx, float cy, float r, const wchar_t *glyph, bool on, bool enabled)
+{
+    return round_button(u, id, cx, cy, r, glyph, on, enabled, false);
+}
+
+bool ui_plain_button(Ui *u, int id, float cx, float cy, float r, const wchar_t *glyph, bool enabled)
+{
+    return round_button(u, id, cx, cy, r, glyph, false, enabled, true);
 }
 
 int ui_toggle_tile(Ui *u, int id, float x, float y, float w, float h, const wchar_t *glyph,

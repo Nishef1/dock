@@ -43,8 +43,9 @@ static struct {
     float      seek_preview;
     float      vol;
     float      sound_visual, brightness_visual;
-    LARGE_INTEGER sound_at, brightness_at, aside_since, wave_at;
-    float      wave_amp, wave_phase;
+    LARGE_INTEGER sound_at, brightness_at, aside_since, beat_at;
+    float      beat_level, beat_phase;
+    bool       beating;
     bool       mute, have_audio, have_system_volume, mic_mute, have_mic;
     float      system_volume;
     AudioDevice outs[12];
@@ -83,8 +84,8 @@ static struct {
 static const Config *cfg(void) { return &app.cfg; }
 
 enum { APP_SLIDER = 540 };
-#define MEDIA_CAPSULE_W 40.f
-#define MEDIA_ASIDE 50.f
+#define MEDIA_CAPSULE_W 46.f
+#define MEDIA_ASIDE 56.f
 
 static void read_sessions(void)
 {
@@ -313,31 +314,46 @@ static void media_buttons(Ui *u, const MediaState *a, float center, float y)
     if (!(a->controls & MEDIA_BIT(play))) play = MEDIA_TOGGLE;
     bool ready = a->token != 0;
     bool enabled = ready && (a->controls & MEDIA_BIT(play)) != 0;
-    if (ui_round_button(u, 60, center - 44.f*s, y, 13.f*s, GL_PREV, false, ready && (a->controls & MEDIA_BIT(MEDIA_PREVIOUS))))
+    if (ui_plain_button(u, 60, center - 48.f*s, y, 15.f*s, GL_PREV, ready && (a->controls & MEDIA_BIT(MEDIA_PREVIOUS))))
         media_action(a->token, MEDIA_PREVIOUS, 0);
-    if (ui_round_button(u, 61, center, y, 16.f*s, a->playing ? GL_PAUSE : GL_PLAY, enabled, enabled))
+    if (ui_plain_button(u, 61, center, y, 19.f*s, a->playing ? GL_PAUSE : GL_PLAY, enabled))
         media_action(a->token, play, 0);
-    if (ui_round_button(u, 62, center + 44.f*s, y, 13.f*s, GL_NEXT, false, ready && (a->controls & MEDIA_BIT(MEDIA_NEXT))))
+    if (ui_plain_button(u, 62, center + 48.f*s, y, 15.f*s, GL_NEXT, ready && (a->controls & MEDIA_BIT(MEDIA_NEXT))))
         media_action(a->token, MEDIA_NEXT, 0);
 }
 
-static void media_wave_step(Ui *u, bool playing)
+static void media_beat_step(bool playing)
 {
     float peak = 0.f;
     if (playing && !audio_peak(&peak)) peak = 0.f;
     LARGE_INTEGER now, frequency;
     QueryPerformanceCounter(&now);
     QueryPerformanceFrequency(&frequency);
-    float dt = S.wave_at.QuadPart
-                   ? fminf(0.05f, (float)((double)(now.QuadPart - S.wave_at.QuadPart) / (double)frequency.QuadPart))
+    float dt = S.beat_at.QuadPart
+                   ? fminf(0.05f, (float)((double)(now.QuadPart - S.beat_at.QuadPart) / (double)frequency.QuadPart))
                    : 0.f;
-    S.wave_at = now;
+    S.beat_at = now;
     float target = playing ? 1.8f + 5.f*sqrtf(peak) : 0.f;
-    S.wave_amp += (target - S.wave_amp) * fminf(1.f, dt*7.f);
-    if (playing || S.wave_amp > 0.05f) {
-        S.wave_phase = fmodf(S.wave_phase + dt*(2.6f + 3.f*peak), 62.831853f);
-        u->again = true;
-    } else S.wave_amp = 0.f;
+    S.beat_level += (target - S.beat_level) * fminf(1.f, dt*7.f);
+    if (playing || S.beat_level > 0.05f) {
+        S.beat_phase = fmodf(S.beat_phase + dt*(2.6f + 3.f*peak), 62.831853f);
+        S.beating = true;
+    } else {
+        S.beating = false;
+        S.beat_level = 0.f;
+    }
+}
+
+static void draw_media_bars(Ui *u, float right, float cy)
+{
+    static const float rate[5] = { 2.3f, 3.1f, 2.7f, 3.5f, 2.1f };
+    float s = u->s, width = 2.5f*s, step = 4.5f*s;
+    for (int i = 0; i < 5; i++) {
+        float beat = 0.35f + 0.65f*fabsf(sinf(S.beat_phase*rate[i] + 1.7f*(float)i));
+        float h = 3.f*s + S.beat_level*2.3f*s*beat;
+        float x = right - width - step*(float)(4 - i);
+        canvas_rrect(u->c, x, cy - h*0.5f, width, h, width*0.5f, u->th.text2, u->th.text2, 0.f);
+    }
 }
 
 static void draw_media_timeline(Popup *p, Ui *u, const MediaState *a, float left, float top,
@@ -378,34 +394,28 @@ static void draw_media_timeline(Popup *p, Ui *u, const MediaState *a, float left
         }
     }
     bool active = seekable && (u->active == slider || ui_inside(u, x, y, width, hit));
-    float track_h = (active ? 4.8f : 3.7f)*s;
+    float lift = ui_control_motion(u, slider, active, u->active == slider && u->down).hover;
+    float track_h = (5.f + 4.f*lift)*s;
     Rgba track = u->th.text;
-    track.a = u->th.dark ? .24f : .18f;
-    Rgba fill = u->th.accent;
-    fill.a *= seekable ? 1.f : .82f;
+    track.a = u->th.dark ? .20f : .14f;
+    Rgba fill = u->th.text;
+    fill.a = !seekable ? .45f : .62f + .33f*lift;
     float length = fmaxf(0.f, x1-x0), at = x0+length*value;
-    float swell = expanded && u->active != slider ? fminf(3.4f, S.wave_amp*0.75f)*s : 0.f;
-    float rest = swell > 0.f ? at : x0;
-    if (x1 > rest)
-        canvas_rrect(u->c, rest, cy-track_h*.5f, x1-rest, track_h, track_h*.5f, track, track, 0);
-    if (at > x0) {
-        if (swell > 0.f)
-            canvas_wave_line(u->c, x0, at, cy, swell, S.wave_phase*1.6f, 22.f*s, track_h, fill);
-        else
-            canvas_rrect(u->c, x0, cy-track_h*.5f, at-x0, track_h, track_h*.5f, fill, fill, 0);
-    }
-    if (seekable) {
-        float r = (active ? 5.4f : 3.8f)*s;
-        Rgba dot = active ? u->th.on_accent : fill;
-        canvas_rrect(u->c, at-r, cy-r, 2.f*r, 2.f*r, r, dot, fill, s);
-    }
-    wchar_t cur[24] = L"—", total[24] = L"—";
+    float start = x0 - track_h*.5f, span = length + track_h;
+    canvas_rrect(u->c, start, cy-track_h*.5f, span, track_h, track_h*.5f, track, track, 0);
+    if (at > x0)
+        canvas_rrect(u->c, start, cy-track_h*.5f, fmaxf(track_h, at-start), track_h, track_h*.5f, fill, fill, 0);
+    wchar_t cur[24] = L"—", left_time[28] = L"—";
     if (a->have_time) time_label(elapsed, cur);
-    if (duration) time_label(duration, total);
+    if (duration) {
+        wchar_t rest[24];
+        time_label(duration > elapsed ? duration - elapsed : 0, rest);
+        swprintf(left_time, ARRAYSIZE(left_time), L"-%ls", rest);
+    }
     ui_draw_text(u->c, cur, x, label_y, time_px, FW_NORMAL, u->th.text2, UI_LEFT, width*.5f);
-    ui_draw_text(u->c, total, x+width, label_y, time_px, FW_NORMAL, u->th.text2, UI_RIGHT, width*.5f);
+    ui_draw_text(u->c, left_time, x+width, label_y, time_px, FW_NORMAL, u->th.text2, UI_RIGHT, width*.5f);
     if (expanded) {
-        int interval = u->active == slider ? 0 :
+        int interval = u->active == slider ? 0 : S.beating ? 33 :
                        media_timeline_interval(a->playing, a->have_time, duration, elapsed, a->rate, length);
         if (p->tick_ms != interval) { p->tick_ms = interval; p->tick_deadline = 0; }
         p->tick_rect = (RECT){(LONG)floorf(x-2.f*s), (LONG)floorf(y-2.f*s),
@@ -417,7 +427,7 @@ static bool draw_media_tick(Popup *p, Ui *u)
 {
     MediaState a;
     media_timeline_state(&a);
-    if (!a.token || a.token != S.media_drawn_token) return false;
+    if (S.beating || !a.token || a.token != S.media_drawn_token) return false;
     float s = u->s;
     draw_media_timeline(p, u, &a, p->ox+12.f*s, p->oy+9.f*s, (p->w-p->aside-24.f)*s, 38.f*s, true, false);
     return true;
@@ -467,12 +477,15 @@ static float draw_media(Popup *p, Ui *u, float y, float width)
     else if (a.artist[0]) swprintf(label, ARRAYSIZE(label), L"%ls  ·  %ls", source, a.artist);
     else swprintf(label, ARRAYSIZE(label), L"%ls", source);
     ui_draw_text(u->c, a.title[0] ? a.title : L"Untitled media", title_x, title_y, normal, FW_SEMIBOLD,
-                 u->th.text, UI_LEFT, text_width - (a.count > 1 ? 29.f*s : 0.f));
+                 u->th.text, UI_LEFT, text_width - (a.count > 1 ? 29.f*s : 0.f) - (expanded ? 26.f*s : 0.f));
     ui_draw_text(u->c, label, title_x, label_y, time_px, FW_NORMAL, u->th.text2, UI_LEFT, text_width);
     if (a.count > 1 && ui_round_button(u, 63, left + w - 22.f*s, top + 17.f*s, 12.f*s, GL_UPDOWN, false, true))
         media_action(a.token, MEDIA_SOURCE, 0);
 
-    if (expanded) media_wave_step(u, a.playing && popup_anim_seconds() > 0.f);
+    if (expanded) {
+        media_beat_step(a.playing && popup_anim_seconds() > 0.f);
+        draw_media_bars(u, left + w - (a.count > 1 ? 40.f : 12.f)*s, title_y);
+    }
     draw_media_timeline(p, u, &a, left, top, w, extra, expanded, true);
 
     media_buttons(u, &a, buttons_x, buttons_y);
@@ -2238,7 +2251,6 @@ static void draw_media_volume(Popup *p, Ui *u)
     float w = MEDIA_CAPSULE_W*s, full = p->h*s, h = full*grow;
     float x = p->ox + (p->w - MEDIA_CAPSULE_W - 16.f*(1.f - k))*s, y = p->oy + (full - h)*0.5f;
     ui_panel_styled(u->c, &p->glass, p->x, p->y, x, y, w, h, w*0.5f, s, p->surface_style);
-    float inset = 4.f*s, ix = x + inset, iy = y + inset, iw = w - 2.f*inset, ih = h - 2.f*inset;
     float cx = x + w*0.5f, my = y + h - 22.f*s, mr = 15.f*s;
     bool over = ui_inside(u, cx - mr, my - mr, 2.f*mr, 2.f*mr);
     if (over && u->pressed && !u->context_click && !u->consumed) { u->active = 66; u->consumed = true; }
@@ -2251,29 +2263,16 @@ static void draw_media_volume(Popup *p, Ui *u)
         }
     }
     float v = S.mute ? 0.f : S.vol;
-    if (ui_vslider_input(u, 65, ix, iy, iw, ih, &v)) {
+    if (ui_vslider_input(u, 65, x, y, w, h, &v)) {
         S.vol = v;
         S.mute = false;
         audio_set_volume(v);
     }
     float shown = animate_level(p, u, v, u->active == 65, &S.sound_visual, &S.sound_at);
 
-    canvas_rrect(u->c, ix, iy, iw, ih, iw*0.5f, u->th.track, u->th.sep, fmaxf(1.f, 0.6f*s));
-    if (shown > 0.005f) {
-        float level = iy + ih*(1.f - shown);
-        float swell = S.wave_amp * s * fminf(1.f, 8.f*fminf(shown, 1.f - shown));
-        Rgba back = u->th.accent, front = u->th.accent;
-        back.a = 0.45f;
-        front.a = 0.92f;
-        canvas_wave_fill(u->c, ix, iy, iw, ih, iw*0.5f, level - swell*0.35f, swell*0.8f,
-                         -S.wave_phase*0.7f + 2.1f, back);
-        canvas_wave_fill(u->c, ix, iy, iw, ih, iw*0.5f, level, swell, S.wave_phase, front);
-    }
-    wchar_t percent[8];
-    swprintf(percent, ARRAYSIZE(percent), L"%d", (int)lroundf(v*100.f));
-    ui_draw_text(u->c, percent, cx, y + 19.f*s, (int)lroundf(11.f*s), FW_SEMIBOLD,
-                 shown > 0.9f ? u->th.on_accent : u->th.text, UI_CENTER, 0.f);
-    panel_volume_icon(u->c, cx, my, s*0.85f, shown, shown > 0.2f ? u->th.on_accent : u->th.text);
+    if (shown > 0.005f)
+        canvas_fill_below(u->c, x, y, w, h, w*0.5f, y + h*(1.f - shown), (Rgba){1.f, 1.f, 1.f, 0.94f});
+    panel_volume_icon(u->c, cx, my, s*0.95f, shown, shown > 0.14f ? (Rgba){0.f, 0.f, 0.f, 0.62f} : u->th.text);
 }
 
 static void draw(Popup *p, Ui *u)
@@ -2356,8 +2355,9 @@ int panel_show(int which, const PanelHost *h)
     p.place = POP_BELOW_RIGHT;
     if (which == PANEL_KEYBOARD) p.place = POP_BELOW;
     if (which == PANEL_MEDIA) p.place = POP_BELOW_CENTER;
-    S.aside_since.QuadPart = S.wave_at.QuadPart = 0;
-    S.wave_amp = S.wave_phase = 0.f;
+    S.aside_since.QuadPart = S.beat_at.QuadPart = 0;
+    S.beat_level = S.beat_phase = 0.f;
+    S.beating = false;
     p.aside = which == PANEL_MEDIA && S.have_audio ? MEDIA_ASIDE : 0.f;
     p.w = panel_width(which) + p.aside;
     p.h = which == PANEL_MEDIA ? 169.f : which == PANEL_KEYBOARD ? 123.f + 27.f * (float)S.nkb : which == PANEL_SOUND
