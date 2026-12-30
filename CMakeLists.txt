@@ -169,6 +169,7 @@ set(DOCK_SOURCES
   src/system/storage.c
   src/search/index.c
   src/search/spotlight.c
+  src/search/quicklook.c
   ${GEN}/icons_data.c
   ${GEN}/assets.rc
   res/dock.rc)
@@ -243,6 +244,9 @@ if(BUILD_TESTING)
   add_executable(window-layout-test ci/window-layout-test.c)
   target_include_directories(window-layout-test PRIVATE src)
   add_test(NAME window-layout COMMAND window-layout-test)
+  add_executable(calculator-test ci/calculator-test.c)
+  target_include_directories(calculator-test PRIVATE src)
+  add_test(NAME calculator COMMAND calculator-test)
   add_executable(media-model-test ci/media-model-test.c)
   target_include_directories(media-model-test PRIVATE src)
   add_test(NAME media-model COMMAND media-model-test)

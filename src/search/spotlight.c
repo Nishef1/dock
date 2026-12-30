@@ -1,6 +1,9 @@
 #include "spotlight.h"
 #include "index.h"
 #include "spotlight_layout.h"
+#include "calculator.h"
+#include "quicklook.h"
+#include "system/system.h"
 #include "shell/shell.h"
 #include "app/app.h"
 #include "core/platform.h"
@@ -25,7 +28,7 @@ enum { SP_MODE_ALL, SP_MODE_APPS, SP_MODE_FILES, SP_MODE_ACTIONS };
 enum { SP_OPEN = 1, SP_PIN, SP_HIDE, SP_REVEAL, SP_ADMIN, SP_WINDOWS, SP_COPY, SP_PROPERTIES, SP_MORE };
 
 typedef struct Row {
-    bool    app, dir, action, pinned, hidden;
+    bool    app, dir, action, answer, pinned, hidden;
     wchar_t name[128];
     wchar_t path[300], artwork[MAX_PATH];
 } Row;
@@ -40,6 +43,8 @@ static struct {
     DWORD    copied_sequence;
     unsigned home_icon_rows;
     bool row_position_logged;
+    bool     browsing, look_pending;
+    wchar_t  command[40], look_path[300], look_name[128];
     Popup   *p;
     wchar_t  query[128];
     wchar_t  asked[128];
@@ -59,6 +64,33 @@ static bool match_action(const wchar_t *name, const wchar_t *query)
     size_t n = wcslen(query);
     for (; *name; name++) if (!_wcsnicmp(name, query, n)) return true;
     return false;
+}
+
+static bool is_command(const Row *r) { return !wcsncmp(r->path, L"dock://", 7); }
+
+static void run_command(const wchar_t *command)
+{
+    if (!wcscmp(command, L"dock://lock")) LockWorkStation();
+    else if (!wcscmp(command, L"dock://sleep")) power_suspend(false);
+    else if (!wcscmp(command, L"dock://dark")) dark_mode_set(!dark_mode());
+    else if (!wcscmp(command, L"dock://night")) night_shift_set(night_shift() > 0.f ? 0.f : 0.6f);
+    else if (!wcscmp(command, L"dock://trash")) SHEmptyRecycleBinW(NULL, NULL, 0);
+    else if (!wcscmp(command, L"dock://restart")) app_restart();
+}
+
+static void add_answer(int cap)
+{
+    CalcAnswer answer;
+    if (!S.query[0] || (S.mode != SP_MODE_ALL && S.mode != SP_MODE_ACTIONS) || cap < 1 ||
+        !calculator_answer(S.query, &answer)) return;
+    if (S.nrows >= cap) S.nrows = cap - 1;
+    memmove(S.rows + 1, S.rows, (size_t)S.nrows * sizeof *S.rows);
+    S.nrows++;
+    Row *r = &S.rows[0];
+    memset(r, 0, sizeof *r);
+    r->action = r->answer = true;
+    swprintf(r->name, ARRAYSIZE(r->name), answer.conversion ? L"%ls" : L"= %ls", answer.shown);
+    wcscpy(r->path, answer.raw);
 }
 
 static bool browse_apps(void) { return !S.query[0] && (S.mode == SP_MODE_APPS || S.mode == SP_MODE_ALL); }
@@ -114,6 +146,9 @@ static void refresh_rows(void)
     if (S.nrows > cap) S.nrows = S.napps = cap;
     if (S.mode == SP_MODE_ACTIONS || (S.mode == SP_MODE_ALL && S.query[0])) {
         static const struct { const wchar_t *name, *uri; } actions[] = {
+            {L"Lock Screen", L"dock://lock"}, {L"Sleep", L"dock://sleep"},
+            {L"Toggle Dark Mode", L"dock://dark"}, {L"Toggle Night Shift", L"dock://night"},
+            {L"Empty Trash", L"dock://trash"}, {L"Restart Dock", L"dock://restart"},
             {L"Sound settings", L"ms-settings:sound"}, {L"Display settings", L"ms-settings:display"},
             {L"Network settings", L"ms-settings:network"}, {L"Bluetooth settings", L"ms-settings:bluetooth"},
             {L"Keyboard settings", L"ms-settings:keyboard"}, {L"Installed apps", L"ms-settings:appsfeatures"},
@@ -122,6 +157,7 @@ static void refresh_rows(void)
         int action_cap = S.mode == SP_MODE_ALL && S.nrows + 1 < cap ? S.nrows + 1 : cap;
         for (int i = 0; i < (int)ARRAYSIZE(actions) && S.nrows < action_cap; i++) {
             if (!match_action(actions[i].name, S.query)) continue;
+            if (S.mode == SP_MODE_ALL && wcslen(S.query) < 3 && !wcsncmp(actions[i].uri, L"dock://", 7)) continue;
             Row *r = &S.rows[S.nrows++];
             memset(r, 0, sizeof *r);
             r->action = true;
@@ -156,6 +192,7 @@ static void refresh_rows(void)
         memmove(S.rows, S.rows + file_start, files_count * sizeof(Row));
         memcpy(S.rows + files_count, initial, file_start * sizeof(Row));
     }
+    add_answer(cap);
     if (S.sel >= S.nrows) S.sel = S.nrows - 1;
     if (S.sel < 0) S.sel = 0;
 }
@@ -208,6 +245,19 @@ static const wchar_t *file_glyph(const Row *r)
     return GL_FILE;
 }
 
+static const wchar_t *row_glyph(const Row *r)
+{
+    if (r->answer || is_command(r)) return GL_COMMAND;
+    return r->action ? GL_SETTINGS : r->app ? GL_APPWINDOW : file_glyph(r);
+}
+
+static const wchar_t *row_kind(const Row *r)
+{
+    if (r->answer) return L"Calculator";
+    if (is_command(r)) return L"Command";
+    return r->action ? L"Windows Settings" : r->app ? L"Application" : r->dir ? L"Folder" : L"File";
+}
+
 static bool has_shell_icon(const Row *r)
 {
     if (r->app) return true;
@@ -220,6 +270,11 @@ static bool on_disk(const Row *r) { return !r->action && !is_shell_path(r->path)
 
 static bool open_row(const Row *r, bool reveal)
 {
+    if (r->answer) return clipboard_set_text(S.p ? S.p->hwnd : NULL, r->path);
+    if (is_command(r)) {
+        wcsncpy(S.command, r->path, ARRAYSIZE(S.command) - 1);
+        return true;
+    }
     if (reveal && on_disk(r)) return reveal_in_explorer(r->path);
     SHELLEXECUTEINFOW sei;
     memset(&sei, 0, sizeof sei);
@@ -427,7 +482,7 @@ static void result_menu(Popup *p)
         wcsncpy(target.label, r->name, ARRAYSIZE(target.label) - 1);
         if (r->app) item_resolve(&target);
     }
-    AppendMenuW(m, MF_STRING, SP_OPEN, L"Open\tEnter");
+    AppendMenuW(m, MF_STRING, SP_OPEN, r->answer ? L"Copy result\tEnter" : L"Open\tEnter");
     if (spotlight_windows_options(r->action, target.path))
         AppendMenuW(m, MF_STRING, SP_WINDOWS, L"Windows options…");
     if (r->app && apps_can_run_as_admin(&target))
@@ -480,6 +535,14 @@ static int preview_commands(const Row *r, bool compact, int commands[6], const w
     const wchar_t *copy = r->action ? copied ? L"Link copied" : L"Copy link" : copied ? L"Path copied" : L"Copy path";
     int n = 0;
     #define PUT(command, name) (commands[n] = (command), names[n++] = (name))
+    if (r->answer) {
+        PUT(SP_COPY, copied ? L"Copied" : L"Copy result");
+        return n;
+    }
+    if (is_command(r)) {
+        PUT(SP_OPEN, L"Run");
+        return n;
+    }
     PUT(SP_OPEN, L"Open");
     if (r->action) PUT(SP_COPY, copy);
     else if (compact) PUT(SP_MORE, L"Actions");
@@ -504,14 +567,12 @@ static void file_preview(Popup *p, Ui *u, const Row *r, float x, float y, float 
     float cy = y + size*.5f + 8.f*s;
     const Image *image = has_shell_icon(r) ? launchpad_app_icon(r->path, r->artwork, size, budget) : NULL;
     if (image) canvas_image(u->c, image, x, cy-size*.5f, size, 1.f, 1.f);
-    else ui_draw_glyph(u->c, file_glyph(r), x+size*.5f, cy, (int)lroundf(size*.82f), u->th.accent);
+    else ui_draw_glyph(u->c, row_glyph(r), x+size*.5f, cy, (int)lroundf(size*.82f), u->th.accent);
     float tx = x+size+12.f*s;
     ui_draw_text(u->c, r->name, tx, cy-9.f*s, (int)lroundf(15.f*s), FW_SEMIBOLD, u->th.text, UI_LEFT, x+w-tx);
     const wchar_t *ext = wcsrchr(r->name, L'.');
     wchar_t kind[40] = L"File";
-    if (r->app) wcscpy(kind, L"Application");
-    else if (r->action) wcscpy(kind, L"Windows Settings");
-    else if (r->dir) wcscpy(kind, L"Folder");
+    if (r->app || r->action || r->dir) wcscpy(kind, row_kind(r));
     else if (ext && ext[1] && wcslen(ext) < 30) {
         swprintf(kind, ARRAYSIZE(kind), L"%ls file", ext+1);
         CharUpperBuffW(kind, (DWORD)wcslen(ext+1));
@@ -522,7 +583,8 @@ static void file_preview(Popup *p, Ui *u, const Row *r, float x, float y, float 
     if (disk) {
         wcscpy(folder, r->path);
         PathRemoveFileSpecW(folder);
-    } else wcscpy(folder, r->action ? L"Windows Settings" : L"Windows applications");
+    } else wcscpy(folder, r->answer ? L"Enter copies the result" : is_command(r) ? L"Dock" :
+                          r->action ? L"Windows Settings" : L"Windows applications");
     WIN32_FILE_ATTRIBUTE_DATA data;
     const wchar_t *access = L"Loading…";
     bool known = false;
@@ -585,7 +647,8 @@ static void file_preview(Popup *p, Ui *u, const Row *r, float x, float y, float 
 
 static bool starts_section(int i)
 {
-    return i == 0 || S.rows[i].app != S.rows[i-1].app || S.rows[i].action != S.rows[i-1].action;
+    return i == 0 || S.rows[i].app != S.rows[i-1].app || S.rows[i].action != S.rows[i-1].action ||
+           S.rows[i].answer != S.rows[i-1].answer;
 }
 
 static void draw(Popup *p, Ui *u)
@@ -614,6 +677,13 @@ static void draw(Popup *p, Ui *u)
         else if (ch >= 32 && n < 127) { S.query[n] = ch; S.query[n + 1] = 0; }
     }
     u->nchars = 0;
+    bool look = ctrl && u->key == 'Y';
+    size_t typed = wcslen(S.query);
+    if (u->key == VK_SPACE && S.browsing && typed && S.query[typed - 1] == L' ' &&
+        S.nrows && on_disk(&S.rows[S.sel]) && !S.rows[S.sel].app) {
+        S.query[typed - 1] = 0;
+        look = true;
+    }
     if (!S.query[0] && S.asked[0]) select_scope(SP_MODE_ALL);
     if (wcscmp(S.query, S.asked) || S.asked_mode != S.mode) {
         if (S.asked_mode != S.mode) trace("spotlight: browse mode=%d", S.mode);
@@ -624,6 +694,7 @@ static void draw(Popup *p, Ui *u)
         S.home_icon_rows = 0;
         S.sel = S.page = 0;
         S.action_focus = -1;
+        S.browsing = false;
         bool files = S.query[0] && app.cfg.sr_enabled && (S.mode == SP_MODE_ALL || S.mode == SP_MODE_FILES);
         if (S.searching_files) index_query(L"");
         S.searching_files = false;
@@ -639,6 +710,7 @@ static void draw(Popup *p, Ui *u)
     bool empty = home_view();
     bool grid = empty && !S.show_hidden;
     refresh_rows();
+    if (u->key == VK_UP || u->key == VK_DOWN) S.browsing = true;
     bool action_key = (ctrl && u->key == 'K') || u->key == VK_APPS ||
                       (u->key == VK_F10 && (GetKeyState(VK_SHIFT) & 0x8000));
     if (ctrl && u->key == 'P' && S.nrows && !S.rows[S.sel].action) result_option(p, &S.rows[S.sel], LP_RESULT_PIN);
@@ -758,7 +830,7 @@ static void draw(Popup *p, Ui *u)
     for (int i = 0; !grid && i < S.nrows; i++) {
         const Row *r = &S.rows[i];
         if (starts_section(i)) {
-            const wchar_t *head = r->action ? L"Actions" : r->app ? (empty ? L"Removed apps" : L"Applications") : L"Files and Folders";
+            const wchar_t *head = r->answer ? L"Calculator" : r->action ? L"Actions" : r->app ? (empty ? L"Removed apps" : L"Applications") : L"Files and Folders";
             ui_draw_text(c, head, ox + 18.f * s, oy + (y + 12.f) * s, (int)lroundf(11.f * s), FW_SEMIBOLD, u->th.text2, UI_LEFT, 0.f);
             y += SP_SECTION_DIP;
         }
@@ -783,7 +855,7 @@ static void draw(Popup *p, Ui *u)
             im = launchpad_app_icon(r->path, r->artwork, isz, &budget);
         }
         if (im) canvas_image(c, im, icx - isz * 0.5f, icy - isz * 0.5f, isz, 1.f, 1.f);
-        else ui_draw_glyph(c, r->action ? GL_SETTINGS : r->app ? GL_APPWINDOW : file_glyph(r), icx, icy, (int)lroundf(20.f * s), sel ? t1 : u->th.accent);
+        else ui_draw_glyph(c, row_glyph(r), icx, icy, (int)lroundf(20.f * s), sel ? t1 : u->th.accent);
         float nx = rx + 12.f * s + isz + 12.f * s;
         bool show_type = list >= 440.f && (!empty || r->hidden);
         float name_limit = spotlight_result_name_width(list, show_type)*s;
@@ -792,9 +864,7 @@ static void draw(Popup *p, Ui *u)
         wchar_t where[MAX_PATH];
         if (r->hidden) wcscpy(where, L"Removed from Search");
         else if (r->pinned) wcscpy(where, L"Pinned");
-        else if (r->action) wcscpy(where, L"Windows Settings");
-        else if (r->app) wcscpy(where, L"Application");
-        else wcscpy(where, r->dir ? L"Folder" : L"File");
+        else wcscpy(where, row_kind(r));
         float room = rx + rw - 12.f*s - (nx + nw + 18.f*s);
         if (show_type && room > 40.f*s)
             ui_draw_text(c, where, rx + rw - 12.f*s, icy, (int)lroundf(11.f*s), FW_NORMAL, t2, UI_RIGHT, room);
@@ -817,11 +887,11 @@ static void draw(Popup *p, Ui *u)
             if (height >= 155.f) {
                 const Image *icon = has_shell_icon(r) ? launchpad_app_icon(r->path, r->artwork, size, &budget) : NULL;
                 if (icon) canvas_image(c, icon, cx-size*.5f, center-size*.5f, size, 1.f, 1.f);
-                else ui_draw_glyph(c, r->action ? GL_SETTINGS : r->app ? GL_APPWINDOW : file_glyph(r), cx, center, (int)size, u->th.accent);
+                else ui_draw_glyph(c, row_glyph(r), cx, center, (int)size, u->th.accent);
                 cy += size*.5f;
             }
             ui_draw_text(c, r->name, cx, cy-22.f*s, (int)lroundf(16.f*s), FW_SEMIBOLD, u->th.text, UI_CENTER, width);
-            const wchar_t *kind = r->action ? L"Windows Settings" : r->app ? L"Application" : r->dir ? L"Folder" : L"File";
+            const wchar_t *kind = row_kind(r);
             ui_draw_text(c, kind, cx, cy+2.f*s, (int)lroundf(13.f*s), FW_MEDIUM, u->th.text2, UI_CENTER, width);
             wchar_t location[ARRAYSIZE(r->path)];
             wcscpy(location, r->path);
@@ -893,7 +963,9 @@ static void draw(Popup *p, Ui *u)
         float action_right = ox + (W-104.f)*s;
         float action_left = action_right - ui_text_w(actions, footer_px, FW_MEDIUM) - 14.f*s;
         if (W >= (empty ? 504.f : 382.f))
-            ui_draw_text(c, S.action_focus >= 0 ? L"Enter to run" : L"Enter to open", action_left - 10.f*s, oy + (y+19.f)*s, footer_px,
+            ui_draw_text(c, S.action_focus >= 0 ? L"Enter to run" : S.rows[S.sel].answer ? L"Enter to copy" :
+                             S.browsing && on_disk(&S.rows[S.sel]) && !S.rows[S.sel].app ? L"Space to preview" :
+                             L"Enter to open", action_left - 10.f*s, oy + (y+19.f)*s, footer_px,
                          FW_NORMAL, u->th.text2, UI_RIGHT, 105.f*s);
         bool tapped = ui_link(u, 713, action_right, oy + (y+19.f)*s, actions, footer_px, UI_RIGHT);
         if (!S.context_pending && (action_key || tapped)) {
@@ -903,6 +975,11 @@ static void draw(Popup *p, Ui *u)
     }
     y += SP_FOOTER_DIP;
     p->h = y;
+    if (look && S.nrows && on_disk(&S.rows[S.sel]) && !S.rows[S.sel].app) {
+        wcscpy(S.look_path, S.rows[S.sel].path);
+        wcscpy(S.look_name, S.rows[S.sel].name);
+        S.look_pending = u->again = true;
+    }
 
     if (u->released) S.pressed_path[0] = 0;
     if (enter && S.nrows && !p->done && !S.context_pending) {
@@ -925,6 +1002,8 @@ static void show_launcher(void)
     S.open = true;
     S.copied_path[0] = 0;
     S.show_hidden = S.context_pending = S.grid_requested = S.searching_files = S.power_pending = S.dragging = false;
+    S.browsing = S.look_pending = false;
+    S.command[0] = 0;
     S.file_query_after = 0;
     S.home_icon_rows = 0;
     static ULONGLONG last_refresh;
@@ -977,6 +1056,11 @@ static void show_launcher(void)
         trace("launcher: opened mode=%d", S.mode);
         while (popup_step(&p)) {
             if (S.context_pending) result_menu(&p);
+            if (S.look_pending) {
+                S.look_pending = false;
+                quicklook_run(&p.anchor, S.look_path, S.look_name);
+                p.dirty = true;
+            }
             if (S.power_pending) {
                 S.power_pending = false;
                 menubar_power_menu(&p, S.power_at);
@@ -988,6 +1072,7 @@ static void show_launcher(void)
     if (S.searching_files) index_query(L"");
     S.p = NULL;
     S.open = false;
+    if (S.command[0]) run_command(S.command);
     if (S.grid_requested) launchpad_grid();
     else app_schedule_idle_release();
     app_wake();

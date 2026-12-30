@@ -34,6 +34,7 @@ bool app_set_pin_icon(int entry, const wchar_t *path, const wchar_t *icon);
 void app_open_settings(void);
 void app_edit_ini(void);
 void app_quit(void);
+void app_restart(void);
 void app_toggle_taskbar(void);
 int app_surface_style(int style);
 const wchar_t *app_taskbar_action(void);

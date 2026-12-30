@@ -98,6 +98,8 @@ src/
   search/     index.[ch]    Dock's own file index: a background scan, a cache file,
                             live updates (ReadDirectoryChangesW) and fuzzy queries (fzy)
               spotlight.[ch] the search window: apps from Launchpad, files from the index
+              calculator.h  arithmetic and unit conversions for a typed query
+              quicklook.[ch] the file preview popup
   settings/   settings.[ch] the settings window, drawn macOS-style with ui/ and built
                             from the schema
 ci/smoke-test.ps1           runs the exe on the CI desktop, opens every panel and takes
@@ -175,6 +177,12 @@ docs/                       this file and DEPENDENCIES.md
   with `apps_place()`, which allows for the invisible resize border and leaves a
   window that cannot resize at its size. The rectangles are pure functions in
   `menubar/window_layout.h`. The menu also lists minimized windows.
+- **Launcher answers.** Arithmetic and unit conversions are evaluated from the query
+  as it is typed, with no background work. Rows whose path starts with `dock://` are
+  Dock commands; they run after the launcher has closed, and emptying the Recycle
+  Bin keeps the Windows confirmation. Quick Look opens with `Space` once the arrow
+  keys have picked a file, or with `Ctrl+Y`, so `Space` still types otherwise. Its
+  picture comes from the shell thumbnail and is freed when it closes.
 - **Our own search.** `search/index.c` keeps every name once in a UTF-8 pool with a
   parent index per entry, so a million files take about 30 MB. The scan runs with
   `THREAD_MODE_BACKGROUND_BEGIN` (low disk and CPU priority); queries run on their own

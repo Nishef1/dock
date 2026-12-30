@@ -588,6 +588,28 @@ void app_quit(void)
 }
 
 
+void app_restart(void)
+{
+    wchar_t exe[PATH_CAP], cmd[PATH_CAP + 48];
+    DWORD n = GetModuleFileNameW(NULL, exe, ARRAYSIZE(exe));
+    if (!n || n >= ARRAYSIZE(exe) ||
+        swprintf(cmd, ARRAYSIZE(cmd), L"\"%ls\" --restart %lu", exe, GetCurrentProcessId()) <= 0) return;
+    STARTUPINFOW startup = { .cb = sizeof startup };
+    PROCESS_INFORMATION process = {0};
+    if (!CreateProcessW(exe, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &startup, &process)) return;
+    CloseHandle(process.hThread);
+    CloseHandle(process.hProcess);
+    app_quit();
+}
+
+static void await_previous_instance(const wchar_t *pid)
+{
+    HANDLE previous = OpenProcess(SYNCHRONIZE, FALSE, (DWORD)wcstoul(pid, NULL, 10));
+    if (!previous) return;
+    WaitForSingleObject(previous, 10000);
+    CloseHandle(previous);
+}
+
 static const wchar_t kPreviousName[] = L"LiteDock";
 static const wchar_t kRunKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 
@@ -946,6 +968,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
     if (cmd && !wcscmp(cmd, L"--launcher-icon-worker")) return icon_worker_run();
     if (cmd && !wcscmp(cmd, L"--claude-usage-status")) return ai_usage_claude_status();
     if (cmd && !wcsncmp(cmd, L"--taskbar-guard ", 16)) return taskbar_guard_run(inst, cmd + 16);
+    if (cmd && !wcsncmp(cmd, L"--restart ", 10)) await_previous_instance(cmd + 10);
     bool want_settings = cmd && wcsstr(cmd, L"--settings");
     m.msg_open_settings = RegisterWindowMessageW(L"Dock.OpenSettings");
     m.msg_taskbar_created = RegisterWindowMessageW(L"TaskbarCreated");
