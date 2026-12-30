@@ -165,6 +165,12 @@ docs/                       this file and DEPENDENCIES.md
   switcher frees its thumbnails, icons and surfaces as soon as it closes. Windows
   run as administrator keep the Windows switcher, because Windows does not give
   their keys to Dock's hook.
+- **One on-screen indicator.** Volume, keyboard layout, brightness, Caps Lock and
+  media keys all use `ui/volume_hud.c`, drawn on the shared popup glass and sprung
+  in from its current size. Brightness comes from a power-setting notification, so
+  it covers built-in panels and nothing is polled; external monitors send none, and
+  Windows still shows its own brightness flyout. `osd_indicators` turns the
+  brightness, Caps Lock and media indicators off.
 - **Our own search.** `search/index.c` keeps every name once in a UTF-8 pool with a
   parent index per entry, so a million files take about 30 MB. The scan runs with
   `THREAD_MODE_BACKGROUND_BEGIN` (low disk and CPU priority); queries run on their own

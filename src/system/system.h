@@ -157,6 +157,8 @@ void bt_battery_request(void);
 
 bool display_brightness(float *v);
 void display_set_brightness(float v);
+void display_brightness_watch(HWND window);
+int display_brightness_event(WPARAM event, LPARAM data);
 float night_shift(void);
 void night_shift_set(float strength);
 bool dark_mode(void);

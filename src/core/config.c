@@ -175,6 +175,7 @@ const Setting kSettings[] = {
     { "dock", "preview_peek", NULL, SET_BOOL, OFF(preview_peek), 1, 0, 1, 1, "", NULL, NULL, L"Spotlight a hovered window preview", GROUP_BEHAVIOUR },
     { "dock", "preview_hover_delay",      "preview_delay",            SET_FLOAT, OFF(preview_delay),      500,  0,    5000, 50, "ms", NULL, NULL, L"Preview hover delay", GROUP_BEHAVIOUR },
     { "dock", "scroll_cycle",       NULL,            SET_BOOL,  OFF(scroll_cycle),       1,    0,    1,    1,  "",   NULL, NULL, L"Scroll over an icon to cycle its windows", GROUP_BEHAVIOUR },
+    { "dock", "osd_indicators",     NULL,            SET_BOOL,  OFF(osd_indicators),     1,    0,    1,    1,  "",   NULL, NULL, L"Show brightness, Caps Lock and media indicators", GROUP_BEHAVIOUR },
     { "dock", "alt_tab",            NULL,            SET_BOOL,  OFF(alt_tab),            1,    0,    1,    1,  "",   NULL, NULL, L"Switch windows with Alt+Tab", GROUP_BEHAVIOUR },
     { "dock", "alt_tab_delay",      NULL,            SET_FLOAT, OFF(alt_tab_delay),      150,  0,    500,  10, "ms", NULL, NULL, L"Show the switcher after", GROUP_BEHAVIOUR },
     { "dock", "alt_tab_previews",   NULL,            SET_BOOL,  OFF(alt_tab_previews),   0,    0,    1,    1,  "",   NULL, NULL, L"Live window previews in the switcher", GROUP_BEHAVIOUR },

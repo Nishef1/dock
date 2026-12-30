@@ -145,6 +145,26 @@ static DWORD WINAPI ddc_writer(void *arg)
     return 0;
 }
 
+void display_brightness_watch(HWND window)
+{
+    static HPOWERNOTIFY notice;
+    if (notice) UnregisterPowerSettingNotification(notice);
+    notice = window ? RegisterPowerSettingNotification(window, &kBrightness, DEVICE_NOTIFY_WINDOW_HANDLE) : NULL;
+}
+
+int display_brightness_event(WPARAM event, LPARAM data)
+{
+    static int seen = -1;
+    const POWERBROADCAST_SETTING *setting = (const POWERBROADCAST_SETTING *)data;
+    if (event != PBT_POWERSETTINGCHANGE || !setting || setting->DataLength < sizeof(DWORD) ||
+        memcmp(&setting->PowerSetting, &kBrightness, sizeof kBrightness)) return -1;
+    DWORD value = 0;
+    memcpy(&value, setting->Data, sizeof value);
+    int before = seen;
+    seen = (int)value;
+    return before >= 0 && before != seen ? seen : -1;
+}
+
 void display_set_brightness(float v)
 {
     v = clampf(v, 0.f, 1.f);

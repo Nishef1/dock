@@ -84,6 +84,9 @@ static LRESULT CALLBACK key_event(int code, WPARAM wp, LPARAM lp)
     if ((k.wanted & KEYS_LAYOUT) && changes_layout(key)) PostMessageW(k.target, k.message, KEYS_LAYOUT, up);
     if (event->dwExtraInfo == (ULONG_PTR)send_shortcut_input) return CallNextHookEx(NULL, code, wp, lp);
     if (switcher_key_event(event, up)) return 1;
+    if ((k.wanted & KEYS_INDICATORS) &&
+        (up ? key == VK_CAPITAL : key >= VK_MEDIA_NEXT_TRACK && key <= VK_MEDIA_PLAY_PAUSE))
+        PostMessageW(k.target, k.message, KEYS_INDICATORS, (LPARAM)key);
     if (key >= VK_VOLUME_MUTE && key <= VK_VOLUME_UP) {
         unsigned bit = 1u << (key - VK_VOLUME_MUTE);
         bool held = (k.volume_down & bit) != 0;

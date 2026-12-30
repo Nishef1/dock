@@ -229,7 +229,7 @@ static void search_apply(void)
     bool volume = app.cfg.mb_enabled && app.cfg.mb_volume;
     keys_apply(m.wnd, WM_KEY_ACTION, KEYS_LAYOUT |
                (app.cfg.sr_windows_key ? KEYS_LAUNCHER : 0u) | (volume ? KEYS_VOLUME : 0u) |
-               (app.cfg.alt_tab ? KEYS_SWITCHER : 0u));
+               (app.cfg.alt_tab ? KEYS_SWITCHER : 0u) | (app.cfg.osd_indicators ? KEYS_INDICATORS : 0u));
     static int registered = 3;
     int want = app.cfg.sr_hotkey;
     if (want != registered) {
@@ -736,6 +736,13 @@ static void volume_key(DWORD key)
     if (audio_get(&level, &mute)) volume_hud_show(level, mute);
 }
 
+static void indicator_key(DWORD key)
+{
+    if (key == VK_CAPITAL)
+        volume_hud_show_message(GL_ARROW_UP, GetKeyState(VK_CAPITAL) & 1 ? L"Caps Lock On" : L"Caps Lock Off");
+    else volume_hud_show_media(key);
+}
+
 static LRESULT CALLBACK app_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 {
     if (msg == m.msg_frame_probe && msg) {
@@ -812,8 +819,14 @@ static LRESULT CALLBACK app_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         if (wp == KEYS_LAUNCHER) request_launcher(true);
         else if (wp == KEYS_VOLUME) volume_key((DWORD)lp);
         else if (wp == KEYS_SWITCHER) switcher_key(LOWORD(lp), (wchar_t)HIWORD(lp));
+        else if (wp == KEYS_INDICATORS) indicator_key((DWORD)lp);
         else menubar_layout_key(lp != 0);
         return 0;
+    case WM_POWERBROADCAST: {
+        int level = display_brightness_event(wp, lp);
+        if (level >= 0 && app.cfg.osd_indicators && !popup_any_open()) volume_hud_show_brightness((float)level / 100.f);
+        return TRUE;
+    }
     case WM_HOTKEY:
         if (wp == HOTKEY_SEARCH) {
             request_launcher(true);
@@ -982,6 +995,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
     trace("menu bar created: %d", (int)mb);
     if (!dock_create()) { trace("dock_create failed"); return 1; }
     trace("dock created");
+    display_brightness_watch(m.wnd);
     tray_host_start(dock_hwnd(), WM_DOCK_OVERLAY);
     taskbar_apply();
     edges_apply();
@@ -1037,6 +1051,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
         }
     }
 
+    display_brightness_watch(NULL);
     tray_host_stop();
     taskbar_guard_stop();
     taskbar_autohide(false);

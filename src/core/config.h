@@ -54,6 +54,7 @@ typedef struct Config {
     bool  alt_tab, alt_tab_previews;
     float alt_tab_delay;
     int   alt_tab_scope;
+    bool  osd_indicators;
     int   corner_tl, corner_tr, corner_bl, corner_br;
     wchar_t lp_folders[1024], lp_game_folders[1024], lp_group_names[2][40];
     wchar_t vscode_projects[MAX_PATH];
