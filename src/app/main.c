@@ -20,6 +20,7 @@
 #include "edges.h"
 #include "search/index.h"
 #include "search/spotlight.h"
+#include "search/quicklook.h"
 #include "launchpad/launchpad.h"
 #include "shell/icon_worker.h"
 #include <shellapi.h>
@@ -229,7 +230,8 @@ static void search_apply(void)
     bool volume = app.cfg.mb_enabled && app.cfg.mb_volume;
     keys_apply(m.wnd, WM_KEY_ACTION, KEYS_LAYOUT |
                (app.cfg.sr_windows_key ? KEYS_LAUNCHER : 0u) | (volume ? KEYS_VOLUME : 0u) |
-               (app.cfg.alt_tab ? KEYS_SWITCHER : 0u) | (app.cfg.osd_indicators ? KEYS_INDICATORS : 0u));
+               (app.cfg.alt_tab ? KEYS_SWITCHER : 0u) | (app.cfg.osd_indicators ? KEYS_INDICATORS : 0u) |
+               (app.cfg.sr_quicklook ? KEYS_QUICKLOOK : 0u));
     static int registered = 3;
     int want = app.cfg.sr_hotkey;
     if (want != registered) {
@@ -843,6 +845,9 @@ static LRESULT CALLBACK app_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         else if (wp == KEYS_VOLUME) volume_key((DWORD)lp);
         else if (wp == KEYS_SWITCHER) switcher_key(LOWORD(lp), (wchar_t)HIWORD(lp));
         else if (wp == KEYS_INDICATORS) indicator_key((DWORD)lp);
+        else if (wp == KEYS_QUICKLOOK) {
+            if (!m.quitting && !popup_any_open() && !quicklook_explorer((HWND)lp)) keys_replay_space();
+        }
         else menubar_layout_key(lp != 0);
         return 0;
     case WM_POWERBROADCAST: {

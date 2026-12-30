@@ -268,6 +268,19 @@ static bool has_shell_icon(const Row *r)
 
 static bool on_disk(const Row *r) { return !r->action && !is_shell_path(r->path); }
 
+static bool can_preview(const Row *r) { return on_disk(r) && !r->app; }
+
+static bool step_preview(int direction, wchar_t path[QUICKLOOK_PATH], wchar_t name[QUICKLOOK_NAME])
+{
+    int at = S.sel + direction;
+    while (at >= 0 && at < S.nrows && !can_preview(&S.rows[at])) at += direction;
+    if (at < 0 || at >= S.nrows) return false;
+    S.sel = at;
+    wcscpy(path, S.rows[at].path);
+    wcscpy(name, S.rows[at].name);
+    return true;
+}
+
 static bool open_row(const Row *r, bool reveal)
 {
     if (r->answer) return clipboard_set_text(S.p ? S.p->hwnd : NULL, r->path);
@@ -680,7 +693,7 @@ static void draw(Popup *p, Ui *u)
     bool look = ctrl && u->key == 'Y';
     size_t typed = wcslen(S.query);
     if (u->key == VK_SPACE && S.browsing && typed && S.query[typed - 1] == L' ' &&
-        S.nrows && on_disk(&S.rows[S.sel]) && !S.rows[S.sel].app) {
+        S.nrows && can_preview(&S.rows[S.sel])) {
         S.query[typed - 1] = 0;
         look = true;
     }
@@ -964,7 +977,7 @@ static void draw(Popup *p, Ui *u)
         float action_left = action_right - ui_text_w(actions, footer_px, FW_MEDIUM) - 14.f*s;
         if (W >= (empty ? 504.f : 382.f))
             ui_draw_text(c, S.action_focus >= 0 ? L"Enter to run" : S.rows[S.sel].answer ? L"Enter to copy" :
-                             S.browsing && on_disk(&S.rows[S.sel]) && !S.rows[S.sel].app ? L"Space to preview" :
+                             S.browsing && can_preview(&S.rows[S.sel]) ? L"Space to preview" :
                              L"Enter to open", action_left - 10.f*s, oy + (y+19.f)*s, footer_px,
                          FW_NORMAL, u->th.text2, UI_RIGHT, 105.f*s);
         bool tapped = ui_link(u, 713, action_right, oy + (y+19.f)*s, actions, footer_px, UI_RIGHT);
@@ -975,7 +988,7 @@ static void draw(Popup *p, Ui *u)
     }
     y += SP_FOOTER_DIP;
     p->h = y;
-    if (look && S.nrows && on_disk(&S.rows[S.sel]) && !S.rows[S.sel].app) {
+    if (look && S.nrows && can_preview(&S.rows[S.sel])) {
         wcscpy(S.look_path, S.rows[S.sel].path);
         wcscpy(S.look_name, S.rows[S.sel].name);
         S.look_pending = u->again = true;
@@ -1058,7 +1071,7 @@ static void show_launcher(void)
             if (S.context_pending) result_menu(&p);
             if (S.look_pending) {
                 S.look_pending = false;
-                quicklook_run(&p.anchor, S.look_path, S.look_name);
+                quicklook_run(&p.anchor, S.look_path, S.look_name, step_preview);
                 p.dirty = true;
             }
             if (S.power_pending) {

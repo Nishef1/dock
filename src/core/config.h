@@ -69,7 +69,7 @@ typedef struct Config {
     wchar_t st_color[6][8];
     bool  st_gpu_temp;
     float st_interval;
-    bool  sr_enabled, sr_hidden, sr_windows_key;
+    bool  sr_enabled, sr_hidden, sr_windows_key, sr_quicklook;
     int   sr_hotkey;
     int   sr_scope;
     wchar_t sr_exclude[1024];

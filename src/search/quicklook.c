@@ -1,18 +1,27 @@
 #include "quicklook.h"
+#include "quicklook_model.h"
 #include "core/platform.h"
 #include "ui/popup.h"
 #include <shlobj.h>
 #include <shobjidl.h>
+#include <shlwapi.h>
+#include <exdisp.h>
+#include <shlguid.h>
+#include <servprov.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
 
-enum { LOOK_WIDTH = 640, LOOK_HEIGHT = 480, LOOK_HEADER = 46, LOOK_PAD = 16, TEXT_BYTES = 16 * 1024 };
+enum { LOOK_WIDTH = 640, LOOK_HEIGHT = 480, LOOK_HEADER = 46, LOOK_PAD = 16, LOOK_LEAST_WIDTH = 300, LOOK_LEAST_HEIGHT = 160,
+       TEXT_BYTES = 128 * 1024 };
 
 typedef struct Look {
-    const wchar_t *name;
+    wchar_t  path[QUICKLOOK_PATH], name[QUICKLOOK_NAME];
+    QuickLookStep step;
     wchar_t *text;
+    int      lines;
+    float    scroll;
     Image    picture;
 } Look;
 
@@ -51,11 +60,11 @@ static wchar_t *load_text(const wchar_t *path)
     return NULL;
 }
 
-static bool square_from_bitmap(HBITMAP bitmap, Image *out)
+static bool picture_from_bitmap(HBITMAP bitmap, Image *out)
 {
     BITMAP info;
     if (!GetObjectW(bitmap, sizeof info, &info) || info.bmWidth <= 0 || info.bmHeight == 0) return false;
-    int w = info.bmWidth, h = abs(info.bmHeight), side = w > h ? w : h;
+    int w = info.bmWidth, h = abs(info.bmHeight);
     uint32_t *pixels = malloc((size_t)w * (size_t)h * sizeof *pixels);
     BITMAPINFO format = {0};
     format.bmiHeader.biSize = sizeof format.bmiHeader;
@@ -66,16 +75,12 @@ static bool square_from_bitmap(HBITMAP bitmap, Image *out)
     format.bmiHeader.biCompression = BI_RGB;
     HDC dc = GetDC(NULL);
     bool ok = pixels && dc && GetDIBits(dc, bitmap, 0, (UINT)h, pixels, &format, DIB_RGB_COLORS) == h &&
-              image_alloc(out, side, side);
+              image_alloc(out, w, h);
     if (dc) ReleaseDC(NULL, dc);
     if (ok) {
         bool translucent = false;
         for (size_t i = 0; i < (size_t)w * (size_t)h && !translucent; i++) translucent = (pixels[i] >> 24) != 0;
-        for (int y = 0; y < h; y++) {
-            uint32_t *row = out->px + (size_t)((side - h) / 2 + y) * (size_t)side + (side - w) / 2;
-            for (int x = 0; x < w; x++)
-                row[x] = pixels[(size_t)y * (size_t)w + (size_t)x] | (translucent ? 0u : 0xff000000u);
-        }
+        for (size_t i = 0; i < (size_t)w * (size_t)h; i++) out->px[i] = pixels[i] | (translucent ? 0u : 0xff000000u);
     }
     free(pixels);
     return ok;
@@ -88,35 +93,55 @@ static bool load_picture(const wchar_t *path, SIZE room, Image *out)
     if (FAILED(SHCreateItemFromParsingName(path, NULL, &factory_id, (void **)&factory)) || !factory) return false;
     HBITMAP bitmap = NULL;
     bool ok = SUCCEEDED(IShellItemImageFactory_GetImage(factory, room, SIIGBF_RESIZETOFIT, &bitmap)) && bitmap &&
-              square_from_bitmap(bitmap, out);
+              picture_from_bitmap(bitmap, out);
     if (bitmap) DeleteObject(bitmap);
     IShellItemImageFactory_Release(factory);
     return ok;
 }
 
-static void draw_text(Ui *u, wchar_t *text, float x, float y, float w, float h)
+static void draw_text(Ui *u, Look *look, float x, float y, float w, float h)
 {
     float s = u->s, line = 17.f * s;
     int room = (int)(h / line);
-    const wchar_t *at = text;
-    for (int row = 0; row < room && *at; row++) {
+    float by = -3.f * u->wheel + (float)((u->key == VK_DOWN) - (u->key == VK_UP)) +
+               (float)((u->key == VK_NEXT) - (u->key == VK_PRIOR)) * (float)(room - 1);
+    if (u->key == VK_HOME || u->key == VK_END) by = u->key == VK_END ? (float)look->lines : -(float)look->lines;
+    look->scroll = look_scroll(look->scroll, by, look->lines, room);
+    const wchar_t *at = look->text;
+    for (int skip = (int)look->scroll; skip > 0 && (at = wcschr(at, L'\n')) != NULL; skip--) at++;
+    for (int row = 0; row < room && at && *at; row++) {
         wchar_t shown[220];
-        int n = 0;
-        while (*at && *at != L'\n') {
-            if (*at == L'\t') for (int i = 0; i < 4 && n < (int)ARRAYSIZE(shown) - 1; i++) shown[n++] = L' ';
-            else if (*at != L'\r' && n < (int)ARRAYSIZE(shown) - 1) shown[n++] = *at;
-            at++;
-        }
-        if (*at) at++;
-        shown[n] = 0;
-        if (n) ui_draw_text(u->c, shown, x, y + ((float)row + 0.5f) * line, (int)lroundf(12.f * s), 400,
-                            u->th.text, UI_LEFT, w);
+        at = look_line(at, shown, ARRAYSIZE(shown));
+        bool rtl = text_reads_rtl(shown);
+        ui_draw_text(u->c, shown, rtl ? x + w : x, y + ((float)row + 0.5f) * line, (int)lroundf(12.f * s), 400,
+                     u->th.text, rtl ? UI_RIGHT : UI_LEFT, w);
     }
+    if (look->lines > room) {
+        float track = (float)room * line, thumb = fmaxf(24.f * s, track * (float)room / (float)look->lines);
+        float top = y + (track - thumb) * look->scroll / (float)(look->lines - room);
+        canvas_rrect(u->c, x + w + 5.f * s, top, 4.f * s, thumb, 2.f * s, u->th.text3, u->th.text3, 0.f);
+    }
+}
+
+static void load(Popup *p, float s)
+{
+    Look *look = p->ctx;
+    free(look->text);
+    image_free(&look->picture);
+    look->text = text_kind(look->path) ? load_text(look->path) : NULL;
+    look->lines = look->text ? look_line_count(look->text) : 0;
+    look->scroll = 0.f;
+    SIZE room = { (LONG)((LOOK_WIDTH - 2 * LOOK_PAD) * s), (LONG)((LOOK_HEIGHT - LOOK_HEADER - LOOK_PAD) * s) };
+    bool picture = !look->text && load_picture(look->path, room, &look->picture);
+    p->w = picture ? fmaxf(LOOK_LEAST_WIDTH, (float)look->picture.w / s + 2.f * LOOK_PAD) : LOOK_WIDTH;
+    p->h = picture ? fmaxf(LOOK_LEAST_HEIGHT, (float)look->picture.h / s + LOOK_HEADER + LOOK_PAD) : LOOK_HEIGHT;
 }
 
 static void draw(Popup *p, Ui *u)
 {
     Look *look = p->ctx;
+    int direction = (u->key == VK_RIGHT) - (u->key == VK_LEFT);
+    if (direction && look->step && look->step(direction, look->path, look->name)) load(p, u->s);
     float s = u->s, x = p->ox + LOOK_PAD * s, top = p->oy + LOOK_HEADER * s;
     float w = (p->w - 2.f * LOOK_PAD) * s, h = (p->h - LOOK_HEADER - LOOK_PAD) * s;
     if (ui_round_button(u, 760, p->ox + 26.f * s, p->oy + 23.f * s, 11.f * s, GL_CLOSE, false, true) ||
@@ -124,34 +149,100 @@ static void draw(Popup *p, Ui *u)
     ui_draw_text(u->c, look->name, p->ox + p->w * s * 0.5f, p->oy + 23.f * s, (int)lroundf(13.f * s), 600,
                  u->th.text, UI_CENTER, (p->w - 90.f) * s);
     ui_separator(u, x, p->oy + (LOOK_HEADER - 1.f) * s, w);
-    if (look->text) draw_text(u, look->text, x, top + 6.f * s, w, h - 6.f * s);
+    if (look->text) draw_text(u, look, x, top + 6.f * s, w, h - 6.f * s);
     else if (look->picture.px) {
-        float side = (float)look->picture.w;
-        canvas_image(u->c, &look->picture, roundf(x + (w - side) * 0.5f), roundf(top + (h - side) * 0.5f),
-                     side, 1.f, 1.f);
+        float pw = (float)look->picture.w, ph = (float)look->picture.h, fit = fminf(1.f, fminf(w / pw, h / ph));
+        canvas_image(u->c, &look->picture, roundf(x + (w - pw * fit) * 0.5f), roundf(top + (h - ph * fit) * 0.5f),
+                     pw * fit, 1.f, 1.f);
     } else
         ui_draw_text(u->c, L"No preview available", x + w * 0.5f, top + h * 0.5f, (int)lroundf(14.f * s), 500,
                      u->th.text2, UI_CENTER, w);
+    u->key = 0;
+    u->wheel = 0.f;
 }
 
-void quicklook_run(const RECT *anchor, const wchar_t *path, const wchar_t *name)
+void quicklook_run(const RECT *anchor, const wchar_t *path, const wchar_t *name, QuickLookStep step)
 {
-    float s = (float)win_dpi(NULL) / 96.f;
-    Look look = { .name = name };
-    if (text_kind(path)) look.text = load_text(path);
-    SIZE room = { (LONG)((LOOK_WIDTH - 2 * LOOK_PAD) * s), (LONG)((LOOK_HEIGHT - LOOK_HEADER - LOOK_PAD) * s) };
-    if (!look.text) load_picture(path, room, &look.picture);
+    Look look = { .step = step };
+    wcsncpy(look.path, path, ARRAYSIZE(look.path) - 1);
+    wcsncpy(look.name, name, ARRAYSIZE(look.name) - 1);
     Popup p = {0};
     p.draw = draw;
     p.ctx = &look;
     p.place = POP_CENTER;
     p.anchor = *anchor;
-    p.w = LOOK_WIDTH;
-    p.h = LOOK_HEIGHT;
     p.radius = 22.f;
     p.first_glass = true;
+    load(&p, (float)win_dpi(NULL) / 96.f);
     popup_run(&p);
     free(look.text);
     image_free(&look.picture);
     trace("quick look: closed");
+}
+
+static bool selected_path(IDispatch *window, HWND wanted, wchar_t path[QUICKLOOK_PATH])
+{
+    IServiceProvider *services = NULL;
+    IShellBrowser *browser = NULL;
+    IShellView *view = NULL;
+    IFolderView2 *folder = NULL;
+    IShellItemArray *items = NULL;
+    IShellItem *item = NULL;
+    HWND shown = NULL;
+    PWSTR name = NULL;
+    DWORD count = 0;
+    bool ok = SUCCEEDED(IDispatch_QueryInterface(window, &IID_IServiceProvider, (void **)&services)) &&
+              SUCCEEDED(IServiceProvider_QueryService(services, &SID_STopLevelBrowser, &IID_IShellBrowser,
+                                                      (void **)&browser)) &&
+              SUCCEEDED(IShellBrowser_QueryActiveShellView(browser, &view)) &&
+              SUCCEEDED(IShellView_GetWindow(view, &shown)) && shown == wanted &&
+              SUCCEEDED(IShellView_QueryInterface(view, &IID_IFolderView2, (void **)&folder)) &&
+              IFolderView2_GetSelection(folder, FALSE, &items) == S_OK &&
+              SUCCEEDED(IShellItemArray_GetCount(items, &count)) && count &&
+              SUCCEEDED(IShellItemArray_GetItemAt(items, 0, &item)) &&
+              SUCCEEDED(IShellItem_GetDisplayName(item, SIGDN_FILESYSPATH, &name)) &&
+              wcslen(name) < QUICKLOOK_PATH;
+    if (ok) wcscpy(path, name);
+    CoTaskMemFree(name);
+    if (item) IShellItem_Release(item);
+    if (items) IShellItemArray_Release(items);
+    if (folder) IFolderView2_Release(folder);
+    if (view) IShellView_Release(view);
+    if (browser) IShellBrowser_Release(browser);
+    if (services) IServiceProvider_Release(services);
+    return ok;
+}
+
+static bool explorer_selection(HWND view, wchar_t path[QUICKLOOK_PATH])
+{
+    IShellWindows *windows = NULL;
+    if (FAILED(CoCreateInstance(&CLSID_ShellWindows, NULL, CLSCTX_ALL, &IID_IShellWindows, (void **)&windows)))
+        return false;
+    long count = 0, hwnd = 0;
+    bool found = false;
+    IShellWindows_get_Count(windows, &count);
+    for (long i = -1; i < count && !found; i++) {
+        IDispatch *window = NULL;
+        VARIANT index = { .vt = VT_I4, .lVal = i }, desktop = { .vt = VT_I4, .lVal = CSIDL_DESKTOP }, none = {0};
+        HRESULT got = i < 0 ? IShellWindows_FindWindowSW(windows, &desktop, &none, SWC_DESKTOP, &hwnd,
+                                                         SWFO_NEEDDISPATCH, &window)
+                            : IShellWindows_Item(windows, index, &window);
+        if (got != S_OK || !window) continue;
+        found = selected_path(window, view, path);
+        IDispatch_Release(window);
+    }
+    IShellWindows_Release(windows);
+    return found;
+}
+
+bool quicklook_explorer(HWND view)
+{
+    wchar_t path[QUICKLOOK_PATH];
+    bool ready = IsWindow(view) && !IsHungAppWindow(GetAncestor(view, GA_ROOT)) && explorer_selection(view, path);
+    trace("quick look: explorer selection ready=%d", ready);
+    if (!ready) return false;
+    MONITORINFO monitor = { .cbSize = sizeof monitor };
+    GetMonitorInfoW(MonitorFromWindow(view, MONITOR_DEFAULTTONEAREST), &monitor);
+    quicklook_run(&monitor.rcWork, path, PathFindFileNameW(path), NULL);
+    return true;
 }

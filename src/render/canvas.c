@@ -380,7 +380,7 @@ void blit_scaled(uint32_t *dst, int dw, int dh, const Image *src,
     float k = (float)src->w / size;
 
     int ox0 = (int)floorf(x0), ox1 = (int)ceilf(x0 + size);
-    int oy0 = (int)floorf(y0), oy1 = (int)ceilf(y0 + size);
+    int oy0 = (int)floorf(y0), oy1 = (int)ceilf(y0 + (float)src->h / k);
     if (ox0 < 0) ox0 = 0;
     if (oy0 < 0) oy0 = 0;
     if (ox1 > dw) ox1 = dw;

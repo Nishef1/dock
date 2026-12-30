@@ -1,5 +1,6 @@
 #include "keys.h"
 #include "core/platform.h"
+#include "search/quicklook_model.h"
 
 static struct {
     HWND   target;
@@ -10,6 +11,7 @@ static struct {
     DWORD  windows_key;
     unsigned volume_down;
     volatile LONG switching;
+    DWORD  typed_at;
     bool   swallowed[256];
 } k;
 
@@ -81,6 +83,39 @@ static bool switcher_key_event(const KBDLLHOOKSTRUCT *event, bool up)
     return true;
 }
 
+static HWND focused_file_view(void)
+{
+    HWND front = GetForegroundWindow();
+    GUITHREADINFO gui = { .cbSize = sizeof gui };
+    if (!front || !GetGUIThreadInfo(GetWindowThreadProcessId(front, NULL), &gui) || !gui.hwndFocus ||
+        (gui.flags & (GUI_INMENUMODE | GUI_INMOVESIZE))) return NULL;
+    wchar_t focus[32] = L"", parent[32] = L"";
+    HWND view = GetParent(gui.hwndFocus);
+    GetClassNameW(gui.hwndFocus, focus, ARRAYSIZE(focus));
+    GetClassNameW(view, parent, ARRAYSIZE(parent));
+    return !wcscmp(parent, L"SHELLDLL_DefView") &&
+           (!wcscmp(focus, L"DirectUIHWND") || !wcscmp(focus, L"SysListView32")) ? view : NULL;
+}
+
+static bool quicklook_key_event(const KBDLLHOOKSTRUCT *event)
+{
+    DWORD key = event->vkCode;
+    if (key != VK_SPACE) {
+        if ((key >= '0' && key <= 'Z') || key >= VK_OEM_1 || (key >= VK_NUMPAD0 && key <= VK_DIVIDE))
+            k.typed_at = event->time;
+        return false;
+    }
+    if (k.swallowed[VK_SPACE]) return true;
+    SHORT held = GetAsyncKeyState(VK_CONTROL) | GetAsyncKeyState(VK_MENU) | GetAsyncKeyState(VK_SHIFT) |
+                 GetAsyncKeyState(VK_LWIN) | GetAsyncKeyState(VK_RWIN);
+    DWORD quiet = k.typed_at ? event->time - k.typed_at : LOOK_TYPING_MS;
+    HWND view = look_starts(true, (held & 0x8000) != 0, quiet) ? focused_file_view() : NULL;
+    if (!view) return false;
+    k.swallowed[VK_SPACE] = true;
+    PostMessageW(k.target, k.message, KEYS_QUICKLOOK, (LPARAM)view);
+    return true;
+}
+
 static LRESULT CALLBACK key_event(int code, WPARAM wp, LPARAM lp)
 {
     const KBDLLHOOKSTRUCT *event = (const KBDLLHOOKSTRUCT *)lp;
@@ -90,6 +125,7 @@ static LRESULT CALLBACK key_event(int code, WPARAM wp, LPARAM lp)
     if ((k.wanted & KEYS_LAYOUT) && changes_layout(key)) PostMessageW(k.target, k.message, KEYS_LAYOUT, up);
     if (event->dwExtraInfo == (ULONG_PTR)send_shortcut_input) return CallNextHookEx(NULL, code, wp, lp);
     if (switcher_key_event(event, up)) return 1;
+    if ((k.wanted & KEYS_QUICKLOOK) && !up && quicklook_key_event(event)) return 1;
     if ((k.wanted & KEYS_INDICATORS) &&
         (up ? key == VK_CAPITAL : key >= VK_MEDIA_NEXT_TRACK && key <= VK_MEDIA_PLAY_PAUSE))
         PostMessageW(k.target, k.message, KEYS_INDICATORS, (LPARAM)key);
@@ -155,6 +191,15 @@ static void stop(void)
     WaitForSingleObject(k.thread, 1000);
     CloseHandle(k.thread);
     k.thread = NULL;
+}
+
+void keys_replay_space(void)
+{
+    INPUT space[2] = {0};
+    space[0].type = space[1].type = INPUT_KEYBOARD;
+    space[0].ki.wVk = space[1].ki.wVk = VK_SPACE;
+    space[1].ki.dwFlags = KEYEVENTF_KEYUP;
+    send_shortcut_input(space, 2);
 }
 
 void keys_switch_end(void) { InterlockedExchange(&k.switching, 0); }
