@@ -807,11 +807,11 @@ static void center_draw(Popup *p, Ui *u)
         u->again = true;
     }
     float footer_y = oy+(p->h-23.f)*s;
-    if (ui_link(u, 2, ox+10.f*s, footer_y, L"Windows notifications", small_px, UI_LEFT)) {
+    if (ui_link(u, 2, ox+UI_INSET_ROW*s, footer_y, L"Windows notifications", small_px, UI_LEFT)) {
         p->result = 1;
         p->done = true;
     }
-    if (p->w >= 300.f && ui_link(u, 3, ox+width-10.f*s, footer_y,
+    if (p->w >= 300.f && ui_link(u, 3, ox+width-UI_INSET_ROW*s, footer_y,
                                 windows.connected ? L"Banner settings" : L"Set up access", small_px, UI_RIGHT)) {
         p->result = windows.connected ? 2 : 3;
         p->done = true;

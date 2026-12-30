@@ -159,6 +159,13 @@ docs/                       this file and DEPENDENCIES.md
 - **Settings that apply.** `setting_applies()` in `core/config.c` lists which
   settings depend on another one. The settings window hides a setting while its
   parent makes it ineffective; its stored value is kept.
+- **One spacing and corner scale.** `ui/ui.h` holds it: 4 and 8 between things, 8 for a
+  highlighted row, 12 for a card, 16 for text. Corners nest, so an outer radius is always
+  the inner radius plus the gap between them (row 8 in a menu 12, card 12 in a panel 24).
+  Reuse these names instead of adding another number.
+- **The dock grows only from an icon.** `hover_icon` starts magnification on the icon itself
+  and, once started, keeps it up to the top of the grown icon. The rest of the dock window,
+  such as its shadow, only keeps an auto-hidden dock open.
 - **Our own menus.** Every menu bar item opens a Dock popup (`ui/popup.c`), never
   a Windows flyout. An app's real menu bar is read with `GetMenu()` and shown through
   `ui/menu.c`; the chosen command is posted back to the app as `WM_COMMAND`.

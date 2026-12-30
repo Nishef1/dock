@@ -1676,7 +1676,7 @@ static void draw_memory(Popup *p, Ui *u)
     meter(u, x + UI_PAD_CARD * s, oy + 125.f * s, w - 2.f * UI_PAD_CARD * s, t->valid ? t->pct[STAT_RAM] / 100.f : 0.f);
     ui_draw_text(u->c, used, x + UI_PAD_CARD * s, oy + 147.f * s, px, FW_SEMIBOLD, u->th.text, UI_LEFT, 0);
     ui_draw_text(u->c, total, xr, oy + 147.f * s, px, FW_NORMAL, u->th.text2, UI_RIGHT, 0);
-    ui_card(u, x, oy + 176.f * s, w, 158.f * s);
+    ui_card(u, x, oy + 176.f * s, w, 150.f * s);
     ui_draw_text(u->c, L"Top processes", x + UI_PAD_CARD * s, oy + 196.f * s, px, FW_SEMIBOLD, u->th.text, UI_LEFT, 0);
     ui_draw_text(u->c, L"Working set", xr, oy + 196.f * s, (int)lroundf(11.f * s), FW_MEDIUM, u->th.text2, UI_RIGHT, 0);
     int budget = STAT_PROCESS_MAX;
@@ -1689,13 +1689,13 @@ static void draw_memory(Popup *p, Ui *u)
     }
     if (!t->process_count)
         ui_draw_text(u->c, L"No readings yet", x + UI_PAD_CARD * s, oy + 226.f * s, px, FW_NORMAL, u->th.text2, UI_LEFT, 0);
-    float last = 342.f;
+    float last = 334.f;
     if (t->valid && t->dimm_count > 0) {
-        ui_card(u, x, oy + last*s, w, (35.f + 23.f*(float)t->dimm_count)*s);
+        ui_card(u, x, oy + last*s, w, (39.f + 23.f*(float)t->dimm_count)*s);
         ui_draw_text(u->c, L"Memory modules", x + UI_PAD_CARD*s, oy + (last+18.f)*s, px, FW_SEMIBOLD, u->th.text, UI_LEFT, 0);
         for (int i = 0; i < t->dimm_count && i < STAT_DIMM_MAX; i++) {
             const MemoryDevice *d = &t->dimms[i];
-            float y = oy + (last+36.f+23.f*(float)i)*s;
+            float y = oy + (last+40.f+23.f*(float)i)*s;
             wchar_t label[76], info[50];
             if (d->locator[0] || d->vendor[0])
                 swprintf(label, ARRAYSIZE(label), L"%hs%ls%hs", d->locator,
@@ -1707,7 +1707,7 @@ static void draw_memory(Popup *p, Ui *u)
             ui_draw_text(u->c, label, x+UI_PAD_CARD*s, y, px, FW_NORMAL, u->th.text, UI_LEFT, 145.f*s);
             ui_draw_text(u->c, info, xr, y, (int)lroundf(12.f*s), FW_SEMIBOLD, u->th.text, UI_RIGHT, 0);
         }
-        last += 35.f + 23.f*(float)t->dimm_count + UI_GAP;
+        last += 39.f + 23.f*(float)t->dimm_count + UI_GAP;
     }
     p->h = last + UI_INSET_CARD - UI_GAP;
 }
@@ -1753,21 +1753,21 @@ static void draw_cpu(Popup *p, Ui *u)
     int expected = (int)GetActiveProcessorCount(ALL_PROCESSOR_GROUPS);
     if (expected > 16) expected = 16;
     int rows = n ? (n + 1)/2 : expected > 0 ? (expected + 1)/2 : 1;
-    float block = 51.f + (float)rows*21.f + (pages > 1 ? 28.f : 0.f);
+    float block = 39.f + (float)rows*21.f + (pages > 1 ? 28.f : 0.f);
     ui_card(u, x, y + 316.f*s, w, block*s);
     ui_draw_text(u->c, L"Logical processors", x + UI_PAD_CARD*s, y + 335.f*s,
                  px, FW_SEMIBOLD, u->th.text, UI_LEFT, 0);
     if (!n) ui_draw_text(u->c, L"Waiting for Windows counters", x + UI_PAD_CARD*s, y + 362.f*s,
                          px, FW_NORMAL, u->th.text2, UI_LEFT, 0);
     for (int i = 0; i < n; i++) {
-        float bx = x + (UI_PAD_CARD + (i%2)*144.f)*s, cy = y + (358.f + (i/2)*21.f)*s;
+        float bx = x + (UI_PAD_CARD + (i%2)*152.f)*s, cy = y + (358.f + (i/2)*21.f)*s;
         wchar_t label[22];
         const CpuThreadSample *thread = &t->cpu_threads[first+i];
         swprintf(label, ARRAYSIZE(label), L"%u:%u", thread->group, thread->index);
         ui_draw_text(u->c, label, bx, cy, (int)lroundf(10.f*s), FW_NORMAL, u->th.text2, UI_LEFT, 29.f*s);
-        meter(u, bx + 31.f*s, cy - 2.5f*s, 63.f*s, thread->pct/100.f);
+        meter(u, bx + 31.f*s, cy - 2.5f*s, 57.f*s, thread->pct/100.f);
         swprintf(usage, ARRAYSIZE(usage), L"%.0f%%", thread->pct);
-        ui_draw_text(u->c, usage, bx + 138.f*s, cy, px, FW_SEMIBOLD, u->th.text, UI_RIGHT, 0);
+        ui_draw_text(u->c, usage, bx + 130.f*s, cy, px, FW_SEMIBOLD, u->th.text, UI_RIGHT, 0);
     }
     if (pages > 1) {
         float cy = y + (316.f + block - 32.f)*s;
@@ -1820,7 +1820,7 @@ static void draw_gpu(Popup *p, Ui *u)
 
     float top = 168.f;
     bool has_vram = t->vram_total > 0;
-    ui_card(u, x, y + top*s, w, (has_vram ? 100.f : 58.f)*s);
+    ui_card(u, x, y + top*s, w, (has_vram ? 80.f : 40.f)*s);
     float row = top + 20.f;
     if (has_vram) {
         wchar_t used[24], cap[24];
@@ -1833,7 +1833,7 @@ static void draw_gpu(Popup *p, Ui *u)
     }
     celsius_text(t->gpu_celsius, text, ARRAYSIZE(text));
     draw_value_row(u, x + UI_PAD_CARD*s, end, y + row*s, L"Temperature", text);
-    top += (has_vram ? 100.f : 58.f) + UI_GAP;
+    top += (has_vram ? 80.f : 40.f) + UI_GAP;
 
     ui_card(u, x, y + top*s, w, (35.f + 21.f*STAT_GPU_ENGINES)*s);
     ui_draw_text(u->c, L"Engines", x + UI_PAD_CARD*s, y + (top + 19.f)*s, px, FW_SEMIBOLD, u->th.text, UI_LEFT, 0);
