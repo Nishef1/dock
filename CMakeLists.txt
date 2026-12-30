@@ -150,6 +150,7 @@ set(DOCK_SOURCES
   src/ui/menu.c
   src/ui/volume_hud.c
   src/ui/switcher.c
+  src/ui/shelf.c
   src/ui/flags.c
   src/system/audio.c
   src/system/media.c

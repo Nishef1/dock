@@ -1,7 +1,9 @@
 #include "menubar.h"
 #include "dock/hide_policy.h"
 #include "dock/dock.h"
+#include "dock/drop_target.h"
 #include "ui/icons.h"
+#include "ui/shelf.h"
 #include "ui/volume_hud.h"
 #include "ui/flags.h"
 #include "panels.h"
@@ -64,7 +66,7 @@
 typedef enum {
     EL_SYSTEM, EL_APPNAME, EL_MENU, EL_INPUT, EL_WEATHER, EL_BATTERY, EL_WIFI, EL_VOLUME,
     EL_SEARCH, EL_CONTROL, EL_CLOCK, EL_STATS, EL_DATE, EL_DATE_SOLAR, EL_TRAY_APP, EL_TRAY_OVERFLOW,
-    EL_WORKSPACE, EL_WORKSPACE_ADD, EL_MEDIA, EL_AI_USAGE, EL_NOTICE, EL_ACCESSORY
+    EL_WORKSPACE, EL_WORKSPACE_ADD, EL_MEDIA, EL_AI_USAGE, EL_NOTICE, EL_ACCESSORY, EL_SHELF
 } ElKind;
 
 typedef WorkspaceApps WorkspaceSnapshot;
@@ -413,7 +415,7 @@ static const Rgba bar_alert = { 1.f, 0.27f, 0.23f, 1.f };
 static bool status_control(ElKind kind)
 {
     return kind == EL_TRAY_OVERFLOW || kind == EL_WIFI || kind == EL_VOLUME ||
-           kind == EL_SEARCH || kind == EL_CONTROL || kind == EL_NOTICE;
+           kind == EL_SEARCH || kind == EL_CONTROL || kind == EL_NOTICE || kind == EL_SHELF;
 }
 
 static int bar_text_size(ElKind kind)
@@ -675,6 +677,7 @@ static int order_key(ElKind kind)
     case EL_CLOCK: return 9;
     case EL_TRAY_APP: case EL_TRAY_OVERFLOW: return 10;
     case EL_AI_USAGE: return 11;
+    case EL_SHELF: return 12;
     default: return -1;
     }
 }
@@ -684,7 +687,7 @@ static ElKind bar_group(ElKind kind)
     switch (kind) {
     case EL_DATE: case EL_DATE_SOLAR: case EL_CLOCK: return EL_CLOCK;
     case EL_BATTERY: case EL_ACCESSORY: case EL_WIFI: case EL_VOLUME: return EL_VOLUME;
-    case EL_SEARCH: case EL_CONTROL: case EL_AI_USAGE: case EL_NOTICE: return EL_CONTROL;
+    case EL_SEARCH: case EL_CONTROL: case EL_AI_USAGE: case EL_NOTICE: case EL_SHELF: return EL_CONTROL;
     case EL_SYSTEM: case EL_APPNAME: return EL_APPNAME;
     case EL_TRAY_OVERFLOW: return EL_TRAY_APP;
     case EL_WORKSPACE: case EL_WORKSPACE_ADD: return EL_WORKSPACE;
@@ -697,7 +700,7 @@ static BarFamily bar_family(ElKind kind)
     switch (kind) {
     case EL_TRAY_APP: case EL_TRAY_OVERFLOW: return BAR_FAMILY_TRAY;
     case EL_STATS: return BAR_FAMILY_STATS;
-    case EL_BATTERY: case EL_ACCESSORY: case EL_WIFI: case EL_VOLUME: case EL_SEARCH: case EL_CONTROL: case EL_AI_USAGE: case EL_NOTICE: return BAR_FAMILY_ICONS;
+    case EL_BATTERY: case EL_ACCESSORY: case EL_WIFI: case EL_VOLUME: case EL_SEARCH: case EL_CONTROL: case EL_AI_USAGE: case EL_NOTICE: case EL_SHELF: return BAR_FAMILY_ICONS;
     default: return BAR_FAMILY_NONE;
     }
 }
@@ -705,7 +708,7 @@ static BarFamily bar_family(ElKind kind)
 static void layout_status_items(float *right, float floor, float gap, const El *after)
 {
     static const wchar_t *names[] = {
-        L"input", L"stats", L"weather", L"battery", L"wifi", L"volume", L"search", L"control", L"date", L"clock", L"tray", L"ai"
+        L"input", L"stats", L"weather", L"battery", L"wifi", L"volume", L"search", L"control", L"date", L"clock", L"tray", L"ai", L"shelf"
     };
     int order[ARRAYSIZE(names)], count = 0;
     bool seen[ARRAYSIZE(names)] = {false};
@@ -966,6 +969,7 @@ static void rebuild(void)
     }
 
     add(EL_NOTICE, GL_BELL, true, 0, true);
+    if (cfg()->mb_shelf || shelf_count() > 0 || shelf_dragging()) add(EL_SHELF, GL_ARCHIVE, true, 0, true);
     if (b.clock[0]) add(EL_CLOCK, b.clock, true, 0, false);
     if (b.solar[0]) add(EL_DATE_SOLAR, b.solar, true, 0, false);
     if (b.date[0]) add(EL_DATE, b.date, true, 0, false);
@@ -1089,7 +1093,7 @@ static void rebuild(void)
     if (b.log_layout) {
         static const char *names[] = { "system", "appname", "menu", "input", "weather", "battery", "wifi", "volume",
                                        "search", "control", "clock", "stats", "date", "persian-date", "tray-app", "tray-overflow",
-                                       "workspace", "workspace-add", "now-playing", "ai-usage", "notifications", "accessory-battery" };
+                                       "workspace", "workspace-add", "now-playing", "ai-usage", "notifications", "accessory-battery", "shelf" };
         b.log_layout = false;
         trace("menubar layout begin");
         for (int i = 0; i < b.nel; i++)
@@ -1097,7 +1101,9 @@ static void rebuild(void)
                 static const char *const stats_names[] = {
                     "stats-cpu", "stats-memory", "stats-gpu", "stats-disk", "stats"
                 };
-                const char *name = b.el[i].kind == EL_STATS ? stats_names[b.el[i].index] : names[b.el[i].kind];
+                int kind = (int)b.el[i].kind;
+                const char *name = kind == EL_STATS ? stats_names[b.el[i].index]
+                                   : kind >= 0 && kind < (int)ARRAYSIZE(names) ? names[kind] : "unknown";
                 trace("menubar item %s %d %d", name, b.win_x + (int)(b.el[i].x + b.el[i].w * 0.5f),
                       b.win_y + b.win_h / 2);
             }
@@ -1930,6 +1936,25 @@ static void render(void)
             canvas_mask(c, &e->mask, (int)lroundf(left+e->icon_w), (int)lroundf(cy-e->mask.h*.5f), ink);
             continue;
         }
+        if (e->kind == EL_SHELF) {
+            float cx = e->x + e->w * .5f, size = status_icon_size();
+            UiTheme theme;
+            ui_theme(&theme, !light_text);
+            int n = shelf_count();
+            if (shelf_dragging()) {
+                float pr = size * 0.62f;
+                canvas_rrect(c, cx - pr, cy - pr, 2.f * pr, 2.f * pr, pr, theme.select, theme.select, 0.f);
+                ui_draw_glyph(c, GL_ARCHIVE, cx, cy, (int)size, theme.on_select);
+            } else {
+                ui_draw_glyph(c, GL_ARCHIVE, cx, cy, (int)size, text);
+            }
+            if (n > 0) {
+                float r = 4.2f * s;
+                canvas_rrect(c, cx + size * .29f - r, cy - size * .29f - r, 2.f * r, 2.f * r, r,
+                             theme.select, light_text ? (Rgba){.17f,.16f,.19f,1.f} : (Rgba){1.f,1.f,1.f,1.f}, s);
+            }
+            continue;
+        }
         if (e->kind == EL_NOTICE && notice_unread()) {
             float cx = e->x + e->w * .5f, size = status_icon_size();
             ui_draw_glyph_swung(c, GL_BELL, cx, cy, (int)size, notice_bell_tilt(), text);
@@ -2664,6 +2689,13 @@ static int open_one(int i, HWND target)
     case EL_NOTICE:
         notice_center(o.anchor, true);
         break;
+    case EL_SHELF:
+        shelf_open(o.anchor);
+        rebuild();
+        b.open = -1;
+        b.dirty = true;
+        app_wake();
+        break;
     case EL_MEDIA:   if (b.media_want) next = panel_show(PANEL_MEDIA, &ph); break;
     case EL_AI_USAGE: next = panel_show(PANEL_AI_USAGE, &ph); break;
     case EL_ACCESSORY: next = panel_show(PANEL_BLUETOOTH, &ph); break;
@@ -3181,10 +3213,29 @@ static LRESULT CALLBACK bar_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         else if (index >= 0 && b.el[index].kind == EL_TRAY_OVERFLOW) return 0;
         else if (index >= 0 && b.el[index].kind == EL_WORKSPACE) workspace_context(b.el[index].index);
         else if (index >= 0 && b.el[index].kind == EL_NOTICE) notice_center(item_rect(&b.el[index]), false);
+        else if (index >= 0 && b.el[index].kind == EL_SHELF) {
+            if (shelf_count() > 0) { shelf_clear(); rebuild(); }
+            else open_element(index);
+        }
         else if (index >= 0 && b.el[index].kind == EL_APPNAME) open_element(index);
         else if (index >= 0 && (b.el[index].kind == EL_CLOCK || b.el[index].kind == EL_DATE ||
                                 b.el[index].kind == EL_DATE_SOLAR)) settings_open_group(GROUP_WEATHER);
         else if (b.nel && b.el[0].kind == EL_SYSTEM) open_element(0);
+        return 0;
+    }
+    case WM_DROPFILES: {
+        HDROP drop = (HDROP)wp;
+        int added = shelf_add_drop(drop);
+        DragFinish(drop);
+        rebuild();
+        if (added > 0) {
+            for (int i = 0; i < b.nel; i++)
+                if (b.el[i].kind == EL_SHELF) {
+                    shelf_open(item_rect(&b.el[i]));
+                    rebuild();
+                    break;
+                }
+        }
         return 0;
     }
     case WM_AI_USAGE_CHANGED:
@@ -3496,6 +3547,25 @@ void menubar_apply(void)
     weather_check(false);
 }
 
+static void shelf_bar_hover(POINT screen)
+{
+    (void)screen;
+    if (!shelf_dragging()) {
+        shelf_set_hover(true);
+        rebuild();
+        app_wake();
+    }
+}
+
+static void shelf_bar_leave(void)
+{
+    if (shelf_dragging()) {
+        shelf_set_hover(false);
+        rebuild();
+        app_wake();
+    }
+}
+
 bool menubar_create(void)
 {
     WNDCLASSEXW wc;
@@ -3522,6 +3592,7 @@ bool menubar_create(void)
                              b.backdrop, NULL, app.inst, NULL);
     if (!b.hwnd || !b.backdrop) return false;
     notice_listen(b.hwnd);
+    drop_target_register(b.hwnd, shelf_bar_hover, shelf_bar_leave);
     language_check();
     INITCOMMONCONTROLSEX controls = {sizeof controls, ICC_WIN95_CLASSES};
     if (InitCommonControlsEx(&controls)) {
@@ -3557,6 +3628,7 @@ void menubar_destroy(void)
     tray_mirror_stop(true);
     workspace_request(NULL, false);
     appbar_set(false);
+    drop_target_revoke(b.hwnd);
     free_elements();
     icon_free(&b.app_icon);
     for (int i = 0; i < (int)ARRAYSIZE(workspace_icons); i++) icon_free(&workspace_icons[i].mips);

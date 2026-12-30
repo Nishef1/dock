@@ -139,8 +139,9 @@ static bool test_settings(const wchar_t *path)
     CHECK(!wcscmp(cfg.lp_game_folders, L"D:\\Games") && !wcscmp(cfg.lp_group_names[0], L"Local projects"));
     CHECK(config_set(path, "menubar", "gregorian_template", L"{year}/{month}/{day}"));
     CHECK(config_set(path, "menubar", "date_color", L"#E2731A"));
+    CHECK(config_set(path, "dock", "accent_color", L"#007AFF"));
     CHECK(config_load(path, &cfg, apps, &n, 4) && !wcscmp(cfg.mb_date_template, L"{year}/{month}/{day}") &&
-          !wcscmp(cfg.mb_date_color, L"#E2731A"));
+          !wcscmp(cfg.mb_date_color, L"#E2731A") && !wcscmp(cfg.accent_color, L"#007AFF"));
     CHECK(config_set(path, "stats", "cpu_display", L"graph"));
     CHECK(config_load(path, &cfg, apps, &n, 4) && cfg.st_display[0] == 6);
     const AppEntry first = apps[0], last = apps[2];

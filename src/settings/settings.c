@@ -172,6 +172,7 @@ static bool is_color(const Setting *s)
 {
     return s->type == SET_TEXT &&
            (s->offset == offsetof(Config, mb_date_color) ||
+            s->offset == offsetof(Config, accent_color) ||
             (s->offset >= offsetof(Config, st_color) &&
              s->offset < offsetof(Config, st_color) + sizeof app.cfg.st_color));
 }
@@ -386,11 +387,12 @@ static bool mac_button(int id, float x, float cy, const wchar_t *text, const wch
     return hit;
 }
 
-static bool mac_popup(int id, float xr, float cy, const wchar_t *text, RECT *screen)
+static bool mac_popup(int id, float xr, float cy, const wchar_t *text, const Rgba *swatch, RECT *screen)
 {
     Ui *u = &w.u;
     float tw = ui_text_w(text, px13(), FW_NORMAL);
-    float ww = fminf(tw + S(32), S(240)), hh = S(24), x = xr - ww, y = cy - hh * 0.5f;
+    float sw_pad = swatch ? S(20) : 0.f;
+    float ww = fminf(tw + S(32) + sw_pad, S(240)), hh = S(24), x = xr - ww, y = cy - hh * 0.5f;
     stop(id, x, y, ww, hh);
     bool inside = ui_inside(u, x, y, ww, hh);
     bool hit = clicked(id, inside);
@@ -398,7 +400,11 @@ static bool mac_popup(int id, float xr, float cy, const wchar_t *text, RECT *scr
     Rgba bg = u->th.dark ? rgba(1.f, 1.f, 1.f, hover ? 0.12f : 0.f)
                          : rgba(0.f, 0.f, 0.f, hover ? 0.065f : 0.f);
     if (hover) canvas_rrect(u->c, x, y, ww, hh, S(UI_RADIUS_CONTROL), bg, bg, 0.f);
-    ui_draw_text(u->c, text, x + ww - S(24), cy, px13(), FW_NORMAL, u->th.text2, UI_RIGHT, ww - S(32));
+    if (swatch) {
+        float sr = S(6.5f), sx = x + S(11);
+        canvas_rrect(u->c, sx - sr, cy - sr, 2.f * sr, 2.f * sr, sr, *swatch, u->th.sep, fmaxf(1.f, S(0.75f)));
+    }
+    ui_draw_text(u->c, text, x + ww - S(24), cy, px13(), FW_NORMAL, u->th.text2, UI_RIGHT, ww - S(32) - sw_pad);
     ui_draw_glyph(u->c, GL_UPDOWN, x + ww - S(12), cy, (int)lroundf(S(12)), u->th.text2);
     if (hit && screen) {
         POINT a = { (LONG)x, (LONG)y }, b = { (LONG)(x + ww), (LONG)(y + hh) };
@@ -531,7 +537,7 @@ static void draw_row(int i, float bx, float y, float bw)
         const wchar_t *value = setting_text(&cfg, s);
         const wchar_t *label = !value[0] || !_wcsicmp(value, L"auto") ? L"Automatic" : value;
         RECT anchor;
-        if (mac_popup(ID_CTRL0 + i, xr + S(6), cy, label, &anchor)) {
+        if (mac_popup(ID_CTRL0 + i, xr + S(6), cy, label, NULL, &anchor)) {
             w.act = ACT_FONT;
             w.act_setting = i;
             w.act_anchor = anchor;
@@ -540,8 +546,12 @@ static void draw_row(int i, float bx, float y, float bw)
         const wchar_t *value = setting_text(&cfg, s);
         COLORREF color;
         bool custom = config_color(value, &color);
+        Rgba swatch = custom ? rgb((float)GetRValue(color) / 255.f, (float)GetGValue(color) / 255.f,
+                                   (float)GetBValue(color) / 255.f)
+                             : s->offset == offsetof(Config, accent_color) ? w.u.th.select
+                             : w.u.th.text2;
         RECT a;
-        if (mac_popup(ID_CTRL0 + i, xr + S(6), cy, custom ? value : L"Automatic", &a)) {
+        if (mac_popup(ID_CTRL0 + i, xr + S(6), cy, custom ? value : L"Automatic", &swatch, &a)) {
             w.act = ACT_COLOR;
             w.act_setting = i;
             w.act_anchor = a;
@@ -557,7 +567,7 @@ static void draw_row(int i, float bx, float y, float bw)
             label = display_selected_available() ? device : L"Primary (saved display unavailable)";
         }
         RECT a;
-        if (mac_popup(ID_CTRL0 + i, xr + S(6), cy, label, &a)) {
+        if (mac_popup(ID_CTRL0 + i, xr + S(6), cy, label, NULL, &a)) {
             w.act = ACT_DISPLAY;
             w.act_anchor = a;
         }
@@ -570,7 +580,7 @@ static void draw_row(int i, float bx, float y, float bw)
         wchar_t label[64];
         enum_label(s, (int)(v + 0.5f), label, 64);
         RECT a;
-        if (mac_popup(ID_CTRL0 + i, xr + S(6), cy, label, &a)) {
+        if (mac_popup(ID_CTRL0 + i, xr + S(6), cy, label, NULL, &a)) {
             w.act = ACT_ENUM;
             w.act_setting = i;
             w.act_anchor = a;
@@ -924,9 +934,6 @@ static void frame(void)
     u->c = &w.cv;
     u->s = w.s;
     ui_theme(&u->th, app.dark);
-    u->th.accent = app.dark ? rgb(0.04f, 0.52f, 1.f) : rgb(0.f, 0.48f, 1.f);
-    u->th.on_accent = rgb(1.f, 1.f, 1.f);
-    u->th.select = u->th.accent;
     u->animate_controls = true;
     u->again = false;
     u->consumed = false;
@@ -1005,7 +1012,7 @@ static void frame(void)
         traffic_light(ID_CLOSE, S(20), S(20), rgb(1.f, 0.37f, 0.34f), GL_CLOSE, true, true);
         traffic_light(ID_MIN, S(40), S(20), rgb(1.f, 0.74f, 0.18f), GL_MINUS, true, true);
         RECT a;
-        if (mac_popup(ID_CATEGORY, (float)W - S(UI_INSET_ROW), S(23), L"Categories", &a)) {
+        if (mac_popup(ID_CATEGORY, (float)W - S(UI_INSET_ROW), S(23), L"Categories", NULL, &a)) {
             w.act = ACT_CATEGORY;
             w.act_anchor = a;
         }
@@ -1177,16 +1184,32 @@ static void run_action(void)
         const Setting *s = &kSettings[w.act_setting];
         HMENU m = CreatePopupMenu();
         if (!m) break;
-        COLORREF color = RGB(40, 132, 230);
-        bool custom = config_color(setting_text(&app.cfg, s), &color);
+        COLORREF color = RGB(36, 89, 201);
+        const wchar_t *current = setting_text(&app.cfg, s);
+        bool custom = config_color(current, &color);
+        bool is_accent = s->offset == offsetof(Config, accent_color);
         AppendMenuW(m, MF_STRING | (!custom ? MF_CHECKED : 0), 1, L"Automatic");
+        if (is_accent) {
+            static const struct { const wchar_t *name, *hex; } presets[] = {
+                { L"Blue", L"#007AFF" }, { L"Purple", L"#AF52DE" }, { L"Pink", L"#FF2D55" },
+                { L"Red", L"#FF3B30" }, { L"Orange", L"#FF9500" }, { L"Yellow", L"#FFCC00" },
+                { L"Green", L"#34C759" }, { L"Teal", L"#30B0C7" }, { L"Graphite", L"#8E8E93" },
+            };
+            AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+            for (int i = 0; i < (int)ARRAYSIZE(presets); i++)
+                AppendMenuW(m, MF_STRING | (custom && !_wcsicmp(current, presets[i].hex) ? MF_CHECKED : 0),
+                            (UINT_PTR)(10 + i), presets[i].name);
+            AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+        }
         AppendMenuW(m, MF_STRING, 2, L"Choose Colour\x2026");
         if (s->offset == offsetof(Config, mb_date_color))
             AppendMenuW(m, MF_STRING | (custom && color == RGB(226, 115, 26) ? MF_CHECKED : 0), 3, L"Orange");
         int selected = menu_track_at(m, w.act_anchor, POP_BELOW);
         DestroyMenu(m);
         wchar_t value[8] = L"";
-        if (selected == 2 && w.wnd) {
+        bool picked = false;
+        if (selected == 1) picked = true;
+        else if (selected == 2 && w.wnd) {
             static COLORREF palette[16];
             CHOOSECOLORW cc = {0};
             cc.lStructSize = sizeof cc;
@@ -1197,9 +1220,19 @@ static void run_action(void)
             if (!ChooseColorW(&cc)) break;
             swprintf(value, ARRAYSIZE(value), L"#%02X%02X%02X", (unsigned)GetRValue(cc.rgbResult),
                      (unsigned)GetGValue(cc.rgbResult), (unsigned)GetBValue(cc.rgbResult));
+            picked = true;
+        } else if (selected == 3) {
+            wcscpy(value, L"#E2731A");
+            picked = true;
+        } else if (is_accent && selected >= 10 && selected < 19) {
+            static const wchar_t *const hexes[] = {
+                L"#007AFF", L"#AF52DE", L"#FF2D55", L"#FF3B30", L"#FF9500",
+                L"#FFCC00", L"#34C759", L"#30B0C7", L"#8E8E93",
+            };
+            wcscpy(value, hexes[selected - 10]);
+            picked = true;
         }
-        if (selected == 3) wcscpy(value, L"#E2731A");
-        if (selected >= 1 && selected <= 3 && w.wnd) {
+        if (picked && w.wnd) {
             Config cfg = app.cfg;
             setting_put_text(&cfg, s, value);
             apply(&cfg);

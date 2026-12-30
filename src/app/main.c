@@ -528,7 +528,8 @@ void app_set_config(const Config *c)
     if (c->windows_taskbar_hide != app.cfg.windows_taskbar_hide) m.taskbar_override = false;
     bool appearance_change = theme || c->style != app.cfg.style || c->mb_style != app.cfg.mb_style ||
                              c->blur != app.cfg.blur || c->tint != app.cfg.tint ||
-                             c->highlight != app.cfg.highlight || c->refraction != app.cfg.refraction;
+                             c->highlight != app.cfg.highlight || c->refraction != app.cfg.refraction ||
+                             wcscmp(c->accent_color, app.cfg.accent_color) != 0;
     apply_font_options(c);
     app.cfg = *c;
     if (changed_display) {

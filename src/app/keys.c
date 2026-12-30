@@ -147,22 +147,26 @@ static LRESULT CALLBACK key_event(int code, WPARAM wp, LPARAM lp)
         }
         return 1;
     }
-    if (k.windows_key && !up) {
+    if (k.windows_key && !up && key != VK_LWIN && key != VK_RWIN) {
         INPUT chord[2] = {0};
         chord[0].type = chord[1].type = INPUT_KEYBOARD;
         chord[0].ki.wVk = (WORD)k.windows_key;
+        chord[0].ki.dwFlags = KEYEVENTF_EXTENDEDKEY;
         chord[1].ki.wVk = (WORD)key;
         chord[1].ki.wScan = (WORD)event->scanCode;
         if (event->flags & LLKHF_EXTENDED) chord[1].ki.dwFlags = KEYEVENTF_EXTENDEDKEY;
         k.windows_key = 0;
         if (send_shortcut_input(chord, 2) == 2) return 1;
     } else if (!up && (k.wanted & KEYS_LAUNCHER) && (key == VK_LWIN || key == VK_RWIN)) {
+        SHORT other_win = GetAsyncKeyState(key == VK_LWIN ? VK_RWIN : VK_LWIN);
         SHORT held = GetAsyncKeyState(VK_CONTROL) | GetAsyncKeyState(VK_MENU) |
-                     GetAsyncKeyState(VK_SHIFT) | GetAsyncKeyState(VK_LWIN) | GetAsyncKeyState(VK_RWIN);
+                     GetAsyncKeyState(VK_SHIFT) | other_win;
         if (!(held & 0x8000)) {
             k.windows_key = key;
             return 1;
         }
+    } else if (up && (key == VK_LWIN || key == VK_RWIN)) {
+        k.windows_key = 0;
     }
     return CallNextHookEx(NULL, code, wp, lp);
 }

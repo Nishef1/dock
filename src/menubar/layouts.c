@@ -53,8 +53,14 @@ bool layouts_save(HWND settings)
     HWND handles[SAVED_WINDOWS];
     int n = windows && text ? visible_windows(windows, handles, settings) : 0, slot = 0;
     if (n) {
-        for (int i = 1; i < LAYOUTS_MAX; i++)
-            if (saved_when(i) < saved_when(slot)) slot = i;
+        ULONGLONG oldest = saved_when(0);
+        for (int i = 1; i < LAYOUTS_MAX; i++) {
+            ULONGLONG when = saved_when(i);
+            if (when < oldest) {
+                oldest = when;
+                slot = i;
+            }
+        }
         FILETIME now;
         GetSystemTimeAsFileTime(&now);
         size_t used = (size_t)swprintf(text, SECTION_CAP, L"saved=%llu", ((ULONGLONG)now.dwHighDateTime << 32) | now.dwLowDateTime) + 1;
@@ -111,14 +117,15 @@ static void restore_window(HWND window, const SavedWindow *saved)
     }
     RECT bounds = saved->bounds;
     MONITORINFO info = { .cbSize = sizeof info };
-    if (GetMonitorInfoW(MonitorFromRect(&bounds, MONITOR_DEFAULTTONEAREST), &info) &&
-        !MonitorFromRect(&bounds, MONITOR_DEFAULTTONULL)) bounds = window_layout_transfer(bounds, bounds, info.rcWork);
+    HMONITOR target = MonitorFromRect(&bounds, MONITOR_DEFAULTTONEAREST);
+    if (!GetMonitorInfoW(target, &info)) return;
+    if (!MonitorFromRect(&bounds, MONITOR_DEFAULTTONULL))
+        bounds = window_layout_rect(LAYOUT_CENTER, info.rcWork, bounds);
     if (saved->state == SAVED_NORMAL) {
         apps_place(window, bounds);
         return;
     }
-    if (IsZoomed(window) && MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST) ==
-                            MonitorFromRect(&bounds, MONITOR_DEFAULTTONEAREST)) return;
+    if (IsZoomed(window) && MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST) == target) return;
     apps_place(window, window_layout_rect(LAYOUT_CENTER, info.rcWork, apps_visible_bounds(window)));
     ShowWindowAsync(window, SW_MAXIMIZE);
 }

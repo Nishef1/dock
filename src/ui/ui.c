@@ -44,6 +44,18 @@ void ui_theme(UiTheme *t, bool dark)
         t->field = rgba(1.f, 1.f, 1.f, 0.55f);
         t->track = rgba(0.f, 0.f, 0.f, 0.16f);
     }
+    COLORREF custom;
+    if (config_color(app.cfg.accent_color, &custom)) {
+        float r = (float)GetRValue(custom) / 255.f;
+        float g = (float)GetGValue(custom) / 255.f;
+        float b = (float)GetBValue(custom) / 255.f;
+        Rgba chosen = rgba(r, g, b, 1.f);
+        Rgba ink = appearance_luma(r, g, b) > 0.62f ? rgba(0.08f, 0.08f, 0.10f, 1.f) : rgba(1.f, 1.f, 1.f, 1.f);
+        t->accent = chosen;
+        t->select = chosen;
+        t->on_accent = ink;
+        t->on_select = ink;
+    }
 }
 
 

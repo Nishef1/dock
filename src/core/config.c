@@ -49,6 +49,7 @@ const Setting kSettings[] = {
     { "dock", "minimized_windows", NULL, SET_BOOL, OFF(minimized_windows), 1, 0, 1, 1, "", NULL, NULL, L"Minimized windows in the Dock", GROUP_LOOK },
     { "dock", "labels",             NULL,            SET_BOOL,  OFF(labels),             1,    0,    1,    1,  "",   NULL, NULL, L"App name above the hovered icon", GROUP_LOOK },
     { "dock", "indicators",         NULL,            SET_BOOL,  OFF(indicators),         1,    0,    1,    1,  "",   NULL, NULL, L"Dots under open apps", GROUP_LOOK },
+    { "dock", "accent_color",       NULL,            SET_TEXT,  OFF(accent_color),       0,    0,    8,    0,  "",   "",   NULL, L"Accent colour", GROUP_LOOK },
 
     { "dock", "tint",               NULL,            SET_FLOAT, OFF(tint),               0,   0,    100,  1,  "%",  NULL, NULL, L"Tint (how milky)", GROUP_GLASS },
     { "dock", "blur",               NULL,            SET_FLOAT, OFF(blur),               0,    0,    40,   1,  "px", NULL, NULL, L"Blur", GROUP_GLASS },
@@ -100,6 +101,7 @@ const Setting kSettings[] = {
     { "menubar", "spacing", NULL, SET_FLOAT, OFF(mb_gap), 8, 3, 16, 1, "px", NULL, NULL, L"Menu bar item spacing", GROUP_MENUBAR },
     { "menubar", "reserve_space", NULL, SET_BOOL, OFF(mb_reserve_space), 1, 0, 1, 1, "", NULL, NULL, L"Reserve space below the menu bar", GROUP_MENUBAR },
     { "menubar", "tray_apps", NULL, SET_BOOL, OFF(mb_tray_apps), 1, 0, 1, 1, "", NULL, NULL, L"Show Windows tray apps", GROUP_MENUBAR },
+    { "menubar", "show_shelf", NULL, SET_BOOL, OFF(mb_shelf), 1, 0, 1, 1, "", NULL, NULL, L"Show Drop Shelf in the menu bar", GROUP_MENUBAR },
     { "menubar", "tray_limit", NULL, SET_FLOAT, OFF(mb_tray_limit), 10, 1, 16, 1, "", NULL, NULL, L"Maximum Windows tray icons", GROUP_MENUBAR },
     { "menubar", "drive_notices", NULL, SET_BOOL, OFF(drive_notices), 1, 0, 1, 1, "", NULL, NULL, L"Show a banner when a drive is connected", GROUP_MENUBAR },
     { "menubar", "notice_replace", NULL, SET_BOOL, OFF(notice_replace), 1, 0, 1, 1, "", NULL, NULL, L"Show Windows notifications as Dock banners", GROUP_MENUBAR },

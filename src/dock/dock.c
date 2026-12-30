@@ -66,7 +66,7 @@ typedef struct Slot {
 } Slot;
 
 typedef struct Theme {
-    Rgba shelf, border, dot, sep, pill, pill_border, text;
+    Rgba shelf, border, dot, active_dot, sep, pill, pill_border, text;
     float shadow;
 } Theme;
 
@@ -218,6 +218,9 @@ static void update_theme(void)
         t->text        = (Rgba){ 0.09f, 0.09f, 0.10f, 1.f };
         t->shadow      = 0.22f;
     }
+    UiTheme ui;
+    ui_theme(&ui, dark);
+    t->active_dot = ui.select;
     int kind = st == STYLE_ACRYLIC ? 2 : (st == STYLE_BLUR ? 1 : 0);
     if (d.backdrop && kind != d.bd_kind) {
         set_window_backdrop(d.backdrop, kind, dark);
@@ -1081,15 +1084,16 @@ static void draw_indicators(Canvas *c, const Item *it, const Slot *sl, float v0)
     float r = fmaxf(1.5f, 1.9f * s), gap = r * 2.f + fmaxf(2.f, 2.6f * s), stretch = front ? r * 3.f : 0.f;
     float u = sl->u + sl->w * 0.5f - (gap * (float)(ndots - 1) + stretch) * 0.5f - r;
     for (int k = 0; k < ndots; k++) {
-        Rgba fill = d.theme.dot, edge;
+        bool active = front && k == 0;
+        Rgba fill = active ? d.theme.active_dot : d.theme.dot, edge;
         fill.a *= sl->presence;
         if (!front) fill.a *= 0.85f;
         edge = fill;
-        if (k >= ndots - hollow) {
+        if (!active && k >= ndots - hollow) {
             fill.a = 0.f;
             edge.a *= 0.75f;
         }
-        float length = 2.f * r + (k ? 0.f : stretch), x, y, w, h;
+        float length = 2.f * r + (active ? stretch : 0.f), x, y, w, h;
         to_canvas(u, v0 + d.pad * 0.42f - r, length, 2.f * r, &x, &y, &w, &h);
         canvas_rrect(c, x, y, w, h, r, fill, edge, fill.a > 0.f ? 0.f : fmaxf(1.f, 0.8f * s));
         u += length + gap - 2.f * r;

@@ -27,6 +27,7 @@ static struct {
     HWND        wanted, expand, notify;
     UINT        message;
     int         expand_index;
+    HANDLE      wake;
     bool        running;
 } A;
 
@@ -220,7 +221,8 @@ static DWORD WINAPI menu_worker(void *arg)
             continue;
         }
         if (!walk_window(&walk, wanted, &menus, -1, NULL) && !superseded()) {
-            Sleep(SETTLE_MS);
+            if (A.wake) WaitForSingleObject(A.wake, SETTLE_MS);
+            else Sleep(SETTLE_MS);
             if (!superseded()) walk_window(&walk, wanted, &menus, -1, NULL);
         }
         trace("app menus: %d titles in %llu ms", menus.count, GetTickCount64() - since);
@@ -233,7 +235,12 @@ static DWORD WINAPI menu_worker(void *arg)
 
 static void start_worker(void)
 {
-    if (A.running) return;
+    if (!A.wake) A.wake = CreateEventW(NULL, FALSE, FALSE, NULL);
+    if (A.running) {
+        if (A.wake) SetEvent(A.wake);
+        return;
+    }
+    if (A.wake) ResetEvent(A.wake);
     HANDLE thread = CreateThread(NULL, 0, menu_worker, NULL, 0, NULL);
     if (!thread) return;
     A.running = true;
