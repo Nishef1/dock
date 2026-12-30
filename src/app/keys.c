@@ -27,6 +27,11 @@ static void cancel_menu_tap(void)
     send_shortcut_input(unused, 2);
 }
 
+static bool above_tab(const KBDLLHOOKSTRUCT *event)
+{
+    return event->scanCode ? event->scanCode == 0x29 && !(event->flags & LLKHF_EXTENDED) : event->vkCode == VK_OEM_3;
+}
+
 static wchar_t typed_character(const KBDLLHOOKSTRUCT *event)
 {
     BYTE state[256] = {0};
@@ -56,6 +61,7 @@ static bool switcher_key_event(const KBDLLHOOKSTRUCT *event, bool up)
     if ((key >= VK_LSHIFT && key <= VK_RMENU) || key == VK_SHIFT || key == VK_MENU || key == VK_CAPITAL)
         return false;
     bool alt = (event->flags & LLKHF_ALTDOWN) != 0;
+    bool cycle = above_tab(event), steps = key == VK_TAB || cycle;
     if (k.switching) {
         if (!alt || key == VK_LWIN || key == VK_RWIN) {
             InterlockedExchange(&k.switching, 0);
@@ -64,14 +70,14 @@ static bool switcher_key_event(const KBDLLHOOKSTRUCT *event, bool up)
         }
     } else {
         SHORT blocking = GetAsyncKeyState(VK_CONTROL) | GetAsyncKeyState(VK_LWIN) | GetAsyncKeyState(VK_RWIN);
-        if (!(k.wanted & KEYS_SWITCHER) || key != VK_TAB || !alt || (blocking & 0x8000)) return false;
+        if (!(k.wanted & KEYS_SWITCHER) || !steps || !alt || (blocking & 0x8000)) return false;
         InterlockedExchange(&k.switching, 1);
     }
-    wchar_t typed = key == VK_TAB ? (wchar_t)((GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0) : typed_character(event);
-    if (key == VK_TAB) cancel_menu_tap();
+    wchar_t typed = steps ? (wchar_t)((GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0) : typed_character(event);
+    if (steps) cancel_menu_tap();
     if (key < 256) k.swallowed[key] = true;
     if (key == VK_ESCAPE) InterlockedExchange(&k.switching, 0);
-    PostMessageW(k.target, k.message, KEYS_SWITCHER, MAKELPARAM(key, typed));
+    PostMessageW(k.target, k.message, KEYS_SWITCHER, MAKELPARAM(cycle ? VK_OEM_3 : key, typed));
     return true;
 }
 

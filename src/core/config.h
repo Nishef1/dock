@@ -8,6 +8,7 @@ enum { POS_BOTTOM = 0, POS_LEFT, POS_RIGHT };
 enum { CURVE_COSINE = 0, CURVE_GAUSSIAN, CURVE_LINEAR };
 enum { EASE_SMOOTH = 0, EASE_SPRING, EASE_FLUID };
 enum { ICONS_ORIGINAL = 0, ICONS_COLOUR, ICONS_DARK, ICONS_TINTED };
+enum { ALT_TAB_WINDOWS = 0, ALT_TAB_APPS };
 enum { CORNER_NONE = 0, CORNER_LAUNCHPAD, CORNER_DESKTOP, CORNER_TASKVIEW, CORNER_CONTROL, CORNER_LOCK, CORNER_SCREENSAVER };
 
 typedef struct Config {
@@ -54,7 +55,7 @@ typedef struct Config {
     float preview_delay;
     bool  alt_tab, alt_tab_previews;
     float alt_tab_delay;
-    int   alt_tab_scope;
+    int   alt_tab_mode, alt_tab_scope;
     bool  osd_indicators;
     int   corner_tl, corner_tr, corner_bl, corner_br;
     wchar_t lp_folders[1024], lp_game_folders[1024], lp_group_names[2][40];

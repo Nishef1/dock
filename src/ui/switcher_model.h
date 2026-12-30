@@ -75,6 +75,29 @@ static inline int switcher_start(int count, bool current_is_first, int direction
     return current_is_first ? 1 : 0;
 }
 
+static inline bool switcher_text_equal(const wchar_t *a, const wchar_t *b)
+{
+    while (*a && towlower(*a) == towlower(*b)) {
+        a++;
+        b++;
+    }
+    return towlower(*a) == towlower(*b);
+}
+
+static inline bool switcher_same_app(const wchar_t *aumid, const wchar_t *exe,
+                                     const wchar_t *other_aumid, const wchar_t *other_exe)
+{
+    if (aumid[0] || other_aumid[0]) return switcher_text_equal(aumid, other_aumid);
+    return exe[0] && switcher_text_equal(exe, other_exe);
+}
+
+static inline float switcher_icon_cell(float room, int count, float natural, float least)
+{
+    if (count <= 0 || (float)count * natural <= room) return natural;
+    float cell = floorf(room / (float)count);
+    return cell < least ? least : cell;
+}
+
 typedef struct SwitcherPlacement {
     long box[4], window[4];
     bool minimized, placed;

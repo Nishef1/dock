@@ -53,6 +53,16 @@ int main(void)
     CHECK(switcher_flow(slots, 1, 10.f, &widest) == 1 && widest == 300.f);
     CHECK(switcher_flow(slots, 0, 600.f, &widest) == 0 && widest == 0.f);
 
+    CHECK(switcher_same_app(L"", L"c:\\A\\app.exe", L"", L"C:\\a\\APP.exe"));
+    CHECK(!switcher_same_app(L"", L"c:\\a.exe", L"", L"c:\\b.exe"));
+    CHECK(!switcher_same_app(L"", L"", L"", L""));
+    CHECK(switcher_same_app(L"Vendor.App", L"c:\\a.exe", L"vendor.app", L"c:\\b.exe"));
+    CHECK(!switcher_same_app(L"Vendor.App", L"c:\\a.exe", L"", L"c:\\a.exe"));
+    CHECK(!switcher_same_app(L"", L"c:\\a.exe", L"Vendor.App", L"c:\\a.exe"));
+    CHECK(switcher_icon_cell(960.f, 10, 96.f, 48.f) == 96.f);
+    CHECK(switcher_icon_cell(960.f, 15, 96.f, 48.f) == 64.f);
+    CHECK(switcher_icon_cell(960.f, 40, 96.f, 48.f) == 48.f);
+
     SwitcherPlacement before = { { 0, 0, 200, 100 }, { 10, 10, 810, 610 }, false, true }, after = before;
     CHECK(!switcher_place_due(&before, &after));
     after.window[0] += 50;
