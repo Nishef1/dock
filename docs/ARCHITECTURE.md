@@ -183,6 +183,10 @@ docs/                       this file and DEPENDENCIES.md
   Bin keeps the Windows confirmation. Quick Look opens with `Space` once the arrow
   keys have picked a file, or with `Ctrl+Y`, so `Space` still types otherwise. Its
   picture comes from the shell thumbnail and is freed when it closes.
+- **Sound sessions and icon styles.** The Sound panel reads per-app audio sessions
+  only while it is open, at most once a second and never during a slider drag. The
+  Dark and Tinted icon styles recolour the loaded artwork into the tile that
+  replaces it, so no second icon set is kept.
 - **Our own search.** `search/index.c` keeps every name once in a UTF-8 pool with a
   parent index per entry, so a million files take about 30 MB. The scan runs with
   `THREAD_MODE_BACKGROUND_BEGIN` (low disk and CPU priority); queries run on their own

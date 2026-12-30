@@ -47,7 +47,7 @@ enum {
     ID_AUTOHIDE, ID_INTELLIHIDE, ID_MAGNIFY, ID_POS_LEFT, ID_POS_BOTTOM, ID_POS_RIGHT,
     ID_SETTINGS, ID_EXIT, ID_TOGGLE_TASKBAR, ID_ADD_SEPARATOR, ID_REMOVE_SEPARATOR,
     ID_PICK_APP, ID_EDIT_ICON, ID_RESET_ICON, ID_RUN_AS_ADMIN, ID_VSCODE_PROJECTS, ID_APP_RECENT, ID_END_TASK,
-    ID_VSCODE_ROOT, ID_VSCODE_NEW, ID_PROJECT_PREV, ID_PROJECT_NEXT, ID_ICONS_ORIGINAL, ID_ICONS_TILES, ID_SHORTCUT0 = 200,
+    ID_VSCODE_ROOT, ID_VSCODE_NEW, ID_PROJECT_PREV, ID_PROJECT_NEXT, ID_ICONS_ORIGINAL, ID_ICONS_TILES, ID_ICONS_DARK, ID_ICONS_TINTED, ID_SHORTCUT0 = 200,
     ID_WINDOW0 = 300,
     ID_FILE0 = 400, ID_PROJECT0 = 1000
 };
@@ -506,7 +506,7 @@ static void draw_icon_art(Canvas *c, const Image *src, const IconArt *art, float
                  (float)src->w * scale, 1.f, 1.f);
 }
 
-static void saturate_image(Image *image, float amount)
+static void tone_image(Image *image, float saturation, float lift, Rgba tone)
 {
     size_t count = (size_t)image->w * (size_t)image->h;
     for (size_t i = 0; i < count; i++) {
@@ -514,9 +514,12 @@ static void saturate_image(Image *image, float amount)
         float alpha = (float)(p >> 24);
         float r = (float)((p >> 16) & 255u), g = (float)((p >> 8) & 255u), b = (float)(p & 255u);
         float light = 0.299f * r + 0.587f * g + 0.114f * b;
-        float channels[3] = { b, g, r };
-        for (int k = 0; k < 3; k++)
-            out |= (uint32_t)lroundf(clampf(light + (channels[k] - light) * amount, 0.f, alpha)) << (8 * k);
+        float channels[3] = { b, g, r }, tones[3] = { tone.b, tone.g, tone.r };
+        out = (uint32_t)lroundf(alpha * tone.a) << 24;
+        for (int k = 0; k < 3; k++) {
+            float value = clampf(light + (channels[k] - light) * saturation, 0.f, alpha);
+            out |= (uint32_t)lroundf((value + (alpha - value) * lift) * tones[k] * tone.a) << (8 * k);
+        }
         image->px[i] = out;
     }
 }
@@ -531,7 +534,7 @@ static bool draw_icon_glow(Canvas *c, const Image *src, const IconArt *art, floa
     GdiFlush();
     Image soft = { GLOW_SIDE, GLOW_SIDE, glow.px };
     image_blur(&soft, 18);
-    saturate_image(&soft, 1.1f);
+    tone_image(&soft, 1.1f, 0.f, (Rgba){1.f, 1.f, 1.f, 1.f});
     canvas_image(c, &soft, (float)c->w * 0.5f - tile, (float)c->h * 0.5f - tile, tile * 2.f, alpha, 1.f);
     canvas_free(&glow);
     return true;
@@ -576,6 +579,25 @@ static bool clip_to_squircle(const Canvas *c, float tile, Image *out)
     return true;
 }
 
+static bool draw_toned_art(Canvas *c, const Image *src, const IconArt *art, float extent)
+{
+    Canvas layer = {0};
+    if (!canvas_resize(&layer, c->w, c->h)) return false;
+    canvas_clear(&layer);
+    draw_icon_art(&layer, src, art, (float)c->w * 0.5f, extent);
+    GdiFlush();
+    Image image = { c->w, c->h, layer.px };
+    if (cfg()->icon_tiles == ICONS_TINTED)
+        tone_image(&image, 0.f, art->fills_tile ? 0.f : 0.40f, (Rgba){0.62f, 0.81f, 1.f, art->fills_tile ? 0.82f : 1.f});
+    else if (art->fills_tile)
+        tone_image(&image, 0.92f, 0.f, (Rgba){0.66f, 0.66f, 0.68f, 1.f});
+    else
+        tone_image(&image, 1.f, 0.10f, (Rgba){1.f, 1.f, 1.f, 1.f});
+    canvas_image(c, &image, 0.f, 0.f, (float)c->w, 1.f, 1.f);
+    canvas_free(&layer);
+    return true;
+}
+
 static void make_icon_tile(IconMips *target, const Image *src)
 {
     IconArt art;
@@ -586,10 +608,14 @@ static void make_icon_tile(IconMips *target, const Image *src)
     if (!canvas_resize(&cv, px, px)) return;
     canvas_clear(&cv);
     float side = (float)px, tile = side * 0.91f, extent = tile * (art.fills_tile ? 1.02f : 0.80f);
-    canvas_fill_rect(&cv, 0.f, 0.f, side, side, (Rgba){0.137f, 0.137f, 0.141f, 1.f});
-    bool drawn = draw_icon_glow(&cv, src, &art, tile, art.fills_tile ? 1.f : 0.28f);
+    bool colour = cfg()->icon_tiles == ICONS_COLOUR;
+    Rgba ground = cfg()->icon_tiles == ICONS_TINTED ? (Rgba){0.09f, 0.11f, 0.16f, 0.62f}
+                : colour ? (Rgba){0.137f, 0.137f, 0.141f, 1.f} : (Rgba){0.105f, 0.105f, 0.113f, 1.f};
+    canvas_fill_rect(&cv, 0.f, 0.f, side, side, ground);
+    bool drawn = !colour || draw_icon_glow(&cv, src, &art, tile, art.fills_tile ? 1.f : 0.28f);
     if (drawn && !art.fills_tile) draw_icon_shadow(&cv, src, &art, extent);
-    if (drawn) draw_icon_art(&cv, src, &art, side * 0.5f, extent);
+    if (drawn && colour) draw_icon_art(&cv, src, &art, side * 0.5f, extent);
+    else if (drawn) drawn = draw_toned_art(&cv, src, &art, extent);
     GdiFlush();
     Image image = {0};
     IconMips framed = {0};
@@ -2061,8 +2087,10 @@ static void show_menu(int idx)
         }
         HMENU styles = CreatePopupMenu();
         if (styles) {
-            AppendMenuW(styles, MF_STRING | (cfg()->icon_tiles ? 0 : MF_CHECKED), ID_ICONS_ORIGINAL, L"Original");
-            AppendMenuW(styles, MF_STRING | (cfg()->icon_tiles ? MF_CHECKED : 0), ID_ICONS_TILES, L"Colour Tiles");
+            static const wchar_t *const kinds[] = { L"Original", L"Colour Tiles", L"Dark", L"Tinted" };
+            for (int kind = 0; kind < (int)ARRAYSIZE(kinds); kind++)
+                AppendMenuW(styles, MF_STRING | (cfg()->icon_tiles == kind ? MF_CHECKED : 0),
+                            (UINT_PTR)(ID_ICONS_ORIGINAL + kind), kinds[kind]);
             AppendMenuW(m, MF_POPUP, (UINT_PTR)styles, L"Icon Style");
         }
         AppendMenuW(m, MF_STRING | (cfg()->autohide ? MF_CHECKED : 0), ID_AUTOHIDE, L"Automatically Hide Dock\tCtrl+Alt+D");
@@ -2188,8 +2216,10 @@ static void show_menu(int idx)
     case ID_POS_LEFT:  c.position = POS_LEFT;    set_and_sync(&c); break;
     case ID_POS_BOTTOM:c.position = POS_BOTTOM;  set_and_sync(&c); break;
     case ID_POS_RIGHT: c.position = POS_RIGHT;   set_and_sync(&c); break;
-    case ID_ICONS_ORIGINAL: c.icon_tiles = 0;    set_and_sync(&c); break;
-    case ID_ICONS_TILES: c.icon_tiles = 1;       set_and_sync(&c); break;
+    case ID_ICONS_ORIGINAL: case ID_ICONS_TILES: case ID_ICONS_DARK: case ID_ICONS_TINTED:
+        c.icon_tiles = cmd - ID_ICONS_ORIGINAL;
+        set_and_sync(&c);
+        break;
     case ID_TOGGLE_TASKBAR: app_toggle_taskbar(); break;
     case ID_SETTINGS:  app_open_settings(); break;
     case ID_EXIT:      app_quit(); break;

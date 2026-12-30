@@ -1,6 +1,7 @@
 #include "system.h"
 #include "app/app.h"
 #include "menubar/menubar.h"
+#include "shell/shell.h"
 #include <mmsystem.h>
 #include <math.h>
 #include <mmdeviceapi.h>
@@ -39,33 +40,32 @@ static IAudioEndpointVolume *endpoint(EDataFlow flow)
     return v;
 }
 
-bool audio_system_sounds(float *level, bool set)
+typedef bool (*SessionVisit)(IAudioSessionControl2 *control, ISimpleAudioVolume *volume, void *context);
+
+static void each_session(SessionVisit visit, void *context)
 {
     static const GUID manager_id = {0x77aa99a0,0x1bd6,0x484f,{0x8b,0xc7,0x2c,0x65,0x4c,0x9a,0x9b,0x6f}};
     static const GUID control_id = {0xbfb7ff88,0x7239,0x4fc9,{0x8f,0xa2,0x07,0xc9,0x50,0xbe,0x9c,0x6d}};
     static const GUID volume_id = {0x87ce5498,0x68d6,0x44e5,{0x92,0x15,0x6d,0xa4,0x7e,0xf8,0x83,0xd8}};
     IMMDeviceEnumerator *devices = enumerator();
-    if (!devices) return false;
+    if (!devices) return;
     IMMDevice *dev = NULL;
     IAudioSessionManager2 *manager = NULL;
     IAudioSessionEnumerator *sessions = NULL;
     int count = 0;
-    bool ok = false;
+    bool done = false;
     if (SUCCEEDED(IMMDeviceEnumerator_GetDefaultAudioEndpoint(devices, eRender, eMultimedia, &dev)) && dev &&
         SUCCEEDED(IMMDevice_Activate(dev, &manager_id, CLSCTX_ALL, NULL, (void **)&manager)) && manager &&
         SUCCEEDED(IAudioSessionManager2_GetSessionEnumerator(manager, &sessions)) && sessions &&
         SUCCEEDED(IAudioSessionEnumerator_GetCount(sessions, &count))) {
-        for (int i = 0; i < count && !ok; i++) {
+        for (int i = 0; i < count && !done; i++) {
             IAudioSessionControl *base = NULL;
             IAudioSessionControl2 *control = NULL;
             ISimpleAudioVolume *volume = NULL;
             if (SUCCEEDED(IAudioSessionEnumerator_GetSession(sessions, i, &base)) && base &&
                 SUCCEEDED(IAudioSessionControl_QueryInterface(base, &control_id, (void **)&control)) && control &&
-                IAudioSessionControl2_IsSystemSoundsSession(control) == S_OK &&
-                SUCCEEDED(IAudioSessionControl2_QueryInterface(control, &volume_id, (void **)&volume)) && volume) {
-                ok = SUCCEEDED(set ? ISimpleAudioVolume_SetMasterVolume(volume, clampf(*level, 0.f, 1.f), NULL)
-                                   : ISimpleAudioVolume_GetMasterVolume(volume, level));
-            }
+                SUCCEEDED(IAudioSessionControl2_QueryInterface(control, &volume_id, (void **)&volume)) && volume)
+                done = visit(control, volume, context);
             if (volume) ISimpleAudioVolume_Release(volume);
             if (control) IAudioSessionControl2_Release(control);
             if (base) IAudioSessionControl_Release(base);
@@ -75,7 +75,106 @@ bool audio_system_sounds(float *level, bool set)
     if (manager) IAudioSessionManager2_Release(manager);
     if (dev) IMMDevice_Release(dev);
     IMMDeviceEnumerator_Release(devices);
-    return ok;
+}
+
+typedef struct SystemSounds {
+    float *level;
+    bool set, ok;
+} SystemSounds;
+
+static bool visit_system_sounds(IAudioSessionControl2 *control, ISimpleAudioVolume *volume, void *context)
+{
+    SystemSounds *sounds = context;
+    if (IAudioSessionControl2_IsSystemSoundsSession(control) != S_OK) return false;
+    sounds->ok = SUCCEEDED(sounds->set
+        ? ISimpleAudioVolume_SetMasterVolume(volume, clampf(*sounds->level, 0.f, 1.f), NULL)
+        : ISimpleAudioVolume_GetMasterVolume(volume, sounds->level));
+    return sounds->ok;
+}
+
+bool audio_system_sounds(float *level, bool set)
+{
+    SystemSounds sounds = { level, set, false };
+    each_session(visit_system_sounds, &sounds);
+    return sounds.ok;
+}
+
+typedef struct SessionList {
+    AudioSession *out;
+    int count, cap;
+} SessionList;
+
+static void session_name(IAudioSessionControl2 *control, DWORD pid, wchar_t *out, int cap)
+{
+    LPWSTR shown = NULL;
+    if (SUCCEEDED(IAudioSessionControl2_GetDisplayName(control, &shown)) && shown) {
+        if (shown[0] && shown[0] != L'@') wcsncpy(out, shown, (size_t)cap - 1);
+        CoTaskMemFree(shown);
+    }
+    if (out[0]) return;
+    HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!process) return;
+    wchar_t exe[MAX_PATH];
+    DWORD length = ARRAYSIZE(exe);
+    bool found = QueryFullProcessImageNameW(process, 0, exe, &length);
+    CloseHandle(process);
+    if (!found || (exe_description(exe, out, cap) && out[0])) return;
+    const wchar_t *base = wcsrchr(exe, L'\\');
+    wcsncpy(out, base ? base + 1 : exe, (size_t)cap - 1);
+    wchar_t *dot = wcsrchr(out, L'.');
+    if (dot) *dot = 0;
+}
+
+static bool visit_list(IAudioSessionControl2 *control, ISimpleAudioVolume *volume, void *context)
+{
+    SessionList *list = context;
+    AudioSessionState state = AudioSessionStateExpired;
+    DWORD pid = 0;
+    if (IAudioSessionControl2_IsSystemSoundsSession(control) == S_OK ||
+        FAILED(IAudioSessionControl2_GetState(control, &state)) || state == AudioSessionStateExpired ||
+        FAILED(IAudioSessionControl2_GetProcessId(control, &pid)) || !pid || pid == GetCurrentProcessId())
+        return false;
+    for (int i = 0; i < list->count; i++)
+        if (list->out[i].pid == pid) return false;
+    AudioSession *session = &list->out[list->count];
+    memset(session, 0, sizeof *session);
+    session->pid = pid;
+    BOOL mute = FALSE;
+    if (FAILED(ISimpleAudioVolume_GetMasterVolume(volume, &session->level))) return false;
+    if (SUCCEEDED(ISimpleAudioVolume_GetMute(volume, &mute))) session->mute = mute != FALSE;
+    session_name(control, pid, session->name, ARRAYSIZE(session->name));
+    if (session->name[0]) list->count++;
+    return list->count >= list->cap;
+}
+
+int audio_sessions(AudioSession *out, int cap)
+{
+    SessionList list = { out, 0, cap };
+    if (cap > 0) each_session(visit_list, &list);
+    return list.count;
+}
+
+typedef struct SessionLevel {
+    DWORD pid;
+    float level;
+    bool ok;
+} SessionLevel;
+
+static bool visit_level(IAudioSessionControl2 *control, ISimpleAudioVolume *volume, void *context)
+{
+    SessionLevel *wanted = context;
+    DWORD pid = 0;
+    if (FAILED(IAudioSessionControl2_GetProcessId(control, &pid)) || pid != wanted->pid) return false;
+    if (SUCCEEDED(ISimpleAudioVolume_SetMasterVolume(volume, wanted->level, NULL))) wanted->ok = true;
+    ISimpleAudioVolume_SetMute(volume, FALSE, NULL);
+    return false;
+}
+
+bool audio_session_set(DWORD pid, float level)
+{
+    SessionLevel wanted = { pid, clampf(level, 0.f, 1.f), false };
+    each_session(visit_level, &wanted);
+    return wanted.ok;
 }
 
 static struct {

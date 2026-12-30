@@ -14,6 +14,17 @@ typedef struct AudioDevice {
     bool    is_default;
 } AudioDevice;
 
+enum { AUDIO_SESSION_MAX = 8 };
+
+typedef struct AudioSession {
+    DWORD   pid;
+    float   level;
+    bool    mute;
+    wchar_t name[96];
+} AudioSession;
+
+int  audio_sessions(AudioSession *out, int cap);
+bool audio_session_set(DWORD pid, float level);
 bool audio_get(float *volume, bool *mute);
 void audio_watch(HWND target, UINT message);
 bool audio_system_sounds(float *level, bool set);

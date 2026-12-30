@@ -47,6 +47,9 @@ static struct {
     float      system_volume;
     AudioDevice outs[12];
     int        nouts;
+    AudioSession apps[AUDIO_SESSION_MAX];
+    int        napps;
+    ULONGLONG  apps_at;
     float      bright;
     bool       have_bright, dark;
     float      warm;
@@ -77,6 +80,14 @@ static struct {
 
 static const Config *cfg(void) { return &app.cfg; }
 
+enum { APP_SLIDER = 540 };
+
+static void read_sessions(void)
+{
+    S.napps = audio_sessions(S.apps, AUDIO_SESSION_MAX);
+    S.apps_at = GetTickCount64();
+}
+
 static void read_system(void)
 {
     int view = S.view;
@@ -100,6 +111,7 @@ static void read_system(void)
     if (view == PANEL_CONTROL || view == PANEL_SOUND) S.nouts = audio_outputs(S.outs, 12);
     if (view == PANEL_SOUND) {
         S.have_system_volume = audio_system_sounds(&S.system_volume, false);
+        read_sessions();
     }
     if (view == PANEL_WIFI) S.nnets = wifi_list(S.nets, 32);
     if (view == PANEL_BLUETOOTH || view == PANEL_CONTROL) S.nbt = bt_devices(S.bts, 16);
@@ -950,6 +962,24 @@ static void draw_sound(Popup *p, Ui *u)
                      (int)lroundf(11.f*s), FW_NORMAL, u->th.text2, UI_LEFT, (W - 36.f)*s);
         y += 20.f;
     }
+    if (S.napps) {
+        ui_separator(u, ox + 16.f*s, oy + y*s, (W - 32.f)*s);
+        ui_section(u, ox + 18.f*s, oy + (y + 14.f)*s, L"Apps");
+        y += 24.f;
+    }
+    for (int i = 0; i < S.napps; i++) {
+        AudioSession *session = &S.apps[i];
+        float level = session->mute ? 0.f : session->level;
+        ui_draw_text(u->c, session->name, ox + 18.f*s, oy + (y + 9.f)*s, (int)lroundf(12.f*s), FW_MEDIUM,
+                     u->th.text, UI_LEFT, 104.f*s);
+        if (ui_slider(u, APP_SLIDER + i, ox + 130.f*s, oy + y*s, (W - 194.f)*s, 18.f*s, NULL, &level) &&
+            audio_session_set(session->pid, level)) {
+            session->level = level;
+            session->mute = false;
+        }
+        draw_level_percent(u, ox + (W - 19.f)*s, oy + (y + 9.f)*s, level);
+        y += 26.f;
+    }
     ui_separator(u, ox + 16.f*s, oy + y*s, (W - 32.f)*s);
     y += 6.f;
     if (footer_link(u, p, 592, y, L"Spatial audio in Windows…")) {
@@ -966,6 +996,7 @@ static void draw_sound(Popup *p, Ui *u)
             for (int k = 0; k < S.nouts; k++) S.outs[k].is_default = k == i;
             audio_get(&S.vol, &S.mute);
             S.have_system_volume = audio_system_sounds(&S.system_volume, false);
+            read_sessions();
         }
         y += 29.f;
     }
@@ -2173,6 +2204,8 @@ static void draw(Popup *p, Ui *u)
     else if (S.view == PANEL_SOUND && u->active != 500 && GetTickCount64() - S.read_at >= 250) {
         S.have_audio = audio_get(&S.vol, &S.mute);
         S.read_at = GetTickCount64();
+        bool sliding = u->active >= APP_SLIDER && u->active < APP_SLIDER + AUDIO_SESSION_MAX;
+        if (!sliding && S.read_at - S.apps_at >= 1000) read_sessions();
     } else if ((S.view == PANEL_WIFI || (S.view == PANEL_CONTROL && !u->active)) &&
                GetTickCount64() - S.read_at > 1800) read_system();
     switch (S.view) {
@@ -2232,7 +2265,8 @@ int panel_show(int which, const PanelHost *h)
     if (which == PANEL_MEDIA) p.place = POP_BELOW_CENTER;
     p.w = panel_width(which);
     p.h = which == PANEL_MEDIA ? 169.f : which == PANEL_KEYBOARD ? 123.f + 27.f * (float)S.nkb : which == PANEL_SOUND
-        ? 206.f + (S.have_audio ? 34.f : 0.f) + (S.nouts ? 29.f * (float)S.nouts : 28.f) : 200.f;
+        ? 206.f + (S.have_audio ? 34.f : 0.f) + (S.nouts ? 29.f * (float)S.nouts : 28.f) +
+          (S.napps ? 24.f + 26.f * (float)S.napps : 0.f) : 200.f;
     p.radius = which == PANEL_MEDIA || which == PANEL_AI_USAGE ? 23.f : 16.f;
     p.tick_ms = which == PANEL_MEDIA ? 0 : which == PANEL_SOUND ? 250 : 1000;
     p.tick_draw = which == PANEL_MEDIA ? draw_media_tick : NULL;
