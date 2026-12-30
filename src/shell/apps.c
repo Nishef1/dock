@@ -597,6 +597,38 @@ void apps_minimize(HWND h)
     if (!ShowWindowAsync(h, SW_MINIMIZE)) PostMessageW(h, WM_SYSCOMMAND, SC_MINIMIZE, 0);
 }
 
+RECT apps_visible_bounds(HWND h)
+{
+    RECT bounds = {0};
+    if (FAILED(DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, &bounds, sizeof bounds)))
+        GetWindowRect(h, &bounds);
+    return bounds;
+}
+
+bool apps_place(HWND h, RECT visible)
+{
+    if (!IsWindow(h) || IsHungAppWindow(h)) return false;
+    if (IsIconic(h) || IsZoomed(h)) ShowWindow(h, SW_RESTORE);
+    bool placed = false;
+    for (int pass = 0; pass < 2; pass++) {
+        RECT outer, shown = apps_visible_bounds(h);
+        if (!GetWindowRect(h, &outer)) return false;
+        RECT target = { visible.left + outer.left - shown.left, visible.top + outer.top - shown.top,
+                        visible.right + outer.right - shown.right, visible.bottom + outer.bottom - shown.bottom };
+        LONG w = target.right - target.left, height = target.bottom - target.top;
+        if (!(GetWindowLongW(h, GWL_STYLE) & WS_THICKFRAME)) {
+            LONG own_w = outer.right - outer.left, own_h = outer.bottom - outer.top;
+            target.left += (w - own_w) / 2;
+            target.top += (height - own_h) / 2;
+            w = own_w;
+            height = own_h;
+        }
+        placed = SetWindowPos(h, NULL, target.left, target.top, w, height,
+                              SWP_NOZORDER | SWP_NOACTIVATE) != 0;
+    }
+    return placed;
+}
+
 void apps_click(Item *it)
 {
     if (it->nwin <= 0) return;

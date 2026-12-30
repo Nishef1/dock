@@ -31,6 +31,8 @@ void apps_click(Item *it);
 void apps_close(Item *it);
 void apps_activate(HWND h);
 void apps_minimize(HWND h);
+bool apps_place(HWND h, RECT visible);
+RECT apps_visible_bounds(HWND h);
 typedef struct SwitchWindow {
     HWND    hwnd;
     wchar_t title[160];

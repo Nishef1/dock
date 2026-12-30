@@ -19,6 +19,7 @@
 #include "render/font.h"
 #include "render/icon_source.h"
 #include "shell/shell.h"
+#include "window_layout.h"
 #include "shell/workspace_policy.h"
 #include "system/system.h"
 #include "system/tray_mirror.h"
@@ -91,6 +92,8 @@ enum {
     ID_CHROME_NEW, ID_CHROME_PRIVATE, ID_CHROME_DOWNLOADS,
     ID_SHUT_PRESET = 900, ID_SHUT_CUSTOM = 906, ID_SHUT_CANCEL = 907,
     ID_APP_WINDOW = 1000,
+    ID_LAYOUT = 1200, ID_ARRANGE = 1220, ID_NEXT_DISPLAY = 1230, ID_SHOW_DESKTOP, ID_TASK_VIEW,
+    ID_MINIMIZED = 1300,
     ID_GENERIC = 2000
 };
 
@@ -2170,7 +2173,7 @@ static BOOL CALLBACK minimize_others(HWND h, LPARAM lp)
 typedef struct { const wchar_t *text; WORD m1, m2, key; } Generic;
 #define SEP { NULL, 0, 0, 1 }
 #define END { NULL, 0, 0, 0 }
-static const Generic kGeneric[4][10] = {
+static const Generic kGeneric[3][10] = {
     { { L"New\tCtrl+N", VK_CONTROL, 0, 'N' }, { L"Open\x2026\tCtrl+O", VK_CONTROL, 0, 'O' }, SEP,
       { L"Save\tCtrl+S", VK_CONTROL, 0, 'S' }, { L"Save As\x2026\tCtrl+Shift+S", VK_CONTROL, VK_SHIFT, 'S' },
       { L"Print\x2026\tCtrl+P", VK_CONTROL, 0, 'P' }, SEP, { L"Close\tCtrl+W", VK_CONTROL, 0, 'W' }, END },
@@ -2180,10 +2183,141 @@ static const Generic kGeneric[4][10] = {
     { { L"Zoom In\tCtrl+Plus", VK_CONTROL, 0, VK_OEM_PLUS }, { L"Zoom Out\tCtrl+Minus", VK_CONTROL, 0, VK_OEM_MINUS },
       { L"Actual Size\tCtrl+0", VK_CONTROL, 0, '0' }, SEP, { L"Refresh\tF5", 0, 0, VK_F5 },
       { L"Enter Full Screen\tF11", 0, 0, VK_F11 }, END },
-    { { L"Minimize", 0, 0, 1 }, { L"Zoom", 0, 0, 2 }, SEP,
-      { L"Move to Left Half\tWin+Left", VK_LWIN, 0, VK_LEFT }, { L"Move to Right Half\tWin+Right", VK_LWIN, 0, VK_RIGHT },
-      SEP, { L"Show Desktop\tWin+D", VK_LWIN, 0, 'D' }, { L"Task View\tWin+Tab", VK_LWIN, 0, VK_TAB }, END },
 };
+
+static void add_item(HMENU menu, UINT flags, int id, const wchar_t *text)
+{
+    AppendMenuW(menu, MF_STRING | flags, (UINT_PTR)id, text);
+}
+
+enum { MINIMIZED_MAX = 10 };
+static HWND minimized[MINIMIZED_MAX];
+
+static void add_minimized(HMENU menu)
+{
+    enum { SCAN = 48 };
+    memset(minimized, 0, sizeof minimized);
+    SwitchWindow *found = calloc(SCAN, sizeof *found);
+    if (!found) return;
+    int n = apps_switch_windows(found, SCAN, NULL, settings_hwnd()), count = 0;
+    for (int i = 0; i < n && count < MINIMIZED_MAX; i++) {
+        if (!IsIconic(found[i].hwnd) || !found[i].title[0]) continue;
+        if (!count) AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
+        minimized[count] = found[i].hwnd;
+        add_item(menu, 0, ID_MINIMIZED + count++, found[i].title);
+    }
+    free(found);
+}
+
+static int arrangeable(HWND target, HWND out[ARRANGE_MAX])
+{
+    enum { SCAN = 32 };
+    SwitchWindow *found = target ? calloc(SCAN, sizeof *found) : NULL;
+    if (!found) return 0;
+    int n = apps_switch_windows(found, SCAN, MonitorFromWindow(target, MONITOR_DEFAULTTONEAREST), settings_hwnd());
+    int count = 0;
+    out[count++] = target;
+    for (int i = 0; i < n && count < ARRANGE_MAX; i++)
+        if (found[i].hwnd != target && !IsIconic(found[i].hwnd)) out[count++] = found[i].hwnd;
+    free(found);
+    return count;
+}
+
+static HMENU window_menu(HWND target)
+{
+    HWND others[ARRANGE_MAX];
+    UINT on = target ? 0 : MF_GRAYED;
+    UINT several = arrangeable(target, others) > 1 ? 0 : MF_GRAYED;
+    HMENU m = CreatePopupMenu();
+    add_item(m, on, ID_MINIMIZE, L"Minimize");
+    add_item(m, on, ID_ZOOM, target && IsZoomed(target) ? L"Restore" : L"Zoom");
+    AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+    add_item(m, on, ID_LAYOUT + LAYOUT_FILL, L"Fill");
+    add_item(m, on, ID_LAYOUT + LAYOUT_CENTER, L"Center");
+    AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+    add_item(m, on, ID_LAYOUT + LAYOUT_LEFT, L"Left Half");
+    add_item(m, on, ID_LAYOUT + LAYOUT_RIGHT, L"Right Half");
+    add_item(m, on, ID_LAYOUT + LAYOUT_TOP, L"Top Half");
+    add_item(m, on, ID_LAYOUT + LAYOUT_BOTTOM, L"Bottom Half");
+    AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+    HMENU quarters = CreatePopupMenu();
+    add_item(quarters, on, ID_LAYOUT + LAYOUT_TOP_LEFT, L"Top Left");
+    add_item(quarters, on, ID_LAYOUT + LAYOUT_TOP_RIGHT, L"Top Right");
+    add_item(quarters, on, ID_LAYOUT + LAYOUT_BOTTOM_LEFT, L"Bottom Left");
+    add_item(quarters, on, ID_LAYOUT + LAYOUT_BOTTOM_RIGHT, L"Bottom Right");
+    AppendMenuW(m, MF_POPUP | on, (UINT_PTR)quarters, L"Quarters");
+    HMENU arrange = CreatePopupMenu();
+    add_item(arrange, several, ID_ARRANGE + ARRANGE_THIRDS, L"Three Columns");
+    add_item(arrange, several, ID_ARRANGE + ARRANGE_SIDE, L"One Large and Two Small");
+    AppendMenuW(m, MF_POPUP | several, (UINT_PTR)arrange, L"Arrange Windows");
+    if (GetSystemMetrics(SM_CMONITORS) > 1) {
+        AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+        add_item(m, on, ID_NEXT_DISPLAY, L"Move to Next Display");
+    }
+    AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+    add_item(m, on, ID_SHOW_DESKTOP, L"Show Desktop\tWin+D");
+    add_item(m, on, ID_TASK_VIEW, L"Task View\tWin+Tab");
+    add_minimized(m);
+    return m;
+}
+
+static bool work_area_of(HMONITOR monitor, RECT *work)
+{
+    MONITORINFO info = { .cbSize = sizeof info };
+    if (!GetMonitorInfoW(monitor, &info)) return false;
+    *work = info.rcWork;
+    return true;
+}
+
+static void layout_window(int layout, HWND target)
+{
+    RECT work;
+    if (!target || !work_area_of(MonitorFromWindow(target, MONITOR_DEFAULTTONEAREST), &work)) return;
+    apps_activate(target);
+    if (IsZoomed(target)) ShowWindow(target, SW_RESTORE);
+    apps_place(target, window_layout_rect(layout, work, apps_visible_bounds(target)));
+}
+
+static void arrange_windows(int arrangement, HWND target)
+{
+    HWND windows[ARRANGE_MAX];
+    RECT work, cells[ARRANGE_MAX];
+    int count = arrangeable(target, windows);
+    if (!count || !work_area_of(MonitorFromWindow(target, MONITOR_DEFAULTTONEAREST), &work)) return;
+    int n = window_layout_arrange(arrangement, work, count, cells);
+    for (int i = n - 1; i >= 0; i--) {
+        apps_activate(windows[i]);
+        apps_place(windows[i], cells[i]);
+    }
+}
+
+typedef struct MonitorList { HMONITOR item[8]; int count; } MonitorList;
+
+static BOOL CALLBACK list_monitor(HMONITOR monitor, HDC dc, LPRECT rect, LPARAM data)
+{
+    (void)dc; (void)rect;
+    MonitorList *list = (MonitorList *)data;
+    list->item[list->count++] = monitor;
+    return list->count < (int)ARRAYSIZE(list->item);
+}
+
+static void move_to_next_display(HWND target)
+{
+    if (!target) return;
+    MonitorList list = {0};
+    EnumDisplayMonitors(NULL, NULL, list_monitor, (LPARAM)&list);
+    HMONITOR current = MonitorFromWindow(target, MONITOR_DEFAULTTONEAREST);
+    int at = 0;
+    while (at < list.count && list.item[at] != current) at++;
+    RECT from, to;
+    if (list.count < 2 || !work_area_of(current, &from) || !work_area_of(list.item[(at + 1) % list.count], &to))
+        return;
+    apps_activate(target);
+    bool zoomed = IsZoomed(target) != 0;
+    if (zoomed) ShowWindow(target, SW_RESTORE);
+    apps_place(target, window_layout_transfer(apps_visible_bounds(target), from, to));
+    if (zoomed) ShowWindow(target, SW_MAXIMIZE);
+}
 
 static HMENU generic_menu(int which)
 {
@@ -2200,14 +2334,9 @@ static HMENU generic_menu(int which)
 static void run_generic(int cmd, HWND target)
 {
     int which = (cmd - ID_GENERIC) / 16, i = (cmd - ID_GENERIC) % 16;
-    if (which < 0 || which > 3 || i > 9 || !target) return;
+    if (which < 0 || which > 2 || i > 9 || !target) return;
     const Generic *g = &kGeneric[which][i];
     if (!g->text) return;
-    if (which == 3 && g->m1 == 0) {
-        if (g->key == 1) apps_minimize(target);
-        else ShowWindowAsync(target, IsZoomed(target) ? SW_RESTORE : SW_MAXIMIZE);
-        return;
-    }
     apps_activate(target);
     Sleep(80);
     send_chord(g->m1, g->m2, g->key);
@@ -2293,6 +2422,9 @@ static void do_command(int cmd, HWND target)
     case ID_MINIMIZE:     if (target) apps_minimize(target); break;
     case ID_ZOOM:         if (target) ShowWindowAsync(target, IsZoomed(target) ? SW_RESTORE : SW_MAXIMIZE); break;
     case ID_CLOSEWIN:     if (target) PostMessageW(target, WM_CLOSE, 0, 0); break;
+    case ID_SHOW_DESKTOP: send_chord(VK_LWIN, 0, 'D'); break;
+    case ID_TASK_VIEW:    send_chord(VK_LWIN, 0, VK_TAB); break;
+    case ID_NEXT_DISPLAY: move_to_next_display(target); break;
     case ID_CHROME_NEW: case ID_CHROME_PRIVATE: case ID_CHROME_DOWNLOADS:
         if (chrome_window(target)) {
             if (GetForegroundWindow() != target) apps_activate(target);
@@ -2308,7 +2440,14 @@ static void do_command(int cmd, HWND target)
         }
         break;
     default:
-        if (cmd >= ID_GENERIC) run_generic(cmd, target);
+        if (cmd >= ID_LAYOUT && cmd < ID_LAYOUT + LAYOUT_COUNT) layout_window(cmd - ID_LAYOUT, target);
+        else if (cmd >= ID_MINIMIZED && cmd < ID_MINIMIZED + MINIMIZED_MAX) {
+            HWND window = minimized[cmd - ID_MINIMIZED];
+            if (window && IsWindow(window)) apps_activate(window);
+        }
+        else if (cmd == ID_ARRANGE + ARRANGE_THIRDS || cmd == ID_ARRANGE + ARRANGE_SIDE)
+            arrange_windows(cmd - ID_ARRANGE, target);
+        else if (cmd >= ID_GENERIC) run_generic(cmd, target);
         break;
     }
 }
@@ -2407,7 +2546,7 @@ static int open_one(int i, HWND target)
                 if (id != (UINT)-1) { apps_activate(target); PostMessageW(target, WM_COMMAND, id, 0); }
             }
         } else {
-            m = generic_menu(-1 - e->index);
+            m = e->index == -4 ? window_menu(target) : generic_menu(-1 - e->index);
             cmd = menu_track(m, &o, &next);
             DestroyMenu(m);
         }

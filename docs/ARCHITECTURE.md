@@ -171,6 +171,10 @@ docs/                       this file and DEPENDENCIES.md
   it covers built-in panels and nothing is polled; external monitors send none, and
   Windows still shows its own brightness flyout. `osd_indicators` turns the
   brightness, Caps Lock and media indicators off.
+- **Window layouts.** The `Window` menu places windows from the monitor work area
+  with `apps_place()`, which allows for the invisible resize border and leaves a
+  window that cannot resize at its size. The rectangles are pure functions in
+  `menubar/window_layout.h`. The menu also lists minimized windows.
 - **Our own search.** `search/index.c` keeps every name once in a UTF-8 pool with a
   parent index per entry, so a million files take about 30 MB. The scan runs with
   `THREAD_MODE_BACKGROUND_BEGIN` (low disk and CPU priority); queries run on their own
