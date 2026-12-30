@@ -21,5 +21,9 @@ bool notice_busy(void);
 int notice_windows(HWND *out, int cap);
 void notice_appearance_changed(void);
 void notice_apply(void);
+void notice_focus_set(int minutes);
+bool notice_focus_active(void);
+int  notice_focus_remaining_seconds(void);
+void notice_focus_tick(void);
 
 #endif

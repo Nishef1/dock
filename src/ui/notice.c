@@ -605,6 +605,55 @@ void notice_snapshot_changed(void)
     trace("notice: Windows snapshot connected=%u count=%u", windows.connected, windows.count);
 }
 
+static ULONGLONG focus_until;
+static bool focus_on, focus_timed;
+
+bool notice_focus_active(void)
+{
+    if (!focus_on) return false;
+    if (focus_timed && GetTickCount64() >= focus_until) {
+        focus_on = focus_timed = false;
+        focus_until = 0;
+        return false;
+    }
+    return true;
+}
+
+int notice_focus_remaining_seconds(void)
+{
+    if (!notice_focus_active()) return 0;
+    if (!focus_timed) return -1;
+    ULONGLONG now = GetTickCount64();
+    return focus_until > now ? (int)((focus_until - now + 999ull) / 1000ull) : 0;
+}
+
+void notice_focus_set(int minutes)
+{
+    if (minutes == 0) {
+        focus_on = focus_timed = false;
+        focus_until = 0;
+    } else if (minutes < 0) {
+        focus_on = true;
+        focus_timed = false;
+        focus_until = 0;
+    } else {
+        focus_on = focus_timed = true;
+        focus_until = GetTickCount64() + (ULONGLONG)minutes * 60000ull;
+    }
+    menubar_repaint();
+}
+
+void notice_focus_tick(void)
+{
+    if (focus_on && focus_timed && GetTickCount64() >= focus_until) {
+        focus_on = focus_timed = false;
+        focus_until = 0;
+        const void *wave = app.cfg.notice_sound ? notice_wave(NULL) : NULL;
+        if (wave) PlaySoundW((LPCWSTR)wave, NULL, SND_MEMORY | SND_ASYNC | SND_NODEFAULT | SND_NOSTOP);
+        menubar_repaint();
+    }
+}
+
 bool notice_unread(void) { return unread_local || unread_windows; }
 bool notice_badge_busy(void) { return notice_unread() && ring_time > 0.f; }
 float notice_badge_scale(void) { return notice_badge_radius(notice_badge_remaining(ring_time)); }
@@ -1119,6 +1168,7 @@ static LRESULT CALLBACK notice_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 
 static void play_notice_sound(void)
 {
+    if (notice_focus_active()) return;
     const void *wave = app.cfg.notice_sound ? notice_wave(NULL) : NULL;
     if (wave) PlaySoundW((LPCWSTR)wave, NULL, SND_MEMORY | SND_ASYNC | SND_NODEFAULT | SND_NOSTOP);
 }
@@ -1144,6 +1194,7 @@ static void expose_cards(void)
 static void show(const NoticeEntry *entry, wchar_t drive, bool from_app)
 {
     if (!from_app) add_history(entry);
+    if (notice_focus_active() && (drive || from_app)) return;
     if (app.fullscreen && (drive || from_app)) return;
     static bool registered;
     if (!registered) {

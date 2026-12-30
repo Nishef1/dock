@@ -5,5 +5,6 @@
 
 void switcher_key(DWORD key, wchar_t typed);
 void switcher_note_foreground(HWND window);
+void switcher_expose(HWND target);
 
 #endif

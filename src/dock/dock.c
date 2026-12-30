@@ -14,6 +14,8 @@
 #include "shell/app_task.h"
 #include "settings/settings.h"
 #include "ui/menu.h"
+#include "ui/popup.h"
+#include "ui/switcher.h"
 #include "preview.h"
 #include "drop_target.h"
 #include "render/thumbnail.h"
@@ -51,7 +53,7 @@ enum {
     ID_AUTOHIDE, ID_INTELLIHIDE, ID_MAGNIFY, ID_POS_LEFT, ID_POS_BOTTOM, ID_POS_RIGHT,
     ID_SETTINGS, ID_EXIT, ID_TOGGLE_TASKBAR, ID_ADD_SEPARATOR, ID_REMOVE_SEPARATOR,
     ID_PICK_APP, ID_EDIT_ICON, ID_RESET_ICON, ID_RUN_AS_ADMIN, ID_VSCODE_PROJECTS, ID_APP_RECENT, ID_END_TASK,
-    ID_VSCODE_ROOT, ID_VSCODE_NEW, ID_PROJECT_PREV, ID_PROJECT_NEXT, ID_ICONS_ORIGINAL, ID_ICONS_TILES, ID_ICONS_DARK, ID_ICONS_TINTED, ID_RESTORE_WINDOW, ID_CLOSE_WINDOW, ID_SHORTCUT0 = 200,
+    ID_VSCODE_ROOT, ID_VSCODE_NEW, ID_PROJECT_PREV, ID_PROJECT_NEXT, ID_ICONS_ORIGINAL, ID_ICONS_TILES, ID_ICONS_DARK, ID_ICONS_TINTED, ID_RESTORE_WINDOW, ID_CLOSE_WINDOW, ID_EXPOSE, ID_SHORTCUT0 = 200,
     ID_WINDOW0 = 300,
     ID_FILE0 = 400, ID_PROJECT0 = 1000
 };
@@ -131,6 +133,12 @@ static struct {
     ULONGLONG preview_due;
     bool preview_label_logged;
     UINT  msg_shellhook, msg_taskbar;
+
+    HWND       min_overlay;
+    HTHUMBNAIL min_thumb;
+    RECT       min_from, min_to;
+    float      min_t, min_dur;
+    bool       min_active;
 } d;
 
 static void update_geometry(void);
@@ -1437,6 +1445,109 @@ static bool press_step(float dt)
     return false;
 }
 
+static void min_anim_stop(void)
+{
+    if (d.min_thumb) {
+        DwmUnregisterThumbnail(d.min_thumb);
+        d.min_thumb = NULL;
+    }
+    if (d.min_overlay) {
+        DestroyWindow(d.min_overlay);
+        d.min_overlay = NULL;
+    }
+    d.min_active = false;
+}
+
+static void min_anim_apply(void)
+{
+    if (!d.min_active || !d.min_overlay || !d.min_thumb) return;
+    float p = clampf(d.min_t / d.min_dur, 0.f, 1.f);
+    float e = p * p * (3.f - 2.f * p);
+    float l = (float)d.min_from.left + (float)(d.min_to.left - d.min_from.left) * e;
+    float t = (float)d.min_from.top + (float)(d.min_to.top - d.min_from.top) * e;
+    float r = (float)d.min_from.right + (float)(d.min_to.right - d.min_from.right) * e;
+    float b = (float)d.min_from.bottom + (float)(d.min_to.bottom - d.min_from.bottom) * e;
+    int x = (int)lroundf(l), y = (int)lroundf(t);
+    int w = (int)lroundf(r - l), h = (int)lroundf(b - t);
+    if (w < 1) w = 1;
+    if (h < 1) h = 1;
+    SetWindowPos(d.min_overlay, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+    BYTE alpha = (BYTE)lroundf(235.f * (1.f - p * 0.9f));
+    DWM_THUMBNAIL_PROPERTIES props = {0};
+    props.dwFlags = DWM_TNP_RECTDESTINATION | DWM_TNP_VISIBLE | DWM_TNP_OPACITY | DWM_TNP_SOURCECLIENTAREAONLY;
+    props.rcDestination = (RECT){ 0, 0, w, h };
+    props.fVisible = TRUE;
+    props.opacity = alpha;
+    props.fSourceClientAreaOnly = FALSE;
+    DwmUpdateThumbnailProperties(d.min_thumb, &props);
+}
+
+static bool min_anim_step(float dt)
+{
+    if (!d.min_active) return false;
+    d.min_t += dt;
+    if (d.min_t >= d.min_dur) {
+        min_anim_stop();
+        return false;
+    }
+    min_anim_apply();
+    return true;
+}
+
+void dock_window_minimized(HWND window)
+{
+    if (!d.hwnd || app.fullscreen || system_reduces_motion() || !IsWindow(window) || app_owns(window)) return;
+    if (window_is_desktop(window) || window_is_taskbar(window)) return;
+    RECT from = {0};
+    if (!IsIconic(window)) from = apps_visible_bounds(window);
+    else {
+        WINDOWPLACEMENT wp = { .length = sizeof wp };
+        if (GetWindowPlacement(window, &wp)) from = wp.rcNormalPosition;
+    }
+    if (from.right - from.left < 40 || from.bottom - from.top < 40) return;
+
+    int target_item = -1;
+    for (int i = 0; i < d.count; i++) {
+        if (d.items[i].kind == ITEM_APP && apps_owns_window(&d.items[i], window)) {
+            target_item = i;
+            break;
+        }
+    }
+    float cx = 0.f, cy = 0.f;
+    const Slot *sl = target_item >= 0 ? slot_of(target_item) : NULL;
+    if (sl) {
+        float x, y, w, h;
+        to_canvas(sl->u + sl->w * 0.5f, d.margin + d.shelf_h * 0.5f, 0.f, 0.f, &x, &y, &w, &h);
+        cx = (float)d.win_x + x;
+        cy = (float)d.win_y + y;
+    } else {
+        RECT shelf = shelf_rect();
+        cx = (float)(shelf.left + shelf.right) * 0.5f;
+        cy = (float)(shelf.top + shelf.bottom) * 0.5f;
+    }
+    float half = fmaxf(12.f, d.B * 0.35f);
+    RECT to = { (LONG)lroundf(cx - half), (LONG)lroundf(cy - half),
+                (LONG)lroundf(cx + half), (LONG)lroundf(cy + half) };
+
+    min_anim_stop();
+    d.min_overlay = win_overlay(L"DockMinAnim");
+    if (!d.min_overlay) return;
+    SetLayeredWindowAttributes(d.min_overlay, 0, 255, LWA_ALPHA);
+    if (FAILED(DwmRegisterThumbnail(d.min_overlay, window, &d.min_thumb)) || !d.min_thumb) {
+        min_anim_stop();
+        return;
+    }
+    d.min_from = from;
+    d.min_to = to;
+    d.min_t = 0.f;
+    d.min_dur = 0.22f;
+    d.min_active = true;
+    min_anim_apply();
+    ShowWindow(d.min_overlay, SW_SHOWNOACTIVATE);
+    d.animating = true;
+    app_wake();
+}
+
 static void tick(float dt)
 {
     const Config *c = cfg();
@@ -1464,6 +1575,7 @@ static void tick(float dt)
     moving |= animate(&d.hide_amt, &d.hide_vel, d.hide_target, dt, reduced ? fminf(slide, 0.12f) : slide, spring);
     if (before != d.hide_amt) d.dirty = true;
     moving |= press_step(dt);
+    moving |= min_anim_step(dt);
     if (d.poof_t >= 0.f) {
         d.poof_t += dt;
         if (d.poof_t >= MOTION_POOF_SECONDS) d.poof_t = -1.f;
@@ -1804,11 +1916,105 @@ static int run_menu(HMENU m, int idx)
     return run_menu_opts(m, idx, NULL);
 }
 
-typedef struct StackFile { wchar_t name[MAX_PATH]; FILETIME t; } StackFile;
+typedef struct StackFile {
+    wchar_t  name[MAX_PATH];
+    FILETIME t;
+    bool     dir;
+    bool     tried;
+    IconMips icon;
+} StackFile;
+
+typedef struct StackPopup {
+    wchar_t    dir[MAX_PATH];
+    wchar_t    label[128];
+    StackFile *files;
+    int        count, cols, open_idx;
+    float      scroll;
+    bool       open_folder;
+} StackPopup;
 
 static int cmp_newest(const void *a, const void *b)
 {
     return CompareFileTime(&((const StackFile *)b)->t, &((const StackFile *)a)->t);
+}
+
+static void draw_stack_grid(Popup *p, Ui *u)
+{
+    StackPopup *st = p->ctx;
+    float s = u->s, pad = 14.f * s, ox = p->ox, oy = p->oy, W = p->w * s, H = p->h * s;
+    float header_h = 34.f * s, footer_h = 38.f * s;
+    ui_draw_text(u->c, st->label, ox + pad, oy + header_h * 0.5f, (int)lroundf(13.f * s),
+                 FW_SEMIBOLD, u->th.text, UI_LEFT, W - 96.f * s);
+    wchar_t meta[32];
+    swprintf(meta, ARRAYSIZE(meta), st->count == 1 ? L"1 item" : L"%d items", st->count);
+    ui_draw_text(u->c, meta, ox + W - pad, oy + header_h * 0.5f, (int)lroundf(11.f * s),
+                 FW_NORMAL, u->th.text3, UI_RIGHT, 80.f * s);
+    ui_separator(u, ox + pad, oy + header_h, W - 2.f * pad);
+
+    float grid_top = oy + header_h + 6.f * s;
+    float footer_top = oy + H - footer_h;
+    float grid_h = footer_top - grid_top - 4.f * s;
+    float cell_w = (W - 2.f * pad) / (float)st->cols;
+    float cell_h = 84.f * s;
+    int vis_rows = (int)fmaxf(1.f, floorf(grid_h / cell_h));
+    int total_rows = (st->count + st->cols - 1) / st->cols;
+    int max_scroll = total_rows > vis_rows ? total_rows - vis_rows : 0;
+    if (u->wheel != 0.f && max_scroll > 0) {
+        st->scroll -= u->wheel;
+        st->scroll = clampf(st->scroll, 0.f, (float)max_scroll);
+        u->wheel = 0.f;
+    }
+
+    if (!st->count) {
+        ui_draw_text(u->c, L"Empty folder", ox + W * 0.5f, grid_top + grid_h * 0.5f,
+                     (int)lroundf(12.f * s), FW_NORMAL, u->th.text2, UI_CENTER, W - 2.f * pad);
+    } else {
+        int first_row = (int)floorf(st->scroll + 0.001f);
+        int icon_budget = 6;
+        int icon_px = (int)lroundf(44.f * s);
+        for (int r = 0; r < vis_rows; r++) {
+            int row = first_row + r;
+            for (int col = 0; col < st->cols; col++) {
+                int i = row * st->cols + col;
+                if (i >= st->count) break;
+                StackFile *f = &st->files[i];
+                float cx = ox + pad + (float)col * cell_w;
+                float cy = grid_top + (float)r * cell_h;
+                bool inside = ui_inside(u, cx + 2.f * s, cy + 2.f * s, cell_w - 4.f * s, cell_h - 4.f * s);
+                if (inside)
+                    canvas_rrect(u->c, cx + 2.f * s, cy + 2.f * s, cell_w - 4.f * s, cell_h - 4.f * s,
+                                 UI_RADIUS_CARD * s, u->th.hover, u->th.hover, 0.f);
+                if (!f->tried && icon_budget > 0) {
+                    wchar_t full[MAX_PATH * 2];
+                    swprintf(full, ARRAYSIZE(full), L"%ls\\%ls", st->dir, f->name);
+                    icon_load_without_shadow(full, icon_px, &f->icon);
+                    f->tried = true;
+                    icon_budget--;
+                } else if (!f->tried) {
+                    u->again = true;
+                }
+                const Image *img = f->icon.levels ? icon_pick(&f->icon, (float)icon_px) : NULL;
+                float icx = cx + cell_w * 0.5f, icy = cy + 30.f * s;
+                if (img) canvas_image(u->c, img, icx - (float)icon_px * 0.5f, icy - (float)icon_px * 0.5f, (float)icon_px, 1.f, 1.f);
+                else ui_draw_glyph(u->c, f->dir ? GL_FOLDER : GL_FILE, icx, icy, (int)lroundf(30.f * s), u->th.accent);
+                ui_draw_text(u->c, f->name, icx, cy + 67.f * s, (int)lroundf(11.f * s), FW_NORMAL,
+                             u->th.text, UI_CENTER, cell_w - 8.f * s);
+                if (inside && u->released && !u->consumed) {
+                    u->consumed = true;
+                    st->open_idx = i;
+                    p->done = true;
+                    return;
+                }
+            }
+        }
+    }
+
+    ui_separator(u, ox + pad, footer_top, W - 2.f * pad);
+    if (ui_row(u, 900, ox + pad, footer_top + 5.f * s, W - 2.f * pad, 28.f * s,
+               GL_FOLDER_OPEN, L"Open in File Explorer", NULL, false, true, false)) {
+        st->open_folder = true;
+        p->done = true;
+    }
 }
 
 static bool show_stack(Item *it)
@@ -1829,30 +2035,50 @@ static bool show_stack(Item *it)
                 wcsncpy(files[n].name, fd.cFileName, MAX_PATH - 1);
                 files[n].name[MAX_PATH - 1] = 0;
                 files[n].t = fd.ftLastWriteTime;
+                files[n].dir = (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
                 n++;
             }
         } while (FindNextFileW(h, &fd));
         FindClose(h);
     }
     qsort(files, (size_t)n, sizeof files[0], cmp_newest);
-    if (n > 18) n = 18;
-    HMENU m = CreatePopupMenu();
-    AppendMenuW(m, MF_STRING | MF_GRAYED, 0, it->label);
-    AppendMenuW(m, MF_SEPARATOR, 0, NULL);
-    if (!n) AppendMenuW(m, MF_STRING | MF_GRAYED, 0, L"(empty)");
-    for (int i = 0; i < n; i++) AppendMenuW(m, MF_STRING, (UINT_PTR)(ID_FILE0 + i), files[i].name);
-    AppendMenuW(m, MF_SEPARATOR, 0, NULL);
-    AppendMenuW(m, MF_STRING, ID_OPEN, L"Open in File Explorer");
-    int cmd = run_menu(m, (int)(it - d.items));
-    DestroyMenu(m);
-    if (cmd == ID_OPEN) {
+    if (n > 60) n = 60;
+
+    StackPopup st = {0};
+    wcscpy(st.dir, dir);
+    wcsncpy(st.label, it->label, ARRAYSIZE(st.label) - 1);
+    st.files = files;
+    st.count = n;
+    st.cols = 4;
+    st.open_idx = -1;
+    int rows = n ? (n + st.cols - 1) / st.cols : 1;
+    if (rows > 3) rows = 3;
+
+    int place = POP_ABOVE;
+    RECT anchor = item_anchor((int)(it - d.items), &place);
+    Popup p = {0};
+    p.draw = draw_stack_grid;
+    p.ctx = &st;
+    p.place = place;
+    p.anchor = anchor;
+    p.w = 28.f + (float)st.cols * 84.f;
+    p.h = 34.f + 10.f + (float)rows * 84.f + 38.f;
+    p.radius = UI_RADIUS_PANEL;
+    p.first_glass = true;
+    d.menu_open = true;
+    popup_run(&p);
+    d.menu_open = false;
+
+    if (st.open_folder) {
         launch_item(it);
-    } else if (cmd >= ID_FILE0 && cmd < ID_FILE0 + n) {
+    } else if (st.open_idx >= 0 && st.open_idx < n) {
         wchar_t full[MAX_PATH * 2];
-        swprintf(full, MAX_PATH * 2, L"%ls\\%ls", dir, files[cmd - ID_FILE0].name);
+        swprintf(full, MAX_PATH * 2, L"%ls\\%ls", dir, files[st.open_idx].name);
         ShellExecuteW(NULL, L"open", full, NULL, dir, SW_SHOWNORMAL);
     }
+    for (int i = 0; i < n; i++) icon_free(&files[i].icon);
     free(files);
+    app_wake();
     return true;
 }
 
@@ -2252,6 +2478,7 @@ static void show_menu(int idx)
                         (UINT_PTR)(ID_WINDOW0 + i), label);
             windows++;
         }
+        if (windows >= 2) AppendMenuW(m, MF_STRING, ID_EXPOSE, L"Show All Windows");
         if (windows) AppendMenuW(m, MF_SEPARATOR, 0, NULL);
         if (apps_can_run_as_admin(&selected)) AppendMenuW(m, MF_STRING, ID_RUN_AS_ADMIN, L"Run as administrator");
         if (!is_shell_path(selected.path) && GetFileAttributesW(selected.path) != INVALID_FILE_ATTRIBUTES)
@@ -2372,6 +2599,9 @@ static void show_menu(int idx)
         break;
     case ID_OPEN:
         if (it && launch_item(it)) start_bounce(it);
+        break;
+    case ID_EXPOSE:
+        if (it && selected.nwin >= 2 && IsWindow(selected.wins[0])) switcher_expose(selected.wins[0]);
         break;
     case ID_RUN_AS_ADMIN:
         if (it && apps_run_as_admin(&selected, d.hwnd)) dock_windows_changed();
@@ -3100,6 +3330,7 @@ bool dock_create(void)
 void dock_destroy(void)
 {
     if (!d.hwnd) return;
+    min_anim_stop();
     watch_bin(false);
     appbar_remove();
     DeregisterShellHookWindow(d.hwnd);

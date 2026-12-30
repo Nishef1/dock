@@ -46,7 +46,7 @@ typedef struct Switcher {
     wchar_t query[SWITCHER_QUERY];
     bool    filtering, visible, ending, pointer_seen, pointer_moved;
     float   pointer_x, pointer_y, room_w, room_h;
-    bool    apps, revealed, cycle;
+    bool    apps, revealed, cycle, expose;
     SwitchWindow opened;
     HWND    restore;
     HMONITOR monitor;
@@ -87,7 +87,7 @@ static HWND selected_window(void)
     return entry->window.hwnd;
 }
 
-static bool shows_previews(void) { return app.cfg.alt_tab_previews && !S->apps; }
+static bool shows_previews(void) { return (S->expose || app.cfg.alt_tab_previews) && !S->apps; }
 
 static void group_windows(void)
 {
@@ -506,7 +506,7 @@ static bool watch(Popup *p, Ui *u)
     if (!S->ending) drop_closed();
     if (S->ending) return true;
     if (previews_changed()) popup_invalidate();
-    if (!(GetAsyncKeyState(VK_MENU) & 0x8000)) finish(selected_window());
+    if (!S->expose && !(GetAsyncKeyState(VK_MENU) & 0x8000)) finish(selected_window());
     else if ((GetAsyncKeyState(VK_LBUTTON) | GetAsyncKeyState(VK_RBUTTON)) & 0x8000) {
         POINT at;
         GetCursorPos(&at);
@@ -556,7 +556,7 @@ static void CALLBACK on_delay(HWND window, UINT message, UINT_PTR id, DWORD time
     if (popup_any_open()) return;
     KillTimer(NULL, g_timer);
     g_timer = 0;
-    if (!(GetAsyncKeyState(VK_MENU) & 0x8000)) finish(selected_window());
+    if (!S->expose && !(GetAsyncKeyState(VK_MENU) & 0x8000)) finish(selected_window());
     else show();
 }
 
@@ -612,6 +612,48 @@ static void start(int direction, bool cycle)
     S->selected = switcher_start(S->nview, current, direction);
     if (popup_any_open()) popup_cancel_all();
     arm((UINT)app.cfg.alt_tab_delay);
+}
+
+void switcher_expose(HWND target)
+{
+    if (S || !target || !IsWindow(target)) return;
+    S = calloc(1, sizeof *S);
+    SwitchWindow *found = S ? calloc(SWITCHER_CAP, sizeof *found) : NULL;
+    if (!found) {
+        free(S);
+        S = NULL;
+        return;
+    }
+    S->monitor = MonitorFromWindow(target, MONITOR_DEFAULTTONEAREST);
+    S->restore = GetForegroundWindow();
+    int n = apps_switch_windows(found, SWITCHER_CAP, NULL, settings_hwnd());
+    const SwitchWindow *active = NULL;
+    HWND root = GetAncestor(target, GA_ROOTOWNER);
+    for (int i = 0; i < n; i++)
+        if (found[i].hwnd == target || found[i].hwnd == root) active = &found[i];
+    if (!active) {
+        free(found);
+        dispose();
+        return;
+    }
+    for (int i = 0; i < n; i++) {
+        if (!same_app(active, &found[i])) continue;
+        Entry *entry = &S->entry[S->count++];
+        entry->window = found[i];
+        entry->aspect = window_aspect(found[i].hwnd);
+    }
+    free(found);
+    if (S->count < 1) {
+        dispose();
+        return;
+    }
+    S->expose = true;
+    S->apps = false;
+    group_windows();
+    refilter();
+    S->selected = 0;
+    if (popup_any_open()) popup_cancel_all();
+    show();
 }
 
 static void minimize_app(void)
@@ -675,7 +717,7 @@ void switcher_key(DWORD key, wchar_t typed)
     }
     if (S->ending) return;
     if (key == VK_MENU) {
-        finish(selected_window());
+        if (!S->expose) finish(selected_window());
         return;
     }
     if (key == VK_ESCAPE) {

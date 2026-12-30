@@ -15,6 +15,7 @@
 #include "ui/popup.h"
 #include "ui/volume_hud.h"
 #include "ui/switcher.h"
+#include "ui/clipboard_hist.h"
 #include "keys.h"
 #include "dock/preview.h"
 #include "edges.h"
@@ -584,6 +585,8 @@ void app_quit(void)
 {
     if (m.quitting) return;
     m.quitting = true;
+    RemoveClipboardFormatListener(m.wnd);
+    clipboard_hist_clear();
     keys_apply(m.wnd, WM_KEY_ACTION, 0);
     taskbar_guard_stop();
     taskbar_autohide(false);
@@ -743,6 +746,8 @@ static void CALLBACK on_win_event(HWINEVENTHOOK hook, DWORD ev, HWND h, LONG obj
         menubar_foreground_changed(h);
         background_changed_soon(false);
     } else if (ev == EVENT_SYSTEM_MINIMIZEEND || ev == EVENT_SYSTEM_MINIMIZESTART) {
+        if (ev == EVENT_SYSTEM_MINIMIZESTART && obj == OBJID_WINDOW && child == CHILDID_SELF)
+            dock_window_minimized(h);
         overlap_changed_soon();
         dock_windows_changed();
         background_changed_soon(false);
@@ -883,6 +888,9 @@ static LRESULT CALLBACK app_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             app_set_config(&c);
             settings_sync();
         }
+        return 0;
+    case WM_CLIPBOARDUPDATE:
+        if (!m.quitting) clipboard_hist_capture(h);
         return 0;
     case WM_DISPLAYCHANGE:
         if (dock_hwnd()) {
@@ -1053,6 +1061,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
     watch_foreground_moves(GetForegroundWindow());
     check_fullscreen();
     RegisterHotKey(m.wnd, HOTKEY_AUTOHIDE, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'D');
+    AddClipboardFormatListener(m.wnd);
 
     m.dir_change = FindFirstChangeNotificationW(m.cfg_dir, FALSE,
                                                 FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_FILE_NAME);

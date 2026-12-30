@@ -4,6 +4,7 @@
 #include "dock/drop_target.h"
 #include "ui/icons.h"
 #include "ui/shelf.h"
+#include "ui/clipboard_hist.h"
 #include "ui/volume_hud.h"
 #include "ui/flags.h"
 #include "panels.h"
@@ -66,7 +67,7 @@
 typedef enum {
     EL_SYSTEM, EL_APPNAME, EL_MENU, EL_INPUT, EL_WEATHER, EL_BATTERY, EL_WIFI, EL_VOLUME,
     EL_SEARCH, EL_CONTROL, EL_CLOCK, EL_STATS, EL_DATE, EL_DATE_SOLAR, EL_TRAY_APP, EL_TRAY_OVERFLOW,
-    EL_WORKSPACE, EL_WORKSPACE_ADD, EL_MEDIA, EL_AI_USAGE, EL_NOTICE, EL_ACCESSORY, EL_SHELF
+    EL_WORKSPACE, EL_WORKSPACE_ADD, EL_MEDIA, EL_AI_USAGE, EL_NOTICE, EL_ACCESSORY, EL_SHELF, EL_CLIPBOARD
 } ElKind;
 
 typedef WorkspaceApps WorkspaceSnapshot;
@@ -143,6 +144,7 @@ static struct {
     bool   tray_panel[TRAY_MIRROR_MAX];
     uint64_t tray_drag;
     POINT  tray_press;
+    int    order_drag, order_target;
     HWND   fly_hwnd;
     Canvas fly_cv;
     uint64_t fly_id;
@@ -415,7 +417,7 @@ static const Rgba bar_alert = { 1.f, 0.27f, 0.23f, 1.f };
 static bool status_control(ElKind kind)
 {
     return kind == EL_TRAY_OVERFLOW || kind == EL_WIFI || kind == EL_VOLUME ||
-           kind == EL_SEARCH || kind == EL_CONTROL || kind == EL_NOTICE || kind == EL_SHELF;
+           kind == EL_SEARCH || kind == EL_CONTROL || kind == EL_NOTICE || kind == EL_SHELF || kind == EL_CLIPBOARD;
 }
 
 static int bar_text_size(ElKind kind)
@@ -678,6 +680,7 @@ static int order_key(ElKind kind)
     case EL_TRAY_APP: case EL_TRAY_OVERFLOW: return 10;
     case EL_AI_USAGE: return 11;
     case EL_SHELF: return 12;
+    case EL_CLIPBOARD: return 13;
     default: return -1;
     }
 }
@@ -687,7 +690,7 @@ static ElKind bar_group(ElKind kind)
     switch (kind) {
     case EL_DATE: case EL_DATE_SOLAR: case EL_CLOCK: return EL_CLOCK;
     case EL_BATTERY: case EL_ACCESSORY: case EL_WIFI: case EL_VOLUME: return EL_VOLUME;
-    case EL_SEARCH: case EL_CONTROL: case EL_AI_USAGE: case EL_NOTICE: case EL_SHELF: return EL_CONTROL;
+    case EL_SEARCH: case EL_CONTROL: case EL_AI_USAGE: case EL_NOTICE: case EL_SHELF: case EL_CLIPBOARD: return EL_CONTROL;
     case EL_SYSTEM: case EL_APPNAME: return EL_APPNAME;
     case EL_TRAY_OVERFLOW: return EL_TRAY_APP;
     case EL_WORKSPACE: case EL_WORKSPACE_ADD: return EL_WORKSPACE;
@@ -700,7 +703,7 @@ static BarFamily bar_family(ElKind kind)
     switch (kind) {
     case EL_TRAY_APP: case EL_TRAY_OVERFLOW: return BAR_FAMILY_TRAY;
     case EL_STATS: return BAR_FAMILY_STATS;
-    case EL_BATTERY: case EL_ACCESSORY: case EL_WIFI: case EL_VOLUME: case EL_SEARCH: case EL_CONTROL: case EL_AI_USAGE: case EL_NOTICE: case EL_SHELF: return BAR_FAMILY_ICONS;
+    case EL_BATTERY: case EL_ACCESSORY: case EL_WIFI: case EL_VOLUME: case EL_SEARCH: case EL_CONTROL: case EL_AI_USAGE: case EL_NOTICE: case EL_SHELF: case EL_CLIPBOARD: return BAR_FAMILY_ICONS;
     default: return BAR_FAMILY_NONE;
     }
 }
@@ -708,7 +711,7 @@ static BarFamily bar_family(ElKind kind)
 static void layout_status_items(float *right, float floor, float gap, const El *after)
 {
     static const wchar_t *names[] = {
-        L"input", L"stats", L"weather", L"battery", L"wifi", L"volume", L"search", L"control", L"date", L"clock", L"tray", L"ai", L"shelf"
+        L"input", L"stats", L"weather", L"battery", L"wifi", L"volume", L"search", L"control", L"date", L"clock", L"tray", L"ai", L"shelf", L"clipboard"
     };
     int order[ARRAYSIZE(names)], count = 0;
     bool seen[ARRAYSIZE(names)] = {false};
@@ -970,6 +973,7 @@ static void rebuild(void)
 
     add(EL_NOTICE, GL_BELL, true, 0, true);
     if (cfg()->mb_shelf || shelf_count() > 0 || shelf_dragging()) add(EL_SHELF, GL_TRAY, true, 0, true);
+    if (cfg()->mb_clipboard) add(EL_CLIPBOARD, L"\xF160", true, 0, true);
     if (b.clock[0]) add(EL_CLOCK, b.clock, true, 0, false);
     if (b.solar[0]) add(EL_DATE_SOLAR, b.solar, true, 0, false);
     if (b.date[0]) add(EL_DATE, b.date, true, 0, false);
@@ -1093,7 +1097,7 @@ static void rebuild(void)
     if (b.log_layout) {
         static const char *names[] = { "system", "appname", "menu", "input", "weather", "battery", "wifi", "volume",
                                        "search", "control", "clock", "stats", "date", "persian-date", "tray-app", "tray-overflow",
-                                       "workspace", "workspace-add", "now-playing", "ai-usage", "notifications", "accessory-battery", "shelf" };
+                                       "workspace", "workspace-add", "now-playing", "ai-usage", "notifications", "accessory-battery", "shelf", "clipboard" };
         b.log_layout = false;
         trace("menubar layout begin");
         for (int i = 0; i < b.nel; i++)
@@ -1955,15 +1959,38 @@ static void render(void)
             }
             continue;
         }
-        if (e->kind == EL_NOTICE && notice_unread()) {
+        if (e->kind == EL_NOTICE && (notice_unread() || notice_focus_active())) {
             float cx = e->x + e->w * .5f, size = status_icon_size();
-            ui_draw_glyph_swung(c, GL_BELL, cx, cy, (int)size, notice_bell_tilt(), text);
-            float r = fminf(4.5f*s, 3.1f*s*notice_badge_scale());
-            if (r > 0.f) {
-                Rgba dot = { .97f, .29f, .26f, 1.f };
-                canvas_rrect(c, cx+size*.29f-r, cy-size*.29f-r, 2.f*r, 2.f*r, r,
-                             dot, light_text ? (Rgba){.17f,.16f,.19f,1.f} : (Rgba){1.f,1.f,1.f,1.f}, s);
+            bool focus = notice_focus_active();
+            if (focus) {
+                UiTheme theme;
+                ui_theme(&theme, !light_text);
+                int left = notice_focus_remaining_seconds();
+                if (left > 0) {
+                    wchar_t badge[12];
+                    swprintf(badge, ARRAYSIZE(badge), L"%d", (left + 59) / 60);
+                    float r = 6.2f * s;
+                    ui_draw_glyph(c, L"\xF161", cx, cy, (int)size, theme.select);
+                    canvas_rrect(c, cx + size * .22f - r, cy + size * .18f - r, 2.f * r, 2.f * r, r,
+                                 theme.select, light_text ? (Rgba){.17f,.16f,.19f,1.f} : (Rgba){1.f,1.f,1.f,1.f}, 0.8f * s);
+                    ui_draw_text(c, badge, cx + size * .22f, cy + size * .18f, (int)lroundf(7.5f * s),
+                                 FW_BOLD, theme.on_select, UI_CENTER, 2.f * r);
+                } else {
+                    ui_draw_glyph(c, L"\xF161", cx, cy, (int)size, theme.select);
+                }
+            } else {
+                ui_draw_glyph_swung(c, GL_BELL, cx, cy, (int)size, notice_bell_tilt(), text);
+                float r = fminf(4.5f*s, 3.1f*s*notice_badge_scale());
+                if (r > 0.f) {
+                    Rgba dot = { .97f, .29f, .26f, 1.f };
+                    canvas_rrect(c, cx+size*.29f-r, cy-size*.29f-r, 2.f*r, 2.f*r, r,
+                                 dot, light_text ? (Rgba){.17f,.16f,.19f,1.f} : (Rgba){1.f,1.f,1.f,1.f}, s);
+                }
             }
+            continue;
+        }
+        if (e->kind == EL_CLIPBOARD) {
+            ui_draw_glyph(c, L"\xF160", e->x + e->w * .5f, cy, (int)status_icon_size(), text);
             continue;
         }
         if (e->kind == EL_CONTROL) { draw_control_icon(c, e->x + e->w * 0.5f, cy, text); continue; }
@@ -2026,6 +2053,13 @@ static void render(void)
             canvas_mask(c, &e->mask, (int)lroundf(tx), (int)lroundf((H - (float)e->mask.h) * 0.5f), tc);
     }
     slide_apply(-1.f);
+    if (b.order_drag >= 0 && b.order_target >= 0 && b.order_target < b.nel) {
+        const El *te = &b.el[b.order_target];
+        UiTheme theme;
+        ui_theme(&theme, app.dark);
+        float lx = te->x - 1.f * s;
+        canvas_rrect(c, lx, 5.f * s, fmaxf(2.f, 2.5f * s), H - 10.f * s, 1.2f * s, theme.select, theme.select, 0.f);
+    }
     app_frame_submission(b.hwnd, canvas_present_alpha(c, b.hwnd, b.win_x, b.y_now, 255));
     schedule_title(media_delay);
     b.dirty = false;
@@ -2713,6 +2747,12 @@ static int open_one(int i, HWND target)
         b.dirty = true;
         app_wake();
         break;
+    case EL_CLIPBOARD:
+        clipboard_hist_open(o.anchor);
+        b.open = -1;
+        b.dirty = true;
+        app_wake();
+        break;
     case EL_MEDIA:   if (b.media_want) next = panel_show(PANEL_MEDIA, &ph); break;
     case EL_AI_USAGE: next = panel_show(PANEL_AI_USAGE, &ph); break;
     case EL_ACCESSORY: next = panel_show(PANEL_BLUETOOTH, &ph); break;
@@ -3138,6 +3178,81 @@ static void workspace_context(int index)
     if (cmd == 1) workspace_go(index, true);
 }
 
+static const wchar_t *order_name_of(ElKind kind)
+{
+    switch (kind) {
+    case EL_INPUT: return L"input";
+    case EL_STATS: return L"stats";
+    case EL_WEATHER: return L"weather";
+    case EL_BATTERY: return L"battery";
+    case EL_WIFI: return L"wifi";
+    case EL_VOLUME: return L"volume";
+    case EL_SEARCH: return L"search";
+    case EL_CONTROL: return L"control";
+    case EL_AI_USAGE: return L"ai";
+    case EL_SHELF: return L"shelf";
+    case EL_CLIPBOARD: return L"clipboard";
+    case EL_TRAY_APP: case EL_TRAY_OVERFLOW: return L"tray";
+    default: return NULL;
+    }
+}
+
+static void order_commit(int drag_kind, int target_idx)
+{
+    const wchar_t *from = order_name_of((ElKind)drag_kind);
+    const wchar_t *to = target_idx >= 0 && target_idx < b.nel ? order_name_of(b.el[target_idx].kind) : NULL;
+    if (!from || !to || !wcscmp(from, to)) return;
+    static const wchar_t *const all[] = {
+        L"tray", L"input", L"stats", L"weather", L"battery", L"wifi",
+        L"volume", L"search", L"ai", L"control", L"shelf", L"clipboard"
+    };
+    const wchar_t *list[16];
+    int n = 0;
+    const wchar_t *p = cfg()->mb_order;
+    while (*p && n < 16) {
+        while (*p == L' ' || *p == L'\t' || *p == L',') p++;
+        const wchar_t *start = p;
+        while (*p && *p != L',') p++;
+        const wchar_t *end = p;
+        while (end > start && (end[-1] == L' ' || end[-1] == L'\t')) end--;
+        size_t len = (size_t)(end - start);
+        for (int j = 0; j < (int)ARRAYSIZE(all); j++) {
+            if (len == wcslen(all[j]) && !_wcsnicmp(start, all[j], len)) {
+                bool dup = false;
+                for (int k = 0; k < n; k++) if (list[k] == all[j]) dup = true;
+                if (!dup) list[n++] = all[j];
+                break;
+            }
+        }
+    }
+    for (int j = 0; j < (int)ARRAYSIZE(all) && n < 16; j++) {
+        bool dup = false;
+        for (int k = 0; k < n; k++) if (list[k] == all[j]) dup = true;
+        if (!dup) list[n++] = all[j];
+    }
+    int fi = -1, ti = -1;
+    for (int i = 0; i < n; i++) {
+        if (!wcscmp(list[i], from)) fi = i;
+        if (!wcscmp(list[i], to)) ti = i;
+    }
+    if (fi < 0 || ti < 0 || fi == ti) return;
+    const wchar_t *moved = list[fi];
+    if (fi < ti) {
+        for (int i = fi; i < ti; i++) list[i] = list[i + 1];
+        list[ti] = moved;
+    } else {
+        for (int i = fi; i > ti; i--) list[i] = list[i - 1];
+        list[ti] = moved;
+    }
+    Config next = app.cfg;
+    next.mb_order[0] = 0;
+    size_t used = 0;
+    for (int i = 0; i < n; i++)
+        used += (size_t)swprintf(next.mb_order + used, ARRAYSIZE(next.mb_order) - used,
+                                 i ? L", %ls" : L"%ls", list[i]);
+    app_set_config(&next);
+}
+
 static LRESULT CALLBACK bar_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 {
     switch (msg) {
@@ -3150,6 +3265,18 @@ static LRESULT CALLBACK bar_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             b.tracking = true;
         }
         int x = GET_X_LPARAM(lp), y = GET_Y_LPARAM(lp), i = hit(x);
+        if (b.order_drag >= 0) {
+            int best = -1;
+            float dist = 1e9f;
+            for (int k = 0; k < b.nel; k++) {
+                if (!b.el[k].right || b.el[k].w <= 0.f || !order_name_of(b.el[k].kind)) continue;
+                float d = fabsf((float)x - b.el[k].x);
+                if (d < dist) { dist = d; best = k; }
+            }
+            if (best != b.order_target) { b.order_target = best; b.dirty = true; app_wake(); }
+            SetCursor(LoadCursorW(NULL, (LPCWSTR)IDC_SIZEWE));
+            return 0;
+        }
         if (b.tray_drag) {
             float px = (float)(b.win_x + x), py = (float)(b.y_now + y);
             if (b.fly_held) fly_follow(px, py);
@@ -3182,6 +3309,14 @@ static LRESULT CALLBACK bar_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     }
     case WM_LBUTTONDOWN: {
         int x = GET_X_LPARAM(lp), i = hit(x);
+        if ((GetKeyState(VK_MENU) & 0x8000) != 0 && i >= 0 && b.el[i].right && order_name_of(b.el[i].kind)) {
+            b.order_drag = (int)b.el[i].kind;
+            b.order_target = i;
+            SetCapture(h);
+            b.dirty = true;
+            app_wake();
+            return 0;
+        }
         if (i >= 0 && b.el[i].kind == EL_MEDIA && x >= media_close_x(&b.el[i])-10.f*b.s) dismiss_media();
         else if (i >= 0 && b.el[i].kind == EL_TRAY_APP) {
             b.tray_drag = b.tray[b.el[i].index].id;
@@ -3195,8 +3330,18 @@ static LRESULT CALLBACK bar_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     case WM_CAPTURECHANGED:
         if (b.tray_drag) fly_end();
         b.tray_drag = 0;
+        if (b.order_drag >= 0) { b.order_drag = b.order_target = -1; b.dirty = true; app_wake(); }
         return 0;
     case WM_LBUTTONUP: {
+        if (b.order_drag >= 0) {
+            int drag_kind = b.order_drag, target_idx = b.order_target;
+            b.order_drag = b.order_target = -1;
+            if (GetCapture() == h) ReleaseCapture();
+            order_commit(drag_kind, target_idx);
+            b.dirty = true;
+            app_wake();
+            return 0;
+        }
         uint64_t drag = b.tray_drag;
         if (!drag) break;
         b.tray_drag = 0;
@@ -3365,6 +3510,7 @@ static LRESULT CALLBACK bar_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             KillTimer(h, wp);
             language_check();
         } else if (wp == TIMER_TICK) {
+            notice_focus_tick();
             language_check();
             refresh_facts(false);
             schedule_tick();
@@ -3595,6 +3741,7 @@ bool menubar_create(void)
     RegisterClassExW(&wc);
 
     b.hot = b.open = -1;
+    b.order_drag = b.order_target = -1;
     b.bd_kind = -1;
     b.battery = -1;
     b.workspace_current = -1;

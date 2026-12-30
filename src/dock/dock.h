@@ -15,6 +15,7 @@ void dock_theme_changed(void);
 void dock_fullscreen_changed(void);
 void dock_foreground_changed(HWND active);
 void dock_windows_changed(void);
+void dock_window_minimized(HWND window);
 void dock_preview_closed(void);
 void dock_background_changed(void);
 UINT dock_glass_poll(UINT base, ULONGLONG now);

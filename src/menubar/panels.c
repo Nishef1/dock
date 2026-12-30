@@ -1,5 +1,6 @@
 #include "core/calendar.h"
 #include "panels.h"
+#include "ui/notice.h"
 #include "app/app.h"
 #include "system/system.h"
 #include "system/media.h"
@@ -627,7 +628,7 @@ static void draw_windows_controls(Popup *p, Ui *u)
         choose_windows_control(p, settings);
 }
 
-enum { TILE_ETHERNET, TILE_WIFI, TILE_BLUETOOTH, TILE_DARK, TILE_WARM, TILE_AWAKE, TILE_MIC, TILE_AIRPLANE, TILE_COUNT };
+enum { TILE_ETHERNET, TILE_WIFI, TILE_BLUETOOTH, TILE_DARK, TILE_WARM, TILE_AWAKE, TILE_MIC, TILE_AIRPLANE, TILE_FOCUS, TILE_COUNT };
 
 typedef struct ControlTile {
     const wchar_t *glyph, *title, *status;
@@ -660,6 +661,7 @@ static void toggle_control(int kind, bool on, int wifi, int bt)
         SetThreadExecutionState(on ? ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED : ES_CONTINUOUS);
         break;
     case TILE_MIC:       S.mic_mute = !on; audio_mic_set_mute(!on); break;
+    case TILE_FOCUS:     notice_focus_set(on ? -1 : 0); break;
     case TILE_AIRPLANE:  set_airplane(on, wifi, bt); break;
     }
 }
@@ -692,6 +694,9 @@ static bool draw_control_tiles(Popup *p, Ui *u, float *y, float W)
         [TILE_MIC] = { S.mic_mute ? GL_MIC_OFF : GL_MIC, L"Microphone", S.mic_mute ? L"Muted" : L"On", -1,
                        S.have_mic, !S.mic_mute, true },
         [TILE_AIRPLANE] = { GL_AIRPLANE, L"Airplane", ON_OFF(airplane), -1, wifi >= 0 || bt >= 0, airplane, true },
+        [TILE_FOCUS] = { notice_focus_active() ? GL_QUIET : GL_MOON, L"Focus",
+                         notice_focus_remaining_seconds() > 0 ? L"Timer" : ON_OFF(notice_focus_active()),
+                         PANEL_FOCUS, true, notice_focus_active(), true },
     };
 #undef ON_OFF
     int count = 0, slot = 0;
@@ -773,6 +778,61 @@ static void draw_display_controls(Popup *p, Ui *u, float *y, float W)
     *y += height + UI_GAP;
 #undef PX
 #undef PY
+}
+
+static int minutes_until_tomorrow(void)
+{
+    SYSTEMTIME st;
+    GetLocalTime(&st);
+    int mins = (24 - st.wHour) * 60 - st.wMinute + 480;
+    return mins > 1440 ? mins - 1440 : mins;
+}
+
+static void draw_focus_panel(Popup *p, Ui *u)
+{
+    const float W = 300.f;
+    float s = u->s, x = p->ox + UI_INSET_TEXT * s, w = (W - 2.f * UI_INSET_TEXT) * s;
+    bool on = notice_focus_active(), flip = false;
+    if (header(u, p, L"Focus", 520, on, &flip)) { go(PANEL_CONTROL); return; }
+    if (flip) notice_focus_set(on ? 0 : -1);
+    float y = PANEL_TOP + 4.f;
+    int left = notice_focus_remaining_seconds();
+    if (left > 0) {
+        wchar_t status[48];
+        swprintf(status, ARRAYSIZE(status), L"Remaining  %02d:%02d", left / 60, left % 60);
+        ui_draw_text(u->c, status, x, p->oy + (y + 10.f) * s, (int)lroundf(12.f * s), FW_SEMIBOLD,
+                     u->th.accent, UI_LEFT, w);
+        y += 24.f;
+    }
+    static const struct { const wchar_t *label; int minutes; } items[] = {
+        { L"Pomodoro  (25 min)", 25 },
+        { L"Short Break  (5 min)", 5 },
+        { L"Long Break  (15 min)", 15 },
+        { L"For 1 hour", 60 },
+        { L"For 2 hours", 120 },
+        { L"Until tomorrow morning", -2 },
+        { L"Until turned off", -1 },
+    };
+    for (int i = 0; i < (int)ARRAYSIZE(items); i++) {
+        if (ui_row(u, 521 + i, x, p->oy + y * s, w, UI_ROW * s, GL_MOON_FILL, items[i].label, NULL, false, true, false)) {
+            notice_focus_set(items[i].minutes == -2 ? minutes_until_tomorrow() : items[i].minutes);
+            p->done = true;
+            return;
+        }
+        y += UI_ROW;
+    }
+    if (on) {
+        ui_separator(u, x, p->oy + (y + 4.f) * s, w);
+        y += 8.f;
+        if (ui_row(u, 540, x, p->oy + y * s, w, UI_ROW * s, GL_CLOSE, L"Turn Off Focus", NULL, false, true, false)) {
+            notice_focus_set(0);
+            p->done = true;
+            return;
+        }
+        y += UI_ROW;
+    }
+    p->w = W;
+    p->h = y + UI_INSET_CARD;
 }
 
 static void draw_control(Popup *p, Ui *u)
@@ -2308,6 +2368,7 @@ static void draw(Popup *p, Ui *u)
                GetTickCount64() - S.read_at > 1800) read_system();
     switch (S.view) {
     case PANEL_CONTROL:   draw_control(p, u); break;
+    case PANEL_FOCUS:     draw_focus_panel(p, u); break;
     case PANEL_WINDOWS:   draw_windows_controls(p, u); break;
     case PANEL_MEDIA:
         draw_media(p, u, UI_GAP, p->w - p->aside);
