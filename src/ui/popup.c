@@ -457,7 +457,10 @@ void popup_close(Popup *p)
                 g_fade[before].shrinks = zooms(p);
                 if (zooms(p)) {
                     g_fade[before].rest = panel_of(p);
-                    g_fade[before].back = source_of(p);
+                    CanvasBox button = source_of(p);
+                    g_fade[before].back = (CanvasBox){ button.x + button.w * 0.1f, button.y + button.h * 0.1f,
+                                                       button.w * 0.8f, button.h * 0.8f };
+                    g_fade[before].seconds = popup_anim_seconds() * MOTION_MENU_CLOSE_SECONDS / 0.2f;
                     g_fade[before].radius = p->radius * p->s;
                     g_fade[before].margin = (POINTFLOAT){ p->ox, p->oy };
                     g_fade[before].surface = p->body;
@@ -649,16 +652,18 @@ void popup_fade_tick(void)
         float dt = (float)((double)(now.QuadPart - fade->last_tick.QuadPart) / (double)f.QuadPart);
         fade->last_tick = now;
         fade->progress = motion_panel_close_step(fade->progress, dt, fade->seconds);
-        float travel = motion_panel_close_travel(fade->progress);
-        int alpha = (int)lroundf((float)fade->from * motion_panel_close_alpha(fade->progress));
+        float travel = fade->shrinks ? motion_menu_close(fade->progress) : motion_panel_close_travel(fade->progress);
+        float left = fade->shrinks ? 1.f - smooth_step(fminf(1.f, fmaxf(0.f, (travel - 0.5f) / 0.45f)))
+                                   : motion_panel_close_alpha(fade->progress);
+        int alpha = (int)lroundf((float)fade->from * left);
         int x = fade->x + (int)lroundf((float)fade->drift_x * travel);
         int y = fade->y + (int)lroundf((float)fade->drift_y * travel);
         bool final = fade->progress >= 1.f;
         if (final || alpha != fade->last_alpha || x != fade->last_x || y != fade->last_y) {
             bool scaled = fade->shrinks &&
                           canvas_morph(&fade->zoomed, &fade->canvas, &fade->surface,
-                                       between(fade->rest, fade->back, travel * 0.85f, travel * 0.85f),
-                                       fade->margin.x, fade->margin.y, fade->radius, fmaxf(0.f, 1.f - 2.f * travel));
+                                       between(fade->rest, fade->back, travel, travel),
+                                       fade->margin.x, fade->margin.y, fade->radius, fmaxf(0.f, 1.f - 1.6f * travel));
             bool submitted = scaled ? canvas_present_alpha(&fade->zoomed, fade->h, x, y, alpha)
                                     : layered_pose(&fade->canvas, fade->h, x, y, alpha);
             app_frame_submission(fade->h, submitted);

@@ -99,12 +99,21 @@ static inline float motion_panel_elastic(float time)
 #define MOTION_MENU_SECONDS   0.42f
 #define MOTION_MENU_FREQUENCY 18.f
 #define MOTION_MENU_DAMPING   0.8f
+#define MOTION_MENU_CLOSE_SECONDS   0.28f
+#define MOTION_MENU_CLOSE_FREQUENCY 24.f
 
 static inline float motion_spring_at(float seconds, float frequency, float damping)
 {
     float value = 0.f, velocity = 0.f;
     if (seconds > 0.f) motion_spring(&value, &velocity, 1.f, seconds, frequency, damping, 0.f);
     return value;
+}
+
+static inline float motion_menu_close(float progress)
+{
+    float seconds = fminf(1.f, fmaxf(0.f, progress)) * MOTION_MENU_CLOSE_SECONDS;
+    return motion_spring_at(seconds, MOTION_MENU_CLOSE_FREQUENCY, 1.f) /
+           motion_spring_at(MOTION_MENU_CLOSE_SECONDS, MOTION_MENU_CLOSE_FREQUENCY, 1.f);
 }
 
 static inline float motion_slice(float at, float extent, float source, float corner)
