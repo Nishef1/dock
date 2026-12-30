@@ -16,19 +16,27 @@
 #define SWITCHER_PAD 18.f
 #define SWITCHER_FOOTER 48.f
 #define SWITCHER_MIN_WIDTH 440.f
+#define SWITCHER_TILE_PAD 10.f
+#define SWITCHER_TILE_HEADER 30.f
+#define SWITCHER_TILE_MIN 150.f
+#define SWITCHER_TILE_MAX 300.f
+#define SWITCHER_ICON_CELL 96.f
 
 typedef struct Entry {
     SwitchWindow window;
     wchar_t      app[128];
     IconMips     icon;
     HTHUMBNAIL   thumb;
+    float        aspect;
 } Entry;
 
 typedef struct Switcher {
     Entry   entry[SWITCHER_CAP];
     int     count;
     int     view[SWITCHER_CAP];
-    int     nview, selected, first_row, columns, rows;
+    int     nview, selected, first_row, rows;
+    SwitcherSlot slot[SWITCHER_CAP];
+    float   widest, thumb_h;
     wchar_t query[SWITCHER_QUERY];
     bool    filtering, visible, ending, pointer_seen, pointer_moved;
     float   pointer_x, pointer_y, room_w, room_h;
@@ -142,68 +150,151 @@ static const IconMips *entry_icon(Entry *entry)
     return &entry->icon;
 }
 
+static float window_aspect(HWND window)
+{
+    RECT box = {0};
+    WINDOWPLACEMENT placement = { .length = sizeof placement };
+    if (!IsIconic(window)) box = apps_visible_bounds(window);
+    else if (GetWindowPlacement(window, &placement)) box = placement.rcNormalPosition;
+    LONG width = box.right - box.left, height = box.bottom - box.top;
+    return width > 0 && height > 0 ? (float)width / (float)height : 1.6f;
+}
+
 static void draw_icon(Canvas *c, Entry *entry, float cx, float cy, float size)
 {
     const Image *image = icon_pick(entry_icon(entry), size);
     if (image) canvas_image(c, image, cx - size * 0.5f, cy - size * 0.5f, size, 1.f, 1.f);
 }
 
-static void cell_size(float *w, float *h)
+static float tile_width(const Entry *entry)
 {
-    bool previews = app.cfg.alt_tab_previews;
-    *w = previews ? 220.f : 96.f;
-    *h = previews ? 176.f : 96.f;
+    if (!app.cfg.alt_tab_previews) return SWITCHER_ICON_CELL;
+    return clampf(S->thumb_h * entry->aspect, SWITCHER_TILE_MIN, SWITCHER_TILE_MAX) + 2.f * SWITCHER_TILE_PAD;
+}
+
+static float tile_height(void)
+{
+    if (!app.cfg.alt_tab_previews) return SWITCHER_ICON_CELL;
+    return S->thumb_h + SWITCHER_TILE_HEADER + 2.f * SWITCHER_TILE_PAD;
+}
+
+static float footer_height(void)
+{
+    if (!app.cfg.alt_tab_previews) return SWITCHER_FOOTER;
+    return S->filtering || !S->nview ? 28.f : 0.f;
 }
 
 static void arrange(Popup *p)
 {
-    float w, h;
-    cell_size(&w, &h);
-    S->columns = switcher_columns(S->count, w, S->room_w - 2.f * SWITCHER_PAD);
-    int rows = (S->count + S->columns - 1) / S->columns;
-    int fit = (int)((S->room_h - 2.f * SWITCHER_PAD - SWITCHER_FOOTER) / h);
-    if (fit < 1) fit = 1;
-    S->rows = rows < fit ? rows : fit;
-    p->w = fmaxf((float)S->columns * w + 2.f * SWITCHER_PAD, fminf(SWITCHER_MIN_WIDTH, S->room_w));
-    p->h = (float)S->rows * h + 2.f * SWITCHER_PAD + SWITCHER_FOOTER;
-    int row = S->selected / S->columns;
+    static const float heights[] = { 164.f, 132.f, 104.f };
+    float room = S->room_w - 2.f * SWITCHER_PAD, widest = 0.f;
+    int total = 0, fit = 1;
+    for (size_t k = 0; k < ARRAYSIZE(heights); k++) {
+        S->thumb_h = heights[k];
+        for (int i = 0; i < S->count; i++) S->slot[i].w = tile_width(&S->entry[i]);
+        total = switcher_flow(S->slot, S->count, room, &widest);
+        fit = (int)((S->room_h - 2.f * SWITCHER_PAD - footer_height()) / tile_height());
+        if (fit < 1) fit = 1;
+        if (total <= fit || !app.cfg.alt_tab_previews) break;
+    }
+    S->rows = total < fit ? total : fit;
+    p->w = fmaxf(widest + 2.f * SWITCHER_PAD, fminf(SWITCHER_MIN_WIDTH, S->room_w));
+    p->h = (float)S->rows * tile_height() + 2.f * SWITCHER_PAD + footer_height();
+    for (int i = 0; i < S->nview; i++) S->slot[i].w = tile_width(&S->entry[S->view[i]]);
+    int used = switcher_flow(S->slot, S->nview, room, &S->widest);
+    int row = S->nview ? S->slot[S->selected].row : 0;
     if (row < S->first_row) S->first_row = row;
     if (row >= S->first_row + S->rows) S->first_row = row - S->rows + 1;
-    int last = (S->nview + S->columns - 1) / S->columns - S->rows;
-    if (S->first_row > last) S->first_row = last > 0 ? last : 0;
+    if (S->first_row > used - S->rows) S->first_row = used > S->rows ? used - S->rows : 0;
+}
+
+static POINTFLOAT close_center(float x, float y, float w, float s)
+{
+    float pad = SWITCHER_TILE_PAD * s;
+    return (POINTFLOAT){ x + w - pad - 10.f * s, y + pad + SWITCHER_TILE_HEADER * s * 0.5f - 3.f * s };
+}
+
+static void draw_close_button(Ui *u, float x, float y, float w)
+{
+    float s = u->s, radius = 11.f * s;
+    POINTFLOAT at = close_center(x, y, w, s);
+    bool hot = hypotf(u->mx - at.x, u->my - at.y) <= radius;
+    Rgba fill = hot ? (Rgba){0.91f, 0.07f, 0.14f, 1.f} : u->th.tile_on;
+    canvas_rrect(u->c, at.x - radius, at.y - radius, 2.f * radius, 2.f * radius, radius, fill, fill, 0.f);
+    ui_draw_glyph(u->c, GL_CLOSE, at.x, at.y, (int)lroundf(10.f * s), hot ? (Rgba){1.f, 1.f, 1.f, 1.f} : u->th.text);
 }
 
 static void draw_preview_cell(Popup *p, Ui *u, Entry *entry, float x, float y, float w, float h)
 {
-    float s = u->s;
-    RECT box = { (LONG)lroundf(x + 10.f * s), (LONG)lroundf(y + 10.f * s),
-                 (LONG)lroundf(x + w - 10.f * s), (LONG)lroundf(y + h - 40.f * s) };
+    float s = u->s, pad = SWITCHER_TILE_PAD * s, header = SWITCHER_TILE_HEADER * s;
+    RECT box = { (LONG)lroundf(x + pad), (LONG)lroundf(y + pad + header),
+                 (LONG)lroundf(x + w - pad), (LONG)lroundf(y + h - pad) };
+    float line = y + pad + header * 0.5f - 3.f * s;
+    draw_icon(u->c, entry, x + pad + 10.f * s, line, 20.f * s);
+    ui_draw_text(u->c, entry->window.title[0] ? entry->window.title : entry->app, x + pad + 26.f * s, line,
+                 (int)lroundf(12.f * s), 400, u->th.text, UI_LEFT, w - 2.f * pad - 52.f * s);
     if (!entry->thumb && FAILED(DwmRegisterThumbnail(p->hwnd, entry->window.hwnd, &entry->thumb))) entry->thumb = NULL;
-    if (entry->thumb) thumbnail_place(entry->thumb, box, true);
-    else draw_icon(u->c, entry, x + w * 0.5f, (float)(box.top + box.bottom) * 0.5f, 64.f * s);
-    float line = y + h - 21.f * s;
-    draw_icon(u->c, entry, x + 20.f * s, line, 20.f * s);
-    ui_draw_text(u->c, entry->window.title[0] ? entry->window.title : entry->app, x + 36.f * s, line,
-                 (int)lroundf(12.f * s), 400, u->th.text, UI_LEFT, w - 46.f * s);
+    SIZE source = { 0, 0 };
+    if (entry->thumb) DwmQueryThumbnailSourceSize(entry->thumb, &source);
+    bool live = entry->thumb && !(IsIconic(entry->window.hwnd) && source.cy < 60);
+    if (entry->thumb) thumbnail_place(entry->thumb, box, live);
+    if (!live) draw_icon(u->c, entry, x + w * 0.5f, (float)(box.top + box.bottom) * 0.5f, 64.f * s);
 }
 
 static void draw_footer(Popup *p, Ui *u)
 {
     float s = u->s, middle = p->ox + p->w * s * 0.5f, room = (p->w - 2.f * SWITCHER_PAD) * s;
-    float top = p->oy + (p->h - SWITCHER_PAD - SWITCHER_FOOTER) * s;
+    float top = p->oy + (p->h - SWITCHER_PAD - footer_height()) * s;
+    bool previews = app.cfg.alt_tab_previews;
     Entry *entry = selected_entry();
     wchar_t text[320];
-    if (!entry) wcscpy(text, L"No matching windows");
-    else if (!entry->window.title[0] || !_wcsicmp(entry->app, entry->window.title))
-        swprintf(text, ARRAYSIZE(text), L"%ls", entry->app);
-    else swprintf(text, ARRAYSIZE(text), L"%ls \x2014 %ls", entry->app, entry->window.title);
-    ui_draw_text(u->c, text, middle, top + 18.f * s, (int)lroundf(14.f * s), 600, u->th.text, UI_CENTER, room);
+    if (previews && entry && !S->filtering) return;
+    if (!previews) {
+        if (!entry) wcscpy(text, L"No matching windows");
+        else if (!entry->window.title[0] || !_wcsicmp(entry->app, entry->window.title))
+            swprintf(text, ARRAYSIZE(text), L"%ls", entry->app);
+        else swprintf(text, ARRAYSIZE(text), L"%ls \x2014 %ls", entry->app, entry->window.title);
+        ui_draw_text(u->c, text, middle, top + 18.f * s, (int)lroundf(14.f * s), 600, u->th.text, UI_CENTER, room);
+    }
+    float line = top + (previews ? 18.f : 40.f) * s;
     if (S->filtering) {
-        swprintf(text, ARRAYSIZE(text), L"Search: %ls", S->query);
-        ui_draw_text(u->c, text, middle, top + 40.f * s, (int)lroundf(12.f * s), 400, u->th.text2, UI_CENTER, room);
-    } else
+        swprintf(text, ARRAYSIZE(text), entry || !previews ? L"Search: %ls" : L"No windows match \x201C%ls\x201D", S->query);
+        ui_draw_text(u->c, text, middle, line, (int)lroundf(12.f * s), 400, u->th.text2, UI_CENTER, room);
+    } else if (!previews)
         ui_draw_text(u->c, L"1\x2013" L"9 jump  \x00B7  Q close  \x00B7  M minimize  \x00B7  H hide app  \x00B7  Space search",
-                     middle, top + 40.f * s, (int)lroundf(11.f * s), 400, u->th.text3, UI_CENTER, room);
+                     middle, line, (int)lroundf(11.f * s), 400, u->th.text3, UI_CENTER, room);
+}
+
+static void close_entry(void)
+{
+    HWND window = selected_window();
+    if (window) PostMessageW(window, WM_CLOSE, 0, 0);
+}
+
+static void drop_closed(void)
+{
+    HWND chosen = selected_window();
+    int kept = 0;
+    for (int i = 0; i < S->count; i++) {
+        HWND window = S->entry[i].window.hwnd;
+        if (IsWindow(window) && IsWindowVisible(window)) {
+            if (kept != i) S->entry[kept] = S->entry[i];
+            kept++;
+        } else {
+            drop_thumbnail(&S->entry[i]);
+            icon_free(&S->entry[i].icon);
+        }
+    }
+    if (kept == S->count) return;
+    S->count = kept;
+    if (!S->count) {
+        finish(NULL);
+        return;
+    }
+    refilter();
+    for (int i = 0; i < S->nview; i++)
+        if (S->entry[S->view[i]].window.hwnd == chosen) S->selected = i;
+    popup_invalidate();
 }
 
 static void draw(Popup *p, Ui *u)
@@ -219,38 +310,47 @@ static void draw(Popup *p, Ui *u)
             S->pointer_y = u->my;
         } else if (u->mx != S->pointer_x || u->my != S->pointer_y) S->pointer_moved = true;
     }
-    float cw, ch;
-    cell_size(&cw, &ch);
-    float s = u->s;
-    cw *= s;
-    ch *= s;
-    float left = p->ox + (p->w * s - (float)S->columns * cw) * 0.5f, top = p->oy + SWITCHER_PAD * s;
+    float s = u->s, h = tile_height() * s, center = p->ox + p->w * s * 0.5f, top = p->oy + SWITCHER_PAD * s;
+    bool shown[SWITCHER_CAP] = {false}, on_close = false;
     int over = -1;
-    float column = floorf((u->mx - left) / cw), row = floorf((u->my - top) / ch);
-    if (column >= 0.f && column < (float)S->columns && row >= 0.f && row < (float)S->rows) {
-        int index = ((int)row + S->first_row) * S->columns + (int)column;
-        if (index < S->nview) over = index;
+    for (int i = 0; i < S->nview; i++) {
+        int row = S->slot[i].row - S->first_row;
+        if (row < 0 || row >= S->rows) continue;
+        float x = center + S->slot[i].x * s, y = top + (float)row * h, w = S->slot[i].w * s;
+        if (u->mx < x || u->mx >= x + w || u->my < y || u->my >= y + h) continue;
+        POINTFLOAT at = close_center(x, y, w, s);
+        over = i;
+        on_close = app.cfg.alt_tab_previews && hypotf(u->mx - at.x, u->my - at.y) <= 11.f * s;
     }
     if (over >= 0 && S->pointer_moved) S->selected = over;
     if (over >= 0 && u->released) {
         S->selected = over;
-        finish(selected_window());
+        if (!on_close) finish(selected_window());
+        else {
+            close_entry();
+            u->again = true;
+        }
         return;
     }
-    bool shown[SWITCHER_CAP] = {false};
-    for (int i = S->first_row * S->columns; i < S->nview && i < (S->first_row + S->rows) * S->columns; i++) {
+    for (int i = 0; i < S->nview; i++) {
+        int row = S->slot[i].row - S->first_row;
+        if (row < 0 || row >= S->rows) continue;
         Entry *entry = &S->entry[S->view[i]];
         shown[S->view[i]] = true;
-        float x = left + (float)(i % S->columns) * cw, y = top + (float)(i / S->columns - S->first_row) * ch;
+        float x = center + S->slot[i].x * s, y = top + (float)row * h, w = S->slot[i].w * s;
         if (i == S->selected)
-            canvas_rrect(u->c, x + 3.f * s, y + 3.f * s, cw - 6.f * s, ch - 6.f * s, 16.f * s,
-                         u->th.pressed, u->th.sep, 1.f);
-        if (app.cfg.alt_tab_previews) draw_preview_cell(p, u, entry, x, y, cw, ch);
-        else draw_icon(u->c, entry, x + cw * 0.5f, y + ch * 0.5f, 64.f * s);
-        if (!S->filtering && i < 9) {
-            wchar_t digit[2] = { (wchar_t)(L'1' + i), 0 };
-            ui_draw_text(u->c, digit, x + 12.f * s, y + 14.f * s, (int)lroundf(11.f * s), 400,
-                         u->th.text3, UI_LEFT, 0.f);
+            canvas_rrect(u->c, x + 3.f * s, y + 3.f * s, w - 6.f * s, h - 6.f * s, 14.f * s,
+                         u->th.pressed, u->th.accent, 2.5f * s);
+        if (app.cfg.alt_tab_previews) {
+            draw_preview_cell(p, u, entry, x, y, w, h);
+            if (i == over) draw_close_button(u, x, y, w);
+        } else {
+            draw_icon(u->c, entry, x + w * 0.5f, y + h * 0.5f, 64.f * s);
+            if (!S->filtering && i < 9) {
+                wchar_t digit[2] = { (wchar_t)(L'1' + i), 0 };
+                ui_draw_text(u->c, digit, x + 12.f * s, y + 14.f * s, (int)lroundf(11.f * s), 400,
+                             u->th.text3, UI_LEFT, 0.f);
+            }
         }
     }
     for (int i = 0; i < S->count; i++)
@@ -261,6 +361,7 @@ static void draw(Popup *p, Ui *u)
 static bool watch(Popup *p, Ui *u)
 {
     (void)u;
+    if (!S->ending) drop_closed();
     if (S->ending) return true;
     if (!(GetAsyncKeyState(VK_MENU) & 0x8000)) finish(selected_window());
     else if ((GetAsyncKeyState(VK_LBUTTON) | GetAsyncKeyState(VK_RBUTTON)) & 0x8000) {
@@ -343,7 +444,10 @@ static void start(int direction)
     int order[SWITCHER_CAP];
     for (int i = 0; i < n; i++) stacked[i] = (uintptr_t)found[i].hwnd;
     S->count = switcher_order(stacked, n, g_recent, g_nrecent, order, SWITCHER_CAP);
-    for (int i = 0; i < S->count; i++) S->entry[i].window = found[order[i]];
+    for (int i = 0; i < S->count; i++) {
+        S->entry[i].window = found[order[i]];
+        S->entry[i].aspect = window_aspect(S->entry[i].window.hwnd);
+    }
     free(found);
     if (!S->count) {
         finish(NULL);
@@ -353,20 +457,6 @@ static void start(int direction)
     S->selected = switcher_start(S->count, S->entry[0].window.hwnd == front, direction);
     if (popup_any_open()) popup_cancel_all();
     arm((UINT)app.cfg.alt_tab_delay);
-}
-
-static void close_entry(void)
-{
-    if (!S->nview) return;
-    int index = S->view[S->selected];
-    Entry *entry = &S->entry[index];
-    PostMessageW(entry->window.hwnd, WM_CLOSE, 0, 0);
-    drop_thumbnail(entry);
-    icon_free(&entry->icon);
-    memmove(entry, entry + 1, (size_t)(S->count - index - 1) * sizeof *entry);
-    S->count--;
-    if (!S->count) finish(NULL);
-    else refilter();
 }
 
 static void minimize_app(void)
@@ -439,14 +529,13 @@ void switcher_key(DWORD key, wchar_t typed)
         return;
     }
     if (!S->visible) arm(0);
-    int columns = S->columns > 0 ? S->columns : 1;
     size_t length = wcslen(S->query);
     switch (key) {
     case VK_TAB:    S->selected = switcher_step(S->selected, typed ? -1 : 1, S->nview); break;
     case VK_RIGHT:  S->selected = switcher_step(S->selected, 1, S->nview); break;
     case VK_LEFT:   S->selected = switcher_step(S->selected, -1, S->nview); break;
-    case VK_DOWN:   if (S->selected + columns < S->nview) S->selected += columns; break;
-    case VK_UP:     if (S->selected >= columns) S->selected -= columns; break;
+    case VK_DOWN:   S->selected = switcher_vertical(S->slot, S->nview, S->selected, 1); break;
+    case VK_UP:     S->selected = switcher_vertical(S->slot, S->nview, S->selected, -1); break;
     case VK_RETURN: finish(selected_window()); return;
     case VK_DELETE: close_entry(); break;
     case VK_BACK:

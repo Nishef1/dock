@@ -41,10 +41,17 @@ int main(void)
     CHECK(switcher_start(3, true, -1) == 2);
     CHECK(switcher_start(1, true, 1) == 0);
 
-    CHECK(switcher_columns(20, 96.f, 960.f) == 10);
-    CHECK(switcher_columns(3, 96.f, 960.f) == 3);
-    CHECK(switcher_columns(3, 96.f, 10.f) == 1);
-    CHECK(switcher_columns(0, 96.f, 960.f) == 1);
+    SwitcherSlot slots[5] = { { .w = 300.f }, { .w = 200.f }, { .w = 300.f }, { .w = 100.f }, { .w = 100.f } };
+    float widest;
+    CHECK(switcher_flow(slots, 5, 600.f, &widest) == 2 && widest == 500.f);
+    CHECK(slots[0].row == 0 && slots[1].row == 0 && slots[2].row == 1 && slots[4].row == 1);
+    CHECK(slots[0].x == -250.f && slots[1].x == 50.f && slots[2].x == -250.f && slots[4].x == 150.f);
+    CHECK(switcher_vertical(slots, 5, 1, 1) == 3);
+    CHECK(switcher_vertical(slots, 5, 4, -1) == 1);
+    CHECK(switcher_vertical(slots, 5, 0, -1) == 0);
+    CHECK(switcher_vertical(slots, 5, 2, 1) == 2);
+    CHECK(switcher_flow(slots, 1, 10.f, &widest) == 1 && widest == 300.f);
+    CHECK(switcher_flow(slots, 0, 600.f, &widest) == 0 && widest == 0.f);
 
     return failures ? 1 : 0;
 }

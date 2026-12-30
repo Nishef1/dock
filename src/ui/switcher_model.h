@@ -1,6 +1,7 @@
 #ifndef DOCK_SWITCHER_MODEL_H
 #define DOCK_SWITCHER_MODEL_H
 
+#include <math.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
@@ -74,11 +75,43 @@ static inline int switcher_start(int count, bool current_is_first, int direction
     return current_is_first ? 1 : 0;
 }
 
-static inline int switcher_columns(int count, float cell, float room)
+typedef struct SwitcherSlot {
+    float x, w;
+    int   row;
+} SwitcherSlot;
+
+static inline int switcher_flow(SwitcherSlot *slots, int count, float room, float *widest)
 {
-    int fit = cell > 0.f ? (int)(room / cell) : 1;
-    if (fit < 1) fit = 1;
-    return count < fit ? (count > 0 ? count : 1) : fit;
+    int rows = 0;
+    *widest = 0.f;
+    for (int first = 0, end = 0; first < count; first = end, rows++) {
+        float width = 0.f;
+        while (end < count && (end == first || width + slots[end].w <= room)) width += slots[end++].w;
+        float x = -width * 0.5f;
+        for (int i = first; i < end; i++) {
+            slots[i].x = x;
+            slots[i].row = rows;
+            x += slots[i].w;
+        }
+        if (width > *widest) *widest = width;
+    }
+    return rows;
+}
+
+static inline int switcher_vertical(const SwitcherSlot *slots, int count, int selected, int direction)
+{
+    if (selected < 0 || selected >= count) return selected;
+    int wanted = slots[selected].row + direction, best = selected;
+    float center = slots[selected].x + slots[selected].w * 0.5f, nearest = -1.f;
+    for (int i = 0; i < count; i++) {
+        if (slots[i].row != wanted) continue;
+        float distance = fabsf(slots[i].x + slots[i].w * 0.5f - center);
+        if (nearest < 0.f || distance < nearest) {
+            nearest = distance;
+            best = i;
+        }
+    }
+    return best;
 }
 
 #endif

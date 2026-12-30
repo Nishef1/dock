@@ -163,7 +163,9 @@ docs/                       this file and DEPENDENCIES.md
   `alt_tab` is on and hands every key to `ui/switcher.c` until Alt is released.
   A release before `alt_tab_delay` switches without drawing a panel. Window
   identity comes from `shell/apps.c`, icons from the dock where it has them, and
-  live previews share `render/thumbnail.c` with the dock's hover previews. The
+  live previews share `render/thumbnail.c` with the dock's hover previews. Tiles
+  follow each window's shape and carry a close button on hover; a tile leaves only
+  once its window is gone, so a save prompt keeps it listed. The
   switcher frees its thumbnails, icons and surfaces as soon as it closes. Windows
   run as administrator keep the Windows switcher, because Windows does not give
   their keys to Dock's hook.
