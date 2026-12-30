@@ -1391,7 +1391,7 @@ static void draw_glass_surface(Canvas *c, int style, bool dark, float x, float y
     }
 }
 
-static float island_inset(void) { return roundf(3.f * b.s); }
+static float island_inset(void) { return roundf(2.f * b.s); }
 
 static void draw_glass_bands(Canvas *c, int style, bool dark[3])
 {
@@ -1856,7 +1856,7 @@ static void render(void)
     render_backdrop(c, st, band_dark(false, 0.f, 0.f));
     const bool *bands_dark = b.bands_dark;
 
-    float pill_h = H - (grouped ? 10.f : 6.f) * s;
+    float pill_h = H - (grouped ? 8.f : 6.f) * s;
     float padding = bar_gap() * 0.5f;
     if (b.pill_on && b.open >= 0 && b.open < b.nel && b.pill_w > 4.f * s) {
         Rgba col = bar_highlight(bands_dark[b.el[b.open].band]);
