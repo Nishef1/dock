@@ -90,5 +90,6 @@ bool popup_fading(void);
 bool popup_moving(void);
 void popup_fade_tick(void);
 float popup_anim_seconds(void);
+float popup_slide_seconds(void);
 
 #endif

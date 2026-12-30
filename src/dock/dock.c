@@ -91,6 +91,8 @@ static struct {
     unsigned slide_frames;
     ULONGLONG zoom_until;
     int   hot, pressed;
+    int   press_item;
+    float press_amt, press_vel;
 
     bool  drag_armed, dragging, drag_remove, drag_moved;
     int   drag_item;
@@ -951,6 +953,11 @@ static void draw_icon(Canvas *c, const Item *it, float x, float y, float size, f
                       (Rgba){1.f, 1.f, 1.f, alpha});
 }
 
+static float press_scale(int item)
+{
+    return item == d.press_item ? 1.f - 0.12f * d.press_amt : 1.f;
+}
+
 static void draw_overlay(Canvas *c, const Item *it, float x, float y, float size, float alpha)
 {
     uint32_t px[TRAY_PX * TRAY_PX];
@@ -1021,7 +1028,9 @@ static void render(void)
     const Theme *t = &d.theme;
     float s = d.scale;
     float hide = clampf(d.hide_amt, 0.f, 1.f);
-    float off = hide * (d.shelf_h + d.margin + d.shadow);
+    bool fade_hide = system_reduces_motion();
+    float off = (fade_hide ? (hide > 0.995f ? 1.f : 0.f) : hide) * (d.shelf_h + d.margin + d.shadow);
+    int window_alpha = fade_hide && hide <= 0.995f ? (int)lroundf(255.f * (1.f - hide)) : 255;
     float v0 = d.margin - off;
     float v_icon = v0 + d.pad;
     bool hidden = hide > 0.995f;
@@ -1058,7 +1067,8 @@ static void render(void)
             icon_rect(sl, it, v_icon, &ix, &iy);
             if (!(d.dragging && sl->item == d.drag_item)) {
                 float bright = (d.pressed == sl->item && d.hot == sl->item && !d.dragging) ? 0.72f : 1.f;
-                draw_icon(c, it, ix, iy, sl->size, sl->presence, bright);
+                float scale = press_scale(sl->item), shift = sl->size * (1.f - scale) * 0.5f;
+                draw_icon(c, it, ix + shift, iy + shift, sl->size * scale, sl->presence, bright);
                 draw_overlay(c, it, ix, iy, sl->size, sl->presence);
             }
 
@@ -1086,7 +1096,10 @@ static void render(void)
             const Item *it = &d.items[d.drag_item];
             float size = d.B * 1.05f;
             float x, y, w, h;
-            to_canvas(d.mouse_u - size * 0.5f, fmaxf(v_icon, d.mouse_v - size * 0.5f), size, size, &x, &y, &w, &h);
+            float held = d.mouse_u;
+            if (!d.drag_remove && !system_reduces_motion())
+                held = motion_rubber_band(held, su + d.pad + d.B * 0.5f, su + sw - d.pad - d.B * 0.5f, d.B);
+            to_canvas(held - size * 0.5f, fmaxf(v_icon, d.mouse_v - size * 0.5f), size, size, &x, &y, &w, &h);
             x = clampf(x, 0.f, (float)d.win_w - size);
             y = clampf(y, 0.f, (float)d.win_h - size);
             if (it->kind == ITEM_SEPARATOR) {
@@ -1119,8 +1132,8 @@ static void render(void)
     }
 
     uint64_t rendered = render_started ? trace_time_us() : 0;
-    app_frame_submission(d.hwnd, canvas_present_alpha(c, d.hwnd, d.win_x, d.win_y, 255));
-    place_backdrop(shx, shy, shw, shh, !hidden && d.nslots > 0 && off < d.shelf_h);
+    app_frame_submission(d.hwnd, canvas_present_alpha(c, d.hwnd, d.win_x, d.win_y, window_alpha));
+    place_backdrop(shx, shy, shw, shh, !hidden && d.nslots > 0 && off < d.shelf_h && window_alpha > 127);
     if (rendered) {
         uint64_t finished = trace_time_us();
         uint64_t draw = rendered - render_started, present = finished - rendered;
@@ -1244,10 +1257,37 @@ void dock_preview_closed(void)
 }
 
 
+static void press_clear(void)
+{
+    d.press_item = -1;
+    d.press_amt = d.press_vel = 0.f;
+}
+
+static void press_start(int item)
+{
+    press_clear();
+    if (item < 0 || system_reduces_motion()) return;
+    d.press_item = item;
+    d.press_amt = 1.f;
+}
+
+static bool press_step(float dt)
+{
+    if (d.press_item < 0) return false;
+    if (d.pressed == d.press_item && !d.dragging) return false;
+    MotionPreset preset = cfg()->easing == EASE_SMOOTH ? MOTION_UI : MOTION_ELASTIC;
+    d.dirty = true;
+    if (motion_spring_preset(&d.press_amt, &d.press_vel, 0.f, dt, 0.24f, preset, 0.004f)) return true;
+    d.press_item = -1;
+    return false;
+}
+
 static void tick(float dt)
 {
     const Config *c = cfg();
-    bool spring = c->easing == EASE_SPRING;
+    bool reduced = system_reduces_motion();
+    bool spring = c->easing != EASE_SMOOTH && !reduced;
+    bool fluid = c->easing == EASE_FLUID && !reduced;
     bool moving = false;
     float mag = c->magnify_speed / 1000.f;
     bool magnify = c->zoom_trigger ? d.pressed >= 0 || d.dragging || GetTickCount64() < d.zoom_until
@@ -1255,7 +1295,7 @@ static void tick(float dt)
     if (magnify && !d.dragging && d.M > d.B) {
         float old = d.wave_u;
         moving |= motion_spring(&d.wave_u, &d.wave_vel, d.mouse_u, dt,
-                                8.f / clampf(mag*0.37f, 0.045f, 0.14f), 1.f, 0.15f*d.scale);
+                                8.f / clampf(mag*0.37f, 0.045f, 0.14f), fluid ? 0.78f : 1.f, 0.15f*d.scale);
         if (old != d.wave_u) d.dirty = true;
     } else if (d.dragging || d.hover_amt <= 0.f) {
         d.wave_u = d.mouse_u;
@@ -1264,8 +1304,10 @@ static void tick(float dt)
     moving |= animate(&d.hover_amt, &d.hover_vel, magnify ? 1.f : 0.f, dt,
                       d.hovering ? mag : mag * 2.f, spring);
     float before = d.hide_amt;
-    moving |= animate(&d.hide_amt, &d.hide_vel, d.hide_target, dt, c->hide_speed / 1000.f, spring);
+    float slide = c->hide_speed / 1000.f;
+    moving |= animate(&d.hide_amt, &d.hide_vel, d.hide_target, dt, reduced ? fminf(slide, 0.12f) : slide, spring);
     if (before != d.hide_amt) d.dirty = true;
+    moving |= press_step(dt);
 
     bool removed = false;
     int w = 0;
@@ -1289,6 +1331,7 @@ static void tick(float dt)
     d.count = w;
     if (removed) {
         d.hot = d.pressed = -1;
+        press_clear();
         update_geometry();
     }
     d.animating = moving;
@@ -1329,7 +1372,7 @@ void dock_windows_changed(void)
 
 static void start_bounce(Item *it)
 {
-    if (!cfg()->bounce) return;
+    if (!cfg()->bounce || system_reduces_motion()) return;
     it->bounce_t = 0.f;
     d.animating = true;
     app_wake();
@@ -1341,6 +1384,7 @@ static void rebuild_items(void)
     Item *old = oldn ? malloc(sizeof(Item) * (size_t)oldn) : NULL;
     if (oldn && !old) return;
     if (old) memcpy(old, d.items, sizeof(Item) * (size_t)oldn);
+    press_clear();
     bool used[APP_MAX_ITEMS];
     memset(used, 0, sizeof used);
 
@@ -2405,6 +2449,7 @@ static LRESULT CALLBACK dock_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             d.dragging = true;
             d.drag_moved = false;
             d.pressed = -1;
+            press_clear();
             preview_hide();
         }
         if (d.dragging) drag_update();
@@ -2444,6 +2489,7 @@ static LRESULT CALLBACK dock_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         }
         KillTimer(h, TIMER_PREVIEW);
         d.pressed = hit_test(d.mouse_u);
+        press_start(d.pressed);
         if (cfg()->zoom_trigger && d.pressed >= 0) d.zoom_until = GetTickCount64() + 170;
         int item = hit_slot(d.mouse_u, true);
         if (item >= 0 && !is_launchpad(&d.items[item]) && !(cfg()->bin_last && d.items[item].recycle_bin)) {
@@ -2712,7 +2758,7 @@ bool dock_create(void)
     RECT mon;
     display_area(&mon, NULL);
     int cx = (mon.left + mon.right) / 2, cy = mon.bottom - 40;
-    d.hot = d.pressed = d.drag_item = d.preview_wait = -1;
+    d.hot = d.pressed = d.drag_item = d.preview_wait = d.press_item = -1;
     d.bd_kind = -1;
     d.backdrop = win_backdrop(L"DockBackdrop", cx, cy);
     d.hwnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_ACCEPTFILES,

@@ -34,6 +34,79 @@ static inline bool motion_spring(float *value, float *velocity, float target, fl
     return true;
 }
 
+typedef struct MotionPreset { float rate, damping; } MotionPreset;
+
+static const MotionPreset MOTION_UI = { 8.f, 1.f };
+static const MotionPreset MOTION_ELASTIC = { 5.65486678f, 0.62f };
+static const MotionPreset MOTION_MOMENTUM = { 6.5f, 0.8f };
+
+#define MOTION_RUBBER 0.55f
+
+static inline bool motion_spring_preset(float *value, float *velocity, float target, float dt,
+                                        float duration, MotionPreset preset, float tolerance)
+{
+    return motion_spring(value, velocity, target, dt, preset.rate / fmaxf(0.01f, duration),
+                         preset.damping, tolerance);
+}
+
+static inline float motion_rubber_band(float value, float low, float high, float dimension)
+{
+    if (value >= low && value <= high) return value;
+    float edge = value < low ? low : high;
+    float distance = fabsf(value - edge) * MOTION_RUBBER;
+    if (dimension <= 0.f) return edge;
+    float pulled = distance * dimension / (dimension + distance);
+    return value < low ? edge - pulled : edge + pulled;
+}
+
+static inline float motion_project(float current, float velocity, float deceleration)
+{
+    if (deceleration <= 0.f) return current;
+    deceleration = fminf(deceleration, 0.999f);
+    return current + velocity / 1000.f * deceleration / (1.f - deceleration);
+}
+
+typedef struct MotionElastic { float raw, velocity; } MotionElastic;
+
+static inline float motion_elastic_push(MotionElastic *elastic, float target, float limit)
+{
+    float clamped = fminf(fmaxf(target, 0.f), fmaxf(limit, 0.f));
+    float excess = target - clamped;
+    elastic->raw = excess == 0.f || elastic->raw * excess < 0.f ? excess : elastic->raw + excess;
+    elastic->velocity = 0.f;
+    return clamped;
+}
+
+static inline float motion_elastic_offset(const MotionElastic *elastic, float dimension)
+{
+    return motion_rubber_band(elastic->raw, 0.f, 0.f, dimension);
+}
+
+static inline bool motion_elastic_settle(MotionElastic *elastic, float dt)
+{
+    if (elastic->raw == 0.f && elastic->velocity == 0.f) return false;
+    return motion_spring(&elastic->raw, &elastic->velocity, 0.f, dt, 20.f, 1.f, 0.5f);
+}
+
+static inline float motion_panel_elastic(float time)
+{
+    if (time <= 0.f) return 0.f;
+    if (time >= 1.f) return 1.f;
+    float end = 1.f - expf(-6.f) * cosf(7.f);
+    return (1.f - expf(-6.f * time) * cosf(7.f * time)) / end;
+}
+
+static inline float motion_fade_resume(float opacity)
+{
+    float low = 0.f, high = 1.f;
+    for (int i = 0; i < 20; i++) {
+        float middle = (low + high) * 0.5f;
+        if (middle * middle * (3.f - 2.f * middle) < opacity) low = middle;
+        else high = middle;
+    }
+    return (low + high) * 0.5f;
+}
+
 static inline float motion_panel_progress(float time)
 {
     if (time <= 0.f) return 0.f;

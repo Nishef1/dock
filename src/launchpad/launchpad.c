@@ -1597,6 +1597,7 @@ static void draw(Popup *p, Ui *u)
         }
         G.dragging = G.drag_armed = false;
     }
+    if (system_reduces_motion() && !G.dragging) { L.slide = (float)L.page; L.slide_v = 0.f; }
     if (!G.dragging && fabsf(L.slide - (float)L.page) > 0.0001f) {
         float secs = fmaxf(0.1f, app.cfg.lp_speed / 1000.f);
         smooth_damp(&L.slide, &L.slide_v, (float)L.page, secs * 0.32f, dt);

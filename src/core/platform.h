@@ -4,6 +4,8 @@
 #include "common.h"
 
 bool system_allows_transparency(void);
+bool system_reduces_motion(void);
+void system_motion_changed(void);
 bool app_data_path(const wchar_t *relative, wchar_t out[PATH_CAP]);
 HWND win_overlay(const wchar_t *class_name);
 HWND win_backdrop(const wchar_t *class_name, int x, int y);

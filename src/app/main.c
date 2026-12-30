@@ -836,6 +836,7 @@ static LRESULT CALLBACK app_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     case WM_SETTINGCHANGE: {
         bool was = app.dark;
         bool was_transparent = app.transparency;
+        system_motion_changed();
         resolve_theme();
         if (was != app.dark || was_transparent != app.transparency) {
             dock_theme_changed();

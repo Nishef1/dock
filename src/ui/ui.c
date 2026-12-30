@@ -293,6 +293,17 @@ UiMotion ui_control_motion(Ui *u, int id, bool hover, bool press)
     return motion_step(u, id, hover, press, false);
 }
 
+float ui_elapsed(LARGE_INTEGER *last)
+{
+    static LARGE_INTEGER frequency;
+    LARGE_INTEGER now;
+    if (!frequency.QuadPart) QueryPerformanceFrequency(&frequency);
+    QueryPerformanceCounter(&now);
+    float dt = last->QuadPart ? (float)((double)(now.QuadPart - last->QuadPart) / (double)frequency.QuadPart) : 0.f;
+    *last = now;
+    return fminf(fmaxf(dt, 0.f), 0.05f);
+}
+
 float ui_state_motion(Ui *u, int id, bool on)
 {
     return motion_step(u, id + 0x10000, on, false, true).hover;

@@ -5,6 +5,7 @@
 #include "settings_model.h"
 #include "menubar/menubar.h"
 #include "core/platform.h"
+#include "core/motion.h"
 #include "system/system.h"
 #include "system/tray_mirror.h"
 #include "render/canvas.h"
@@ -55,6 +56,8 @@ static struct {
     float   s;
     int     group;
     float   scroll, content_h;
+    MotionElastic stretch;
+    LARGE_INTEGER stretch_tick;
     bool    tracking, active, compact, body;
     int     key_id, nstop;
     struct { int id; float y, h; bool body; } stops[FOCUS_CAP];
@@ -909,7 +912,12 @@ static void frame(void)
     bool searching = settings_query_active(w.query);
     if (u->my < S(BAR_H) || u->mx < SW) u->my = -1e6f;
     w.body = true;
-    float y = S(BAR_H) + S(8) - w.scroll, top = y;
+    float shift = 0.f;
+    if (w.stretch.raw != 0.f || w.stretch.velocity != 0.f) {
+        if (motion_elastic_settle(&w.stretch, ui_elapsed(&w.stretch_tick))) u->again = true;
+        if (!system_reduces_motion()) shift = motion_elastic_offset(&w.stretch, S(48));
+    }
+    float y = S(BAR_H) + S(8) - w.scroll - shift, top = y;
     if (!searching) {
         if (w.group == GROUP_APPS) y = draw_apps(x0, y, bw);
         y = draw_settings_group(x0, y, bw, w.group, false, NULL);
@@ -938,9 +946,15 @@ static void frame(void)
     float viewport = fmaxf(1.f, (float)H - S(BAR_H) - S(16));
     float max = fmaxf(0.f, w.content_h - viewport);
     float scroll = w.scroll;
-    if (u->mx >= SW && u->wheel != 0.f) w.scroll -= u->wheel * S(60);
-    if (!u->focus && u->key == VK_NEXT) w.scroll += viewport * 0.85f;
-    if (!u->focus && u->key == VK_PRIOR) w.scroll -= viewport * 0.85f;
+    float wanted = w.scroll;
+    if (u->mx >= SW && u->wheel != 0.f) wanted -= u->wheel * S(60);
+    if (!u->focus && u->key == VK_NEXT) wanted += viewport * 0.85f;
+    if (!u->focus && u->key == VK_PRIOR) wanted -= viewport * 0.85f;
+    if (wanted != w.scroll && max > 0.f) {
+        w.scroll = motion_elastic_push(&w.stretch, wanted, max);
+        w.stretch_tick.QuadPart = 0;
+        if (w.stretch.raw != 0.f) u->again = true;
+    }
     w.scroll = fminf(max, fmaxf(0.f, w.scroll));
     if (fabsf(scroll - w.scroll) > 0.01f) u->again = true;
     if (max > 0.f) {

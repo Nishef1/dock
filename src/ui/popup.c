@@ -23,6 +23,7 @@ typedef struct PopupFade {
     Canvas canvas;
     int from, last_alpha, x, y, drift_x, drift_y, last_x, last_y;
     float seconds, progress;
+    RECT home;
     LARGE_INTEGER last_tick;
     unsigned frames;
     bool finished;
@@ -147,6 +148,26 @@ void popup_work_area(const RECT *anchor, RECT *work)
     *work = mi.rcMonitor;
 }
 
+static float open_travel(const Popup *p)
+{
+    if (p->plain || p->parent || system_reduces_motion()) return 0.f;
+    return (p->place == POP_BELOW_CENTER ? 13.f : 9.f) * p->s;
+}
+
+static void resume_from_fade(Popup *p)
+{
+    RECT home = { p->x, p->y, p->x + p->cw, p->y + p->ch };
+    for (int i = g_nfade - 1; i >= 0; i--) {
+        PopupFade *fade = &g_fade[i];
+        if (fade->finished || !EqualRect(&fade->home, &home)) continue;
+        float share = p->place == POP_BELOW_CENTER ? 0.72f : 1.f;
+        float resumed = motion_fade_resume((float)fade->last_alpha / 255.f) * share;
+        p->t = fmaxf(p->t, resumed);
+        fade->finished = true;
+        return;
+    }
+}
+
 static void layout(Popup *p)
 {
     float s = p->s;
@@ -268,6 +289,7 @@ bool popup_open(Popup *p)
     layout(p);
     if (p->place != POP_BELOW_CENTER && !p->plain && !p->first_glass && app.cfg.fast_popups && p->t < 1.f)
         p->t = 0.24f;
+    resume_from_fade(p);
     DWORD ex = WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | (p->no_activate ? WS_EX_NOACTIVATE : 0);
     p->hwnd = CreateWindowExW(ex, L"DockPopup", APP_NAME, WS_POPUP, p->x, p->y, p->cw, p->ch,
                               NULL, NULL, app.inst, NULL);
@@ -322,7 +344,7 @@ void popup_close(Popup *p)
             restore_foreground();
         if (fade && p->on_alpha) p->on_alpha(p, -1);
         if (fade) {
-            int travel = (p->plain || p->parent) ? 0 : (int)lroundf((p->place == POP_BELOW_CENTER ? 13.f : 9.f)*p->s);
+            int travel = (int)lroundf(open_travel(p));
             int dx = 0, dy = 0;
             switch (p->place) {
             case POP_ABOVE: dy = travel; break;
@@ -331,7 +353,13 @@ void popup_close(Popup *p)
             case POP_FULLSCREEN: break;
             default: dy = -travel; break;
             }
+            if (travel && p->shown_at.x != INT_MIN) {
+                dx -= p->shown_at.x - p->x;
+                dy -= p->shown_at.y - p->y;
+            }
+            int before = g_nfade;
             popup_fade_out(p->hwnd, &p->cv, p->shown_alpha, popup_anim_seconds(), dx, dy);
+            if (g_nfade > before) g_fade[before].home = (RECT){ p->x, p->y, p->x + p->cw, p->y + p->ch };
         }
         else if (p->switch_to >= 0 && p->shown_alpha > 0) {
             g_handoff.window = p->hwnd;
@@ -354,7 +382,13 @@ void popup_close(Popup *p)
 float popup_anim_seconds(void)
 {
     float ms = app.cfg.popup_speed;
-    return ms < 1.f ? 0.f : ms / 1000.f;
+    if (ms < 1.f) return 0.f;
+    return (system_reduces_motion() ? fminf(ms, 120.f) : ms) / 1000.f;
+}
+
+float popup_slide_seconds(void)
+{
+    return system_reduces_motion() ? 0.f : popup_anim_seconds();
 }
 
 static float ease_out(float t)
@@ -383,8 +417,9 @@ static void advance(Popup *p)
 static void pose(Popup *p, int *x, int *y, int *alpha)
 {
     bool island = p->place == POP_BELOW_CENTER;
-    float e = p->plain || p->parent ? ease_out(p->t) : motion_panel_progress(p->t);
-    float d = (p->plain || p->parent) ? 0.f : (1.f - e) * (island ? 13.f : 9.f) * p->s;
+    float e = p->plain || p->parent ? ease_out(p->t)
+            : app.cfg.easing == EASE_FLUID ? motion_panel_elastic(p->t) : motion_panel_progress(p->t);
+    float d = (1.f - e) * open_travel(p);
     int dx = 0, dy = 0;
     if (p->glide) dx = -(int)lroundf((1.f - e) * p->glide);
     else switch (p->place) {
@@ -449,7 +484,7 @@ static void glide_from_previous(Popup *p)
 {
     HWND previous = g_handoff.window;
     g_handoff.window = NULL;
-    if (!previous || !p->bar || p->parent || GetTickCount64() - g_handoff.when > 400) return;
+    if (!previous || !p->bar || p->parent || system_reduces_motion() || GetTickCount64() - g_handoff.when > 400) return;
     float reach = 26.f * p->s;
     p->glide = clampf((float)(p->x + p->cw / 2 - g_handoff.center), -reach, reach);
     for (int i = 0; i < g_nfade; i++)
@@ -619,6 +654,7 @@ static void render(Popup *p)
         ui_theme(&u->th, app.dark);
         u->hot = 0;
         u->again = false;
+        u->moving = false;
         u->consumed = false;
         u->caret = 0;
         u->steady = HOVER_EVERYWHERE;
@@ -943,7 +979,7 @@ bool popup_step(Popup *p)
         }
     }
 
-    bool anim = p->t < 1.f || p->vsync || p->glass_from.px || app_busy();
+    bool anim = p->t < 1.f || p->vsync || p->ui.moving || p->glass_from.px || app_busy();
     if (anim) {
         app_frame_now();
         static LARGE_INTEGER freq;
@@ -969,7 +1005,7 @@ bool popup_step(Popup *p)
         DWORD r = MsgWaitForMultipleObjectsEx(0, NULL, timeout, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
         if (r == WAIT_TIMEOUT && p->parent) p->dirty = true;
     }
-    if (p->ui.again || (p->ui.caret && p->ui.caret != ui_caret_phase())) p->dirty = true;
+    if (p->ui.again || p->ui.moving || (p->ui.caret && p->ui.caret != ui_caret_phase())) p->dirty = true;
     pump();
     return !p->done;
 }

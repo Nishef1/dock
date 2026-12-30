@@ -2,6 +2,7 @@
 #include "menu_geometry.h"
 #include "app/app.h"
 #include "core/platform.h"
+#include "core/motion.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -35,6 +36,8 @@ typedef struct MenuCtx {
     float      row_h, sep_h, pad;
     float      row_y[MAX_ITEMS];
     float      scroll, content;
+    MotionElastic stretch;
+    LARGE_INTEGER stretch_tick;
 } MenuCtx;
 
 static void clean_text(const wchar_t *raw, wchar_t *text, int tcap, wchar_t *key, int kcap)
@@ -201,7 +204,9 @@ static void draw_menu(Popup *p, Ui *u)
     float viewport = p->h - 2.f * m->pad;
     float limit = menu_scroll_limit(viewport, m->content);
     if (u->wheel) {
-        float target = menu_bound(m->scroll - u->wheel * 3.f * m->row_h, 0.f, limit);
+        float wanted = m->scroll - u->wheel * 3.f * m->row_h;
+        float target = limit > 0.f ? motion_elastic_push(&m->stretch, wanted, limit) : 0.f;
+        m->stretch_tick.QuadPart = 0;
         if (target > 0.f && target < limit) {
             int row = 0;
             while (row + 1 < m->n &&
@@ -255,18 +260,25 @@ static void draw_menu(Popup *p, Ui *u)
         canvas_rrect(u->c, x + w + 3.f * s, bar_y, 2.f * s, bar, s, u->th.track, u->th.track, 0.f);
     }
 
+    float shift = 0.f;
+    if (m->stretch.raw != 0.f || m->stretch.velocity != 0.f) {
+        if (motion_elastic_settle(&m->stretch, ui_elapsed(&m->stretch_tick))) u->moving = true;
+        if (!system_reduces_motion()) shift = motion_elastic_offset(&m->stretch, m->pad * 1.5f);
+    }
+    float view = m->scroll + shift;
+
     bool moved = fabsf(u->mx - m->lmx) > 0.5f || fabsf(u->my - m->lmy) > 0.5f;
     m->lmx = u->mx;
     m->lmy = u->my;
     for (int i = 0; moved && i < m->n; i++)
         if (!m->it[i].sep && row_in_view(m, i, viewport) &&
-            ui_inside(u, x, p->oy + (m->row_y[i] - m->scroll) * s, w, m->row_h * s))
+            ui_inside(u, x, p->oy + (m->row_y[i] - view) * s, w, m->row_h * s))
             m->sel = m->it[i].disabled ? -1 : i;
 
     for (int i = 0; i < m->n; i++) {
         MItem *it = &m->it[i];
         if (!row_in_view(m, i, viewport)) continue;
-        float y = p->oy + (m->row_y[i] - m->scroll) * s;
+        float y = p->oy + (m->row_y[i] - view) * s;
         if (o->bar && !m->task_manager_logged && !wcscmp(it->text, L"Task Manager") &&
             GetEnvironmentVariableW(L"DOCK_TRACE", NULL, 0)) {
             POINT center = {(LONG)(x + w*0.5f), (LONG)(y + m->row_h*s*0.5f)};

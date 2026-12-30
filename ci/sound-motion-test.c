@@ -44,5 +44,45 @@ int main(void)
         assert(motion_panel_close_alpha(t) <= motion_panel_close_alpha(prior));
         assert(fabsf(motion_panel_close_alpha(t) + motion_panel_close_travel(t) - 1.f) < 0.0001f);
     }
+    assert(motion_rubber_band(5.f, 0.f, 10.f, 100.f) == 5.f);
+    float past = motion_rubber_band(60.f, 0.f, 10.f, 100.f), further = motion_rubber_band(1000.f, 0.f, 10.f, 100.f);
+    assert(past > 10.f && past < 60.f && further > past && further < 110.f);
+    assert(motion_rubber_band(20.f, 0.f, 10.f, 100.f) - 10.f > (past - motion_rubber_band(50.f, 0.f, 10.f, 100.f)));
+    assert(fabsf(motion_rubber_band(-50.f, 0.f, 10.f, 100.f) + (past - 10.f)) < 0.001f);
+    assert(motion_rubber_band(50.f, 0.f, 10.f, 0.f) == 10.f);
+    assert(motion_project(10.f, 0.f, 0.998f) == 10.f);
+    assert(fabsf(motion_project(10.f, 1000.f, 0.99f) - 109.f) < 0.01f);
+    assert(motion_project(10.f, 1000.f, 0.f) == 10.f);
+    MotionElastic elastic = {0};
+    assert(motion_elastic_push(&elastic, 40.f, 100.f) == 40.f && elastic.raw == 0.f);
+    assert(motion_elastic_push(&elastic, 130.f, 100.f) == 100.f && elastic.raw == 30.f);
+    assert(motion_elastic_push(&elastic, 120.f, 100.f) == 100.f && elastic.raw == 50.f);
+    assert(motion_elastic_offset(&elastic, 12.f) > 0.f && motion_elastic_offset(&elastic, 12.f) < 12.f);
+    assert(motion_elastic_push(&elastic, -10.f, 100.f) == 0.f && elastic.raw == -10.f);
+    assert(motion_elastic_push(&elastic, 30.f, 100.f) == 30.f && elastic.raw == 0.f);
+    motion_elastic_push(&elastic, 140.f, 100.f);
+    int settle = 0;
+    while (motion_elastic_settle(&elastic, 1.f/60.f) && settle < 600) settle++;
+    assert(settle > 2 && settle < 600 && elastic.raw == 0.f && elastic.velocity == 0.f);
+    float press = 1.f, press_speed = 0.f, lowest = 1.f;
+    for (int i = 0; i < 240; i++) {
+        motion_spring_preset(&press, &press_speed, 0.f, 1.f/120.f, 0.24f, MOTION_ELASTIC, 0.004f);
+        lowest = fminf(lowest, press);
+    }
+    assert(press == 0.f && lowest < -0.02f && lowest > -0.2f);
+    press = 1.f; press_speed = 0.f; lowest = 1.f;
+    for (int i = 0; i < 240; i++) {
+        motion_spring_preset(&press, &press_speed, 0.f, 1.f/120.f, 0.24f, MOTION_UI, 0.004f);
+        lowest = fminf(lowest, press);
+    }
+    assert(press == 0.f && lowest >= 0.f);
+    assert(motion_panel_elastic(0.f) == 0.f && motion_panel_elastic(1.f) == 1.f);
+    float peak = 0.f;
+    for (int i = 0; i <= 100; i++) peak = fmaxf(peak, motion_panel_elastic(i / 100.f));
+    assert(peak > 1.02f && peak < 1.12f);
+    for (int i = 0; i <= 10; i++) {
+        float opacity = i / 10.f, t = motion_fade_resume(opacity);
+        assert(fabsf(t * t * (3.f - 2.f * t) - opacity) < 0.001f);
+    }
     return 0;
 }

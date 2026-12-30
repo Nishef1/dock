@@ -148,6 +148,13 @@ docs/                       this file and DEPENDENCIES.md
   position and opacity change (`layered_move()`), which DWM composes on the graphics
   card; pixels are redrawn only when content changes, and then only the changed
   rectangle (`canvas_present_rect()`).
+- **One motion model.** Springs, rubber-banding, momentum projection and the
+  critically damped, momentum and elastic presets live in `core/motion.h`, which
+  stays free of Windows calls so `ci/sound-motion-test.c` covers it. When Windows
+  animation effects are off (`system_reduces_motion()`), springs stop overshooting,
+  menus, banners and the auto-hiding dock fade briefly instead of travelling,
+  and apps do not bounce. Reopening a menu that is still fading resumes from its
+  current opacity.
 - **Our own search.** `search/index.c` keeps every name once in a UTF-8 pool with a
   parent index per entry, so a million files take about 30 MB. The scan runs with
   `THREAD_MODE_BACKGROUND_BEGIN` (low disk and CPU priority); queries run on their own

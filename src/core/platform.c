@@ -174,6 +174,20 @@ bool system_allows_transparency(void)
                         L"EnableTransparency", RRF_RT_REG_DWORD, NULL, &value, &size) != ERROR_SUCCESS || value != 0;
 }
 
+static int reduced_motion = -1;
+
+void system_motion_changed(void) { reduced_motion = -1; }
+
+bool system_reduces_motion(void)
+{
+    if (reduced_motion < 0) {
+        BOOL animations = TRUE;
+        SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animations, 0);
+        reduced_motion = !animations;
+    }
+    return reduced_motion != 0;
+}
+
 static HMONITOR selected_display;
 
 typedef struct DisplayQuery {
@@ -350,8 +364,8 @@ bool animate(float *v, float *vel, float target, float dt, float duration, bool 
         if (fabsf(target - *v) < 0.002f) { *v = target; return false; }
         return true;
     }
-    return motion_spring(v, vel, target, dt, (spring ? 1.8f*PI_F : 8.f) / duration,
-                         spring ? 0.62f : 1.f, 0.002f);
+    bool elastic = spring && !system_reduces_motion();
+    return motion_spring_preset(v, vel, target, dt, duration, elastic ? MOTION_ELASTIC : MOTION_UI, 0.002f);
 }
 
 bool is_fullscreen_window(HWND fg)

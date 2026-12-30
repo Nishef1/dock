@@ -60,8 +60,8 @@ const Setting kSettings[] = {
     { "dock", "magnify_curve",      NULL,            SET_ENUM,  OFF(magnify_curve),      0,    0,    2,    1,  "",
       "cosine|gaussian|linear", L"Smooth (macOS)|Gaussian|Linear", L"Wave shape", GROUP_MAGNIFY },
     { "dock", "magnify_speed",      NULL,            SET_FLOAT, OFF(magnify_speed),      600,  40,  1000, 10,  "ms", NULL, NULL, L"Magnification speed", GROUP_MAGNIFY },
-    { "dock", "easing",             NULL,            SET_ENUM,  OFF(easing),             0,    0,    1,    1,  "",
-      "smooth|spring", L"Smooth|Spring (slight overshoot)", L"Motion", GROUP_MAGNIFY },
+    { "dock", "easing",             NULL,            SET_ENUM,  OFF(easing),             0,    0,    2,    1,  "",
+      "smooth|spring|fluid", L"Smooth|Spring (slight overshoot)|Fluid (elastic)", L"Motion", GROUP_MAGNIFY },
 
     { "dock", "zoom_trigger", NULL, SET_ENUM, OFF(zoom_trigger), 0, 0, 1, 1, "",
       "hover|click", L"Hover|Click", L"Zoom trigger", GROUP_MAGNIFY },

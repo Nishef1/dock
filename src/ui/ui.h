@@ -148,7 +148,7 @@ typedef struct Ui {
     int      nchars;
     int      key;
     bool     key_control;
-    bool     again;
+    bool     again, moving;
     unsigned caret;
     HoverRegion steady;
     bool     consumed, animate_controls;
@@ -163,6 +163,8 @@ static inline bool ui_inside(Ui *u, float x, float y, float w, float h)
 }
 
 #define UI_CARET_MS 530u
+
+float ui_elapsed(LARGE_INTEGER *last);
 
 static inline unsigned ui_caret_phase(void)
 {

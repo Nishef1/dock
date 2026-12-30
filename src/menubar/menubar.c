@@ -1563,7 +1563,7 @@ static void fly_release(float x, float y, float size)
     b.fly_to_y = y;
     b.fly_to_size = size;
     chevron_sync();
-    if (popup_anim_seconds() <= 0.f) fly_end();
+    if (popup_slide_seconds() <= 0.f) fly_end();
     else app_wake();
 }
 
@@ -1602,7 +1602,7 @@ static void reflow(void)
         }
     rebuild();
     b.nslide = 0;
-    if (popup_anim_seconds() > 0.f)
+    if (popup_slide_seconds() > 0.f)
         for (int i = 0; i < b.nel; i++) {
             if (b.el[i].w <= 0.f) continue;
             uint64_t key = element_key(&b.el[i]);
@@ -1622,7 +1622,7 @@ static void pill_step(float dt)
     b.pill_moving = false;
     if (b.open < 0 || b.open >= b.nel) { b.pill_on = false; return; }
     const El *e = &b.el[b.open];
-    if (!b.pill_on || popup_anim_seconds() <= 0.f) {
+    if (!b.pill_on || popup_slide_seconds() <= 0.f) {
         b.dirty |= b.pill_x != e->x || b.pill_w != e->w;
         b.pill_x = e->x;
         b.pill_w = e->w;
@@ -1638,7 +1638,7 @@ static void pill_step(float dt)
 
 static void system_icon_step(float dt)
 {
-    if (popup_anim_seconds() <= 0.f) {
+    if (popup_slide_seconds() <= 0.f) {
         b.system_click = 1.f;
         b.system_open = system_icon_target();
     } else {
@@ -3088,7 +3088,7 @@ bool menubar_frame(float dt, bool dock_sliding)
     if (notice_badge_busy()) { notice_badge_frame(dt); b.dirty = true; }
     float target_media = b.media_want ? 1.f : 0.f;
     if (b.media_amount != target_media) {
-        float time = popup_anim_seconds();
+        float time = popup_slide_seconds();
         if (time > 0.f) animate(&b.media_amount, &b.media_velocity, target_media, dt, time, false);
         else { b.media_amount = target_media; b.media_velocity = 0.f; }
         if (!b.media_amount) { b.log_layout = true; rebuild(); }
@@ -3097,7 +3097,8 @@ bool menubar_frame(float dt, bool dock_sliding)
     if (hiding()) {
         float target = b.reveal_want ? 1.f : 0.f;
         if (fabsf(b.reveal - target) > 0.001f) {
-            animate(&b.reveal, &b.reveal_v, target, dt, 0.22f, false);
+            if (system_reduces_motion()) b.reveal = target;
+            else animate(&b.reveal, &b.reveal_v, target, dt, 0.22f, false);
             int y = current_y();
             if (y != b.y_now) {
                 b.y_now = y;
