@@ -78,7 +78,7 @@ static const SymbolRule kSymbolRules[] = {
     {L"Magnification", false, GL_ZOOM}, {L"Show Windows taskbar", false, GL_DESKTOP},
     {L"Hide Windows taskbar", false, GL_DESKTOP},
     {L"Empty Recycle Bin", false, GL_TRASH}, {L"About This PC", false, GL_INFO},
-    {L"Launchpad", false, GL_GRID}, {L"Lock Screen", false, GL_LOCK}, {L"Sign Out", true, GL_USER},
+    {L"Launchpad", false, GL_GRID}, {L"Lock Screen", false, GL_LOCK}, {L"Sign Out", true, GL_EXIT},
     {L"Sleep", false, GL_MOON_FILL}, {L"Restart", true, GL_REFRESH}, {L"Shut Down", true, GL_POWER},
     {L"New Window", false, GL_ADD_WINDOW}, {L"Choose projects folder", true, GL_FOLDER_OPEN},
     {L"Project folders", true, GL_FOLDER_OPEN}, {L"Recent", true, GL_CLOCK}, {L"All recent", true, GL_CLOCK},
@@ -473,63 +473,219 @@ bool menu_confirm(HWND owner, Popup *parent, const wchar_t *glyph, const wchar_t
 }
 
 typedef struct {
-    wchar_t buf[8];
-    int n;
-    int selected;
+    int    hours, mins;
+    int    field;
+    int    typing;
+    bool   replace;
+    time_t pending_at;
 } TimerView;
+
+static int clamp_timer(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
+
+static void timer_normalize(TimerView *v)
+{
+    int total = clamp_timer(v->hours * 60 + v->mins, 0, 1440);
+    v->hours = total / 60;
+    v->mins = total % 60;
+}
+
+static void timer_format_clock(time_t at, wchar_t out[16])
+{
+    struct tm local;
+    if (localtime_s(&local, &at) != 0) {
+        out[0] = 0;
+        return;
+    }
+    swprintf(out, 16, L"%02d:%02d", local.tm_hour, local.tm_min);
+}
+
+static void timer_format_span(int minutes, wchar_t out[32])
+{
+    int h = minutes / 60, m = minutes % 60;
+    if (h && m) swprintf(out, 32, L"%dh %02dm", h, m);
+    else if (h) swprintf(out, 32, L"%dh", h);
+    else swprintf(out, 32, L"%dm", m);
+}
+
+static bool timer_stepper(Ui *u, int id_base, float x, float y, float w, float h,
+                          const wchar_t *label, int value, bool focused, int *hit_part)
+{
+    float s = u->s, cy = y + h * 0.5f;
+    Rgba edge = focused ? u->th.accent : u->th.sep;
+    Rgba fill = focused ? u->th.tile_on : u->th.tile;
+    canvas_rrect(u->c, x, y, w, h, UI_RADIUS_CONTROL * s, fill, edge, focused ? fmaxf(1.5f, 1.5f * s) : s);
+    bool minus = ui_plain_button(u, id_base, x + 18.f * s, cy, 12.f * s, GL_MINUS, true);
+    bool plus = ui_plain_button(u, id_base + 1, x + w - 18.f * s, cy, 12.f * s, GL_ADD, true);
+    wchar_t num[16];
+    swprintf(num, ARRAYSIZE(num), L"%02d", value);
+    ui_draw_text(u->c, num, x + w * 0.5f, cy - 1.f * s, (int)lroundf(20.f * s), FW_SEMIBOLD,
+                 u->th.text, UI_CENTER, w - 64.f * s);
+    ui_draw_text(u->c, label, x + w * 0.5f, y + h + 11.f * s, (int)lroundf(11.f * s), FW_NORMAL,
+                 u->th.text2, UI_CENTER, w);
+    bool body = ui_inside(u, x + 30.f * s, y, w - 60.f * s, h) && u->pressed && !u->consumed;
+    if (body) u->consumed = true;
+    *hit_part = minus ? -1 : plus ? 1 : 0;
+    return minus || plus || body;
+}
+
+static bool timer_chip(Ui *u, int id, float x, float y, float w, float h, const wchar_t *text, bool active)
+{
+    float s = u->s;
+    bool inside = ui_inside(u, x, y, w, h);
+    Rgba fill = active ? u->th.select : inside ? u->th.tile_on : u->th.tile;
+    Rgba edge = active ? u->th.select : u->th.sep;
+    Rgba ink = active ? u->th.on_select : u->th.text;
+    canvas_rrect(u->c, x, y, w, h, h * 0.5f, fill, edge, s);
+    ui_draw_text(u->c, text, x + w * 0.5f, y + h * 0.5f, (int)lroundf(12.f * s),
+                 active ? FW_SEMIBOLD : FW_NORMAL, ink, UI_CENTER, w - 8.f * s);
+    if (inside && u->pressed && !u->consumed) u->active = id;
+    if (u->released && u->active == id) {
+        u->active = 0;
+        if (inside && !u->consumed) {
+            u->consumed = true;
+            return true;
+        }
+    }
+    return false;
+}
 
 static void draw_shutdown_timer(Popup *p, Ui *u)
 {
     TimerView *v = p->ctx;
-    float s = u->s, x = p->ox, y = p->oy, w = p->w*s, mx = x + w*0.5f;
-    canvas_rrect(u->c, mx - 21.f*s, y + 17.f*s, 42.f*s, 42.f*s, UI_RADIUS_CARD*s, u->th.tile_on, u->th.sep, s);
-    ui_draw_glyph(u->c, GL_CLOCK, mx, y + 38.f*s, (int)lroundf(23.f*s), u->th.text);
-    ui_draw_text(u->c, L"Shut down in", mx, y + 81.f*s, (int)lroundf(16.f*s),
-                 FW_SEMIBOLD, u->th.text, UI_CENTER, w - 2.f*UI_INSET_TEXT*s);
+    float s = u->s, x = p->ox, y = p->oy, w = p->w * s, mx = x + w * 0.5f;
+    bool has_pending = v->pending_at > time(NULL);
+    canvas_rrect(u->c, mx - 20.f * s, y + 16.f * s, 40.f * s, 40.f * s, UI_RADIUS_CARD * s,
+                 u->th.tile_on, u->th.sep, s);
+    ui_draw_glyph(u->c, GL_CLOCK, mx, y + 36.f * s, (int)lroundf(22.f * s), has_pending ? u->th.accent : u->th.text);
+    ui_draw_text(u->c, L"Shutdown Timer", mx, y + 73.f * s, (int)lroundf(16.f * s),
+                 FW_SEMIBOLD, u->th.text, UI_CENTER, w - 2.f * UI_INSET_TEXT * s);
+
+    if (has_pending) {
+        int left_min = (int)((v->pending_at - time(NULL) + 59) / 60);
+        wchar_t span[32], at[16], status[80];
+        timer_format_span(left_min, span);
+        timer_format_clock(v->pending_at, at);
+        swprintf(status, ARRAYSIZE(status), L"Active: in %ls  \x00B7  at %ls", span, at);
+        ui_draw_text(u->c, status, mx, y + 92.f * s, (int)lroundf(12.f * s), FW_SEMIBOLD,
+                     u->th.accent, UI_CENTER, w - 2.f * UI_INSET_TEXT * s);
+    }
+
     for (int i = 0; i < u->nchars; ++i) {
         wchar_t ch = u->chars[i];
-        if (ch >= L'0' && ch <= L'9' && v->n < 4) v->buf[v->n++] = ch;
+        int digit = ch >= L'0' && ch <= L'9' ? ch - L'0'
+                    : ch >= 0x06F0 && ch <= 0x06F9 ? ch - 0x06F0
+                    : ch >= 0x0660 && ch <= 0x0669 ? ch - 0x0660 : -1;
+        if (digit < 0) continue;
+        int *slot = v->field == 0 ? &v->hours : &v->mins;
+        int maxv = v->field == 0 ? 24 : 59;
+        if (v->replace) {
+            *slot = digit;
+            v->replace = false;
+        } else {
+            int next = *slot * 10 + digit;
+            *slot = next <= maxv ? next : digit;
+        }
+        timer_normalize(v);
     }
     u->nchars = 0;
-    if (u->key == VK_BACK && v->n) --v->n;
-    v->buf[v->n] = 0;
-    canvas_rrect(u->c, x + 46.f*s, y + 96.f*s, w - 92.f*s, 40.f*s, UI_RADIUS_CONTROL*s, u->th.tile, u->th.sep, s);
-    wchar_t shown[12];
-    swprintf(shown, ARRAYSIZE(shown), v->n ? L"%ls minutes" : L"0 minutes", v->buf);
-    ui_draw_text(u->c, shown, mx, y + 116.f*s, (int)lroundf(15.f*s), FW_SEMIBOLD, u->th.text, UI_CENTER, w - 100.f*s);
-    ui_draw_text(u->c, L"Type the minutes from 1 to 1440.", mx, y + 150.f*s,
-                 (int)lroundf(12.f*s), FW_NORMAL, u->th.text2, UI_CENTER, w - 2.f*UI_INSET_TEXT*s);
-    if (u->key == VK_TAB) v->selected = 3 - v->selected;
-    if (u->key == VK_LEFT) v->selected = 1;
-    if (u->key == VK_RIGHT) v->selected = 2;
-    float width = (w - 2.f*UI_INSET_TEXT*s - UI_GAP*s)*0.5f, row = y + 168.f*s;
-    if (confirm_button(u, 1, x + UI_INSET_TEXT*s, row, width, L"Cancel", v->selected == 1)) {
-        p->result = 0;
+    if (u->key == VK_BACK) {
+        int *slot = v->field == 0 ? &v->hours : &v->mins;
+        *slot /= 10;
+        v->replace = false;
+    }
+    if (u->key == VK_TAB) { v->field = 1 - v->field; v->replace = true; }
+    if (u->key == VK_LEFT) { v->field = 0; v->replace = true; }
+    if (u->key == VK_RIGHT) { v->field = 1; v->replace = true; }
+    if (u->key == VK_UP) {
+        if (v->field == 0) v->hours++;
+        else v->mins += 5;
+        timer_normalize(v);
+    }
+    if (u->key == VK_DOWN) {
+        if (v->field == 0) v->hours--;
+        else v->mins -= 5;
+        if (v->hours < 0) v->hours = 0;
+        if (v->mins < 0) { if (v->hours > 0) { v->hours--; v->mins += 60; } else v->mins = 0; }
+        timer_normalize(v);
+    }
+
+    float step_y = y + (has_pending ? 110.f : 92.f) * s;
+    float gap = 14.f * s, step_w = (w - 2.f * 26.f * s - gap) * 0.5f, step_h = 42.f * s;
+    int delta = 0;
+    if (timer_stepper(u, 10, x + 26.f * s, step_y, step_w, step_h, L"Hours", v->hours, v->field == 0, &delta)) {
+        v->field = 0;
+        v->replace = delta == 0;
+        if (delta) { v->hours += delta; timer_normalize(v); }
+    }
+    ui_draw_text(u->c, L":", mx, step_y + step_h * 0.5f - 1.f * s, (int)lroundf(20.f * s), FW_SEMIBOLD,
+                 u->th.text2, UI_CENTER, gap);
+    if (timer_stepper(u, 12, mx + gap * 0.5f, step_y, step_w, step_h, L"Minutes", v->mins, v->field == 1, &delta)) {
+        v->field = 1;
+        v->replace = delta == 0;
+        if (delta) {
+            v->mins += delta * 5;
+            if (v->mins < 0) { if (v->hours > 0) { v->hours--; v->mins += 60; } else v->mins = 0; }
+            timer_normalize(v);
+        }
+    }
+
+    static const int presets[] = { 15, 30, 60, 120, 240 };
+    static const wchar_t *const labels[] = { L"15m", L"30m", L"1h", L"2h", L"4h" };
+    int total = v->hours * 60 + v->mins;
+    float chip_y = step_y + step_h + 26.f * s, chip_h = 24.f * s, chip_gap = 6.f * s;
+    float chip_w = (w - 2.f * 22.f * s - chip_gap * 4.f) / 5.f;
+    for (int i = 0; i < 5; i++) {
+        if (timer_chip(u, 30 + i, x + 22.f * s + (float)i * (chip_w + chip_gap), chip_y, chip_w, chip_h,
+                       labels[i], total == presets[i])) {
+            v->hours = presets[i] / 60;
+            v->mins = presets[i] % 60;
+            v->replace = true;
+            total = presets[i];
+        }
+    }
+
+    wchar_t summary[80];
+    if (total > 0) {
+        wchar_t span[32], at[16];
+        timer_format_span(total, span);
+        timer_format_clock(time(NULL) + (time_t)total * 60, at);
+        swprintf(summary, ARRAYSIZE(summary), L"Shuts down in %ls  \x00B7  at %ls  (%d min)", span, at, total);
+    } else {
+        wcscpy(summary, L"Choose at least 1 minute");
+    }
+    ui_draw_text(u->c, summary, mx, chip_y + chip_h + 18.f * s, (int)lroundf(12.f * s), FW_NORMAL,
+                 u->th.text2, UI_CENTER, w - 2.f * UI_INSET_TEXT * s);
+
+    float btn_w = (w - 2.f * UI_INSET_TEXT * s - UI_GAP * s) * 0.5f;
+    float btn_y = y + (p->h - 48.f) * s;
+    const wchar_t *left_label = has_pending ? L"Cancel Shutdown" : L"Close";
+    if (confirm_button(u, 1, x + UI_INSET_TEXT * s, btn_y, btn_w, left_label, false)) {
+        p->result = has_pending ? -1 : 0;
         p->done = true;
     }
-    if (confirm_button(u, 2, x + (UI_INSET_TEXT + UI_GAP)*s + width, row, width, L"Schedule", v->selected == 2)) {
-        p->result = 1;
-        p->done = true;
+    if (confirm_button(u, 2, x + (UI_INSET_TEXT + UI_GAP) * s + btn_w, btn_y, btn_w, L"Set Timer", total > 0)) {
+        if (total > 0) {
+            p->result = total;
+            p->done = true;
+        }
     }
-    if (u->key == VK_RETURN || u->key == VK_SPACE) {
-        p->result = v->selected == 2;
+    if (u->key == VK_RETURN && total > 0) {
+        p->result = total;
         p->done = true;
     }
 }
 
-int menu_shutdown_minutes(Popup *parent, int def_minutes)
+int menu_shutdown_minutes(Popup *parent, int def_minutes, time_t pending_at)
 {
-    TimerView view = {.selected = 2};
-    view.n = swprintf(view.buf, ARRAYSIZE(view.buf), L"%d", def_minutes);
+    int total = clamp_timer(def_minutes, 1, 1440);
+    bool has_pending = pending_at > time(NULL);
+    TimerView view = { .hours = total / 60, .mins = total % 60, .field = 1, .replace = true, .pending_at = pending_at };
     POINT pt = {0};
     GetCursorPos(&pt);
-    RECT anchor = (RECT){pt.x, pt.y, pt.x + 1, pt.y + 1};
-    Popup p = {.draw = draw_shutdown_timer, .ctx = &view, .anchor = anchor, .place = POP_CENTER,
-               .w = 348.f, .h = 218.f, .radius = UI_RADIUS_PANEL, .first_glass = true, .parent = parent};
-    if (parent) p.keep = (RECT){parent->x, parent->y, parent->x + parent->cw, parent->y + parent->ch};
-    if (popup_run(&p) != 1 || !view.n) return 0;
-    int minutes = _wtoi(view.buf);
-    if (minutes < 1) return 0;
-    if (minutes > 1440) minutes = 1440;
-    return minutes;
+    RECT anchor = (RECT){ pt.x, pt.y, pt.x + 1, pt.y + 1 };
+    Popup p = { .draw = draw_shutdown_timer, .ctx = &view, .anchor = anchor, .place = POP_CENTER,
+                .w = 368.f, .h = has_pending ? 290.f : 272.f, .radius = UI_RADIUS_PANEL,
+                .first_glass = true, .parent = parent };
+    if (parent) p.keep = (RECT){ parent->x, parent->y, parent->x + parent->cw, parent->y + parent->ch };
+    return popup_run(&p);
 }

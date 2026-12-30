@@ -1,5 +1,5 @@
 E701 bold/wifi-high-bold sfWifi
-E702 regular/bluetooth
+E702 regular/bluetooth sfBluetooth
 E706 regular/sun sfSunMax
 E708 regular/moon sfMoon
 E709 regular/airplane sfAirplane
@@ -29,34 +29,34 @@ E81D regular/map-pin sfMappin
 E83D regular/shield sfShield
 E892 fill/rewind-fill sfBackwardFill
 E893 fill/fast-forward-fill sfForwardFill
-E8A9 regular/squares-four
+E8A9 regular/squares-four sfSquares2x2
 E994 regular/speaker-low sfSpeakerWave1
 E995 regular/speaker-high sfSpeakerWave3
-E9F5 regular/scales
+E9F5 regular/scales sfScales
 EC0A regular/leaf sfLeaf
 EC4A regular/gauge sfGaugeOpen
 F101 bold/network-bold sfNetwork
 F102 bold/cpu-bold sfCpu
 F103 bold/memory-bold sfMemorychip
 F104 bold/hard-drives-bold sfInternaldrive
-F105 bold/graphics-card-bold
+F105 bold/graphics-card-bold sfGpu
 F106 regular/file sfDocument
 F107 regular/folder sfFolder
-F108 regular/app-window
+F108 regular/app-window sfAppWindow
 F109 regular/arrow-up sfArrowUp
 F10B regular/wifi-slash sfWifiSlash
 F10C regular/network-slash sfNetworkSlash
 F10F fill/moon-fill sfMoonFill
 F110 regular/sliders-horizontal sfSliderHorizontal3
-F113 regular/folder-open sfFolder
+F113 regular/folder-open sfFolderOpen
 F114 regular/image sfPhoto
-F115 regular/music-note
+F115 regular/music-note sfMusicNote
 F116 regular/film-strip sfFilm
-F117 regular/file-text sfDocument
-F118 regular/code
+F117 regular/file-text sfDocText
+F118 regular/code sfCode
 F119 regular/archive sfArchivebox
 F11B regular/chart-bar sfChartBar
-F11C regular/info
+F11C regular/info sfInfoCircle
 F11D regular/command sfCommand
 F11E regular/clock sfClock
 F11F regular/desktop sfDesktopcomputer
@@ -65,10 +65,10 @@ F121 regular/drop sfDrop
 F122 regular/magnifying-glass-plus sfPlusMagnifyingglass
 F123 regular/sparkle sfSparkles
 F124 regular/hand-pointing sfHandPointUp
-F125 regular/rows
+F125 regular/rows sfRows
 F126 regular/corners-out sfArrowUpLeftAndArrowDownRight
-F127 regular/rocket-launch
-F128 regular/squares-four
+F127 regular/rocket-launch sfRocket
+F128 regular/squares-four sfSquares3x3
 F129 regular/user sfPerson
 F12B regular/trash sfTrash
 F130 fill/sun-fill sfSunMaxFill
@@ -86,7 +86,7 @@ F13B regular/arrow-counter-clockwise sfArrowCounterclockwise
 F146 fill/speaker-simple-none-fill sfSpeakerFill
 F147 fill/speaker-simple-slash-fill sfSpeakerSlashFill
 F148 regular/envelope-simple sfEnvelope
-F149 regular/music-note
+F149 regular/music-note sfMusicNote
 F14A regular/plug sfPowerplug
 F14B regular/speaker-simple-high sfSpeakerWave2
 F14C regular/push-pin sfPin
@@ -99,15 +99,17 @@ F152 regular/minus-circle sfMinusCircle
 F153 regular/warning-octagon sfXmarkOctagon
 F154 regular/arrow-square-out sfArrowUpForwardApp
 F156 regular/square-half-bottom sfDockArrowDownRectangle
-F157 regular/bell-simple
-F158 regular/person-arms-spread
-F159 regular/closed-captioning
-F15A regular/share-network
+F157 regular/bell-simple sfBell
+F158 regular/person-arms-spread sfAccessibility
+F159 regular/closed-captioning sfCaptionsBubble
+F15A regular/share-network sfShareNetwork
 F15B regular/microphone sfMicrophone
 F15C regular/microphone-slash sfMicrophoneSlash
-F15D regular/coffee
-F15E regular/circle-half
-F15F regular/screencast
-F160 regular/clipboard-text
-F161 regular/bell-simple-slash
+F15D regular/coffee sfCupAndSaucer
+F15E regular/circle-half sfCircleHalf
+F15F regular/screencast sfScreencast
+F160 regular/clipboard-text sfClipboard
+F161 regular/bell-simple-slash sfBellSlash
 F162 fill/apple-logo-fill
+F163 regular/arrow-fat-line-up sfCapslock
+F164 regular/tray sfTray

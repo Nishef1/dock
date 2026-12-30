@@ -318,7 +318,7 @@ static void draw_shelf(Popup *p, Ui *u)
     float list_h = footer_top - list_top - 6.f * s;
     float row_h = SHELF_ROW_H * s;
     if (!S.count) {
-        ui_draw_glyph(u->c, GL_ARCHIVE, x + w * 0.5f, list_top + list_h * 0.36f, (int)lroundf(26.f * s), u->th.text3);
+        ui_draw_glyph(u->c, GL_TRAY, x + w * 0.5f, list_top + list_h * 0.36f, (int)lroundf(26.f * s), u->th.text3);
         ui_draw_text(u->c, L"Drop files onto the menu bar", x + w * 0.5f, list_top + list_h * 0.68f,
                      (int)lroundf(12.f * s), FW_NORMAL, u->th.text2, UI_CENTER, w);
         return;

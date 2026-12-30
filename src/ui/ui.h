@@ -98,6 +98,8 @@
 #define GL_UPDOWN      L"\xF139"
 #define GL_MINUS       L"\xF13A"
 #define GL_UNDO        L"\xF13B"
+#define GL_CAPSLOCK    L"\xF163"
+#define GL_TRAY        L"\xF164"
 
 typedef struct UiTheme {
     bool dark;
@@ -112,6 +114,7 @@ void ui_theme(UiTheme *t, bool dark);
 const wchar_t *ui_font(void);
 const wchar_t *ui_icon_font(void);
 void ui_fonts_changed(void);
+void ui_trim_idle(void);
 
 const Mask *ui_text(const wchar_t *s, int px, int weight, bool icon);
 float ui_text_w(const wchar_t *s, int px, int weight);

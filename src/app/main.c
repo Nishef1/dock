@@ -109,6 +109,7 @@ void app_schedule_idle_release(void)
 
 static void release_idle_memory(void)
 {
+    ui_trim_idle();
     HeapCompact(GetProcessHeap(), 0);
     SetProcessWorkingSetSize(GetCurrentProcess(), (SIZE_T)-1, (SIZE_T)-1);
 }
@@ -780,7 +781,7 @@ static void volume_key(DWORD key)
 static void indicator_key(DWORD key)
 {
     if (key == VK_CAPITAL)
-        volume_hud_show_message(GL_ARROW_UP, GetKeyState(VK_CAPITAL) & 1 ? L"Caps Lock On" : L"Caps Lock Off");
+        volume_hud_show_message(GL_CAPSLOCK, GetKeyState(VK_CAPITAL) & 1 ? L"Caps Lock On" : L"Caps Lock Off");
     else volume_hud_show_media(key);
 }
 

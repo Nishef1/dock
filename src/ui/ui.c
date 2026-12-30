@@ -101,6 +101,29 @@ void ui_fonts_changed(void)
     }
 }
 
+void ui_trim_idle(void)
+{
+    uint64_t ticks[CACHE_N];
+    int count = 0;
+    for (int i = 0; i < CACHE_N; i++)
+        if (g_cache[i].used) ticks[count++] = g_cache[i].tick;
+    if (count <= 64) return;
+    for (int i = 0; i < count - 1; i++)
+        for (int j = i + 1; j < count; j++)
+            if (ticks[j] > ticks[i]) {
+                uint64_t tmp = ticks[i];
+                ticks[i] = ticks[j];
+                ticks[j] = tmp;
+            }
+    uint64_t cutoff = ticks[63];
+    for (int i = 0; i < CACHE_N; i++) {
+        if (g_cache[i].used && g_cache[i].tick < cutoff) {
+            mask_free(&g_cache[i].m);
+            g_cache[i].used = false;
+        }
+    }
+}
+
 static const Mask *text_cached(const wchar_t *s, int px, int weight, bool icon, int max_width)
 {
     if (!s || !s[0] || px <= 0) return NULL;

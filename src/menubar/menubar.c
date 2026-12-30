@@ -969,7 +969,7 @@ static void rebuild(void)
     }
 
     add(EL_NOTICE, GL_BELL, true, 0, true);
-    if (cfg()->mb_shelf || shelf_count() > 0 || shelf_dragging()) add(EL_SHELF, GL_ARCHIVE, true, 0, true);
+    if (cfg()->mb_shelf || shelf_count() > 0 || shelf_dragging()) add(EL_SHELF, GL_TRAY, true, 0, true);
     if (b.clock[0]) add(EL_CLOCK, b.clock, true, 0, false);
     if (b.solar[0]) add(EL_DATE_SOLAR, b.solar, true, 0, false);
     if (b.date[0]) add(EL_DATE, b.date, true, 0, false);
@@ -1944,9 +1944,9 @@ static void render(void)
             if (shelf_dragging()) {
                 float pr = size * 0.62f;
                 canvas_rrect(c, cx - pr, cy - pr, 2.f * pr, 2.f * pr, pr, theme.select, theme.select, 0.f);
-                ui_draw_glyph(c, GL_ARCHIVE, cx, cy, (int)size, theme.on_select);
+                ui_draw_glyph(c, GL_TRAY, cx, cy, (int)size, theme.on_select);
             } else {
-                ui_draw_glyph(c, GL_ARCHIVE, cx, cy, (int)size, text);
+                ui_draw_glyph(c, GL_TRAY, cx, cy, (int)size, text);
             }
             if (n > 0) {
                 float r = 4.2f * s;
@@ -2135,8 +2135,10 @@ static void run_shutdown(const wchar_t *args)
 
 static void shut_schedule(int minutes)
 {
+    if (minutes < 1) return;
+    if (minutes > 1440) minutes = 1440;
     wchar_t args[32];
-    swprintf(args, ARRAYSIZE(args), L"/s /t %d", minutes);
+    swprintf(args, ARRAYSIZE(args), L"/s /t %d", minutes * 60);
     g_shut_at = time(NULL) + (time_t)minutes * 60;
     run_shutdown(args);
 }
@@ -2156,11 +2158,15 @@ static HMENU shut_timer_menu(void)
     AppendMenuW(m, MF_SEPARATOR, 0, NULL);
     AppendMenuW(m, MF_STRING, ID_SHUT_CUSTOM, L"Custom Time\x2026");
     if (shut_pending()) {
-        wchar_t label[64];
+        wchar_t label[80], at[16] = L"";
         time_t left = g_shut_at - time(NULL);
-        int h = (int)(left / 3600), mins = (int)(left % 3600 / 60);
-        if (h) swprintf(label, ARRAYSIZE(label), L"Cancel Shutdown (%dh %02dm left)", h, mins);
-        else swprintf(label, ARRAYSIZE(label), L"Cancel Shutdown (%dm left)", mins);
+        int h = (int)(left / 3600), mins = (int)((left % 3600 + 59) / 60);
+        if (mins == 60) { h++; mins = 0; }
+        struct tm local;
+        if (localtime_s(&local, &g_shut_at) == 0) swprintf(at, ARRAYSIZE(at), L" \x00B7 %02d:%02d", local.tm_hour, local.tm_min);
+        if (h && mins) swprintf(label, ARRAYSIZE(label), L"Cancel Shutdown (%dh %02dm%ls)", h, mins, at);
+        else if (h) swprintf(label, ARRAYSIZE(label), L"Cancel Shutdown (%dh%ls)", h, at);
+        else swprintf(label, ARRAYSIZE(label), L"Cancel Shutdown (%dm%ls)", mins, at);
         AppendMenuW(m, MF_SEPARATOR, 0, NULL);
         AppendMenuW(m, MF_STRING, ID_SHUT_CANCEL, label);
     }
@@ -2195,8 +2201,17 @@ static HMENU append_power(HMENU menu)
     }
     HMENU timer = shut_timer_menu();
     if (timer) {
+        wchar_t title[64] = L"Shutdown Timer";
+        if (shut_pending()) {
+            time_t left = g_shut_at - time(NULL);
+            int mins = (int)((left + 59) / 60);
+            int h = mins / 60, m = mins % 60;
+            if (h && m) swprintf(title, ARRAYSIZE(title), L"Shutdown Timer (%dh %02dm)", h, m);
+            else if (h) swprintf(title, ARRAYSIZE(title), L"Shutdown Timer (%dh)", h);
+            else swprintf(title, ARRAYSIZE(title), L"Shutdown Timer (%dm)", m);
+        }
         AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
-        AppendMenuW(menu, MF_POPUP, (UINT_PTR)timer, L"Shutdown Timer");
+        AppendMenuW(menu, MF_POPUP, (UINT_PTR)timer, title);
     }
     return timer;
 }
@@ -2205,8 +2220,10 @@ static void power(int what, Popup *parent)
 {
     if (what == ID_SHUT_CANCEL) { shut_cancel(); return; }
     if (what == ID_SHUT_CUSTOM) {
-        int minutes = menu_shutdown_minutes(parent, 60);
-        if (minutes) shut_schedule(minutes);
+        int def = shut_pending() ? (int)((g_shut_at - time(NULL) + 59) / 60) : 60;
+        int minutes = menu_shutdown_minutes(parent, def, shut_pending() ? g_shut_at : 0);
+        if (minutes < 0) shut_cancel();
+        else if (minutes > 0) shut_schedule(minutes);
         return;
     }
     if (what >= ID_SHUT_PRESET && what < ID_SHUT_CUSTOM) {
