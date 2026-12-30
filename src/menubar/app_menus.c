@@ -1,7 +1,7 @@
 #define COBJMACROS
 #include "app_menus.h"
 #include "core/platform.h"
-#include <uiautomation.h>
+#include "system/uia.h"
 #include <string.h>
 #include <wchar.h>
 

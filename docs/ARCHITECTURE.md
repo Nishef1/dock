@@ -61,6 +61,8 @@ src/
                             point to a copy of res/notice.wav that Windows' sandboxed
                             popup may read, while Dock runs; the earlier sounds
                             are kept beside them as DockPrevious and return on exit
+              uia.h         the UI Automation client header with the ids Dock uses, once
+                            for every file (the Windows SDK defines them per file)
               radios.c      Wi-Fi and Bluetooth on/off (Windows.Devices.Radios),
                             paired Bluetooth devices
               wifi.c        nearby networks and joining them (wlanapi, loaded on demand)

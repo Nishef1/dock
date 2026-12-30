@@ -4,7 +4,7 @@
 #include "tray_input.h"
 #include "core/platform.h"
 #include "dock/hide_policy.h"
-#include <uiautomationclient.h>
+#include "uia.h"
 #include <oleauto.h>
 #include <stdlib.h>
 #include <string.h>
