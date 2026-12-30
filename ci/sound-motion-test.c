@@ -80,10 +80,10 @@ int main(void)
     float peak = 0.f;
     for (int i = 0; i <= 100; i++) peak = fmaxf(peak, motion_panel_elastic(i / 100.f));
     assert(peak > 1.15f && peak < 1.25f);
-    assert(motion_drop_scale(0.f, 0.f, 200.f, 110.f) < 0.65f);
-    assert(motion_drop_scale(1.f, 0.08f, 200.f, 110.f) == 1.f);
-    assert(motion_drop_scale(0.15f, 0.f, 200.f, 110.f) > motion_drop_scale(0.15f, 0.08f, 200.f, 110.f));
-    for (int i = 0; i <= 100; i++) assert(motion_drop_scale(i / 100.f, 0.f, 900.f, 110.f) * 900.f < 926.f);
+    assert(motion_morph(30.f, 300.f, 0.f, 0.f, 60.f) == 30.f);
+    assert(motion_morph(30.f, 300.f, 1.f, 0.08f, 60.f) == 300.f);
+    assert(motion_morph(30.f, 300.f, 0.15f, 0.f, 60.f) > motion_morph(30.f, 300.f, 0.15f, 0.08f, 60.f));
+    for (int i = 0; i <= 100; i++) assert(motion_morph(30.f, 900.f, i / 100.f, 0.f, 60.f) < 914.f);
     for (int i = 0; i <= 10; i++) {
         float opacity = i / 10.f, t = motion_fade_resume(opacity);
         assert(fabsf(t * t * (3.f - 2.f * t) - opacity) < 0.001f);

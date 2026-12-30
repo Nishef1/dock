@@ -24,8 +24,8 @@ typedef struct PopupFade {
     int from, last_alpha, x, y, drift_x, drift_y, last_x, last_y;
     float seconds, progress;
     Canvas zoomed;
-    float shrink;
-    POINTFLOAT pivot;
+    bool shrinks;
+    CanvasBox back;
     RECT home;
     LARGE_INTEGER last_tick;
     unsigned frames;
@@ -158,18 +158,6 @@ static bool zooms(const Popup *p)
     return popup_elastic() && !p->plain && !p->instant && !p->glide && p->place != POP_FULLSCREEN;
 }
 
-static const POINTFLOAT kAtRest = { 1.f, 1.f };
-
-static bool resting(POINTFLOAT zoom) { return zoom.x == 1.f && zoom.y == 1.f; }
-
-static POINTFLOAT zoom_of(const Popup *p)
-{
-    if (!zooms(p) || p->t >= 1.f) return kAtRest;
-    float reach = 110.f * p->s;
-    return (POINTFLOAT){ motion_drop_scale(p->t, 0.f, (float)p->cw - 2.f * p->ox, reach),
-                         motion_drop_scale(p->t, 0.08f, (float)p->ch - 2.f * p->oy, reach) };
-}
-
 static POINTFLOAT pivot_of(const Popup *p)
 {
     float left = p->ox, top = p->oy, w = (float)p->cw - 2.f * p->ox, h = (float)p->ch - 2.f * p->oy;
@@ -183,6 +171,41 @@ static POINTFLOAT pivot_of(const Popup *p)
     }
 }
 
+static CanvasBox rest_box(const Popup *p)
+{
+    return (CanvasBox){ 0.f, 0.f, (float)p->cw, (float)p->ch };
+}
+
+static bool same_box(CanvasBox a, CanvasBox b) { return a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h; }
+
+static CanvasBox source_of(const Popup *p)
+{
+    float w = (float)p->cw - 2.f * p->ox, h = (float)p->ch - 2.f * p->oy;
+    if (p->parent || p->place == POP_CENTER) {
+        POINTFLOAT pivot = pivot_of(p);
+        return (CanvasBox){ pivot.x + (p->ox - pivot.x) * 0.82f, pivot.y + (p->oy - pivot.y) * 0.82f,
+                            w * 0.82f, h * 0.82f };
+    }
+    float least = 26.f * p->s;
+    float sw = fminf(w, fmaxf(least, (float)(p->anchor.right - p->anchor.left)));
+    float sh = fminf(h, fmaxf(least, (float)(p->anchor.bottom - p->anchor.top)));
+    float cx = (float)(p->anchor.left + p->anchor.right) * 0.5f - (float)p->x;
+    float cy = (float)(p->anchor.top + p->anchor.bottom) * 0.5f - (float)p->y;
+    return (CanvasBox){ fminf(fmaxf(cx - sw * 0.5f, 0.f), (float)p->cw - sw),
+                        fminf(fmaxf(cy - sh * 0.5f, 0.f), (float)p->ch - sh), sw, sh };
+}
+
+static CanvasBox box_at(const Popup *p, float time)
+{
+    if (!zooms(p) || time >= 1.f) return rest_box(p);
+    float w = (float)p->cw - 2.f * p->ox, h = (float)p->ch - 2.f * p->oy, reach = 60.f * p->s;
+    CanvasBox from = source_of(p);
+    float width = motion_morph(from.w, w, time, 0.f, reach), height = motion_morph(from.h, h, time, 0.08f, reach);
+    float left = motion_morph(from.x, p->ox, time, 0.f, reach), top = motion_morph(from.y, p->oy, time, 0.08f, reach);
+    float sx = width / w, sy = height / h;
+    return (CanvasBox){ left - p->ox * sx, top - p->oy * sy, (float)p->cw * sx, (float)p->ch * sy };
+}
+
 static float alpha_span(const Popup *p)
 {
     if (p->glide) return 0.6f;
@@ -190,19 +213,18 @@ static float alpha_span(const Popup *p)
     return p->place == POP_BELOW_CENTER ? 0.72f : 1.f;
 }
 
-static bool present_zoomed(Popup *p, int x, int y, int a, POINTFLOAT zoom)
+static bool present_boxed(Popup *p, int x, int y, int a, CanvasBox box)
 {
-    POINTFLOAT pivot = pivot_of(p);
-    bool scaled = !resting(zoom) && canvas_zoom(&p->zoomed, &p->cv, zoom.x, zoom.y, pivot.x, pivot.y);
+    bool scaled = !same_box(box, rest_box(p)) && canvas_place(&p->zoomed, &p->cv, box);
     if (!scaled) canvas_free(&p->zoomed);
     if (!canvas_present_alpha(scaled ? &p->zoomed : &p->cv, p->hwnd, x, y, a)) return false;
-    p->shown_zoom = scaled ? zoom : kAtRest;
+    p->shown_box = scaled ? box : rest_box(p);
     return true;
 }
 
 static float open_travel(const Popup *p)
 {
-    if (p->plain || p->parent || system_reduces_motion()) return 0.f;
+    if (p->plain || p->parent || system_reduces_motion() || zooms(p)) return 0.f;
     return (p->place == POP_BELOW_CENTER ? 13.f : 9.f) * p->s;
 }
 
@@ -233,7 +255,7 @@ static void layout(Popup *p)
     mi.cbSize = sizeof mi;
     GetMonitorInfoW(hm, &mi);
     work = mi.rcWork;
-    int gap = p->flush_anchor ? 0 : (int)lroundf(5.f * s);
+    int gap = p->flush_anchor ? 0 : (int)lroundf(p->menubar_surface ? -1.f * s : 2.f * s);
     int bx, by;
     const RECT *a = &p->anchor;
     switch (p->place) {
@@ -335,7 +357,7 @@ bool popup_open(Popup *p)
     p->appearance_version = g_appearance_version;
     p->capture_requested = false;
     p->shown_alpha = 0;
-    p->shown_zoom = kAtRest;
+    p->shown_box = rest_box(p);
     p->shown_at.x = p->shown_at.y = INT_MIN;
     memset(&p->ui, 0, sizeof p->ui);
     p->ui.mx = p->ui.my = -1e6f;
@@ -415,8 +437,8 @@ void popup_close(Popup *p)
             popup_fade_out(p->hwnd, &p->cv, p->shown_alpha, popup_anim_seconds(), dx, dy);
             if (g_nfade > before) {
                 g_fade[before].home = (RECT){ p->x, p->y, p->x + p->cw, p->y + p->ch };
-                g_fade[before].shrink = zooms(p) ? 0.18f : 0.f;
-                g_fade[before].pivot = pivot_of(p);
+                g_fade[before].shrinks = zooms(p);
+                if (zooms(p)) g_fade[before].back = box_at(p, 0.12f);
             }
         }
         else if (p->switch_to >= 0 && p->shown_alpha > 0) {
@@ -508,11 +530,10 @@ static void animate_frame(Popup *p)
 {
     int x, y, a;
     pose(p, &x, &y, &a);
-    POINTFLOAT zoom = zoom_of(p);
-    if (x == p->shown_at.x && y == p->shown_at.y && a == p->shown_alpha &&
-        zoom.x == p->shown_zoom.x && zoom.y == p->shown_zoom.y) return;
-    if (!resting(zoom) || !resting(p->shown_zoom)) {
-        if (!present_zoomed(p, x, y, a, zoom)) {
+    CanvasBox box = box_at(p, p->t), rest = rest_box(p);
+    if (x == p->shown_at.x && y == p->shown_at.y && a == p->shown_alpha && same_box(box, p->shown_box)) return;
+    if (!same_box(box, rest) || !same_box(p->shown_box, rest)) {
+        if (!present_boxed(p, x, y, a, box)) {
             p->dirty = true;
             return;
         }
@@ -614,9 +635,10 @@ void popup_fade_tick(void)
         int y = fade->y + (int)lroundf((float)fade->drift_y * travel);
         bool final = fade->progress >= 1.f;
         if (final || alpha != fade->last_alpha || x != fade->last_x || y != fade->last_y) {
-            bool scaled = fade->shrink > 0.f && canvas_zoom(&fade->zoomed, &fade->canvas,
-                                                          1.f - fade->shrink * travel, 1.f - fade->shrink * travel,
-                                                          fade->pivot.x, fade->pivot.y);
+            float w = (float)fade->canvas.w, h = (float)fade->canvas.h, k = travel * 0.7f;
+            CanvasBox box = { fade->back.x * k, fade->back.y * k,
+                              w + (fade->back.w - w) * k, h + (fade->back.h - h) * k };
+            bool scaled = fade->shrinks && canvas_place(&fade->zoomed, &fade->canvas, box);
             bool submitted = scaled ? canvas_present_alpha(&fade->zoomed, fade->h, x, y, alpha)
                                     : layered_pose(&fade->canvas, fade->h, x, y, alpha);
             app_frame_submission(fade->h, submitted);
@@ -792,13 +814,13 @@ static void render(Popup *p)
     }
     int x, y, a;
     pose(p, &x, &y, &a);
-    POINTFLOAT zoom = zoom_of(p);
-    if (partial && x == p->shown_at.x && y == p->shown_at.y && resting(zoom) && resting(p->shown_zoom)) {
+    CanvasBox box = box_at(p, p->t), rest = rest_box(p);
+    if (partial && x == p->shown_at.x && y == p->shown_at.y && same_box(box, rest) && same_box(p->shown_box, rest)) {
         bool ok = true;
         for (int i = 0; i < p->nclip && i < 4; i++) ok &= canvas_present_rect(&p->cv, p->hwnd, x, y, a, &p->clip[i]);
         app_frame_submission(p->hwnd, ok);
     } else {
-        bool ok = present_zoomed(p, x, y, a, zoom);
+        bool ok = present_boxed(p, x, y, a, box);
         app_frame_submission(p->hwnd, ok);
         if (!ok) {
             p->dirty = true;

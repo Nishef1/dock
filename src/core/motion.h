@@ -96,11 +96,15 @@ static inline float motion_panel_elastic(float time)
     return (1.f - expf(-5.f * time) * cosf(9.f * time)) / end;
 }
 
-static inline float motion_drop_scale(float time, float lag, float extent, float reach)
+static inline float motion_morph(float from, float to, float time, float lag, float reach)
 {
-    float amount = extent > 0.f ? fminf(0.38f, reach / extent) : 0.38f;
-    float local = lag < 1.f ? (time - lag) / (1.f - lag) : 1.f;
-    return 1.f - (1.f - motion_panel_elastic(local)) * amount;
+    float eased = motion_panel_elastic(lag < 1.f ? (time - lag) / (1.f - lag) : 1.f);
+    float span = to - from;
+    if (eased > 1.f) {
+        float share = span != 0.f ? fminf(0.3f, reach / fabsf(span)) : 0.f;
+        eased = 1.f + (eased - 1.f) * share;
+    }
+    return from + span * eased;
 }
 
 static inline float motion_fade_resume(float opacity)
