@@ -122,7 +122,10 @@ docs/                       this file and DEPENDENCIES.md
   beside the program.
 - **Zero idle cost.** The loop in `app/main.c` only renders while something is
   moving (`dock_busy()`, `menubar_busy()`); otherwise it sleeps in
-  `MsgWaitForMultipleObjectsEx`. Frames are paced to the display with `DwmFlush`.
+  `MsgWaitForMultipleObjectsEx`. Every animating loop paces itself with `frame_sync()`
+  in `core/platform.c`: it follows the display refresh through `DwmFlush`, or the
+  lower rate the user locks with `frame_rate`. Redraws that only wait for data use
+  `Ui.poll` and stay at about 30 per second.
 - **Drawing.** Every window is a layered window drawn by `render/` into a
   premultiplied 32-bit DIB and pushed with `UpdateLayeredWindow`.
 - **Glass.** `glass_capture()` copies the screen under a window, briefly leaving our

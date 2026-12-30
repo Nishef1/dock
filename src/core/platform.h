@@ -33,6 +33,7 @@ int   clipboard_append(HWND owner, wchar_t *text, int count, int cap);
 UINT  send_shortcut_input(INPUT *events, UINT count);
 void  send_chord(WORD mod1, WORD mod2, WORD key);
 
+void  frame_sync(int limit);
 bool  animate(float *v, float *vel, float target, float dt, float duration, bool spring);
 
 int   display_list(wchar_t (*names)[CCHDEVICENAME], int cap);

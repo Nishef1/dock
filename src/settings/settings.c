@@ -78,7 +78,7 @@ static struct {
     const Setting *slider_setting, *visual_request, *visual_active;
     Config  visual_config;
     float   slider_value, slider_grab, visual_value, visual_active_value;
-    bool    visual_timer;
+    bool    visual_timer, animating;
 } w;
 
 HWND settings_hwnd(void) { return w.wnd; }
@@ -1026,7 +1026,8 @@ static void frame(void)
     u->pressed = u->released = false;
     u->key = 0;
     u->nchars = 0;
-    if (u->again || u->focus) SetTimer(w.wnd, 1, u->focus && !u->down ? 530 : 16, NULL);
+    w.animating = u->again || (u->focus && u->down);
+    if (!w.animating && u->focus) SetTimer(w.wnd, 1, 530, NULL);
 }
 
 typedef struct FontPicker {
@@ -1278,6 +1279,13 @@ static void run_action(void)
     default: return;
     }
     if (w.wnd) frame();
+}
+
+bool settings_busy(void) { return w.wnd && w.animating && !IsIconic(w.wnd); }
+
+void settings_tick(void)
+{
+    if (settings_busy()) frame();
 }
 
 static void step(void)

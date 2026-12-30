@@ -45,7 +45,6 @@ static struct {
     float      sound_visual, brightness_visual;
     LARGE_INTEGER sound_at, brightness_at, aside_since, beat_at;
     float      beat_level, beat_phase;
-    bool       beating;
     bool       mute, have_audio, have_system_volume, mic_mute, have_mic;
     float      system_volume;
     AudioDevice outs[12];
@@ -322,7 +321,7 @@ static void media_buttons(Ui *u, const MediaState *a, float center, float y)
         media_action(a->token, MEDIA_NEXT, 0);
 }
 
-static void media_beat_step(bool playing)
+static void media_beat_step(Ui *u, bool playing)
 {
     float peak = 0.f;
     if (playing && !audio_peak(&peak)) peak = 0.f;
@@ -337,11 +336,8 @@ static void media_beat_step(bool playing)
     S.beat_level += (target - S.beat_level) * fminf(1.f, dt*7.f);
     if (playing || S.beat_level > 0.05f) {
         S.beat_phase = fmodf(S.beat_phase + dt*(2.6f + 3.f*peak), 62.831853f);
-        S.beating = true;
-    } else {
-        S.beating = false;
-        S.beat_level = 0.f;
-    }
+        u->again = true;
+    } else S.beat_level = 0.f;
 }
 
 static void draw_media_bars(Ui *u, float right, float cy)
@@ -415,7 +411,7 @@ static void draw_media_timeline(Popup *p, Ui *u, const MediaState *a, float left
     ui_draw_text(u->c, cur, x, label_y, time_px, FW_NORMAL, u->th.text2, UI_LEFT, width*.5f);
     ui_draw_text(u->c, left_time, x+width, label_y, time_px, FW_NORMAL, u->th.text2, UI_RIGHT, width*.5f);
     if (expanded) {
-        int interval = u->active == slider ? 0 : S.beating ? 33 :
+        int interval = u->active == slider ? 0 :
                        media_timeline_interval(a->playing, a->have_time, duration, elapsed, a->rate, length);
         if (p->tick_ms != interval) { p->tick_ms = interval; p->tick_deadline = 0; }
         p->tick_rect = (RECT){(LONG)floorf(x-2.f*s), (LONG)floorf(y-2.f*s),
@@ -427,7 +423,7 @@ static bool draw_media_tick(Popup *p, Ui *u)
 {
     MediaState a;
     media_timeline_state(&a);
-    if (S.beating || !a.token || a.token != S.media_drawn_token) return false;
+    if (!a.token || a.token != S.media_drawn_token) return false;
     float s = u->s;
     draw_media_timeline(p, u, &a, p->ox+12.f*s, p->oy+9.f*s, (p->w-p->aside-24.f)*s, 38.f*s, true, false);
     return true;
@@ -483,7 +479,7 @@ static float draw_media(Popup *p, Ui *u, float y, float width)
         media_action(a.token, MEDIA_SOURCE, 0);
 
     if (expanded) {
-        media_beat_step(a.playing && popup_anim_seconds() > 0.f);
+        media_beat_step(u, a.playing && popup_anim_seconds() > 0.f);
         draw_media_bars(u, left + w - (a.count > 1 ? 40.f : 12.f)*s, title_y);
     }
     draw_media_timeline(p, u, &a, left, top, w, extra, expanded, true);
@@ -898,7 +894,7 @@ static void draw_wifi(Popup *p, Ui *u)
                          ox + 18.f * s, oy + (y + 14.f) * s, (int)lroundf(12.f * s), FW_NORMAL, u->th.text2, UI_LEFT, 0.f);
             y += 30.f;
         } else if (wifi_scanning()) {
-            u->again = true;
+            u->poll = true;
         }
     }
     y += 6.f;
@@ -1553,7 +1549,7 @@ static void draw_weather(Popup *p, Ui *u)
             if (!w.loading && w.error[0] &&
                 ui_link(u, 1001, ox + (W - 12.f) * s, oy + (y + 12.f) * s, L"Try again", (int)lroundf(12.f * s), UI_RIGHT))
                 weather_refresh(cfg()->weather_lat, cfg()->weather_lon, cfg()->weather_units == 1);
-            if (w.loading) u->again = true;
+            if (w.loading) u->poll = true;
             y += 32.f;
         }
     }
@@ -1575,7 +1571,7 @@ static void draw_weather(Popup *p, Ui *u)
         int n = places_get(pl, 8, &loading);
         if (loading) {
             ui_draw_text(u->c, L"Searching\x2026", ox + 18.f * s, oy + (y + 10.f) * s, (int)lroundf(12.f * s), FW_NORMAL, u->th.text2, UI_LEFT, 0.f);
-            u->again = true;
+            u->poll = true;
             y += 24.f;
         } else if (S.searched && S.query[0]) {
             for (int i = 0; i < n; i++) {
@@ -2357,7 +2353,6 @@ int panel_show(int which, const PanelHost *h)
     if (which == PANEL_MEDIA) p.place = POP_BELOW_CENTER;
     S.aside_since.QuadPart = S.beat_at.QuadPart = 0;
     S.beat_level = S.beat_phase = 0.f;
-    S.beating = false;
     p.aside = which == PANEL_MEDIA && S.have_audio ? MEDIA_ASIDE : 0.f;
     p.w = panel_width(which) + p.aside;
     p.h = which == PANEL_MEDIA ? 169.f : which == PANEL_KEYBOARD ? 123.f + 27.f * (float)S.nkb : which == PANEL_SOUND

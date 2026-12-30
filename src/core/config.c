@@ -62,6 +62,8 @@ const Setting kSettings[] = {
     { "dock", "magnify_speed",      NULL,            SET_FLOAT, OFF(magnify_speed),      600,  40,  1000, 10,  "ms", NULL, NULL, L"Magnification speed", GROUP_MAGNIFY },
     { "dock", "easing",             NULL,            SET_ENUM,  OFF(easing),             2,    0,    2,    1,  "",
       "smooth|spring|fluid", L"Smooth|Spring (slight overshoot)|Elastic", L"Animation style", GROUP_ANIM },
+    { "dock", "frame_rate",         NULL,            SET_ENUM,  OFF(frame_rate),         0,    0,    3,    1,  "",
+      "display|30|60|120", L"Match display|30 fps|60 fps|120 fps", L"Animation frame rate", GROUP_ANIM },
 
     { "dock", "zoom_trigger", NULL, SET_ENUM, OFF(zoom_trigger), 0, 0, 1, 1, "",
       "hover|click", L"Hover|Click", L"Zoom trigger", GROUP_MAGNIFY },

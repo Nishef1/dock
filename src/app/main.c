@@ -904,7 +904,8 @@ static void on_dir_change(void)
 
 static bool busy(void)
 {
-    return m.wake || dock_busy() || menubar_busy() || popup_fading() || notice_busy() || volume_hud_busy();
+    return m.wake || dock_busy() || menubar_busy() || popup_fading() || notice_busy() || volume_hud_busy() ||
+           settings_busy();
 }
 
 static void frame(void)
@@ -919,6 +920,7 @@ static void frame(void)
     popup_fade_tick();
     notice_frame(dt);
     volume_hud_frame(dt);
+    settings_tick();
     dock_frame(dt);
     menubar_frame(dt, dock_sliding());
 }
@@ -1053,7 +1055,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
             } else {
                 wait_for_late_frame(frame_cost);
             }
-            LARGE_INTEGER t0, t1, t2;
+            LARGE_INTEGER t0, t1;
             QueryPerformanceCounter(&t0);
             if (!pump()) break;
             if (m.dir_change && WaitForSingleObject(m.dir_change, 0) == WAIT_OBJECT_0) on_dir_change();
@@ -1061,9 +1063,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
             frame();
             QueryPerformanceCounter(&t1);
             frame_cost = frame_cost * 0.8 + 0.2 * (double)(t1.QuadPart - t0.QuadPart) / (double)m.freq.QuadPart;
-            if (FAILED(DwmFlush())) Sleep(7);
-            QueryPerformanceCounter(&t2);
-            if ((double)(t2.QuadPart - t0.QuadPart) / (double)m.freq.QuadPart < 0.001) Sleep(1);
+            frame_sync(app.cfg.frame_rate);
         } else {
             was_idle = true;
             DWORD nh = m.dir_change ? 1u : 0u;

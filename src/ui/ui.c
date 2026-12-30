@@ -258,7 +258,7 @@ bool ui_flag_row(Ui *u, int id, float x, float y, float w, float h, const wchar_
     return row(u, id, x, y, w, h, NULL, country, text, right, checked, true, false);
 }
 
-static UiMotion *motion_slot(Ui *u, int id, ULONGLONG now, bool *created)
+static UiMotion *motion_slot(Ui *u, int id, LONGLONG now, bool *created)
 {
     UiMotion *slot = &u->motion[0];
     for (size_t i = 0; i < ARRAYSIZE(u->motion); i++) {
@@ -275,12 +275,15 @@ static UiMotion motion_step(Ui *u, int id, bool hover, bool press, bool start_at
 {
     if (!u->animate_controls || app.cfg.popup_speed <= 0.f)
         return (UiMotion){.hover = hover ? 1.f : 0.f, .press = press ? 1.f : 0.f};
-    ULONGLONG now = GetTickCount64();
+    LARGE_INTEGER counter, frequency;
+    QueryPerformanceCounter(&counter);
+    QueryPerformanceFrequency(&frequency);
+    LONGLONG now = counter.QuadPart;
     bool created;
     UiMotion *slot = motion_slot(u, id, now, &created);
     float h = hover ? 1.f : 0.f, p = press ? 1.f : 0.f;
     if (created && start_at_target) { slot->hover = h; slot->press = p; }
-    float dt = (float)(now - slot->time) * 0.001f;
+    float dt = (float)((double)(now - slot->time) / (double)frequency.QuadPart);
     slot->time = now;
     slot->hover = sound_motion(slot->hover, h, dt, false);
     slot->press = sound_motion(slot->press, p, dt, false);

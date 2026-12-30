@@ -21,7 +21,7 @@ typedef struct Config {
     bool  fast_popups, mb_app_icon;
     bool  magnify;
     float max_size, magnify_range, magnify_speed;
-    int   magnify_curve, easing;
+    int   magnify_curve, easing, frame_rate;
     bool  bounce;
     float bounce_height, bounce_duration, bounce_count, fade_speed, hide_speed;
     bool  drive_notices, autohide, intellihide, show_running, reserve_space, hide_on_fullscreen;

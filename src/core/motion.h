@@ -172,6 +172,12 @@ static inline float motion_panel_close_travel(float progress)
     return 1.f - motion_panel_close_alpha(progress);
 }
 
+static inline double motion_frame_due(double due, double now, double period)
+{
+    double next = due + period;
+    return next < now - period || next > now + period ? now + period : next;
+}
+
 static inline bool motion_tick_due(uint64_t now, unsigned interval, uint64_t *deadline)
 {
     if (!interval) { *deadline = 0; return false; }

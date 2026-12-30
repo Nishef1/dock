@@ -419,3 +419,24 @@ void trace(const char *fmt, ...)
     va_end(ap);
     fclose(f);
 }
+
+void frame_sync(int limit)
+{
+    static const int rates[] = { 0, 30, 60, 120 };
+    static LARGE_INTEGER frequency;
+    static double due;
+    LARGE_INTEGER before, after;
+    if (!frequency.QuadPart) QueryPerformanceFrequency(&frequency);
+    QueryPerformanceCounter(&before);
+    int rate = limit >= 0 && limit < (int)ARRAYSIZE(rates) ? rates[limit] : 0;
+    if (rate) {
+        double now = (double)before.QuadPart / (double)frequency.QuadPart;
+        due = motion_frame_due(due, now, 1.0 / (double)rate);
+        DWORD wait = due - now > 0.003 ? (DWORD)((due - now - 0.002) * 1000.0) : 0;
+        if (wait) Sleep(wait);
+        QueryPerformanceCounter(&before);
+    }
+    if (FAILED(DwmFlush())) Sleep(7);
+    QueryPerformanceCounter(&after);
+    if ((double)(after.QuadPart - before.QuadPart) / (double)frequency.QuadPart < 0.0005) Sleep(1);
+}

@@ -307,7 +307,7 @@ static void draw_menu(Popup *p, Ui *u)
         if (inside && !it->disabled && it->sub) {
             if (m->hover_row != i) { m->hover_row = i; m->hover_since = GetTickCount64(); }
             else if (GetTickCount64() - m->hover_since > 160) m->want_sub = i;
-            u->again = true;
+            u->poll = true;
         } else if (inside) {
             m->hover_row = -1;
         }

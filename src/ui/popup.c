@@ -775,6 +775,7 @@ static void render(Popup *p)
         ui_theme(&u->th, app.dark);
         u->hot = 0;
         u->again = false;
+        u->poll = false;
         u->moving = false;
         u->consumed = false;
         u->caret = 0;
@@ -1108,21 +1109,12 @@ bool popup_step(Popup *p)
         }
     }
 
-    bool anim = p->t < 1.f || p->vsync || p->ui.moving || p->glass_from.px || app_busy();
+    bool anim = p->t < 1.f || p->vsync || p->ui.moving || p->glass_from.px || p->ui.again || app_busy();
     if (anim) {
         app_frame_now();
-        static LARGE_INTEGER freq;
-        if (!freq.QuadPart) QueryPerformanceFrequency(&freq);
-        LARGE_INTEGER t0, t1;
-        QueryPerformanceCounter(&t0);
-        if (FAILED(DwmFlush())) {
-            Sleep(8);
-        } else {
-            QueryPerformanceCounter(&t1);
-            if ((double)(t1.QuadPart - t0.QuadPart) / (double)freq.QuadPart < 0.0005) Sleep(1);
-        }
+        frame_sync(app.cfg.frame_rate);
     } else {
-        DWORD timeout = p->ui.again ? 33u :
+        DWORD timeout = p->ui.poll ? 33u :
                         p->ui.caret ? UI_CARET_MS - (DWORD)(GetTickCount64() % UI_CARET_MS) : INFINITE;
         if (p->tick_ms > 0) {
             uint64_t now = GetTickCount64();
@@ -1134,7 +1126,7 @@ bool popup_step(Popup *p)
         DWORD r = MsgWaitForMultipleObjectsEx(0, NULL, timeout, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
         if (r == WAIT_TIMEOUT && p->parent) p->dirty = true;
     }
-    if (p->ui.again || p->ui.moving || (p->ui.caret && p->ui.caret != ui_caret_phase())) p->dirty = true;
+    if (p->ui.again || p->ui.poll || p->ui.moving || (p->ui.caret && p->ui.caret != ui_caret_phase())) p->dirty = true;
     pump();
     return !p->done;
 }

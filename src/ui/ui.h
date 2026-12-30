@@ -129,7 +129,7 @@ void ui_panel_styled(Canvas *c, const Glass *g, int ox, int oy, float x, float y
 
 typedef struct UiMotion {
     int id;
-    ULONGLONG time;
+    LONGLONG time;
     float hover, press;
 } UiMotion;
 
@@ -148,7 +148,7 @@ typedef struct Ui {
     int      nchars;
     int      key;
     bool     key_control;
-    bool     again, moving;
+    bool     again, moving, poll;
     unsigned caret;
     HoverRegion steady;
     bool     consumed, animate_controls;
