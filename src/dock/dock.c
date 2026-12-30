@@ -15,6 +15,8 @@
 #include "settings/settings.h"
 #include "ui/menu.h"
 #include "preview.h"
+#include "drop_target.h"
+#include "render/thumbnail.h"
 #include "search/spotlight.h"
 #include <windowsx.h>
 #include <shellapi.h>
@@ -36,6 +38,8 @@
 #define TIMER_PREVIEW   4
 #define TIMER_BIN_QUERY 5
 #define TIMER_BIN_POLL  6
+#define TIMER_SPRING    7
+#define SPRING_LOAD_MS  500
 #define BIN_POLL_MS 45000
 #define BIN_DEBOUNCE_MS 180
 #define BIN_MIN_QUERY_MS 1200
@@ -47,7 +51,7 @@ enum {
     ID_AUTOHIDE, ID_INTELLIHIDE, ID_MAGNIFY, ID_POS_LEFT, ID_POS_BOTTOM, ID_POS_RIGHT,
     ID_SETTINGS, ID_EXIT, ID_TOGGLE_TASKBAR, ID_ADD_SEPARATOR, ID_REMOVE_SEPARATOR,
     ID_PICK_APP, ID_EDIT_ICON, ID_RESET_ICON, ID_RUN_AS_ADMIN, ID_VSCODE_PROJECTS, ID_APP_RECENT, ID_END_TASK,
-    ID_VSCODE_ROOT, ID_VSCODE_NEW, ID_PROJECT_PREV, ID_PROJECT_NEXT, ID_ICONS_ORIGINAL, ID_ICONS_TILES, ID_ICONS_DARK, ID_ICONS_TINTED, ID_SHORTCUT0 = 200,
+    ID_VSCODE_ROOT, ID_VSCODE_NEW, ID_PROJECT_PREV, ID_PROJECT_NEXT, ID_ICONS_ORIGINAL, ID_ICONS_TILES, ID_ICONS_DARK, ID_ICONS_TINTED, ID_RESTORE_WINDOW, ID_CLOSE_WINDOW, ID_SHORTCUT0 = 200,
     ID_WINDOW0 = 300,
     ID_FILE0 = 400, ID_PROJECT0 = 1000
 };
@@ -96,9 +100,13 @@ static struct {
 
     bool  drag_armed, dragging, drag_remove, drag_moved;
     int   drag_item;
-    float drag_u0, drag_v0;
+    float drag_u0, drag_v0, drag_x, drag_y, drag_size;
+    float poof_t, poof_x, poof_y, poof_size;
+    HWND  front;
+    int   spring_item;
+    bool  drag_over;
 
-    Slot  slots[APP_MAX_ITEMS + 1];
+    Slot  slots[APP_MAX_ITEMS + 2];
     int   nslots;
     float shelf_u, shelf_w, rest_w;
     bool overlaps_active;
@@ -265,16 +273,20 @@ static void build_slots(void)
 {
     d.nslots = 0;
     bool any_pinned = false, auto_sep = false;
-    float unpinned_presence = 0.f;
+    float unpinned_presence = 0.f, window_presence = 0.f;
     int tail = -1;
     for (int i = 0; i < d.count; i++) {
         const Item *it = &d.items[i];
+        if (it->kind == ITEM_WINDOW) {
+            window_presence = fmaxf(window_presence, it->presence);
+            continue;
+        }
         if (!it->pinned && it->presence > unpinned_presence) unpinned_presence = it->presence;
         if (tail < 0 && cfg()->bin_last && it->recycle_bin && it->presence > 0.001f) tail = i;
     }
     for (int i = 0; i < d.count; i++) {
         const Item *it = &d.items[i];
-        if (i == tail || it->presence <= 0.001f) continue;
+        if (i == tail || it->kind == ITEM_WINDOW || it->presence <= 0.001f) continue;
         if (!it->pinned && !auto_sep && any_pinned) {
             auto_sep = true;
             if (cfg()->auto_separator && d.nslots > 0 && !d.slots[d.nslots - 1].sep)
@@ -283,6 +295,9 @@ static void build_slots(void)
         if (it->pinned && it->kind == ITEM_APP) any_pinned = true;
         append_slot(i, it->kind == ITEM_SEPARATOR, it->presence);
     }
+    if (window_presence > 0.001f && d.nslots > 0 && !d.slots[d.nslots - 1].sep) append_slot(-1, true, window_presence);
+    for (int i = 0; i < d.count; i++)
+        if (d.items[i].kind == ITEM_WINDOW && d.items[i].presence > 0.001f) append_slot(i, false, d.items[i].presence);
     if (tail >= 0) append_slot(tail, false, d.items[tail].presence);
 }
 
@@ -368,7 +383,7 @@ static void layout(float center, float hover, float mouse_u, bool clamp, float *
 
 static float needed_length(void)
 {
-    static Slot keep[APP_MAX_ITEMS + 1];
+    static Slot keep[APP_MAX_ITEMS + 2];
     int keep_n = d.nslots;
     memcpy(keep, d.slots, sizeof(Slot) * (size_t)keep_n);
     float saved[APP_MAX_ITEMS];
@@ -631,6 +646,9 @@ static void load_missing_icons(void)
 {
     for (int i = 0; i < d.count; i++) {
         Item *it = &d.items[i];
+        const wchar_t *owner;
+        if (it->kind == ITEM_WINDOW && !it->has_icon && !dock_window_art(it->transient_window, &owner))
+            it->has_icon = icon_from_window(it->transient_window, &it->icon);
         if (it->kind != ITEM_APP || it->has_icon) continue;
         if (is_launchpad(it)) it->has_icon = make_launchpad_icon(d.icon_px, &it->icon);
         else if (it->icon_file[0] && icon_load_file(it->icon_file, d.icon_px, &it->icon))
@@ -916,6 +934,12 @@ static void paint_shelf(Canvas *c, float x, float y, float w, float h)
     if ((st == STYLE_GLASS || st == STYLE_FROSTED) && dock_has_glass()) {
         GlassParams p = appearance_glass(SURFACE_DOCK, st, app.dark, s, cfg()->tint,
                                           cfg()->refraction, cfg()->highlight);
+        if (d.hovering && d.hover_amt > 0.f) {
+            float gw, gh;
+            to_canvas(d.wave_u, d.mouse_v, 0.f, 0.f, &p.glow_x, &p.glow_y, &gw, &gh);
+            p.glow_radius = d.shelf_h * 1.5f;
+            p.glow = 0.5f * appearance_fraction(cfg()->highlight) * clampf(d.hover_amt, 0.f, 1.f);
+        }
         glass_rrect(c, &d.glass, d.win_x, d.win_y, x, y, w, h, d.radius, &p);
         return;
     }
@@ -981,6 +1005,98 @@ static void draw_overlay(Canvas *c, const Item *it, float x, float y, float size
 }
 
 static bool has_windows(int idx);
+
+static void drop_window_thumb(Item *it)
+{
+    if (it->thumb) DwmUnregisterThumbnail(it->thumb);
+    it->thumb = NULL;
+    it->thumb_shown = it->thumb_live = false;
+}
+
+static void place_window_thumb(Item *it, RECT box, bool shown)
+{
+    if (!it->thumb) {
+        if (FAILED(DwmRegisterThumbnail(d.hwnd, it->transient_window, &it->thumb))) {
+            it->thumb = NULL;
+            return;
+        }
+        it->thumb_live = thumbnail_live(it->thumb, it->transient_window);
+    }
+    shown = shown && it->thumb_live;
+    if (shown == it->thumb_shown && (!shown || EqualRect(&box, &it->thumb_box))) return;
+    it->thumb_box = box;
+    it->thumb_shown = shown;
+    thumbnail_place(it->thumb, box, shown);
+}
+
+static void hide_window_thumbs(void)
+{
+    for (int i = 0; i < d.count; i++)
+        if (d.items[i].thumb && d.items[i].thumb_shown) place_window_thumb(&d.items[i], d.items[i].thumb_box, false);
+}
+
+static void draw_window_tile(Canvas *c, Item *it, float x, float y, float size, float alpha, float bright)
+{
+    float inset = size * 0.06f, side = size - 2.f * inset;
+    RECT box = { (LONG)lroundf(x + inset), (LONG)lroundf(y + inset),
+                 (LONG)lroundf(x + inset + side), (LONG)lroundf(y + inset + side) };
+    place_window_thumb(it, box, alpha > 0.5f);
+    Rgba plate = d.theme.sep;
+    plate.a *= 0.6f * alpha;
+    canvas_rrect(c, x, y, size, size, size * 0.18f, plate, plate, 0.f);
+    if (it->thumb_live) return;
+    const wchar_t *owner;
+    const IconMips *art = dock_window_art(it->transient_window, &owner);
+    const Image *image = icon_pick(art ? art : &it->icon, side);
+    if (image) canvas_image(c, image, x + inset, y + inset, side, alpha, bright);
+}
+
+static void draw_indicators(Canvas *c, const Item *it, const Slot *sl, float v0)
+{
+    float s = d.scale;
+    bool front = apps_owns_window(it, d.front);
+    int ndots = it->nwin < 4 ? it->nwin : 4;
+    int hollow = it->minimized >= it->nwin ? ndots : it->minimized < ndots ? it->minimized : ndots - 1;
+    float r = fmaxf(1.5f, 1.9f * s), gap = r * 2.f + fmaxf(2.f, 2.6f * s), stretch = front ? r * 3.f : 0.f;
+    float u = sl->u + sl->w * 0.5f - (gap * (float)(ndots - 1) + stretch) * 0.5f - r;
+    for (int k = 0; k < ndots; k++) {
+        Rgba fill = d.theme.dot, edge;
+        fill.a *= sl->presence;
+        if (!front) fill.a *= 0.85f;
+        edge = fill;
+        if (k >= ndots - hollow) {
+            fill.a = 0.f;
+            edge.a *= 0.75f;
+        }
+        float length = 2.f * r + (k ? 0.f : stretch), x, y, w, h;
+        to_canvas(u, v0 + d.pad * 0.42f - r, length, 2.f * r, &x, &y, &w, &h);
+        canvas_rrect(c, x, y, w, h, r, fill, edge, fill.a > 0.f ? 0.f : fmaxf(1.f, 0.8f * s));
+        u += length + gap - 2.f * r;
+    }
+}
+
+static void draw_poof(Canvas *c)
+{
+    if (d.poof_t < 0.f) return;
+    float size = d.poof_size, cx = d.poof_x + size * 0.5f, cy = d.poof_y + size * 0.5f;
+    for (int i = 0; i < MOTION_POOF_PUFFS; i++) {
+        MotionPuff puff = motion_poof(i, d.poof_t);
+        float r = puff.radius * size, tone = app.dark ? 0.86f : 0.95f;
+        canvas_rrect(c, cx + puff.x * size - r, cy + puff.y * size - r, 2.f * r, 2.f * r, r,
+                     (Rgba){ tone, tone, tone + 0.03f, puff.alpha }, (Rgba){ 0 }, 0.f);
+    }
+}
+
+static void start_poof(const Item *it)
+{
+    if (it->kind != ITEM_APP || it->recycle_bin || system_reduces_motion()) return;
+    d.poof_t = 0.f;
+    d.poof_x = d.drag_x;
+    d.poof_y = d.drag_y;
+    d.poof_size = d.drag_size;
+    d.animating = true;
+    app_wake();
+}
 
 static void draw_label(Canvas *c, const Item *it, const Slot *hs, float v_top)
 {
@@ -1071,28 +1187,20 @@ static void render(void)
                 canvas_fill_rect(c, lx, ly, lww, lhh, col);
                 continue;
             }
-            const Item *it = &d.items[sl->item];
+            Item *it = &d.items[sl->item];
             float ix, iy;
             icon_rect(sl, it, v_icon, &ix, &iy);
             if (!(d.dragging && sl->item == d.drag_item)) {
                 float bright = (d.pressed == sl->item && d.hot == sl->item && !d.dragging) ? 0.72f : 1.f;
                 float scale = press_scale(sl->item), shift = sl->size * (1.f - scale) * 0.5f;
-                draw_icon(c, it, ix + shift, iy + shift, sl->size * scale, sl->presence, bright);
+                if (it->kind == ITEM_WINDOW)
+                    draw_window_tile(c, it, ix + shift, iy + shift, sl->size * scale,
+                                     window_alpha > 127 ? sl->presence : 0.f, bright);
+                else draw_icon(c, it, ix + shift, iy + shift, sl->size * scale, sl->presence, bright);
                 draw_overlay(c, it, ix, iy, sl->size, sl->presence);
             }
 
-            if (cfg()->indicators && it->nwin > 0) {
-                int ndots = it->nwin < 4 ? it->nwin : 4;
-                float r = fmaxf(1.5f, 1.9f * s), gap = r * 2.f + fmaxf(2.f, 2.6f * s);
-                float u0 = sl->u + sl->w * 0.5f - gap * (float)(ndots - 1) * 0.5f;
-                Rgba col = t->dot;
-                col.a *= sl->presence;
-                for (int k = 0; k < ndots; k++) {
-                    float dx, dy, dw, dh;
-                    to_canvas(u0 + gap * (float)k - r, v0 + d.pad * 0.42f - r, 2.f * r, 2.f * r, &dx, &dy, &dw, &dh);
-                    canvas_rrect(c, dx, dy, 2.f * r, 2.f * r, r, col, col, 0.f);
-                }
-            }
+            if (cfg()->indicators && it->nwin > 0) draw_indicators(c, it, sl, v0);
             if (it->attention) {
                 float r = fmaxf(4.f * s, sl->size * 0.11f);
                 float bx = ix + sl->size * 0.86f - r, by = iy + sl->size * 0.12f - r;
@@ -1111,6 +1219,9 @@ static void render(void)
             to_canvas(held - size * 0.5f, fmaxf(v_icon, d.mouse_v - size * 0.5f), size, size, &x, &y, &w, &h);
             x = clampf(x, 0.f, (float)d.win_w - size);
             y = clampf(y, 0.f, (float)d.win_h - size);
+            d.drag_x = x;
+            d.drag_y = y;
+            d.drag_size = size;
             if (it->kind == ITEM_SEPARATOR) {
                 float lx, ly, lw, lh;
                 to_canvas(d.mouse_u - d.scale, v_icon, fmaxf(1.f, d.scale), d.B, &lx, &ly, &lw, &lh);
@@ -1133,6 +1244,9 @@ static void render(void)
             }
         }
     }
+
+    if (hidden) hide_window_thumbs();
+    draw_poof(c);
 
     if (cfg()->autohide || (cfg()->intellihide && !cfg()->reserve_space)) {
         float bw = fmaxf(sw, d.B * 3.f), x, y, w, h;
@@ -1167,7 +1281,8 @@ static bool wants_hide(void)
 
 static bool dock_interacting(void)
 {
-    return d.hovering || d.edge_hover || d.dragging || d.drag_armed || d.pressed >= 0 || d.menu_open || preview_visible();
+    return d.hovering || d.edge_hover || d.dragging || d.drag_armed || d.drag_over || d.pressed >= 0 ||
+           d.menu_open || preview_visible();
 }
 
 static void set_hide_target(float fraction)
@@ -1241,8 +1356,14 @@ static bool foreground_overlaps(HWND fg)
 
 void dock_foreground_changed(HWND active)
 {
-    if (!d.hwnd || app.fullscreen) return;
-    if (app_owns(active)) return;
+    if (!d.hwnd) return;
+    bool own = app_owns(active);
+    if ((!own || active == settings_hwnd()) && active != d.front) {
+        d.front = active;
+        d.dirty = true;
+        app_wake();
+    }
+    if (app.fullscreen || own) return;
     bool previous = d.overlaps_active;
     d.overlaps_active = cfg()->intellihide && !cfg()->autohide && !cfg()->reserve_space &&
                         foreground_overlaps(active);
@@ -1316,6 +1437,11 @@ static void tick(float dt)
     moving |= animate(&d.hide_amt, &d.hide_vel, d.hide_target, dt, reduced ? fminf(slide, 0.12f) : slide, spring);
     if (before != d.hide_amt) d.dirty = true;
     moving |= press_step(dt);
+    if (d.poof_t >= 0.f) {
+        d.poof_t += dt;
+        if (d.poof_t >= MOTION_POOF_SECONDS) d.poof_t = -1.f;
+        d.dirty = moving = true;
+    }
 
     bool removed = false;
     int w = 0;
@@ -1329,6 +1455,7 @@ static void tick(float dt)
         }
         if (!it->pinned && !it->alive && it->presence <= 0.f) {
             icon_free(&it->icon);
+            drop_window_thumb(it);
             removed = true;
             if (d.drag_item == i) d.drag_item = -1;
             continue;
@@ -1346,6 +1473,49 @@ static void tick(float dt)
 }
 
 
+static Item *window_item(HWND window)
+{
+    for (int i = 0; i < d.count; i++)
+        if (d.items[i].kind == ITEM_WINDOW && d.items[i].transient_window == window) return &d.items[i];
+    return NULL;
+}
+
+static bool sync_minimized(void)
+{
+    bool changed = false, added = false;
+    for (int i = 0; i < d.count; i++) d.items[i].seen = false;
+    int apps = d.count;
+    for (int i = 0; cfg()->minimized_windows && i < apps; i++) {
+        if (d.items[i].kind != ITEM_APP || !d.items[i].minimized) continue;
+        for (int k = 0; k < d.items[i].nwin; k++) {
+            HWND window = d.items[i].wins[k];
+            if (!IsIconic(window)) continue;
+            Item *it = window_item(window);
+            if (!it) {
+                if (d.count >= APP_MAX_ITEMS) break;
+                it = &d.items[d.count++];
+                *it = (Item){ .kind = ITEM_WINDOW, .transient_window = window, .entry = -1, .bounce_t = -1.f };
+                added = true;
+            }
+            if (!GetWindowTextW(window, it->label, ARRAYSIZE(it->label))) wcscpy(it->label, d.items[i].label);
+            it->seen = true;
+        }
+    }
+    for (int i = 0; i < d.count; i++) {
+        Item *it = &d.items[i];
+        if (it->kind != ITEM_WINDOW || it->alive == it->seen) continue;
+        it->alive = it->seen;
+        it->presence_target = it->seen ? 1.f : 0.f;
+        if (!it->seen) drop_window_thumb(it);
+        changed = true;
+    }
+    if (added && d.icon_px > 0) {
+        load_missing_icons();
+        update_geometry();
+    }
+    return changed;
+}
+
 static void scan_apps(bool animate_in)
 {
     HWND self[8];
@@ -1357,6 +1527,7 @@ static void scan_apps(bool animate_in)
         load_missing_icons();
         update_geometry();
     }
+    r.changed |= sync_minimized();
     if (!animate_in)
         for (int i = 0; i < d.count; i++) d.items[i].presence = d.items[i].presence_target;
     if (r.changed) {
@@ -1457,6 +1628,13 @@ static void rebuild_items(void)
     }
     HWND settings = settings_hwnd();
     for (int j = 0; j < oldn && n < APP_MAX_ITEMS; j++) {
+        if (old[j].kind == ITEM_WINDOW) {
+            d.items[n++] = old[j];
+            used[j] = true;
+            old[j].has_icon = false;
+            old[j].thumb = NULL;
+            continue;
+        }
         if (!cfg()->show_running && (!settings || old[j].transient_window != settings)) continue;
         if (used[j] || old[j].kind != ITEM_APP || is_launchpad(&old[j]) || old[j].nwin == 0) continue;
         bool pinned_now = false;
@@ -1474,8 +1652,10 @@ static void rebuild_items(void)
         }
         n++;
     }
-    for (int j = 0; j < oldn; j++)
+    for (int j = 0; j < oldn; j++) {
         if (old[j].has_icon) icon_free(&old[j].icon);
+        drop_window_thumb(&old[j]);
+    }
     free(old);
     d.count = n;
     bool has_bin = false;
@@ -1494,7 +1674,7 @@ static void drag_update(void)
     int from = d.drag_item, to = from;
     for (int i = 0; i < d.nslots; i++) {
         const Slot *s = &d.slots[i];
-        if (s->item < 0 || is_launchpad(&d.items[s->item]) ||
+        if (s->item < 0 || is_launchpad(&d.items[s->item]) || d.items[s->item].kind == ITEM_WINDOW ||
             (cfg()->bin_last && d.items[s->item].recycle_bin)) continue;
         float mid = s->u + s->w * 0.5f;
         if (s->item < from && d.mouse_u < mid) { to = s->item; break; }
@@ -1520,6 +1700,7 @@ static void drag_finish(void)
         if (it->kind == ITEM_SEPARATOR) config_separator(app.cfg_path, it->entry, true);
         else {
             it->presence_target = 0.f;
+            start_poof(it);
             config_unpin(app.cfg_path, it->path);
         }
     } else if (it->pinned || d.drag_moved) {
@@ -1970,9 +2151,26 @@ static bool has_shortcut(const wchar_t *path)
     return false;
 }
 
+static void show_window_menu(int idx)
+{
+    HWND window = d.items[idx].transient_window;
+    HMENU m = CreatePopupMenu();
+    if (!m) return;
+    AppendMenuW(m, MF_STRING | MF_GRAYED, 0, d.items[idx].label);
+    AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(m, MF_STRING, ID_RESTORE_WINDOW, L"Restore Window");
+    AppendMenuW(m, MF_STRING, ID_CLOSE_WINDOW, L"Close Window");
+    int cmd = run_menu(m, idx);
+    DestroyMenu(m);
+    if (!IsWindow(window)) return;
+    if (cmd == ID_RESTORE_WINDOW) apps_activate(window);
+    else if (cmd == ID_CLOSE_WINDOW) PostMessageW(window, WM_CLOSE, 0, 0);
+}
+
 static void show_menu(int idx)
 {
     preview_hide();
+    if (idx >= 0 && idx < d.count && d.items[idx].kind == ITEM_WINDOW) { show_window_menu(idx); return; }
     if (idx >= 0 && idx < d.count && is_launchpad(&d.items[idx])) { show_launchpad_menu(idx); return; }
     HMENU m = CreatePopupMenu();
     Item *it = (idx >= 0 && idx < d.count && d.items[idx].kind == ITEM_APP) ? &d.items[idx] : NULL;
@@ -2290,6 +2488,7 @@ static void on_click(int idx, bool new_instance)
 {
     if (idx < 0 || idx >= d.count) return;
     Item *it = &d.items[idx];
+    if (it->kind == ITEM_WINDOW) apps_activate(it->transient_window);
     if (it->kind != ITEM_APP) return;
     preview_hide();
     if (is_launchpad(it)) { spotlight_apps(); return; }
@@ -2403,6 +2602,57 @@ static void recheck_hover(HWND h)
     }
 }
 
+static void spring_cancel(void)
+{
+    KillTimer(d.hwnd, TIMER_SPRING);
+    d.spring_item = -1;
+}
+
+static void drag_hover(POINT screen)
+{
+    ScreenToClient(d.hwnd, &screen);
+    float u = d.mouse_u, v = d.mouse_v;
+    from_canvas(screen.x, screen.y, &d.mouse_u, &d.mouse_v);
+    if (!d.drag_over) {
+        d.drag_over = d.hovering = true;
+        d.wave_u = d.mouse_u;
+        d.wave_vel = 0.f;
+        preview_cancel_wait();
+        preview_hide();
+        KillTimer(d.hwnd, TIMER_HIDE);
+        set_hide_target(0.f);
+    } else if (u == d.mouse_u && v == d.mouse_v) return;
+    int item = hit_test(d.mouse_u);
+    if (item != d.spring_item) {
+        spring_cancel();
+        bool window = item >= 0 && d.items[item].kind == ITEM_WINDOW;
+        if (window || has_windows(item)) {
+            d.spring_item = item;
+            SetTimer(d.hwnd, TIMER_SPRING, SPRING_LOAD_MS, NULL);
+        }
+    }
+    d.dirty = true;
+    app_wake();
+}
+
+static void drag_away(void)
+{
+    spring_cancel();
+    d.drag_over = d.tracking = false;
+    end_hover(d.hwnd);
+}
+
+static void spring_open(void)
+{
+    int item = d.spring_item;
+    if (!d.drag_over || item < 0 || item >= d.count || hit_test(d.mouse_u) != item) return;
+    const Item *it = &d.items[item];
+    HWND window = it->kind == ITEM_WINDOW ? it->transient_window : it->nwin ? it->wins[0] : NULL;
+    if (!window || apps_owns_window(it, GetForegroundWindow())) return;
+    trace("dock: spring-loaded %ls", it->label);
+    apps_activate(window);
+}
+
 static void set_mouse(LPARAM lp)
 {
     from_canvas(GET_X_LPARAM(lp), GET_Y_LPARAM(lp), &d.mouse_u, &d.mouse_v);
@@ -2504,7 +2754,8 @@ static LRESULT CALLBACK dock_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         press_start(d.pressed);
         if (cfg()->zoom_trigger && d.pressed >= 0) d.zoom_until = GetTickCount64() + 170;
         int item = hit_slot(d.mouse_u, true);
-        if (item >= 0 && !is_launchpad(&d.items[item]) && !(cfg()->bin_last && d.items[item].recycle_bin)) {
+        if (item >= 0 && !is_launchpad(&d.items[item]) && d.items[item].kind != ITEM_WINDOW &&
+            !(cfg()->bin_last && d.items[item].recycle_bin)) {
             d.drag_armed = true;
             d.drag_item = item;
             d.drag_u0 = d.mouse_u;
@@ -2608,6 +2859,8 @@ static LRESULT CALLBACK dock_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
                 }
             }
             preview_cancel_wait();
+        } else if (wp == TIMER_SPRING) {
+            spring_open();
         } else if (wp == TIMER_SCAN) {
             scan_apps(true);
         } else if (wp == TIMER_BIN_QUERY) {
@@ -2781,7 +3034,8 @@ bool dock_create(void)
     RECT mon;
     display_area(&mon, NULL);
     int cx = (mon.left + mon.right) / 2, cy = mon.bottom - 40;
-    d.hot = d.pressed = d.drag_item = d.preview_wait = d.press_item = -1;
+    d.hot = d.pressed = d.drag_item = d.preview_wait = d.press_item = d.spring_item = -1;
+    d.poof_t = -1.f;
     d.bd_kind = -1;
     d.backdrop = win_backdrop(L"DockBackdrop", cx, cy);
     d.hwnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_ACCEPTFILES,
@@ -2805,6 +3059,7 @@ bool dock_create(void)
     d.msg_shellhook = RegisterWindowMessageW(L"SHELLHOOK");
     d.msg_taskbar = RegisterWindowMessageW(L"TaskbarCreated");
     RegisterShellHookWindow(d.hwnd);
+    trace("dock: drop target %d", (int)drop_target_register(d.hwnd, drag_hover, drag_away));
     return true;
 }
 
@@ -2814,7 +3069,11 @@ void dock_destroy(void)
     watch_bin(false);
     appbar_remove();
     DeregisterShellHookWindow(d.hwnd);
-    for (int i = 0; i < d.count; i++) icon_free(&d.items[i].icon);
+    drop_target_revoke(d.hwnd);
+    for (int i = 0; i < d.count; i++) {
+        icon_free(&d.items[i].icon);
+        drop_window_thumb(&d.items[i]);
+    }
     mask_free(&d.label);
     glass_free(&d.glass);
     canvas_free(&d.cv);

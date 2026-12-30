@@ -1,6 +1,17 @@
 #include "thumbnail.h"
 #include <math.h>
 
+bool thumbnail_live(HTHUMBNAIL thumb, HWND window)
+{
+    SIZE source = { 0, 0 };
+    if (!thumb || FAILED(DwmQueryThumbnailSourceSize(thumb, &source))) return false;
+    if (!IsIconic(window)) return true;
+    WINDOWPLACEMENT placement = { .length = sizeof placement };
+    if (!GetWindowPlacement(window, &placement)) return source.cy >= 60;
+    RECT normal = placement.rcNormalPosition;
+    return source.cx * 2 >= normal.right - normal.left && source.cy * 2 >= normal.bottom - normal.top;
+}
+
 void thumbnail_place(HTHUMBNAIL thumb, RECT box, bool shown)
 {
     if (!thumb) return;

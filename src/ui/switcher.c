@@ -302,9 +302,7 @@ static void place_preview(Entry *entry, const RECT *box)
     bool changed = entry->placed.placed && switcher_window_changed(&entry->placed, &now);
     entry->settle = changed ? clock + SWITCHER_SETTLE_MS : 0;
     entry->placed = now;
-    SIZE source = { 0, 0 };
-    DwmQueryThumbnailSourceSize(entry->thumb, &source);
-    entry->live = !(now.minimized && source.cy < 60);
+    entry->live = thumbnail_live(entry->thumb, entry->window.hwnd);
     thumbnail_place(entry->thumb, *box, entry->live);
 }
 

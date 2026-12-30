@@ -45,6 +45,7 @@ const Setting kSettings[] = {
     { "dock", "icon_tiles", NULL, SET_ENUM, OFF(icon_tiles), 1, 0, 3, 1, "",
       "0|1|2|3", L"Original|Colour tiles|Dark|Tinted", L"Icon style", GROUP_LOOK },
     { "dock", "bin_last", NULL, SET_BOOL, OFF(bin_last), 1, 0, 1, 1, "", NULL, NULL, L"Keep Recycle Bin at the end", GROUP_LOOK },
+    { "dock", "minimized_windows", NULL, SET_BOOL, OFF(minimized_windows), 1, 0, 1, 1, "", NULL, NULL, L"Minimized windows in the Dock", GROUP_LOOK },
     { "dock", "labels",             NULL,            SET_BOOL,  OFF(labels),             1,    0,    1,    1,  "",   NULL, NULL, L"App name above the hovered icon", GROUP_LOOK },
     { "dock", "indicators",         NULL,            SET_BOOL,  OFF(indicators),         1,    0,    1,    1,  "",   NULL, NULL, L"Dots under open apps", GROUP_LOOK },
 

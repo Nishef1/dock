@@ -725,6 +725,7 @@ static void CALLBACK on_win_event(HWINEVENTHOOK hook, DWORD ev, HWND h, LONG obj
         background_changed_soon(false);
     } else if (ev == EVENT_SYSTEM_MINIMIZEEND || ev == EVENT_SYSTEM_MINIMIZESTART) {
         overlap_changed_soon();
+        dock_windows_changed();
         background_changed_soon(false);
     } else if (ev == EVENT_OBJECT_LOCATIONCHANGE && obj == OBJID_WINDOW && child == CHILDID_SELF &&
                h == GetForegroundWindow()) {

@@ -99,5 +99,11 @@ int main(void)
         float opacity = i / 10.f, t = motion_fade_resume(opacity);
         assert(fabsf(t * t * (3.f - 2.f * t) - opacity) < 0.001f);
     }
+    for (int i = 0; i < MOTION_POOF_PUFFS; i++) {
+        MotionPuff born = motion_poof(i, 0.f), half = motion_poof(i, MOTION_POOF_SECONDS * 0.5f);
+        MotionPuff gone = motion_poof(i, MOTION_POOF_SECONDS);
+        assert(born.alpha > half.alpha && half.alpha > 0.f && gone.alpha == 0.f && gone.radius > born.radius);
+        assert(fabsf(gone.x) + gone.radius < 1.f && fabsf(gone.y) + gone.radius < 1.f);
+    }
     return 0;
 }

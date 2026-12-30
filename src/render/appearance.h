@@ -11,6 +11,7 @@ typedef enum AppearanceSurface { SURFACE_DOCK, SURFACE_MENUBAR, SURFACE_POPUP } 
 typedef struct GlassParams {
     bool dark;
     float tint, refraction, highlight, saturation, scale, background_limit, rim;
+    float glow, glow_x, glow_y, glow_radius;
 } GlassParams;
 
 static inline bool appearance_dark(int theme, bool system_dark)
@@ -64,7 +65,7 @@ static inline GlassParams appearance_glass(AppearanceSurface surface, int style,
     float milk = appearance_fraction(tint), bend = appearance_fraction(refraction);
     float shine = appearance_fraction(highlight);
     bool frosted = style == STYLE_FROSTED;
-    GlassParams p = {dark, 0.f, 0.f, 0.f, 1.f, scale, 0.f, 0.f};
+    GlassParams p = {dark, 0.f, 0.f, 0.f, 1.f, scale, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f};
     if (style == STYLE_GLASS) {
         bool bar = surface == SURFACE_MENUBAR;
         p.tint = (dark ? 0.60f : 0.53f) + milk * 0.35f;

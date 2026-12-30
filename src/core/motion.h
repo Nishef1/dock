@@ -172,6 +172,20 @@ static inline float motion_panel_close_travel(float progress)
     return 1.f - motion_panel_close_alpha(progress);
 }
 
+#define MOTION_POOF_SECONDS 0.42f
+#define MOTION_POOF_PUFFS   9
+
+typedef struct MotionPuff { float x, y, radius, alpha; } MotionPuff;
+
+static inline MotionPuff motion_poof(int index, float seconds)
+{
+    float time = fminf(1.f, fmaxf(0.f, seconds / MOTION_POOF_SECONDS)), left = 1.f - time;
+    float spread = 1.f - left * left * left, turn = (float)index * 2.39996323f;
+    float reach = (index ? 0.20f + 0.05f * (float)(index % 3) : 0.f) * (0.55f + 0.9f * spread);
+    return (MotionPuff){ cosf(turn) * reach, sinf(turn) * reach,
+                         (index ? 0.17f : 0.24f) * (0.75f + 0.55f * spread), left * left * 0.85f };
+}
+
 static inline double motion_frame_due(double due, double now, double period)
 {
     double next = due + period;

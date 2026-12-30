@@ -6,7 +6,7 @@
 
 #define ITEM_MAX_WINDOWS 24
 
-typedef enum { ITEM_APP = 0, ITEM_SEPARATOR = 1 } ItemKind;
+typedef enum { ITEM_APP = 0, ITEM_SEPARATOR = 1, ITEM_WINDOW = 2 } ItemKind;
 
 typedef struct Item {
     ItemKind kind;
@@ -26,7 +26,10 @@ typedef struct Item {
     HWND     transient_window;
     DWORD    transient_pid;
     HWND     wins[ITEM_MAX_WINDOWS];
-    int      nwin;
+    int      nwin, minimized;
+    HANDLE   thumb;
+    RECT     thumb_box;
+    bool     thumb_shown, thumb_live;
     bool     attention;
 
     float    presence;

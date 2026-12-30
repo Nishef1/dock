@@ -135,6 +135,7 @@ set(DOCK_SOURCES
   src/shell/icon_worker.c
   src/dock/dock.c
   src/dock/preview.c
+  src/dock/drop_target.c
   src/app/edges.c
   src/app/keys.c
   src/menubar/menubar.c

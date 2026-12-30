@@ -547,6 +547,12 @@ ScanResult apps_scan(Item *items, int *count, int cap, bool show_running,
         Item *it = &items[i];
         bool now_running = it->nwin > 0;
         if (i < n0 && i < 256 && now_running != before[i]) res.changed = true;
+        int minimized = 0;
+        for (int k = 0; k < it->nwin; k++) minimized += IsIconic(it->wins[k]) != 0;
+        if (it->minimized != minimized) {
+            it->minimized = minimized;
+            res.changed = true;
+        }
         if (it->attention && !now_running) it->attention = false;
         if (it->pinned || it->kind != ITEM_APP) continue;
         bool show = now_running && (show_running || (settings && it->transient_window == settings));

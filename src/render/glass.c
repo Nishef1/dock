@@ -271,6 +271,15 @@ void glass_rrect(Canvas *c, const Glass *g, int ox, int oy,
                 spec += (1.f - spec) * glint;
                 edge = 1.f;
             }
+            if (p->glow > 0.f && t < rim * 2.f) {
+                float ex = fx - p->glow_x, ey = fy - p->glow_y;
+                float nearness = 1.f - (ex * ex + ey * ey) / (p->glow_radius * p->glow_radius);
+                if (nearness > 0.f) {
+                    float lit = p->glow * nearness * nearness * (1.f - t / (rim * 2.f));
+                    edge += (1.f - edge) * lit;
+                    spec += (1.f - spec) * lit;
+                }
+            }
             cr += (edge - cr) * spec;
             cg += (edge - cg) * spec;
             cb += (edge - cb) * spec;

@@ -16,7 +16,7 @@ typedef struct Config {
     wchar_t monitor[CCHDEVICENAME];
     float icon_size, spacing, margin, roundness;
     float tint, blur, refraction, highlight, shadow;
-    bool  icon_shadow, labels, indicators, bin_last, auto_separator;
+    bool  icon_shadow, labels, indicators, minimized_windows, bin_last, auto_separator;
     int   icon_tiles;
     int   zoom_trigger;
     bool  fast_popups, mb_app_icon;
