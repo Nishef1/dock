@@ -129,6 +129,7 @@ static struct {
     uint64_t media_dismissed;
     double media_title_since;
     bool   media_title_timer, media_title_moving;
+    struct { RECT box; float left, right, cy; Rgba ink; Image under; } title;
     float  media_amount, media_velocity;
     TrayMirrorEntry tray[TRAY_MIRROR_MAX];
     int    tray_n;
@@ -194,7 +195,7 @@ static bool system_icon_moving(void)
 
 static bool media_title_scrolling(void)
 {
-    return b.media_title_moving && (!hiding() || b.reveal > 0.01f);
+    return b.media_title_moving && !app.fullscreen && (!hiding() || b.reveal > 0.01f);
 }
 
 static double title_clock_ms(void)
@@ -1458,6 +1459,54 @@ static UINT draw_media_title(Canvas *c, float left, float right, float cy, Rgba 
     return (UINT)ceilf(delay);
 }
 
+static void remember_title(Canvas *c, float left, float right, float cy, Rgba ink)
+{
+    RECT box = { (LONG)fmaxf(0.f, ceilf(left)), 0, (LONG)fminf(floorf(right), (float)c->w), c->h };
+    b.title.box = (RECT){0};
+    int w = box.right - box.left, h = box.bottom;
+    if (w <= 0 || h <= 0) return;
+    if (b.title.under.w != w || b.title.under.h != h) {
+        image_free(&b.title.under);
+        if (!image_alloc(&b.title.under, w, h)) return;
+    }
+    GdiFlush();
+    for (int y = 0; y < h; y++)
+        memcpy(b.title.under.px + (size_t)y * (size_t)w, c->px + (size_t)y * (size_t)c->w + box.left,
+               (size_t)w * sizeof *c->px);
+    b.title.box = box;
+    b.title.left = left;
+    b.title.right = right;
+    b.title.cy = cy;
+    b.title.ink = ink;
+}
+
+static void schedule_title(UINT delay)
+{
+    if (delay && !b.media_title_timer)
+        b.media_title_timer = SetTimer(b.hwnd, TIMER_MEDIA_TITLE, delay, NULL) != 0;
+    else if (!delay && b.media_title_timer) {
+        KillTimer(b.hwnd, TIMER_MEDIA_TITLE);
+        b.media_title_timer = false;
+    }
+}
+
+static bool render_title(void)
+{
+    Canvas *c = &b.cv;
+    const Image *under = &b.title.under;
+    const RECT *box = &b.title.box;
+    if (!c->px || IsRectEmpty(box) || box->right > c->w || box->bottom != c->h) return false;
+    GdiFlush();
+    for (int y = 0; y < under->h; y++)
+        memcpy(c->px + (size_t)y * (size_t)c->w + box->left, under->px + (size_t)y * (size_t)under->w,
+               (size_t)under->w * sizeof *c->px);
+    b.media_title_moving = false;
+    UINT delay = draw_media_title(c, b.title.left, b.title.right, b.title.cy, b.title.ink);
+    app_frame_submission(b.hwnd, canvas_present_rect(c, b.hwnd, b.win_x, b.y_now, 255, box));
+    schedule_title(delay);
+    return true;
+}
+
 static float media_close_x(const El *e)
 {
     return e->x + e->w - 14.f*b.s - e->w*.12f*(1.f-clampf(b.media_amount, 0.f, 1.f));
@@ -1782,6 +1831,7 @@ static void render(void)
     float s = b.s, H = (float)b.win_h;
     UINT media_delay = 0;
     b.media_title_moving = false;
+    b.title.box = (RECT){0};
     int st = app_surface_style(cfg()->mb_style);
     bool grouped = captured_style(st);
     render_backdrop(c, st, band_dark(false, 0.f, 0.f));
@@ -1852,6 +1902,7 @@ static void render(void)
                 Image art = { MEDIA_ART_SIDE, MEDIA_ART_SIDE, b.media.artwork };
                 canvas_image(c, &art, art_x, cy-art_size*.5f, art_size, amount, 1.f);
             } else ui_draw_glyph(c, GL_MUSIC_NOTE, art_x+art_size*.5f, cy, (int)lroundf(art_size), text);
+            remember_title(c, art_x+art_size+7.f*s, close_x-11.f*s, cy, text);
             media_delay = draw_media_title(c, art_x+art_size+7.f*s, close_x-11.f*s, cy, text);
             ui_draw_glyph(c, GL_CLOSE, close_x, cy, (int)lroundf(10.f*s), text);
             continue;
@@ -1938,12 +1989,7 @@ static void render(void)
     }
     slide_apply(-1.f);
     app_frame_submission(b.hwnd, canvas_present_alpha(c, b.hwnd, b.win_x, b.y_now, 255));
-    if (media_delay && !b.media_title_timer)
-        b.media_title_timer = SetTimer(b.hwnd, TIMER_MEDIA_TITLE, media_delay, NULL) != 0;
-    else if (!media_delay && b.media_title_timer) {
-        KillTimer(b.hwnd, TIMER_MEDIA_TITLE);
-        b.media_title_timer = false;
-    }
+    schedule_title(media_delay);
     b.dirty = false;
 }
 
@@ -3244,7 +3290,7 @@ bool menubar_frame(float dt, bool dock_sliding)
         b.volume_drawn = sound_motion(b.volume_drawn, b.volume, dt, false);
         b.dirty = true;
     }
-    bool moving = b.dirty || media_title_scrolling();
+    bool moving = b.dirty;
     b.dirty = redraw;
     if (notice_badge_busy()) { notice_badge_frame(dt); b.dirty = true; }
     float target_media = b.media_want ? 1.f : 0.f;
@@ -3274,7 +3320,7 @@ bool menubar_frame(float dt, bool dock_sliding)
         if (!hide_defer_capture(dock_sliding, false, bar_has_glass())) capture_background();
     }
     b.moving_only = moving && !b.dirty;
-    if (b.dirty || moving) render();
+    if (b.dirty || moving || (media_title_scrolling() && !render_title())) render();
     b.moving_only = false;
     return false;
 }
@@ -3469,6 +3515,7 @@ void menubar_destroy(void)
     glass_free(&b.glass);
     canvas_free(&b.cv);
     image_free(&b.bands);
+    image_free(&b.title.under);
     if (b.tray_tip) DestroyWindow(b.tray_tip);
     b.tray_tip = NULL;
     if (b.fly_hwnd) DestroyWindow(b.fly_hwnd);

@@ -12,16 +12,17 @@
 #include <wchar.h>
 
 enum { HUD_LEVEL, HUD_LAYOUT, HUD_MESSAGE, HUD_MEDIA };
-enum { HUD_MARGIN = 30, HUD_WIDTH = 300, HUD_HEIGHT = 52 };
+enum { HUD_MARGIN = 30, HUD_WIDTH = 300, HUD_HEIGHT = 52, HUD_GLASS_MS = 400 };
 
 static struct {
-    Canvas  cv;
+    Canvas  cv, zoomed;
+    Image   surface;
     Glass   glass;
     RECT    captured;
     HWND    hwnd;
     float   level, presence, velocity, hold, scale;
-    int     x, y, w, h, kind;
-    bool    visible, dirty;
+    int     x, y, w, h, kind, style;
+    bool    visible, dirty, dark;
     const wchar_t *glyph, *action;
     wchar_t country[4], title[200], detail[120];
 } V;
@@ -48,12 +49,14 @@ static void hud_capture(void)
 {
     int style = hud_style();
     RECT rc = { V.x, V.y, V.x + V.w, V.y + V.h };
-    if (style == STYLE_SOLID || (V.visible && EqualRect(&rc, &V.captured))) return;
+    bool kept = V.visible && V.glass.clean && EqualRect(&rc, &V.captured) &&
+                !glass_due(&V.glass, HUD_GLASS_MS, GetTickCount64());
+    if (style == STYLE_SOLID || kept) return;
     HWND exclude[16];
     int n = app_windows(exclude, (int)ARRAYSIZE(exclude) - 1);
     exclude[n++] = V.hwnd;
     int blur = (int)lroundf(appearance_blur(SURFACE_POPUP, style, app.cfg.blur) * V.scale);
-    glass_capture_reduced(&V.glass, rc, blur, exclude, n, 2);
+    if (glass_capture_reduced(&V.glass, rc, blur, exclude, n, 2) || !V.glass.clean) image_free(&V.surface);
     V.captured = rc;
 }
 
@@ -83,25 +86,58 @@ static void draw_message(Canvas *c, const UiTheme *theme, float x, float w, floa
         ui_draw_text(c, V.title, left, cy, (int)lroundf(16 * s), FW_SEMIBOLD, theme->text, UI_LEFT, room);
 }
 
-static void hud_draw(void)
+static CanvasBox hud_box(float zoom)
+{
+    float w = HUD_WIDTH * V.scale * zoom, h = HUD_HEIGHT * V.scale * zoom;
+    return (CanvasBox){ ((float)V.w - w) * 0.5f, ((float)V.h - h) * 0.5f, w, h };
+}
+
+static bool hud_surface(const CanvasBox *box)
+{
+    int style = hud_style();
+    size_t bytes = (size_t)V.w * (size_t)V.h * sizeof *V.cv.px;
+    if (V.surface.px && V.surface.w == V.w && V.surface.h == V.h && V.style == style && V.dark == app.dark) {
+        GdiFlush();
+        memcpy(V.cv.px, V.surface.px, bytes);
+        return true;
+    }
+    canvas_clear(&V.cv);
+    ui_panel_styled(&V.cv, &V.glass, V.x, V.y, box->x, box->y, box->w, box->h, box->h / 2, V.scale, style);
+    image_free(&V.surface);
+    if (!image_alloc(&V.surface, V.w, V.h)) return false;
+    GdiFlush();
+    memcpy(V.surface.px, V.cv.px, bytes);
+    V.style = style;
+    V.dark = app.dark;
+    return true;
+}
+
+static void hud_render(void)
 {
     Canvas *c = &V.cv;
-    canvas_clear(c);
-    float presence = fminf(1.f, fmaxf(0.f, V.presence));
-    float zoom = system_reduces_motion() ? 1.f : 0.86f + 0.14f * V.presence;
-    float s = V.scale * zoom, w = HUD_WIDTH * s, h = HUD_HEIGHT * s;
-    float x = ((float)V.w - w) * 0.5f, y = ((float)V.h - h) * 0.5f, cy = y + h / 2;
+    CanvasBox box = hud_box(1.f);
+    float s = V.scale, x = box.x, w = box.w, cy = box.y + box.h / 2;
     UiTheme theme;
     ui_theme(&theme, app.dark);
-    ui_panel_styled(c, &V.glass, V.x, V.y, x, y, w, h, h / 2, s, hud_style());
+    hud_surface(&box);
     if (V.kind == HUD_LAYOUT) {
         flag_draw(c, V.country, x + 14 * s, cy - 20 * s, 60 * s, 40 * s, theme.text);
         ui_draw_text(c, V.title, x + 88 * s, cy, (int)lroundf(16 * s), FW_SEMIBOLD,
                      theme.text, UI_LEFT, w - 108 * s);
     } else if (V.kind == HUD_LEVEL) draw_level(c, &theme, x, w, cy, s);
     else draw_message(c, &theme, x, w, cy, s);
-    canvas_present_alpha(c, V.hwnd, V.x, V.y, (int)lroundf(presence * 255));
     V.dirty = false;
+}
+
+static void hud_draw(void)
+{
+    if (V.dirty) hud_render();
+    float presence = clampf(V.presence, 0.f, 1.f);
+    CanvasBox box = hud_box(system_reduces_motion() ? 1.f : 0.86f + 0.14f * V.presence), rest = hud_box(1.f);
+    bool scaled = box.w != rest.w && canvas_morph(&V.zoomed, &V.cv, &V.surface, box, rest.x, rest.y, 0.f,
+                                                  rest.h / 2, presence);
+    if (!scaled) canvas_free(&V.zoomed);
+    canvas_present_alpha(scaled ? &V.zoomed : &V.cv, V.hwnd, V.x, V.y, (int)lroundf(presence * 255));
 }
 
 static void hud_present(void)
@@ -205,6 +241,8 @@ void volume_hud_frame(float dt)
         V.visible = false;
         V.hold = 0.f;
         canvas_free(&V.cv);
+        canvas_free(&V.zoomed);
+        image_free(&V.surface);
         glass_free(&V.glass);
         return;
     }

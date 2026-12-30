@@ -21,6 +21,7 @@
 #define SWITCHER_TILE_MIN 150.f
 #define SWITCHER_TILE_MAX 300.f
 #define SWITCHER_ICON_CELL 96.f
+#define SWITCHER_SETTLE_MS 400u
 
 typedef struct Entry {
     SwitchWindow window;
@@ -28,6 +29,9 @@ typedef struct Entry {
     IconMips     icon;
     HTHUMBNAIL   thumb;
     float        aspect;
+    SwitcherPlacement placed;
+    ULONGLONG    settle;
+    bool         live;
 } Entry;
 
 typedef struct Switcher {
@@ -80,6 +84,8 @@ static void drop_thumbnail(Entry *entry)
 {
     if (entry->thumb) DwmUnregisterThumbnail(entry->thumb);
     entry->thumb = NULL;
+    entry->placed.placed = false;
+    entry->settle = 0;
 }
 
 static void release_thumbnails(void)
@@ -224,6 +230,44 @@ static void draw_close_button(Ui *u, float x, float y, float w)
     ui_draw_glyph(u->c, GL_CLOSE, at.x, at.y, (int)lroundf(10.f * s), hot ? (Rgba){1.f, 1.f, 1.f, 1.f} : u->th.text);
 }
 
+static SwitcherPlacement placement_of(const Entry *entry, const RECT *box)
+{
+    RECT at = {0};
+    GetWindowRect(entry->window.hwnd, &at);
+    return (SwitcherPlacement){
+        .box = { box->left, box->top, box->right, box->bottom },
+        .window = { at.left, at.top, at.right, at.bottom },
+        .minimized = IsIconic(entry->window.hwnd) != 0, .placed = true,
+    };
+}
+
+static void place_preview(Entry *entry, const RECT *box)
+{
+    SwitcherPlacement now = placement_of(entry, box);
+    ULONGLONG clock = GetTickCount64();
+    bool settled = entry->settle && clock >= entry->settle;
+    if (!settled && !switcher_place_due(&entry->placed, &now)) return;
+    bool changed = entry->placed.placed && switcher_window_changed(&entry->placed, &now);
+    entry->settle = changed ? clock + SWITCHER_SETTLE_MS : 0;
+    entry->placed = now;
+    SIZE source = { 0, 0 };
+    DwmQueryThumbnailSourceSize(entry->thumb, &source);
+    entry->live = !(now.minimized && source.cy < 60);
+    thumbnail_place(entry->thumb, *box, entry->live);
+}
+
+static bool previews_changed(void)
+{
+    ULONGLONG clock = GetTickCount64();
+    for (int i = 0; i < S->count; i++) {
+        const Entry *entry = &S->entry[i];
+        if (!entry->thumb) continue;
+        SwitcherPlacement now = placement_of(entry, &(RECT){0});
+        if ((entry->settle && clock >= entry->settle) || switcher_window_changed(&entry->placed, &now)) return true;
+    }
+    return false;
+}
+
 static void draw_preview_cell(Popup *p, Ui *u, Entry *entry, float x, float y, float w, float h)
 {
     float s = u->s, pad = SWITCHER_TILE_PAD * s, header = SWITCHER_TILE_HEADER * s;
@@ -234,11 +278,8 @@ static void draw_preview_cell(Popup *p, Ui *u, Entry *entry, float x, float y, f
     ui_draw_text(u->c, entry->window.title[0] ? entry->window.title : entry->app, x + pad + 26.f * s, line,
                  (int)lroundf(12.f * s), 400, u->th.text, UI_LEFT, w - 2.f * pad - 52.f * s);
     if (!entry->thumb && FAILED(DwmRegisterThumbnail(p->hwnd, entry->window.hwnd, &entry->thumb))) entry->thumb = NULL;
-    SIZE source = { 0, 0 };
-    if (entry->thumb) DwmQueryThumbnailSourceSize(entry->thumb, &source);
-    bool live = entry->thumb && !(IsIconic(entry->window.hwnd) && source.cy < 60);
-    if (entry->thumb) thumbnail_place(entry->thumb, box, live);
-    if (!live) draw_icon(u->c, entry, x + w * 0.5f, (float)(box.top + box.bottom) * 0.5f, 64.f * s);
+    if (entry->thumb) place_preview(entry, &box);
+    if (!entry->thumb || !entry->live) draw_icon(u->c, entry, x + w * 0.5f, (float)(box.top + box.bottom) * 0.5f, 64.f * s);
 }
 
 static void draw_footer(Popup *p, Ui *u)
@@ -363,6 +404,7 @@ static bool watch(Popup *p, Ui *u)
     (void)u;
     if (!S->ending) drop_closed();
     if (S->ending) return true;
+    if (previews_changed()) popup_invalidate();
     if (!(GetAsyncKeyState(VK_MENU) & 0x8000)) finish(selected_window());
     else if ((GetAsyncKeyState(VK_LBUTTON) | GetAsyncKeyState(VK_RBUTTON)) & 0x8000) {
         POINT at;

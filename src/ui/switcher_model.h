@@ -75,6 +75,23 @@ static inline int switcher_start(int count, bool current_is_first, int direction
     return current_is_first ? 1 : 0;
 }
 
+typedef struct SwitcherPlacement {
+    long box[4], window[4];
+    bool minimized, placed;
+} SwitcherPlacement;
+
+static inline bool switcher_window_changed(const SwitcherPlacement *last, const SwitcherPlacement *now)
+{
+    return !last->placed || last->minimized != now->minimized ||
+           last->window[2] - last->window[0] != now->window[2] - now->window[0] ||
+           last->window[3] - last->window[1] != now->window[3] - now->window[1];
+}
+
+static inline bool switcher_place_due(const SwitcherPlacement *last, const SwitcherPlacement *now)
+{
+    return switcher_window_changed(last, now) || memcmp(last->box, now->box, sizeof now->box) != 0;
+}
+
 typedef struct SwitcherSlot {
     float x, w;
     int   row;

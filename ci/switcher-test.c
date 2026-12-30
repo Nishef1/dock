@@ -53,5 +53,20 @@ int main(void)
     CHECK(switcher_flow(slots, 1, 10.f, &widest) == 1 && widest == 300.f);
     CHECK(switcher_flow(slots, 0, 600.f, &widest) == 0 && widest == 0.f);
 
+    SwitcherPlacement before = { { 0, 0, 200, 100 }, { 10, 10, 810, 610 }, false, true }, after = before;
+    CHECK(!switcher_place_due(&before, &after));
+    after.window[0] += 50;
+    after.window[2] += 50;
+    CHECK(!switcher_place_due(&before, &after));
+    after.window[2] += 1;
+    CHECK(switcher_window_changed(&before, &after) && switcher_place_due(&before, &after));
+    after = before;
+    after.box[0] = 4;
+    CHECK(!switcher_window_changed(&before, &after) && switcher_place_due(&before, &after));
+    after = before;
+    after.minimized = true;
+    CHECK(switcher_place_due(&before, &after));
+    CHECK(switcher_place_due(&(SwitcherPlacement){0}, &before));
+
     return failures ? 1 : 0;
 }
