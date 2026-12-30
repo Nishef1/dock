@@ -159,8 +159,9 @@ docs/                       this file and DEPENDENCIES.md
   menus, banners and the auto-hiding dock fade briefly instead of travelling,
   and apps do not bounce. Reopening a menu that is still fading resumes from its
   current opacity.
-- **Elastic menus.** With the Elastic animation style, `ui/popup.c` scales a
-  popup's finished surface from its anchored edge while it opens and closes, and
+- **Elastic menus.** With the Elastic animation style, the default, `ui/popup.c`
+  stretches a popup's finished surface from its anchored edge like a drop, width
+  leading height, and shrinks it on close, and
   notification banners overshoot their resting place. Popups that carry live DWM
   thumbnails are not scaled. The top bar reserves only as far as it draws.
 - **One window switcher.** The keyboard hook in `app/keys.c` takes Alt+Tab while

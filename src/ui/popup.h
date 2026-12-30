@@ -59,7 +59,7 @@ struct Popup {
 
     HWND      hwnd;
     Canvas    cv, zoomed;
-    float     shown_zoom;
+    POINTFLOAT shown_zoom;
     Glass     glass;
     Image     body, glass_from, before_click;
     float     s;

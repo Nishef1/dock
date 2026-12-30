@@ -459,14 +459,14 @@ void blit_scaled(uint32_t *dst, int dw, int dh, const Image *src,
     blit_box(dst, dw, dh, src, x0, y0, size, size, alpha, bright);
 }
 
-bool canvas_zoom(Canvas *into, const Canvas *from, float zoom, float pivot_x, float pivot_y)
+bool canvas_zoom(Canvas *into, const Canvas *from, float zoom_x, float zoom_y, float pivot_x, float pivot_y)
 {
     if (!from->px || !canvas_resize(into, from->w, from->h)) return false;
     canvas_clear(into);
     GdiFlush();
     Image source = { from->w, from->h, from->px };
-    blit_box(into->px, into->w, into->h, &source, pivot_x * (1.f - zoom), pivot_y * (1.f - zoom),
-             (float)from->w * zoom, (float)from->h * zoom, 1.f, 1.f);
+    blit_box(into->px, into->w, into->h, &source, pivot_x * (1.f - zoom_x), pivot_y * (1.f - zoom_y),
+             (float)from->w * zoom_x, (float)from->h * zoom_y, 1.f, 1.f);
     return true;
 }
 

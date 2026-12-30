@@ -96,6 +96,13 @@ static inline float motion_panel_elastic(float time)
     return (1.f - expf(-5.f * time) * cosf(9.f * time)) / end;
 }
 
+static inline float motion_drop_scale(float time, float lag, float extent, float reach)
+{
+    float amount = extent > 0.f ? fminf(0.38f, reach / extent) : 0.38f;
+    float local = lag < 1.f ? (time - lag) / (1.f - lag) : 1.f;
+    return 1.f - (1.f - motion_panel_elastic(local)) * amount;
+}
+
 static inline float motion_fade_resume(float opacity)
 {
     float low = 0.f, high = 1.f;
