@@ -93,6 +93,8 @@ src/
               panels.[ch]   the panels behind the bar items: Control Center, Network,
                             sound, Bluetooth, battery, keyboard, weather, calendar,
                             Activity
+  ui/         switcher.[ch] the Alt+Tab window switcher; ordering, filtering and
+                            selection rules are in switcher_model.h
   search/     index.[ch]    Dock's own file index: a background scan, a cache file,
                             live updates (ReadDirectoryChangesW) and fuzzy queries (fzy)
               spotlight.[ch] the search window: apps from Launchpad, files from the index
@@ -155,6 +157,14 @@ docs/                       this file and DEPENDENCIES.md
   menus, banners and the auto-hiding dock fade briefly instead of travelling,
   and apps do not bounce. Reopening a menu that is still fading resumes from its
   current opacity.
+- **One window switcher.** The keyboard hook in `app/keys.c` takes Alt+Tab while
+  `alt_tab` is on and hands every key to `ui/switcher.c` until Alt is released.
+  A release before `alt_tab_delay` switches without drawing a panel. Window
+  identity comes from `shell/apps.c`, icons from the dock where it has them, and
+  live previews share `render/thumbnail.c` with the dock's hover previews. The
+  switcher frees its thumbnails, icons and surfaces as soon as it closes. Windows
+  run as administrator keep the Windows switcher, because Windows does not give
+  their keys to Dock's hook.
 - **Our own search.** `search/index.c` keeps every name once in a UTF-8 pool with a
   parent index per entry, so a million files take about 30 MB. The scan runs with
   `THREAD_MODE_BACKGROUND_BEGIN` (low disk and CPU priority); queries run on their own

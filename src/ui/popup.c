@@ -339,7 +339,7 @@ void popup_close(Popup *p)
     if (GetCapture() == p->hwnd) ReleaseCapture();
     if (p->hwnd) {
         KillTimer(p->hwnd, TIMER_POPUP_GLASS);
-        bool fade = p->switch_to < 0 && p->shown_alpha > 0;
+        bool fade = !p->instant && p->switch_to < 0 && p->shown_alpha > 0;
         if (fade && !p->parent && GetForegroundWindow() == p->hwnd && g_depth == 0)
             restore_foreground();
         if (fade && p->on_alpha) p->on_alpha(p, -1);

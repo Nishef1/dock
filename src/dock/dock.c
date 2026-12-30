@@ -601,24 +601,6 @@ static void make_icon_tile(IconMips *target, const Image *src)
     image_free(&image);
 }
 
-static bool fallback_window_icon(Item *it)
-{
-    HICON icon = NULL;
-    if (it->nwin && IsWindow(it->wins[0])) {
-        HWND h = it->wins[0];
-        DWORD_PTR result = 0;
-        if (SendMessageTimeoutW(h, WM_GETICON, ICON_BIG, 0, SMTO_ABORTIFHUNG | SMTO_BLOCK, 30, &result))
-            icon = (HICON)result;
-        if (!icon) icon = (HICON)GetClassLongPtrW(h, GCLP_HICON);
-        if (!icon) icon = (HICON)GetClassLongPtrW(h, GCLP_HICONSM);
-    }
-    Image image = {0};
-    if (!icon_render_hicon(icon, &image) && !icon_render_hicon(LoadIconW(NULL, IDI_APPLICATION), &image)) return false;
-    bool ok = icon_from_image(&image, true, &it->icon);
-    image_free(&image);
-    return ok;
-}
-
 static void load_missing_icons(void)
 {
     for (int i = 0; i < d.count; i++) {
@@ -628,7 +610,8 @@ static void load_missing_icons(void)
         else if (it->icon_file[0] && icon_load_file(it->icon_file, d.icon_px, &it->icon))
             it->has_icon = true;
         else {
-            it->has_icon = (it->path[0] && load_windows_art(it)) || fallback_window_icon(it);
+            it->has_icon = (it->path[0] && load_windows_art(it)) ||
+                           icon_from_window(it->nwin ? it->wins[0] : NULL, &it->icon);
             if (it->has_icon && wants_tile(it)) make_icon_tile(&it->icon, &it->icon.lv[0]);
         }
     }
@@ -2647,6 +2630,17 @@ bool dock_show_app(const wchar_t *app_id, const wchar_t *name)
         return true;
     }
     return false;
+}
+
+const IconMips *dock_window_art(HWND window, const wchar_t **label)
+{
+    for (int i = 0; i < d.count; i++) {
+        const Item *it = &d.items[i];
+        if (it->kind != ITEM_APP || !it->has_icon || !apps_owns_window(it, window)) continue;
+        *label = it->label;
+        return &it->icon;
+    }
+    return NULL;
 }
 
 bool dock_busy(void) { return d.dirty || d.animating || d.need_capture; }

@@ -126,6 +126,7 @@ set(DOCK_SOURCES
   src/render/canvas.c
   src/render/glass.c
   src/render/icon_source.c
+  src/render/thumbnail.c
   src/shell/apps.c
   src/shell/app_task.c
   src/shell/folders.c
@@ -145,6 +146,7 @@ set(DOCK_SOURCES
   src/ui/notice.c
   src/ui/menu.c
   src/ui/volume_hud.c
+  src/ui/switcher.c
   src/ui/flags.c
   src/system/audio.c
   src/system/media.c
@@ -235,6 +237,9 @@ if(BUILD_TESTING)
     target_link_libraries(sound-motion-test PRIVATE m)
   endif()
   add_test(NAME sound-motion COMMAND sound-motion-test)
+  add_executable(switcher-test ci/switcher-test.c)
+  target_include_directories(switcher-test PRIVATE src)
+  add_test(NAME switcher COMMAND switcher-test)
   add_executable(media-model-test ci/media-model-test.c)
   target_include_directories(media-model-test PRIVATE src)
   add_test(NAME media-model COMMAND media-model-test)

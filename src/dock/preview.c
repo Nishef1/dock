@@ -5,6 +5,7 @@
 #include "core/platform.h"
 #include "shell/shell.h"
 #include "ui/popup.h"
+#include "render/thumbnail.h"
 #include <dwmapi.h>
 #include <windowsx.h>
 #include <math.h>
@@ -302,30 +303,7 @@ static void layout(void)
 
 static void place_thumbs(void)
 {
-    for (int i = 0; i < P.n; i++) {
-        Box *b = &P.box[i];
-        if (!b->thumb) continue;
-        SIZE src = { 0, 0 };
-        DwmQueryThumbnailSourceSize(b->thumb, &src);
-        RECT r = b->dest;
-        if (src.cx > 0 && src.cy > 0) {
-            float bw = (float)(r.right - r.left), bh = (float)(r.bottom - r.top);
-            float k = fminf(bw / (float)src.cx, bh / (float)src.cy);
-            int w = (int)((float)src.cx * k), h = (int)((float)src.cy * k);
-            r.left += (LONG)((bw - (float)w) * 0.5f);
-            r.top += (LONG)((bh - (float)h) * 0.5f);
-            r.right = r.left + w;
-            r.bottom = r.top + h;
-        }
-        DWM_THUMBNAIL_PROPERTIES tp;
-        memset(&tp, 0, sizeof tp);
-        tp.dwFlags = DWM_TNP_RECTDESTINATION | DWM_TNP_VISIBLE | DWM_TNP_OPACITY | DWM_TNP_SOURCECLIENTAREAONLY;
-        tp.rcDestination = r;
-        tp.fVisible = TRUE;
-        tp.opacity = 255;
-        tp.fSourceClientAreaOnly = FALSE;
-        DwmUpdateThumbnailProperties(b->thumb, &tp);
-    }
+    for (int i = 0; i < P.n; i++) thumbnail_place(P.box[i].thumb, P.box[i].dest, true);
 }
 
 

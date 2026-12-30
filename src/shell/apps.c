@@ -53,6 +53,18 @@ typedef struct ProcInfo {
     wchar_t aumid[256];
 } ProcInfo;
 
+typedef struct ProcCache {
+    ProcInfo entries[96];
+    int      count;
+} ProcCache;
+
+typedef struct WindowIdentity {
+    const wchar_t *exe, *pkg;
+    wchar_t aumid[256];
+} WindowIdentity;
+
+static ProcCache g_procs;
+
 typedef struct ScanCtx {
     Item    *items;
     int     *count;
@@ -62,8 +74,6 @@ typedef struct ScanCtx {
     const HWND *self;
     int      nself;
     HWND     settings;
-    ProcInfo procs[96];
-    int      nprocs;
 } ScanCtx;
 
 static GetAumidFn get_aumid_fn(void)
@@ -78,13 +88,14 @@ static GetAumidFn get_aumid_fn(void)
     return fn;
 }
 
-static const ProcInfo *proc_info(ScanCtx *c, DWORD pid)
+static const ProcInfo *proc_info(DWORD pid)
 {
-    for (int i = 0; i < c->nprocs; i++)
-        if (c->procs[i].pid == pid) return &c->procs[i];
-    if (c->nprocs >= (int)(sizeof c->procs / sizeof c->procs[0])) return NULL;
+    ProcCache *c = &g_procs;
+    for (int i = 0; i < c->count; i++)
+        if (c->entries[i].pid == pid) return &c->entries[i];
+    if (c->count >= (int)ARRAYSIZE(c->entries)) return NULL;
 
-    ProcInfo *p = &c->procs[c->nprocs];
+    ProcInfo *p = &c->entries[c->count];
     memset(p, 0, sizeof *p);
     p->pid = pid;
     HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
@@ -98,7 +109,7 @@ static const ProcInfo *proc_info(ScanCtx *c, DWORD pid)
         }
         CloseHandle(h);
     }
-    c->nprocs++;
+    c->count++;
     return p;
 }
 
@@ -376,6 +387,74 @@ int apps_menu_windows(HWND target, HWND *windows, int cap)
     return list.count;
 }
 
+static void window_identity(HWND h, DWORD pid, bool own, WindowIdentity *out)
+{
+    const ProcInfo *pi = own ? NULL : proc_info(pid);
+    out->exe = pi ? pi->exe : L"";
+    out->pkg = pi ? pi->aumid : L"";
+    if (own) out->aumid[0] = 0;
+    else window_aumid(h, out->aumid, ARRAYSIZE(out->aumid));
+
+    if (text_ends_with(out->exe, L"\\applicationframehost.exe")) {
+        HWND core = FindWindowExW(h, NULL, L"Windows.UI.Core.CoreWindow", NULL);
+        DWORD cpid = 0;
+        if (core) GetWindowThreadProcessId(core, &cpid);
+        const ProcInfo *ci = cpid ? proc_info(cpid) : NULL;
+        if (ci && ci->exe[0]) {
+            out->exe = ci->exe;
+            out->pkg = ci->aumid;
+        } else {
+            out->exe = L"";
+            out->pkg = out->aumid;
+        }
+    }
+    if (!out->pkg[0] && !out->exe[0] && wcschr(out->aumid, L'!')) out->pkg = out->aumid;
+}
+
+typedef struct SwitchScan {
+    SwitchWindow *out;
+    int      count, cap;
+    HMONITOR only;
+    HWND     settings;
+} SwitchScan;
+
+static HMONITOR window_monitor(HWND h)
+{
+    WINDOWPLACEMENT placement = { .length = sizeof placement };
+    if (IsIconic(h) && GetWindowPlacement(h, &placement))
+        return MonitorFromRect(&placement.rcNormalPosition, MONITOR_DEFAULTTONEAREST);
+    return MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST);
+}
+
+static BOOL CALLBACK switch_window(HWND h, LPARAM data)
+{
+    SwitchScan *scan = (SwitchScan *)data;
+    bool own_settings = h == scan->settings;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(h, &pid);
+    if ((pid == GetCurrentProcessId() && !own_settings) || !is_app_window(h)) return TRUE;
+    if (scan->only && window_monitor(h) != scan->only) return TRUE;
+
+    WindowIdentity identity;
+    window_identity(h, pid, own_settings, &identity);
+    SwitchWindow *entry = &scan->out[scan->count++];
+    memset(entry, 0, sizeof *entry);
+    entry->hwnd = h;
+    GetWindowTextW(h, entry->title, ARRAYSIZE(entry->title));
+    wcsncpy(entry->exe, identity.exe, ARRAYSIZE(entry->exe) - 1);
+    wcsncpy(entry->aumid, identity.pkg, ARRAYSIZE(entry->aumid) - 1);
+    return scan->count < scan->cap;
+}
+
+int apps_switch_windows(SwitchWindow *out, int cap, HMONITOR only, HWND settings)
+{
+    if (!out || cap <= 0) return 0;
+    g_procs.count = 0;
+    SwitchScan scan = { out, 0, cap, only, settings };
+    EnumWindows(switch_window, (LPARAM)&scan);
+    return scan.count;
+}
+
 static BOOL CALLBACK enum_cb(HWND h, LPARAM lp)
 {
     ScanCtx *c = (ScanCtx *)lp;
@@ -386,30 +465,9 @@ static BOOL CALLBACK enum_cb(HWND h, LPARAM lp)
     GetWindowThreadProcessId(h, &pid);
     if ((pid == GetCurrentProcessId() && !own_settings) || !is_app_window(h)) return TRUE;
 
-    const ProcInfo *pi = own_settings ? NULL : proc_info(c, pid);
-    const wchar_t *exe = pi ? pi->exe : L"";
-    const wchar_t *pkg = pi ? pi->aumid : L"";
-    wchar_t waumid[256];
-    if (own_settings) waumid[0] = 0;
-    else window_aumid(h, waumid, 256);
-
-    if (text_ends_with(exe, L"\\applicationframehost.exe")) {
-        HWND core = FindWindowExW(h, NULL, L"Windows.UI.Core.CoreWindow", NULL);
-        DWORD cpid = 0;
-        if (core) GetWindowThreadProcessId(core, &cpid);
-        const ProcInfo *ci = cpid ? proc_info(c, cpid) : NULL;
-        if (ci && ci->exe[0]) {
-            exe = ci->exe;
-            pkg = ci->aumid;
-        } else if (waumid[0]) {
-            exe = L"";
-            pkg = waumid;
-        } else {
-            exe = L"";
-            pkg = L"";
-        }
-    }
-    if (!pkg[0] && !exe[0] && wcschr(waumid, L'!')) pkg = waumid;
+    WindowIdentity identity;
+    window_identity(h, pid, own_settings, &identity);
+    const wchar_t *exe = identity.exe, *pkg = identity.pkg, *waumid = identity.aumid;
 
     Item *items = c->items;
     int found = -1, by_exe = -1;
@@ -473,6 +531,7 @@ ScanResult apps_scan(Item *items, int *count, int cap, bool show_running,
     }
 
     memset(&ctx, 0, sizeof ctx);
+    g_procs.count = 0;
     ctx.items = items;
     ctx.count = count;
     ctx.cap = cap;

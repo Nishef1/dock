@@ -227,6 +227,23 @@ bool icon_load_file(const wchar_t *path, int max_px, IconMips *out)
     return ok && finish_icon(src, max_px, true, out);
 }
 
+bool icon_from_window(HWND window, IconMips *out)
+{
+    HICON icon = NULL;
+    if (window && IsWindow(window)) {
+        DWORD_PTR result = 0;
+        if (SendMessageTimeoutW(window, WM_GETICON, ICON_BIG, 0, SMTO_ABORTIFHUNG | SMTO_BLOCK, 30, &result))
+            icon = (HICON)result;
+        if (!icon) icon = (HICON)GetClassLongPtrW(window, GCLP_HICON);
+        if (!icon) icon = (HICON)GetClassLongPtrW(window, GCLP_HICONSM);
+    }
+    Image image = {0};
+    if (!icon_render_hicon(icon, &image) && !icon_render_hicon(LoadIconW(NULL, IDI_APPLICATION), &image)) return false;
+    bool ok = icon_from_image(&image, true, out);
+    image_free(&image);
+    return ok;
+}
+
 static bool icon_levels(Image *base, bool shadow, IconMips *out)
 {
     memset(out, 0, sizeof *out);

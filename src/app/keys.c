@@ -9,11 +9,70 @@ static struct {
     DWORD  thread_id;
     DWORD  windows_key;
     unsigned volume_down;
+    volatile LONG switching;
+    bool   swallowed[256];
 } k;
 
 static bool changes_layout(DWORD key)
 {
     return key == VK_SPACE || key == VK_LWIN || key == VK_RWIN || (key >= VK_LSHIFT && key <= VK_RMENU);
+}
+
+static void cancel_menu_tap(void)
+{
+    INPUT unused[2] = {0};
+    unused[0].type = unused[1].type = INPUT_KEYBOARD;
+    unused[0].ki.wVk = unused[1].ki.wVk = 0xE8;
+    unused[1].ki.dwFlags = KEYEVENTF_KEYUP;
+    send_shortcut_input(unused, 2);
+}
+
+static wchar_t typed_character(const KBDLLHOOKSTRUCT *event)
+{
+    BYTE state[256] = {0};
+    if (GetAsyncKeyState(VK_SHIFT) & 0x8000) state[VK_SHIFT] = 0x80;
+    if (GetKeyState(VK_CAPITAL) & 1) state[VK_CAPITAL] = 1;
+    HWND front = GetForegroundWindow();
+    HKL layout = GetKeyboardLayout(front ? GetWindowThreadProcessId(front, NULL) : 0);
+    wchar_t text[4] = {0};
+    int n = ToUnicodeEx(event->vkCode, event->scanCode, state, text, 4, 4, layout);
+    return n == 1 && text[0] >= 32 ? text[0] : 0;
+}
+
+static bool switcher_key_event(const KBDLLHOOKSTRUCT *event, bool up)
+{
+    DWORD key = event->vkCode;
+    if (up) {
+        if (key < 256 && k.swallowed[key]) {
+            k.swallowed[key] = false;
+            return true;
+        }
+        if (k.switching && (key == VK_LMENU || key == VK_RMENU || key == VK_MENU)) {
+            InterlockedExchange(&k.switching, 0);
+            PostMessageW(k.target, k.message, KEYS_SWITCHER, MAKELPARAM(VK_MENU, 0));
+        }
+        return false;
+    }
+    if ((key >= VK_LSHIFT && key <= VK_RMENU) || key == VK_SHIFT || key == VK_MENU || key == VK_CAPITAL)
+        return false;
+    bool alt = (event->flags & LLKHF_ALTDOWN) != 0;
+    if (k.switching) {
+        if (!alt || key == VK_LWIN || key == VK_RWIN) {
+            InterlockedExchange(&k.switching, 0);
+            PostMessageW(k.target, k.message, KEYS_SWITCHER, MAKELPARAM(VK_ESCAPE, 0));
+            return false;
+        }
+    } else {
+        SHORT blocking = GetAsyncKeyState(VK_CONTROL) | GetAsyncKeyState(VK_LWIN) | GetAsyncKeyState(VK_RWIN);
+        if (!(k.wanted & KEYS_SWITCHER) || key != VK_TAB || !alt || (blocking & 0x8000)) return false;
+        InterlockedExchange(&k.switching, 1);
+    }
+    wchar_t typed = key == VK_TAB ? (wchar_t)((GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0) : typed_character(event);
+    if (key == VK_TAB) cancel_menu_tap();
+    if (key < 256) k.swallowed[key] = true;
+    if (key == VK_ESCAPE) InterlockedExchange(&k.switching, 0);
+    PostMessageW(k.target, k.message, KEYS_SWITCHER, MAKELPARAM(key, typed));
+    return true;
 }
 
 static LRESULT CALLBACK key_event(int code, WPARAM wp, LPARAM lp)
@@ -24,6 +83,7 @@ static LRESULT CALLBACK key_event(int code, WPARAM wp, LPARAM lp)
     bool up = (event->flags & LLKHF_UP) != 0;
     if ((k.wanted & KEYS_LAYOUT) && changes_layout(key)) PostMessageW(k.target, k.message, KEYS_LAYOUT, up);
     if (event->dwExtraInfo == (ULONG_PTR)send_shortcut_input) return CallNextHookEx(NULL, code, wp, lp);
+    if (switcher_key_event(event, up)) return 1;
     if (key >= VK_VOLUME_MUTE && key <= VK_VOLUME_UP) {
         unsigned bit = 1u << (key - VK_VOLUME_MUTE);
         bool held = (k.volume_down & bit) != 0;
@@ -75,6 +135,8 @@ static DWORD WINAPI key_thread(void *unused)
     if (hook) UnhookWindowsHookEx(hook);
     k.windows_key = 0;
     k.volume_down = 0;
+    k.switching = 0;
+    memset(k.swallowed, 0, sizeof k.swallowed);
     return 0;
 }
 
@@ -85,6 +147,8 @@ static void stop(void)
     CloseHandle(k.thread);
     k.thread = NULL;
 }
+
+void keys_switch_end(void) { InterlockedExchange(&k.switching, 0); }
 
 void keys_apply(HWND target, UINT message, unsigned wanted)
 {

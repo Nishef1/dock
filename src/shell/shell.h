@@ -9,6 +9,7 @@ typedef struct { int64_t lookup, acquire, convert, finish; } IconLoadTiming;
 bool icon_load_timed(const wchar_t *path, int max_px, IconMips *out, IconLoadTiming *timing);
 bool icon_load_without_shadow(const wchar_t *path, int max_px, IconMips *out);
 bool icon_load_file(const wchar_t *path, int max_px, IconMips *out);
+bool icon_from_window(HWND window, IconMips *out);
 void icon_free(IconMips *m);
 bool icon_from_image(Image *base, bool shadow, IconMips *out);
 const Image *icon_pick(const IconMips *m, float size);
@@ -30,6 +31,13 @@ void apps_click(Item *it);
 void apps_close(Item *it);
 void apps_activate(HWND h);
 void apps_minimize(HWND h);
+typedef struct SwitchWindow {
+    HWND    hwnd;
+    wchar_t title[160];
+    wchar_t exe[MAX_PATH];
+    wchar_t aumid[256];
+} SwitchWindow;
+int apps_switch_windows(SwitchWindow *out, int cap, HMONITOR only, HWND settings);
 enum { WORKSPACE_MAX = 8, WORKSPACE_APPS = 12 };
 typedef struct WorkspaceApps {
     int     count, current;

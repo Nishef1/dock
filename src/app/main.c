@@ -14,6 +14,7 @@
 #include "system/tray_host.h"
 #include "ui/popup.h"
 #include "ui/volume_hud.h"
+#include "ui/switcher.h"
 #include "keys.h"
 #include "dock/preview.h"
 #include "edges.h"
@@ -227,7 +228,8 @@ static void search_apply(void)
 {
     bool volume = app.cfg.mb_enabled && app.cfg.mb_volume;
     keys_apply(m.wnd, WM_KEY_ACTION, KEYS_LAYOUT |
-               (app.cfg.sr_windows_key ? KEYS_LAUNCHER : 0u) | (volume ? KEYS_VOLUME : 0u));
+               (app.cfg.sr_windows_key ? KEYS_LAUNCHER : 0u) | (volume ? KEYS_VOLUME : 0u) |
+               (app.cfg.alt_tab ? KEYS_SWITCHER : 0u));
     static int registered = 3;
     int want = app.cfg.sr_hotkey;
     if (want != registered) {
@@ -694,6 +696,7 @@ static void CALLBACK on_win_event(HWINEVENTHOOK hook, DWORD ev, HWND h, LONG obj
     (void)hook; (void)thread; (void)time;
     if (ev == EVENT_SYSTEM_FOREGROUND) {
         if (!app_owns(h)) app.last_app = h;
+        switcher_note_foreground(h);
         watch_foreground_moves(h);
         check_fullscreen();
         menubar_foreground_changed(h);
@@ -808,6 +811,7 @@ static LRESULT CALLBACK app_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     case WM_KEY_ACTION:
         if (wp == KEYS_LAUNCHER) request_launcher(true);
         else if (wp == KEYS_VOLUME) volume_key((DWORD)lp);
+        else if (wp == KEYS_SWITCHER) switcher_key(LOWORD(lp), (wchar_t)HIWORD(lp));
         else menubar_layout_key(lp != 0);
         return 0;
     case WM_HOTKEY:
