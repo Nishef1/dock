@@ -58,6 +58,13 @@ static inline uint64_t hover_preview_delay_left(uint64_t deadline, uint64_t now)
     return deadline > now ? deadline - now : 0;
 }
 
+static inline bool hover_icon(bool engaged, float along, float across, float cell, float floor, float rest, float grown)
+{
+    if (engaged) return along >= 0.f && along < cell && across < floor + grown;
+    float inset = (cell - rest) * 0.5f;
+    return along >= inset && along < cell - inset && across >= floor && across < floor + rest;
+}
+
 typedef enum HideEdge { HIDE_EDGE_BOTTOM, HIDE_EDGE_LEFT, HIDE_EDGE_RIGHT } HideEdge;
 
 static inline bool hide_edge_hit(HideRect dock, HideRect screen, HideEdge edge, long x, long y, long depth)

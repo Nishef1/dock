@@ -87,9 +87,9 @@ static struct {
 
     float B, M, gap, pad, shelf_h, radius, sep_w, margin, label_h, bounce_h, shadow;
 
-    bool  hovering, tracking, menu_open, animating, dirty, edge_hover;
+    bool  hovering, on_icon, tracking, menu_open, animating, dirty, edge_hover;
     bool  settings_listed;
-    float mouse_u, mouse_v, wave_u, wave_vel;
+    float mouse_u, mouse_v, icon_v, wave_u, wave_vel;
     float hover_amt, hover_vel, hide_amt, hide_vel, hide_target;
     uint64_t slide_start, slide_draw_max, slide_present_max, slide_first;
     unsigned slide_frames;
@@ -419,7 +419,28 @@ static int hit_slot(float u, bool separators)
     return -1;
 }
 
-static int hit_test(float u) { return hit_slot(u, false); }
+static void track_icon(void)
+{
+    bool engaged = d.on_icon;
+    d.on_icon = false;
+    if (!d.hovering) return;
+    float range = cfg()->magnify_range * (d.B + d.gap), top = cfg()->zoom_trigger ? d.B : d.M;
+    for (int i = 0; i < d.nslots; i++) {
+        const Slot *s = &d.slots[i];
+        float along = d.mouse_u - s->u;
+        if (along < 0.f || along >= s->w || s->w <= 0.f) continue;
+        float away = fabsf(along / s->w - 0.5f) * s->base_w;
+        float grown = d.B + (top - d.B) * falloff(away, range);
+        if (engaged || !s->sep) d.on_icon = hover_icon(engaged, along, d.mouse_v, s->w, d.icon_v, s->size, grown);
+        return;
+    }
+}
+
+static int pointer_slot(bool separators)
+{
+    bool on_shelf = d.mouse_v < d.icon_v + d.B + d.pad;
+    return d.on_icon || (separators && on_shelf) ? hit_slot(d.mouse_u, separators) : -1;
+}
 
 static const Slot *slot_of(int item)
 {
@@ -1158,16 +1179,17 @@ static void render(void)
     int window_alpha = fade_hide && hide <= 0.995f ? (int)lroundf(255.f * (1.f - hide)) : 255;
     float v0 = d.margin - off;
     float v_icon = v0 + d.pad;
+    d.icon_v = v_icon;
     bool hidden = hide > 0.995f;
 
-    d.hot = (d.hovering && !d.dragging) ? hit_test(d.mouse_u) : -1;
+    d.hot = d.dragging ? -1 : pointer_slot(false);
 
     float shx = 0, shy = 0, shw = 0, shh = 0;
     if (!hidden && d.nslots > 0) {
         to_canvas(su, v0, sw, d.shelf_h, &shx, &shy, &shw, &shh);
         draw_shelf(c, shx, shy, shw, shh);
 
-        if ((d.hovering || d.dragging) && d.M > d.B) {
+        if ((d.on_icon || d.dragging) && d.M > d.B) {
             float bx, by, bw, bh;
             to_canvas(su, v0 + d.shelf_h, sw, d.M - d.B + d.pad + 4.f * s, &bx, &by, &bw, &bh);
             canvas_fill_rect(c, bx, by, bw, bh, (Rgba){ 0.f, 0.f, 0.f, 1.f / 255.f });
@@ -1418,9 +1440,10 @@ static void tick(float dt)
     bool spring = c->easing != EASE_SMOOTH && !reduced;
     bool fluid = c->easing == EASE_FLUID && !reduced;
     bool moving = false;
+    track_icon();
     float mag = c->magnify_speed / 1000.f;
     bool magnify = c->zoom_trigger ? d.pressed >= 0 || d.dragging || GetTickCount64() < d.zoom_until
-                                   : d.hovering || d.dragging;
+                                   : d.on_icon || d.dragging;
     if (magnify && !d.dragging && d.M > d.B) {
         float old = d.wave_u;
         moving |= motion_spring(&d.wave_u, &d.wave_vel, d.mouse_u, dt,
@@ -1431,7 +1454,7 @@ static void tick(float dt)
         d.wave_vel = 0.f;
     }
     moving |= animate(&d.hover_amt, &d.hover_vel, magnify ? 1.f : 0.f, dt,
-                      d.hovering ? mag : mag * 2.f, spring);
+                      d.on_icon ? mag : mag * 2.f, spring);
     float before = d.hide_amt;
     float slide = c->hide_speed / 1000.f;
     moving |= animate(&d.hide_amt, &d.hide_vel, d.hide_target, dt, reduced ? fminf(slide, 0.12f) : slide, spring);
@@ -2431,7 +2454,7 @@ static void on_drop(HDROP drop)
     DragQueryPoint(drop, &pt);
     float u, v;
     from_canvas(pt.x, pt.y, &u, &v);
-    int idx = hit_test(u);
+    int idx = hit_slot(u, false);
     UINT n = DragQueryFileW(drop, 0xFFFFFFFF, NULL, 0);
     wchar_t file[PATH_CAP];
     Item *target = (idx >= 0 && d.items[idx].kind == ITEM_APP) ? &d.items[idx] : NULL;
@@ -2584,7 +2607,7 @@ static void scroll_windows(int idx, int delta)
 static void end_hover(HWND h)
 {
     preview_cancel_wait();
-    d.hovering = false;
+    d.hovering = d.on_icon = false;
     d.pressed = -1;
     if (wants_hide() && !d.menu_open)
         SetTimer(h, TIMER_HIDE, (UINT)cfg()->hide_delay, NULL);
@@ -2622,7 +2645,8 @@ static void drag_hover(POINT screen)
         KillTimer(d.hwnd, TIMER_HIDE);
         set_hide_target(0.f);
     } else if (u == d.mouse_u && v == d.mouse_v) return;
-    int item = hit_test(d.mouse_u);
+    track_icon();
+    int item = pointer_slot(false);
     if (item != d.spring_item) {
         spring_cancel();
         bool window = item >= 0 && d.items[item].kind == ITEM_WINDOW;
@@ -2645,7 +2669,7 @@ static void drag_away(void)
 static void spring_open(void)
 {
     int item = d.spring_item;
-    if (!d.drag_over || item < 0 || item >= d.count || hit_test(d.mouse_u) != item) return;
+    if (!d.drag_over || item < 0 || item >= d.count || pointer_slot(false) != item) return;
     const Item *it = &d.items[item];
     HWND window = it->kind == ITEM_WINDOW ? it->transient_window : it->nwin ? it->wins[0] : NULL;
     if (!window || apps_owns_window(it, GetForegroundWindow())) return;
@@ -2656,6 +2680,8 @@ static void spring_open(void)
 static void set_mouse(LPARAM lp)
 {
     from_canvas(GET_X_LPARAM(lp), GET_Y_LPARAM(lp), &d.mouse_u, &d.mouse_v);
+    d.hovering = true;
+    track_icon();
 }
 
 static LRESULT CALLBACK dock_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
@@ -2715,12 +2741,11 @@ static LRESULT CALLBACK dock_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             preview_hide();
         }
         if (d.dragging) drag_update();
-        if (!d.hovering && d.hover_amt <= 0.002f) {
+        if (d.hover_amt <= 0.002f) {
             d.wave_u = d.mouse_u;
             d.wave_vel = 0.f;
         }
-        d.hovering = true;
-        int recent_item = hit_test(d.mouse_u);
+        int recent_item = pointer_slot(false);
         if (!d.dragging && recent_item >= 0 && recent_item < d.count &&
             d.items[recent_item].kind == ITEM_APP)
             project_recent_refresh(&d.items[recent_item], project_recent_source(&d.items[recent_item]));
@@ -2730,7 +2755,7 @@ static LRESULT CALLBACK dock_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             KillTimer(h, TIMER_AUTOHIDE0);
             set_hide_target(0.f);
         }
-        if (!cfg()->zoom_trigger || d.dragging || d.pressed >= 0 || hit_test(d.mouse_u) != d.hot ||
+        if (!cfg()->zoom_trigger || d.dragging || d.pressed >= 0 || recent_item != d.hot ||
             d.hide_amt > 0.f || d.animating) {
             d.dirty = true;
             app_wake();
@@ -2750,10 +2775,10 @@ static LRESULT CALLBACK dock_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             d.wave_vel = 0.f;
         }
         KillTimer(h, TIMER_PREVIEW);
-        d.pressed = hit_test(d.mouse_u);
+        d.pressed = pointer_slot(false);
         press_start(d.pressed);
         if (cfg()->zoom_trigger && d.pressed >= 0) d.zoom_until = GetTickCount64() + 170;
-        int item = hit_slot(d.mouse_u, true);
+        int item = pointer_slot(true);
         if (item >= 0 && !is_launchpad(&d.items[item]) && d.items[item].kind != ITEM_WINDOW &&
             !(cfg()->bin_last && d.items[item].recycle_bin)) {
             d.drag_armed = true;
@@ -2777,7 +2802,7 @@ static LRESULT CALLBACK dock_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             recheck_hover(h);
             return 0;
         }
-        int idx = d.drag_armed && near_press ? d.drag_item : hit_test(d.mouse_u);
+        int idx = d.drag_armed && near_press ? d.drag_item : pointer_slot(false);
         int was = d.dragging ? d.drag_item : d.pressed;
         d.dragging = d.drag_armed = false;
         d.pressed = -1;
@@ -2799,7 +2824,7 @@ static LRESULT CALLBACK dock_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 
     case WM_MBUTTONUP:
         set_mouse(lp);
-        on_click(hit_test(d.mouse_u), true);
+        on_click(pointer_slot(false), true);
         return 0;
 
     case WM_RBUTTONDOWN:
@@ -2810,7 +2835,7 @@ static LRESULT CALLBACK dock_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     case WM_RBUTTONUP:
         preview_cancel_wait();
         set_mouse(lp);
-        show_menu(hit_slot(d.mouse_u, true));
+        show_menu(pointer_slot(true));
         recheck_hover(h);
         return 0;
 
@@ -2821,9 +2846,9 @@ static LRESULT CALLBACK dock_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     case WM_MOUSEWHEEL: {
         POINT pt = { GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
         ScreenToClient(h, &pt);
-        float u, v;
-        from_canvas(pt.x, pt.y, &u, &v);
-        scroll_windows(hit_test(u), GET_WHEEL_DELTA_WPARAM(wp));
+        from_canvas(pt.x, pt.y, &d.mouse_u, &d.mouse_v);
+        track_icon();
+        scroll_windows(pointer_slot(false), GET_WHEEL_DELTA_WPARAM(wp));
         return 0;
     }
 
@@ -2844,7 +2869,7 @@ static LRESULT CALLBACK dock_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     case WM_TIMER:
         KillTimer(h, wp);
         if (wp == TIMER_PREVIEW) {
-            if (d.hovering && d.preview_wait >= 0 && hit_test(d.mouse_u) == d.preview_wait &&
+            if (d.hovering && d.preview_wait >= 0 && pointer_slot(false) == d.preview_wait &&
                 has_windows(d.preview_wait) && !preview_blocked()) {
                 uint64_t left = hover_preview_delay_left(d.preview_due, GetTickCount64());
                 if (left) {
@@ -2855,7 +2880,7 @@ static LRESULT CALLBACK dock_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
                 if (GetCursorPos(&cursor) && WindowFromPoint(cursor) == h && ScreenToClient(h, &cursor)) {
                     float u, v;
                     from_canvas(cursor.x, cursor.y, &u, &v);
-                    if (hit_test(u) == d.preview_wait) open_preview(d.preview_wait);
+                    if (hit_slot(u, false) == d.preview_wait) open_preview(d.preview_wait);
                 }
             }
             preview_cancel_wait();

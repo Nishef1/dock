@@ -37,6 +37,13 @@ int main(void)
     assert(taskbar_autohide_action(false, true, false) == TASKBAR_LEAVE);
     assert(taskbar_autohide_action(false, false, true) == TASKBAR_LEAVE);
     assert(taskbar_autohide_action(false, false, false) == TASKBAR_LEAVE);
+    assert(hover_icon(false, 26.f, 40.f, 52.f, 18.f, 48.f, 80.f));
+    assert(!hover_icon(false, 26.f, 67.f, 52.f, 18.f, 48.f, 80.f));
+    assert(!hover_icon(false, 26.f, 17.f, 52.f, 18.f, 48.f, 80.f));
+    assert(!hover_icon(false, 1.f, 40.f, 52.f, 18.f, 48.f, 80.f));
+    assert(hover_icon(true, 26.f, 90.f, 84.f, 18.f, 80.f, 80.f));
+    assert(hover_icon(true, 1.f, 10.f, 84.f, 18.f, 80.f, 80.f));
+    assert(!hover_icon(true, 26.f, 98.f, 84.f, 18.f, 80.f, 80.f));
     assert(hover_preview_dismiss(true, true, false));
     assert(!hover_preview_dismiss(true, true, true));
     assert(!hover_preview_dismiss(true, false, false));
