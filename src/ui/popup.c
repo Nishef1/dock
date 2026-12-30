@@ -982,16 +982,21 @@ static bool is_mouse(UINT m)
     return (m >= WM_MOUSEFIRST && m <= WM_MOUSELAST) || m == WM_MOUSELEAVE;
 }
 
+static bool margin_over_bar(const Popup *p, POINT pt)
+{
+    const Popup *root = g_stack[0];
+    RECT panel = { p->x + (int)p->ox, p->y + (int)p->oy, p->x + p->cw - (int)p->ox, p->y + p->ch - (int)p->oy };
+    return root->bar && root->bar_hit && !PtInRect(&panel, pt) && root->bar_hit(pt, root->bar_ctx) >= 0;
+}
+
 static void bar_switch(const MSG *m, bool click)
 {
     Popup *root = g_stack[0];
-    if (!root->bar || m->hwnd != root->bar || !root->bar_hit) {
+    if (!root->bar || !root->bar_hit) {
         if (click) popup_cancel_all();
         return;
     }
-    POINT pt = { GET_X_LPARAM(m->lParam), GET_Y_LPARAM(m->lParam) };
-    ClientToScreen(m->hwnd, &pt);
-    int el = root->bar_hit(pt, root->bar_ctx);
+    int el = root->bar_hit(m->pt, root->bar_ctx);
     if (el >= 0 && el != root->bar_current) {
         root->switch_to = el;
         popup_cancel_all();
@@ -1020,6 +1025,8 @@ static void pump(void)
         }
         Popup *top = g_stack[g_depth - 1];
         Popup *tgt = find(m.hwnd);
+        if (tgt && (is_button_down(m.message) || m.message == WM_MOUSEMOVE) && margin_over_bar(tgt, m.pt))
+            tgt = NULL;
         if (is_button_down(m.message)) {
             if (!tgt) {
                 bar_switch(&m, true);
