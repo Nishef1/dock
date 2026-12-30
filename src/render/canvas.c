@@ -697,13 +697,17 @@ bool text_mask(const wchar_t *text, const wchar_t *face, int px_height, int weig
     return text_mask_fit(text, face, px_height, weight, 0, out);
 }
 
-void canvas_mask_hclip(Canvas *c, const Mask *m, int x, int y, int left, int right, Rgba col)
+void canvas_mask_hclip(Canvas *c, const Mask *m, float x, int y, int left, int right,
+                       float fade_left, float fade_right, Rgba col)
 {
     if (!m || !m->a) return;
     if (left < 0) left = 0;
     if (right > c->w) right = c->w;
-    int first = left > x ? left - x : 0;
-    int end = right - x < m->w ? right - x : m->w;
+    int base = (int)floorf(x);
+    float part = x - (float)base;
+    int first = left > base ? left - base : 0;
+    int reach = m->w + (part > 0.f);
+    int end = right - base < reach ? right - base : reach;
     if (first >= end) return;
     for (int j = 0; j < m->h; j++) {
         int py = y + j;
@@ -711,14 +715,19 @@ void canvas_mask_hclip(Canvas *c, const Mask *m, int x, int y, int left, int rig
         uint32_t *row = c->px + (size_t)py * (size_t)c->w;
         const uint8_t *mr = m->a + (size_t)j * (size_t)m->w;
         for (int i = first; i < end; i++) {
-            if (mr[i]) blend_col(&row[x + i], col, (float)mr[i] * (1.f / 255.f));
+            float cover = (i < m->w ? (float)mr[i] * (1.f - part) : 0.f) + (i > 0 ? (float)mr[i - 1] * part : 0.f);
+            if (cover <= 0.f) continue;
+            float px = (float)(base + i) + 0.5f;
+            if (fade_left > 0.f) cover *= fminf(1.f, (px - (float)left) / fade_left);
+            if (fade_right > 0.f) cover *= fminf(1.f, ((float)right - px) / fade_right);
+            blend_col(&row[base + i], col, cover * (1.f / 255.f));
         }
     }
 }
 
 void canvas_mask(Canvas *c, const Mask *m, int x, int y, Rgba col)
 {
-    canvas_mask_hclip(c, m, x, y, 0, c->w, col);
+    canvas_mask_hclip(c, m, (float)x, y, 0, c->w, 0.f, 0.f, col);
 }
 
 static float mask_at(const Mask *m, int x, int y)

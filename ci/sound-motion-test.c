@@ -84,6 +84,9 @@ int main(void)
     for (int i = 0; i <= 420; i++) crest = fmaxf(crest, motion_spring_at(i / 1000.f, MOTION_MENU_FREQUENCY, MOTION_MENU_DAMPING));
     assert(motion_spring_at(0.f, MOTION_MENU_FREQUENCY, MOTION_MENU_DAMPING) == 0.f && crest > 1.01f && crest < 1.02f);
     assert(fabsf(motion_spring_at(MOTION_MENU_SECONDS, MOTION_MENU_FREQUENCY, MOTION_MENU_DAMPING) - 1.f) < 0.01f);
+    assert(motion_glide(0.f, 0.2f) == 0.f && motion_glide(1.f, 0.2f) == 1.f);
+    assert(fabsf(motion_glide(0.5f, 0.2f) - 0.5f) < 0.0001f && motion_glide(0.05f, 0.2f) < 0.05f);
+    for (int i = 1; i <= 100; i++) assert(motion_glide(i / 100.f, 0.2f) >= motion_glide((i - 1) / 100.f, 0.2f));
     assert(motion_menu_close(0.f) == 0.f && motion_menu_close(1.f) == 1.f);
     for (int i = 1; i <= 100; i++) assert(motion_menu_close(i / 100.f) >= motion_menu_close((i - 1) / 100.f));
     assert(motion_slice(10.f, 300.f, 500.f, 40.f) == 10.f);

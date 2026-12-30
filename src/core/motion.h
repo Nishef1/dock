@@ -88,6 +88,16 @@ static inline bool motion_elastic_settle(MotionElastic *elastic, float dt)
     return motion_spring(&elastic->raw, &elastic->velocity, 0.f, dt, 20.f, 1.f, 0.5f);
 }
 
+static inline float motion_glide(float progress, float ramp)
+{
+    float peak = 1.f / (1.f - ramp);
+    if (progress <= 0.f) return 0.f;
+    if (progress >= 1.f) return 1.f;
+    if (progress < ramp) return peak * progress * progress / (2.f * ramp);
+    if (progress > 1.f - ramp) return 1.f - peak * (1.f - progress) * (1.f - progress) / (2.f * ramp);
+    return peak * (progress - ramp * 0.5f);
+}
+
 static inline float motion_panel_elastic(float time)
 {
     if (time <= 0.f) return 0.f;
