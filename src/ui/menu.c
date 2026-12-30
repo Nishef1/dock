@@ -153,9 +153,9 @@ static void read_menu(MenuCtx *m)
 static void measure(MenuCtx *m, Popup *p)
 {
     float s = (float)win_dpi(NULL) / 96.f;
-    m->row_h = 27.f;
-    m->sep_h = 9.f;
-    m->pad = 6.f;
+    m->row_h = UI_ROW;
+    m->sep_h = UI_GAP;
+    m->pad = UI_GAP_TIGHT;
     int px = (int)lroundf(13.f * s);
     float wmax = 0.f, kmax = 0.f;
     float y = m->pad;
@@ -170,7 +170,7 @@ static void measure(MenuCtx *m, Popup *p)
         float k = it->sub ? 14.f : (it->key[0] ? ui_text_w(it->key, px, FW_NORMAL) / s : 0.f);
         if (k > kmax) kmax = k;
     }
-    p->w = fminf(m->o->max_width > 0.f ? m->o->max_width : 460.f, fmaxf(180.f, 10.f + 22.f + wmax + (kmax > 0.f ? kmax + 34.f : 16.f) + 12.f));
+    p->w = fminf(m->o->max_width > 0.f ? m->o->max_width : 460.f, fmaxf(180.f, 2.f * UI_GAP_TIGHT + 22.f + wmax + (kmax > 0.f ? kmax + 34.f : 16.f) + 12.f));
     m->content = y - m->pad;
     MONITORINFO mon = {0};
     mon.cbSize = sizeof mon;
@@ -200,7 +200,7 @@ static void draw_menu(Popup *p, Ui *u)
     MenuCtx *m = (MenuCtx *)p->ctx;
     const MenuOpts *o = m->o;
     float s = u->s;
-    float x = p->ox + 6.f * s, w = p->w * s - 12.f * s;
+    float x = p->ox + UI_GAP_TIGHT * s, w = (p->w - 2.f * UI_GAP_TIGHT) * s;
     float viewport = p->h - 2.f * m->pad;
     float limit = menu_scroll_limit(viewport, m->content);
     if (u->wheel) {
@@ -294,13 +294,13 @@ static void draw_menu(Popup *p, Ui *u)
             m->windows_options_logged = true;
         }
         if (it->sep) {
-            ui_separator(u, x + 6.f * s, y + m->sep_h * s * 0.5f, w - 12.f * s);
+            ui_separator(u, x + UI_GAP * s, y + m->sep_h * s * 0.5f, w - 2.f * UI_GAP * s);
             continue;
         }
         float h = m->row_h * s;
         if (!o->target && i == 0 && it->disabled && !it->id) {
-            ui_draw_text(u->c, it->text, x + 13.f * s, y + h * 0.5f, (int)lroundf(12.f * s),
-                         FW_SEMIBOLD, u->th.text2, UI_LEFT, w - 22.f * s);
+            ui_draw_text(u->c, it->text, x + UI_GAP * s, y + h * 0.5f, (int)lroundf(12.f * s),
+                         FW_SEMIBOLD, u->th.text2, UI_LEFT, w - 2.f * UI_GAP * s);
             continue;
         }
         bool inside = ui_inside(u, x, y, w, h);
@@ -349,7 +349,7 @@ static int run(HMENU menu, const MenuOpts *o, Popup *parent, const RECT *keep, R
     p.ctx = m;
     p.anchor = anchor;
     p.place = place;
-    p.radius = 13.f;
+    p.radius = UI_RADIUS_MENU;
     p.menu_surface = true;
     p.first_glass = o->first_glass || o->bar != NULL;
     p.menubar_surface = o->menubar_surface || o->bar != NULL;
@@ -428,7 +428,7 @@ static bool confirm_button(Ui *u, int id, float x, float y, float width, const w
     Rgba fill = u->active == id ? u->th.pressed : inside ? u->th.hover : u->th.tile;
     Rgba ink = id == 2 ? (u->th.dark ? (Rgba){1.f, 0.50f, 0.48f, 1.f}
                                     : (Rgba){0.67f, 0.10f, 0.13f, 1.f}) : u->th.text;
-    canvas_rrect(u->c, x, y, width, h, 9.f*s, fill, selected ? u->th.select : u->th.sep,
+    canvas_rrect(u->c, x, y, width, h, UI_RADIUS_CONTROL*s, fill, selected ? u->th.select : u->th.sep,
                  (selected ? 1.5f : 0.75f)*s);
     ui_draw_text(u->c, text, x + width*0.5f, y + h*0.5f, (int)lroundf(13.f*s),
                  FW_SEMIBOLD, ink, UI_CENTER, width - 18.f*s);
@@ -440,18 +440,18 @@ static void draw_confirmation(Popup *p, Ui *u)
     ConfirmView *v = p->ctx;
     float s = u->s, x = p->ox, y = p->oy, w = p->w*s, mx = x + w*0.5f;
     Rgba neutral = u->th.tile_on;
-    canvas_rrect(u->c, mx - 21.f*s, y + 17.f*s, 42.f*s, 42.f*s, 13.f*s, neutral, u->th.sep, s);
+    canvas_rrect(u->c, mx - 21.f*s, y + 17.f*s, 42.f*s, 42.f*s, UI_RADIUS_CARD*s, neutral, u->th.sep, s);
     ui_draw_glyph(u->c, v->glyph, mx, y + 38.f*s, (int)lroundf(23.f*s), u->th.text);
     ui_draw_text(u->c, v->title, mx, y + 81.f*s, (int)lroundf(16.f*s),
-                 FW_SEMIBOLD, u->th.text, UI_CENTER, w - 30.f*s);
+                 FW_SEMIBOLD, u->th.text, UI_CENTER, w - 2.f*UI_INSET_TEXT*s);
     ui_draw_text(u->c, v->detail, mx, y + 106.f*s, (int)lroundf(13.f*s),
-                 FW_NORMAL, u->th.text2, UI_CENTER, w - 30.f*s);
+                 FW_NORMAL, u->th.text2, UI_CENTER, w - 2.f*UI_INSET_TEXT*s);
     if (u->key == VK_TAB) v->selected = 3 - v->selected;
     if (u->key == VK_LEFT) v->selected = 1;
     if (u->key == VK_RIGHT) v->selected = 2;
-    float width = (w - 46.f*s)*0.5f, row = y + 131.f*s;
-    if (confirm_button(u, 1, x + 18.f*s, row, width, L"Cancel", v->selected == 1)) p->result = 1;
-    if (confirm_button(u, 2, x + 28.f*s + width, row, width, v->action, v->selected == 2)) p->result = 2;
+    float width = (w - 2.f*UI_INSET_TEXT*s - UI_GAP*s)*0.5f, row = y + 131.f*s;
+    if (confirm_button(u, 1, x + UI_INSET_TEXT*s, row, width, L"Cancel", v->selected == 1)) p->result = 1;
+    if (confirm_button(u, 2, x + (UI_INSET_TEXT + UI_GAP)*s + width, row, width, v->action, v->selected == 2)) p->result = 2;
     if (u->key == VK_RETURN || u->key == VK_SPACE) p->result = v->selected;
     if (p->result) p->done = true;
 }
@@ -467,7 +467,7 @@ bool menu_confirm(HWND owner, Popup *parent, const wchar_t *glyph, const wchar_t
     }
     ConfirmView view = {glyph, title, detail, action, 1};
     Popup p = {.draw = draw_confirmation, .ctx = &view, .anchor = anchor, .place = POP_CENTER,
-               .w = 348.f, .h = 183.f, .radius = 18.f, .first_glass = true, .parent = parent};
+               .w = 348.f, .h = 181.f, .radius = UI_RADIUS_PANEL, .first_glass = true, .parent = parent};
     if (parent) p.keep = (RECT){parent->x, parent->y, parent->x + parent->cw, parent->y + parent->ch};
     return popup_run(&p) == 2;
 }
@@ -482,10 +482,10 @@ static void draw_shutdown_timer(Popup *p, Ui *u)
 {
     TimerView *v = p->ctx;
     float s = u->s, x = p->ox, y = p->oy, w = p->w*s, mx = x + w*0.5f;
-    canvas_rrect(u->c, mx - 21.f*s, y + 17.f*s, 42.f*s, 42.f*s, 13.f*s, u->th.tile_on, u->th.sep, s);
+    canvas_rrect(u->c, mx - 21.f*s, y + 17.f*s, 42.f*s, 42.f*s, UI_RADIUS_CARD*s, u->th.tile_on, u->th.sep, s);
     ui_draw_glyph(u->c, GL_CLOCK, mx, y + 38.f*s, (int)lroundf(23.f*s), u->th.text);
     ui_draw_text(u->c, L"Shut down in", mx, y + 81.f*s, (int)lroundf(16.f*s),
-                 FW_SEMIBOLD, u->th.text, UI_CENTER, w - 30.f*s);
+                 FW_SEMIBOLD, u->th.text, UI_CENTER, w - 2.f*UI_INSET_TEXT*s);
     for (int i = 0; i < u->nchars; ++i) {
         wchar_t ch = u->chars[i];
         if (ch >= L'0' && ch <= L'9' && v->n < 4) v->buf[v->n++] = ch;
@@ -493,21 +493,21 @@ static void draw_shutdown_timer(Popup *p, Ui *u)
     u->nchars = 0;
     if (u->key == VK_BACK && v->n) --v->n;
     v->buf[v->n] = 0;
-    canvas_rrect(u->c, x + 46.f*s, y + 96.f*s, w - 92.f*s, 40.f*s, 10.f*s, u->th.tile, u->th.sep, s);
+    canvas_rrect(u->c, x + 46.f*s, y + 96.f*s, w - 92.f*s, 40.f*s, UI_RADIUS_CONTROL*s, u->th.tile, u->th.sep, s);
     wchar_t shown[12];
     swprintf(shown, ARRAYSIZE(shown), v->n ? L"%ls minutes" : L"0 minutes", v->buf);
     ui_draw_text(u->c, shown, mx, y + 116.f*s, (int)lroundf(15.f*s), FW_SEMIBOLD, u->th.text, UI_CENTER, w - 100.f*s);
     ui_draw_text(u->c, L"Type the minutes from 1 to 1440.", mx, y + 150.f*s,
-                 (int)lroundf(12.f*s), FW_NORMAL, u->th.text2, UI_CENTER, w - 30.f*s);
+                 (int)lroundf(12.f*s), FW_NORMAL, u->th.text2, UI_CENTER, w - 2.f*UI_INSET_TEXT*s);
     if (u->key == VK_TAB) v->selected = 3 - v->selected;
     if (u->key == VK_LEFT) v->selected = 1;
     if (u->key == VK_RIGHT) v->selected = 2;
-    float width = (w - 46.f*s)*0.5f, row = y + 168.f*s;
-    if (confirm_button(u, 1, x + 18.f*s, row, width, L"Cancel", v->selected == 1)) {
+    float width = (w - 2.f*UI_INSET_TEXT*s - UI_GAP*s)*0.5f, row = y + 168.f*s;
+    if (confirm_button(u, 1, x + UI_INSET_TEXT*s, row, width, L"Cancel", v->selected == 1)) {
         p->result = 0;
         p->done = true;
     }
-    if (confirm_button(u, 2, x + 28.f*s + width, row, width, L"Schedule", v->selected == 2)) {
+    if (confirm_button(u, 2, x + (UI_INSET_TEXT + UI_GAP)*s + width, row, width, L"Schedule", v->selected == 2)) {
         p->result = 1;
         p->done = true;
     }
@@ -525,7 +525,7 @@ int menu_shutdown_minutes(Popup *parent, int def_minutes)
     GetCursorPos(&pt);
     RECT anchor = (RECT){pt.x, pt.y, pt.x + 1, pt.y + 1};
     Popup p = {.draw = draw_shutdown_timer, .ctx = &view, .anchor = anchor, .place = POP_CENTER,
-               .w = 348.f, .h = 212.f, .radius = 18.f, .first_glass = true, .parent = parent};
+               .w = 348.f, .h = 218.f, .radius = UI_RADIUS_PANEL, .first_glass = true, .parent = parent};
     if (parent) p.keep = (RECT){parent->x, parent->y, parent->x + parent->cw, parent->y + parent->ch};
     if (popup_run(&p) != 1 || !view.n) return 0;
     int minutes = _wtoi(view.buf);

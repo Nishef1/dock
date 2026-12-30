@@ -234,7 +234,7 @@ void preview_hide(void)
 
 static void layout(void)
 {
-    float s = P.s, pad = 10.f * s, gap = 8.f * s, title = 26.f * s;
+    float s = P.s, pad = UI_GAP * s, gap = UI_GAP * s, title = 26.f * s;
     float maxw = 220.f * s, maxh = 136.f * s;
     bool column = P.place == POP_RIGHT || P.place == POP_LEFT;
     float cx = pad, cy = pad, extent = 0.f;
@@ -247,7 +247,7 @@ static void layout(void)
         float tw = maxw, th = maxw / aspect;
         if (th > maxh) { th = maxh; tw = maxh * aspect; }
         tw = fmaxf(tw, 120.f * s);
-        b->w = roundf(tw + 12.f * s);
+        b->w = roundf(tw + 2.f * UI_GAP * s);
         b->h = roundf(title + th + 8.f * s);
         if (column) {
             b->x = cx;
@@ -292,9 +292,9 @@ static void layout(void)
         Box *b = &P.box[i];
         b->x += P.ox;
         b->y += P.oy;
-        b->dest.left = (LONG)(b->x + 6.f * s);
+        b->dest.left = (LONG)(b->x + UI_GAP * s);
         b->dest.top = (LONG)(b->y + title);
-        b->dest.right = (LONG)(b->x + b->w - 6.f * s);
+        b->dest.right = (LONG)(b->x + b->w - UI_GAP * s);
         b->dest.bottom = (LONG)(b->y + b->h - 8.f * s);
     }
     RECT body = { bx, by, bx + bw, by + bh };
@@ -324,21 +324,21 @@ static void render(void)
     float s = P.s;
     UiTheme th;
     ui_theme(&th, app.dark);
-    ui_panel(c, &P.glass, P.x, P.y, P.ox, P.oy, P.bw, P.bh, 14.f * s, s);
+    ui_panel(c, &P.glass, P.x, P.y, P.ox, P.oy, P.bw, P.bh, UI_RADIUS_TRAY * s, s);
     int px = (int)roundf(12.5f * s);
     for (int i = 0; i < P.n; i++) {
         Box *b = &P.box[i];
         bool hot = i == P.hot;
         if (hot) {
             Rgba col = P.pressed == i ? th.pressed : th.hover;
-            canvas_rrect(c, b->x, b->y, b->w, b->h, 9.f * s, col, col, 0.f);
+            canvas_rrect(c, b->x, b->y, b->w, b->h, UI_RADIUS_CONTROL * s, col, col, 0.f);
         }
         wchar_t title[160] = L"";
         GetWindowTextW(b->win, title, 160);
         if (!title[0]) wcscpy(title, L"Window");
         float close_w = hot ? 26.f * s : 0.f;
-        ui_draw_text(c, title, b->x + 9.f * s, b->y + 13.f * s, px, FW_MEDIUM, th.text, UI_LEFT,
-                     b->w - 18.f * s - close_w);
+        ui_draw_text(c, title, b->x + UI_GAP * s, b->y + 13.f * s, px, FW_MEDIUM, th.text, UI_LEFT,
+                     b->w - 2.f * UI_GAP * s - close_w);
         if (hot) {
             float r = 10.f * s, cx = b->x + b->w - 15.f * s, cy = b->y + 13.f * s;
             if (P.hot_close) {
@@ -351,7 +351,7 @@ static void render(void)
         if (!b->thumb) {
             Rgba ph = th.tile;
             canvas_rrect(c, (float)b->dest.left, (float)b->dest.top, (float)(b->dest.right - b->dest.left),
-                         (float)(b->dest.bottom - b->dest.top), 6.f * s, ph, ph, 0.f);
+                         (float)(b->dest.bottom - b->dest.top), UI_GAP_TIGHT * s, ph, ph, 0.f);
         }
     }
     canvas_present(c, P.hwnd, P.x, P.y);

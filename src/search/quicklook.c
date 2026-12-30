@@ -144,7 +144,7 @@ static void draw(Popup *p, Ui *u)
     if (direction && look->step && look->step(direction, look->path, look->name)) load(p, u->s);
     float s = u->s, x = p->ox + LOOK_PAD * s, top = p->oy + LOOK_HEADER * s;
     float w = (p->w - 2.f * LOOK_PAD) * s, h = (p->h - LOOK_HEADER - LOOK_PAD) * s;
-    if (ui_round_button(u, 760, p->ox + 26.f * s, p->oy + 23.f * s, 11.f * s, GL_CLOSE, false, true) ||
+    if (ui_round_button(u, 760, p->ox + (UI_INSET_TEXT + 11.f) * s, p->oy + 23.f * s, 11.f * s, GL_CLOSE, false, true) ||
         u->key == VK_SPACE || u->key == VK_RETURN || (u->key == 'Y' && u->key_control)) p->done = true;
     ui_draw_text(u->c, look->name, p->ox + p->w * s * 0.5f, p->oy + 23.f * s, (int)lroundf(13.f * s), 600,
                  u->th.text, UI_CENTER, (p->w - 90.f) * s);
@@ -171,7 +171,7 @@ void quicklook_run(const RECT *anchor, const wchar_t *path, const wchar_t *name,
     p.ctx = &look;
     p.place = POP_CENTER;
     p.anchor = *anchor;
-    p.radius = 22.f;
+    p.radius = UI_RADIUS_PANEL;
     p.first_glass = true;
     load(&p, (float)win_dpi(NULL) / 96.f);
     popup_run(&p);

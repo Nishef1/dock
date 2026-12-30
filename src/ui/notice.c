@@ -723,18 +723,18 @@ static void center_row(Popup *p, Ui *u, NoticeEntry *e, int row, float x, float 
     UiMotion motion = ui_control_motion(u, id, over, over && u->active == id && u->down);
     Rgba fill = fresh ? u->th.accent : u->th.hover;
     if (fresh) fill.a *= .13f;
-    canvas_rrect(u->c, x, y, w, h, 12.f*s, fill, u->th.sep, .6f*s);
+    canvas_rrect(u->c, x, y, w, h, UI_RADIUS_CARD*s, fill, u->th.sep, .6f*s);
     Rgba lit = u->th.hover;
     lit.a *= motion.hover + motion.press;
-    canvas_rrect(u->c, x, y, w, h, 12.f*s, lit, lit, 0.f);
-    draw_entry_icon(u->c, &u->th, e, GL_BELL, x+11.f*s, y+(h-36.f*s)*.5f, 36.f*s);
+    canvas_rrect(u->c, x, y, w, h, UI_RADIUS_CARD*s, lit, lit, 0.f);
+    draw_entry_icon(u->c, &u->th, e, GL_BELL, x+UI_PAD_CARD*s, y+(h-36.f*s)*.5f, 36.f*s);
 
     bool over_close = over && ui_inside(u, close_x-12.f*s, close_y-12.f*s, 24.f*s, 24.f*s);
     bool remove = over && ui_round_button(u, 200 + row, close_x, close_y, 9.f*s, GL_CLOSE, false, true);
     wchar_t age[24];
     entry_age(e, age, ARRAYSIZE(age));
     int small_px = (int)lroundf(11.f*s);
-    float tx = x+58.f*s, right = x+w-12.f*s;
+    float tx = x+(UI_PAD_CARD+36.f+UI_PAD_CARD)*s, right = x+w-UI_PAD_CARD*s;
     float edge = over ? close_x-14.f*s : age[0] ? right-ui_text_w(age, small_px, FW_NORMAL)-8.f*s : right;
     if (!over) ui_draw_text(u->c, age, right, y+15.f*s, small_px, FW_NORMAL, u->th.text2, UI_RIGHT, 0.f);
     ui_draw_text(u->c, e->source, tx, y+15.f*s, small_px, FW_MEDIUM, u->th.text2, UI_LEFT, edge-tx);
@@ -772,16 +772,16 @@ static void center_draw(Popup *p, Ui *u)
 
     float head = oy+26.f*s;
     int title_px = (int)lroundf(17.f*s), small_px = (int)lroundf(12.f*s);
-    ui_draw_text(u->c, L"Notifications", ox+18.f*s, head, title_px, FW_SEMIBOLD, u->th.text, UI_LEFT, 0.f);
+    ui_draw_text(u->c, L"Notifications", ox+UI_INSET_TEXT*s, head, title_px, FW_SEMIBOLD, u->th.text, UI_LEFT, 0.f);
     if (fresh) {
         wchar_t label[24];
         swprintf(label, ARRAYSIZE(label), L"%u new", fresh);
-        float tag_x = ox+28.f*s+ui_text_w(L"Notifications", title_px, FW_SEMIBOLD);
+        float tag_x = ox+(UI_INSET_TEXT+UI_GAP)*s+ui_text_w(L"Notifications", title_px, FW_SEMIBOLD);
         float tag_w = ui_text_w(label, small_px, FW_SEMIBOLD)+16.f*s;
         canvas_rrect(u->c, tag_x, head-10.f*s, tag_w, 20.f*s, 10.f*s, u->th.accent, u->th.accent, 0.f);
         ui_draw_text(u->c, label, tag_x+tag_w*.5f, head, small_px, FW_SEMIBOLD, u->th.on_accent, UI_CENTER, 0.f);
     }
-    bool clear = total && ui_link(u, 1, ox+width-10.f*s, head, L"Clear all", small_px, UI_RIGHT);
+    bool clear = total && ui_link(u, 1, ox+width-UI_INSET_ROW*s, head, L"Clear all", small_px, UI_RIGHT);
 
     if (!total) {
         float middle = oy+(p->h*.5f-4.f)*s;
@@ -793,11 +793,11 @@ static void center_draw(Popup *p, Ui *u)
     }
     for (int row = 0; row < visible && (unsigned)(row+view->first) < total; row++) {
         unsigned before = local_count + windows.count;
-        center_row(p, u, entries[row+view->first], row, ox+12.f*s, oy+52.f*s+(float)row*row_h, width-24.f*s, row_h-7.f*s);
+        center_row(p, u, entries[row+view->first], row, ox+UI_INSET_CARD*s, oy+52.f*s+(float)row*row_h, width-2.f*UI_INSET_CARD*s, row_h-UI_GAP*s);
         if (local_count + windows.count != before) break;
     }
     if (max_first) {
-        float track = (float)visible * row_h - 7.f*s;
+        float track = (float)visible * row_h - UI_GAP*s;
         float thumb = fmaxf(16.f*s, track * (float)visible / (float)total);
         float y = oy+52.f*s+(track-thumb)*(float)view->first/(float)max_first;
         canvas_rrect(u->c, ox+width-7.f*s, y, 3.f*s, thumb, 1.5f*s, u->th.text3, u->th.text3, 0.f);
@@ -874,7 +874,7 @@ void notice_center(RECT anchor, bool open_native_if_disconnected)
         open_windows_notifications();
         return;
     }
-    p.radius = 18.f;
+    p.radius = UI_RADIUS_PANEL;
     p.first_glass = true;
     p.menubar_surface = true;
     if (!popup_open(&p)) {
@@ -960,13 +960,13 @@ static void paint(NoticeCard *card)
         RECT rc = {card->x, card->y, card->x+c->w, card->y+c->h};
         glass_capture_reduced(&g, rc, (int)roundf(30.f*s), exclude, n, 2);
     }
-    ui_panel(c, &g, card->x, card->y, p, p, w, h, 18.f*s, s);
+    ui_panel(c, &g, card->x, card->y, p, p, w, h, UI_RADIUS_PANEL*s, s);
     glass_free(&g);
     const NoticeEntry *e = &card->entry;
-    float tx = p + 64.f*s, right = p+w-15.f*s, icon = 40.f*s;
+    float tx = p + (UI_INSET_TEXT+40.f+UI_PAD_CARD)*s, right = p+w-UI_INSET_TEXT*s, icon = 40.f*s;
     float cx = p+w-20.f*s, cy = p+18.f*s;
     draw_entry_icon(c, &t, e, card->drive ? GL_DISK : card->from_app ? GL_BELL : GL_ENVELOPE,
-                    p+13.f*s, p+18.5f*s, icon);
+                    p+UI_INSET_TEXT*s, p+18.5f*s, icon);
     int small_px = (int)roundf(11.f*s);
     ui_draw_text(c, e->source, tx, p+18.f*s, small_px, FW_MEDIUM, t.text2, UI_LEFT, cx-16.f*s-tx);
     ui_draw_text(c, e->title, tx, p+(e->body[0] ? 37.f : 45.f)*s, (int)roundf(14.f*s), FW_SEMIBOLD, t.text, UI_LEFT, right-tx);
@@ -977,8 +977,8 @@ static void paint(NoticeCard *card)
     } else ui_draw_text(c, L"now", right, p+18.f*s, small_px, FW_NORMAL, t.text2, UI_RIGHT, 0.f);
     card->close = (RECT){(LONG)(cx-14.f*s),(LONG)(cy-14.f*s),(LONG)(cx+14.f*s),(LONG)(cy+14.f*s)};
     if (card->drive) {
-        float ay = p+71.f*s, aw = 67.f*s, ah = 23.f*s;
-        canvas_rrect(c, tx, ay, aw, ah, 7.f*s, t.tile_on, t.sep, fmaxf(1.f, 0.6f*s));
+        float ay = p+71.f*s, aw = 67.f*s, ah = 24.f*s;
+        canvas_rrect(c, tx, ay, aw, ah, UI_RADIUS_CONTROL*s, t.tile_on, t.sep, fmaxf(1.f, 0.6f*s));
         ui_draw_text(c, L"Open", tx+aw*.5f, ay+ah*.5f, (int)roundf(11.f*s), FW_SEMIBOLD, t.text, UI_CENTER, 0);
         card->open = (RECT){(LONG)tx,(LONG)ay,(LONG)(tx+aw),(LONG)(ay+ah)};
     }

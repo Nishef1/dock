@@ -189,8 +189,8 @@ void ui_card(Ui *u, float x, float y, float w, float h)
 {
     float s = u->s;
     Rgba fill = u->th.dark ? rgba(0.15f, 0.18f, 0.24f, 0.69f) : rgba(1.f, 1.f, 1.f, 0.68f);
-    if (!u->th.dark) canvas_rrect_shadow(u->c, x, y, w, h, 14.f * s, 4.f * s, s, 0.10f);
-    canvas_rrect(u->c, x, y, w, h, 14.f * s, fill, u->th.sep, fmaxf(1.f, 0.75f * s));
+    if (!u->th.dark) canvas_rrect_shadow(u->c, x, y, w, h, UI_RADIUS_CARD * s, 4.f * s, s, 0.10f);
+    canvas_rrect(u->c, x, y, w, h, UI_RADIUS_CARD * s, fill, u->th.sep, fmaxf(1.f, 0.75f * s));
 }
 
 void ui_panel(Canvas *c, const Glass *g, int ox, int oy, float x, float y, float w, float h,
@@ -213,17 +213,17 @@ static bool clicked(Ui *u, int id, bool inside)
     return false;
 }
 
-static bool row(Ui *u, int id, float x, float y, float w, float h, const wchar_t *glyph, const wchar_t *country,
+static bool row(Ui *u, int id, float x, float y, float w, float h, float lead, const wchar_t *glyph, const wchar_t *country,
                 const wchar_t *text, const wchar_t *right, bool checked, bool enabled, bool selected)
 {
     float s = u->s;
     bool inside = ui_inside(u, x, y, w, h);
     bool hi = enabled && (selected || inside);
-    if (hi) canvas_rrect(u->c, x, y, w, h, 8.f * s, u->th.select, u->th.select, 0.f);
+    if (hi) canvas_rrect(u->c, x, y, w, h, UI_RADIUS_CONTROL * s, u->th.select, u->th.select, 0.f);
     Rgba col = !enabled ? u->th.text3 : hi ? u->th.on_select : u->th.text;
     Rgba col2 = !enabled ? u->th.text3 : hi ? u->th.on_select : u->th.text2;
     int px = (int)lroundf(13.f * s);
-    float cy = y + h * 0.5f, tx = x + 22.f * s;
+    float cy = y + h * 0.5f, tx = x + lead * s;
     if (checked) ui_draw_glyph(u->c, GL_CHECK, x + 11.f * s, cy, (int)lroundf(11.f * s), col);
     if (glyph) {
         ui_draw_glyph(u->c, glyph, tx + 7.f * s, cy, (int)lroundf(14.f * s), col);
@@ -246,16 +246,21 @@ static bool row(Ui *u, int id, float x, float y, float w, float h, const wchar_t
     return enabled && clicked(u, id, inside);
 }
 
+bool ui_text_row(Ui *u, int id, float x, float y, float w, float h, const wchar_t *text)
+{
+    return row(u, id, x, y, w, h, UI_GAP, NULL, NULL, text, NULL, false, true, false);
+}
+
 bool ui_row(Ui *u, int id, float x, float y, float w, float h, const wchar_t *glyph,
             const wchar_t *text, const wchar_t *right, bool checked, bool enabled, bool selected)
 {
-    return row(u, id, x, y, w, h, glyph, NULL, text, right, checked, enabled, selected);
+    return row(u, id, x, y, w, h, 22.f, glyph, NULL, text, right, checked, enabled, selected);
 }
 
 bool ui_flag_row(Ui *u, int id, float x, float y, float w, float h, const wchar_t *country,
                  const wchar_t *text, const wchar_t *right, bool checked)
 {
-    return row(u, id, x, y, w, h, NULL, country, text, right, checked, true, false);
+    return row(u, id, x, y, w, h, 22.f, NULL, country, text, right, checked, true, false);
 }
 
 static UiMotion *motion_slot(Ui *u, int id, LONGLONG now, bool *created)
@@ -353,7 +358,7 @@ bool ui_plain_button(Ui *u, int id, float cx, float cy, float r, const wchar_t *
 int ui_toggle_tile(Ui *u, int id, float x, float y, float w, float h, const wchar_t *glyph,
                    const wchar_t *title, const wchar_t *status, bool on, bool enabled, bool detail)
 {
-    float s = u->s, r = 14.f * s;
+    float s = u->s, r = UI_RADIUS_CARD * s;
     bool inside = ui_inside(u, x, y, w, h);
     Rgba bg = u->th.tile;
     UiMotion motion = ui_control_motion(u, id * 4 + 2, inside && enabled,
@@ -465,7 +470,7 @@ bool ui_text_field(Ui *u, int id, float x, float y, float w, float h, wchar_t *b
         u->caret = ui_caret_phase();
     }
     Rgba bg = u->th.field;
-    canvas_rrect(u->c, x, y, w, h, fminf(h * 0.5f, 11.f * s), bg, focused ? u->th.accent : u->th.sep,
+    canvas_rrect(u->c, x, y, w, h, fminf(h * 0.5f, UI_RADIUS_CONTROL * s), bg, focused ? u->th.accent : u->th.sep,
                  focused ? fmaxf(1.f, 1.5f * s) : fmaxf(1.f, 0.75f * s));
     float tx = x + 9.f * s, cy = y + h * 0.5f;
     if (glyph) {
@@ -512,10 +517,10 @@ bool ui_hit(Ui *u, int id, float x, float y, float w, float h)
 bool ui_link(Ui *u, int id, float x, float cy, const wchar_t *text, int px, int align)
 {
     float s = u->s;
-    float w = ui_text_w(text, px, FW_MEDIUM) + 14.f * s, h = (float)px + 10.f * s;
+    float w = ui_text_w(text, px, FW_MEDIUM) + 2.f * UI_GAP * s, h = (float)px + 10.f * s;
     float bx = align == UI_RIGHT ? x - w : align == UI_CENTER ? x - w * 0.5f : x;
     bool inside = ui_inside(u, bx, cy - h * 0.5f, w, h);
-    if (inside) canvas_rrect(u->c, bx, cy - h * 0.5f, w, h, 6.f * s, u->th.hover, u->th.hover, 0.f);
+    if (inside) canvas_rrect(u->c, bx, cy - h * 0.5f, w, h, UI_RADIUS_CONTROL * s, u->th.hover, u->th.hover, 0.f);
     ui_draw_text(u->c, text, bx + w * 0.5f, cy, px, FW_MEDIUM, inside ? u->th.text : u->th.text2, UI_CENTER, 0.f);
     return clicked(u, id, inside);
 }

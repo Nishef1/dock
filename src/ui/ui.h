@@ -162,6 +162,18 @@ static inline bool ui_inside(Ui *u, float x, float y, float w, float h)
     return hover_test(&u->steady, u->mx, u->my, x, y, x + w, y + h);
 }
 
+#define UI_GAP_TIGHT 4.f
+#define UI_GAP 8.f
+#define UI_ROW 28.f
+#define UI_INSET_ROW 8.f
+#define UI_INSET_CARD 12.f
+#define UI_INSET_TEXT 16.f
+#define UI_PAD_CARD 12.f
+#define UI_RADIUS_CONTROL 8.f
+#define UI_RADIUS_CARD 12.f
+#define UI_RADIUS_MENU (UI_RADIUS_CONTROL + UI_GAP_TIGHT)
+#define UI_RADIUS_TRAY (UI_RADIUS_CONTROL + UI_GAP)
+#define UI_RADIUS_PANEL (UI_RADIUS_CARD + UI_INSET_CARD)
 #define UI_CARET_MS 530u
 
 float ui_elapsed(LARGE_INTEGER *last);
@@ -173,6 +185,7 @@ static inline unsigned ui_caret_phase(void)
 
 bool ui_row(Ui *u, int id, float x, float y, float w, float h, const wchar_t *glyph,
             const wchar_t *text, const wchar_t *right, bool checked, bool enabled, bool selected);
+bool ui_text_row(Ui *u, int id, float x, float y, float w, float h, const wchar_t *text);
 bool ui_flag_row(Ui *u, int id, float x, float y, float w, float h, const wchar_t *country,
                  const wchar_t *text, const wchar_t *right, bool checked);
 UiMotion ui_control_motion(Ui *u, int id, bool hover, bool press);

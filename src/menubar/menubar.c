@@ -1608,9 +1608,9 @@ static void fly_present(void)
     UiTheme theme;
     ui_theme(&theme, app.dark);
     canvas_clear(c);
-    canvas_rrect_shadow(c, margin, margin, tile, tile, 10.f*s, 9.f*s, 3.f*s, 0.4f);
+    canvas_rrect_shadow(c, margin, margin, tile, tile, UI_RADIUS_CONTROL*s, 9.f*s, 3.f*s, 0.4f);
     Rgba fill = app.dark ? (Rgba){0.22f, 0.22f, 0.24f, 0.95f} : (Rgba){0.99f, 0.99f, 1.f, 0.96f};
-    canvas_rrect(c, margin, margin, tile, tile, 10.f*s, fill, theme.sep, 1.f*s);
+    canvas_rrect(c, margin, margin, tile, tile, UI_RADIUS_CONTROL*s, fill, theme.sep, 1.f*s);
     draw_tray_icon(c, item, side*0.5f, side*0.5f, b.fly_size, s, app.dark, theme.text);
     canvas_present_alpha(c, b.fly_hwnd, (int)lroundf(b.fly_x - side*0.5f), (int)lroundf(b.fly_y - side*0.5f), 255);
 }
@@ -2209,7 +2209,7 @@ bool menubar_power_button(Popup *p, Ui *u, float x, float y, RECT *anchor)
 {
     float s = u->s;
     float w = 84.f*s, h = 30.f*s, cy = y + h*0.5f;
-    canvas_rrect(u->c, x, y, w, h, 8.f*s, u->th.tile, u->th.tile, 0.f);
+    canvas_rrect(u->c, x, y, w, h, UI_RADIUS_CONTROL*s, u->th.tile, u->th.tile, 0.f);
     bool pressed = ui_row(u, 63, x, y, w, h, NULL, L"", NULL, false, true, false);
     ui_draw_glyph(u->c, GL_POWER, x + 14.f*s, cy, (int)lroundf(14.f*s), u->th.text);
     ui_draw_text(u->c, L"Power", x + 25.f*s, cy, (int)lroundf(12.f*s),
@@ -2833,7 +2833,7 @@ static void draw_tray_panel(Popup *p, Ui *u)
     for (int i = 0; i < b.tray_n; i++)
         if (b.tray_panel[i]) indices[count++] = i;
     if (!count) { p->done = true; return; }
-    float s = p->s, x = p->ox + 5.f*s, w = (p->w - 10.f)*s;
+    float s = p->s, x = p->ox + UI_GAP_TIGHT*s, w = (p->w - 2.f*UI_GAP_TIGHT)*s;
     int step = u->key == VK_DOWN ? 1 : u->key == VK_UP ? -1 : 0;
     panel->selected = (panel->selected + step + count) % count;
     if (step || u->key == VK_RETURN) {
@@ -2844,11 +2844,11 @@ static void draw_tray_panel(Popup *p, Ui *u)
     for (int row = 0; row < panel->rows && row + panel->first < count; row++) {
         int pos = row + panel->first;
         TrayMirrorEntry *item = &b.tray[indices[pos]];
-        float y = p->oy + (5.f + row*34.f)*s, cy = y + 17.f*s;
+        float y = p->oy + (UI_GAP_TIGHT + row*34.f)*s, cy = y + 17.f*s;
         bool hot = ui_inside(u, x, y, w, 34.f*s);
         bool pin = hot && ui_inside(u, x + w - 32.f*s, y, 32.f*s, 34.f*s);
         if (hot || (u->key && pos == panel->selected))
-            canvas_rrect(u->c, x, y, w, 34.f*s, 9.f*s, u->th.hover, u->th.hover, 0.f);
+            canvas_rrect(u->c, x, y, w, 34.f*s, UI_RADIUS_CONTROL*s, u->th.hover, u->th.hover, 0.f);
         if (!b.fly_active || b.fly_id != item->id)
             draw_tray_icon(u->c, item, x + 18.f*s, cy, 19.f*s, s, u->th.dark, u->th.text);
         ui_draw_text(u->c, item->name, x + 36.f*s, cy, (int)lroundf(13.f*s), FW_NORMAL, u->th.text, UI_LEFT, w - 72.f*s);
@@ -2893,8 +2893,8 @@ static void tray_open_panel(int index)
     if (!b.tray_hidden || popup_any_open()) return;
     TrayPanel panel = {.rows = b.tray_hidden < 8 ? b.tray_hidden : 8};
     Popup p = {.draw = draw_tray_panel, .ctx = &panel, .anchor = item_rect(&b.el[index]),
-               .place = POP_BELOW_CENTER, .flush_anchor = true, .w = 214.f, .h = 10.f + 34.f*panel.rows,
-               .radius = 14.f, .first_glass = true, .menubar_surface = true, .separate_context_click = true};
+               .place = POP_BELOW_CENTER, .flush_anchor = true, .w = 214.f, .h = 2.f*UI_GAP_TIGHT + 34.f*panel.rows,
+               .radius = UI_RADIUS_MENU, .first_glass = true, .menubar_surface = true, .separate_context_click = true};
     int result = popup_run(&p);
     for (int i = 0; result == 1 && i < b.tray_n; i++) {
         if (b.tray[i].id != panel.id || !b.tray_panel[i]) continue;

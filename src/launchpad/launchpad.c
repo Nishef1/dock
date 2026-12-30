@@ -1336,7 +1336,7 @@ static void layer_draw(Layer *l, int pg, int *budget, unsigned icons)
             if (im) canvas_image(c, im, ix, iy, isz, 1.f, 1.f);
         } else {
             Rgba ph = { 1.f, 1.f, 1.f, 0.10f };
-            canvas_rrect(c, ix + 4.f * s, iy + 4.f * s, isz - 8.f * s, isz - 8.f * s, 14.f * s, ph, ph, 0.f);
+            canvas_rrect(c, ix + 4.f * s, iy + 4.f * s, isz - 8.f * s, isz - 8.f * s, UI_RADIUS_CARD * s, ph, ph, 0.f);
             ui_draw_glyph(c, GL_APPWINDOW, ix + isz * 0.5f, iy + isz * 0.48f,
                           (int)roundf(isz * 0.48f), (Rgba){1.f, 1.f, 1.f, 0.6f});
             if (!slot) l->pending |= UINT64_C(1) << k;

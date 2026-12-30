@@ -418,7 +418,7 @@ static void draw_home_grid(Popup *p, Ui *u, float y, bool moved, bool ctrl)
         float cx = x+cell*.5f, size = fminf(44.f*s, cell-16.f*s);
         bool inside = ui_inside(u, x+2.f*s, tile_y, cell-4.f*s, height-4.f*s);
         if (S.dragging ? i == target : i == S.sel)
-            canvas_rrect(u->c, x+2.f*s, tile_y, cell-4.f*s, height-4.f*s, 16.f*s,
+            canvas_rrect(u->c, x+2.f*s, tile_y, cell-4.f*s, height-4.f*s, UI_RADIUS_CARD*s,
                          u->th.tile_on, S.dragging ? u->th.accent : u->th.sep, 1.f*s);
         if (spotlight_same_target(S.pressed_path, r->path)) {
             source = i;
@@ -633,7 +633,7 @@ static void file_preview(Popup *p, Ui *u, const Row *r, float x, float y, float 
     const wchar_t *names[6];
     int total = preview_commands(r, height < 240.f, commands, names);
     int rows = (total+1)/2;
-    float buttons = y + (height-rows*34.f-6.f)*s;
+    float buttons = y + (height-rows*(UI_ROW+UI_GAP)-UI_GAP)*s;
     int count = !disk ? 1 : height >= 300.f ? 5 : height >= 225.f ? 4 : 1;
     float line = fminf((buttons-top-6.f*s)/count, 36.f*s);
     for (int i = 0; i < count; i++) {
@@ -644,15 +644,15 @@ static void file_preview(Popup *p, Ui *u, const Row *r, float x, float y, float 
     }
     float bw = (w-8.f*s)*.5f;
     for (int i = 0; i < total; i++) {
-        float bx = x+(i%2)*(bw+8.f*s), by = buttons+(i/2)*34.f*s;
+        float bx = x+(i%2)*(bw+8.f*s), by = buttons+(i/2)*(UI_ROW+UI_GAP)*s;
         bool focused = i == S.action_focus;
-        canvas_rrect(u->c, bx, by, bw, 29.f*s, 8.f*s, focused ? u->th.tile_on : u->th.tile,
+        canvas_rrect(u->c, bx, by, bw, UI_ROW*s, UI_RADIUS_CONTROL*s, focused ? u->th.tile_on : u->th.tile,
                      focused ? u->th.accent : u->th.sep, s);
-        if (u->pressed && ui_inside(u, bx, by, bw, 29.f*s)) wcscpy(S.pressed_path, r->path);
-        bool clicked = ui_row(u, 730+i, bx, by, bw, 29.f*s, NULL, names[i], NULL, false, true, false);
+        if (u->pressed && ui_inside(u, bx, by, bw, UI_ROW*s)) wcscpy(S.pressed_path, r->path);
+        bool clicked = ui_row(u, 730+i, bx, by, bw, UI_ROW*s, NULL, names[i], NULL, false, true, false);
         if ((clicked && spotlight_same_target(S.pressed_path, r->path)) || (focused && *enter)) {
             *enter = false;
-            result_command(p, r, commands[i], (POINT){(LONG)bx, (LONG)(by+29.f*s)});
+            result_command(p, r, commands[i], (POINT){(LONG)bx, (LONG)(by+UI_ROW*s)});
             u->again = true;
         }
     }
@@ -765,7 +765,7 @@ static void draw(Popup *p, Ui *u)
     float fy = oy, fh = SP_FIELD_DIP * s;
     Rgba lens = u->th.dark ? (Rgba){0.f, 0.f, 0.f, .19f} : (Rgba){1.f, 1.f, 1.f, .32f};
     Rgba rim = {1.f, 1.f, 1.f, u->th.dark ? .19f : .58f};
-    canvas_rrect(c, ox+12.f*s, oy+10.f*s, (W-24.f)*s, fh-20.f*s, 24.f*s, lens, rim, s);
+    canvas_rrect(c, ox+12.f*s, oy+10.f*s, (W-24.f)*s, fh-20.f*s, (fh-20.f*s)*.5f, lens, rim, s);
     ui_draw_glyph(c, GL_SEARCH, ox + 37.f * s, fy + fh * 0.5f, (int)lroundf(21.f * s), u->th.text2);
     float tx = ox + 60.f * s, avail = (W - 60.f - (S.query[0] ? 54.f : 22.f)) * s;
     if (S.query[0] && ui_round_button(u, 690, ox+(W-36.f)*s, fy+fh*.5f, 12.f*s, GL_CLOSE, false, true)) {
@@ -795,7 +795,7 @@ static void draw(Popup *p, Ui *u)
     float y = SP_FIELD_DIP;
     bool filters = !empty && spotlight_filters(S.query[0] != 0, S.mode);
     static const wchar_t *const modes[] = {L"All", L"Apps", L"Files", L"Actions"};
-    float chip = (W - 16.f) * 0.25f;
+    float chip = (W - 2.f*UI_INSET_ROW + UI_GAP_TIGHT) * 0.25f;
     int mode_px = (int)lroundf(13.f * s);
     bool shortcuts = (chip - 58.f) * s >= ui_text_w(L"Actions", mode_px, FW_NORMAL) +
                                           ui_text_w(L"Ctrl+3", mode_px, FW_NORMAL);
@@ -804,7 +804,7 @@ static void draw(Popup *p, Ui *u)
     u->th.on_select = u->th.text;
     for (int i = 0; filters && i < (int)ARRAYSIZE(modes); i++) {
         wchar_t key[16]; swprintf(key, ARRAYSIZE(key), L"Ctrl+%d", i);
-        if (ui_row(u, 701+i, ox + (10.f + chip*i)*s, oy + (y+4.f)*s, (chip-4.f)*s, 28.f*s,
+        if (ui_row(u, 701+i, ox + (UI_INSET_ROW + chip*i)*s, oy + (y+4.f)*s, (chip-UI_GAP_TIGHT)*s, 28.f*s,
                    NULL, modes[i], shortcuts ? key : NULL, false, true, i == S.mode)) {
             select_scope(i);
             u->again = true;
@@ -844,7 +844,7 @@ static void draw(Popup *p, Ui *u)
         const Row *r = &S.rows[i];
         if (starts_section(i)) {
             const wchar_t *head = r->answer ? L"Calculator" : r->action ? L"Actions" : r->app ? (empty ? L"Removed apps" : L"Applications") : L"Files and Folders";
-            ui_draw_text(c, head, ox + 18.f * s, oy + (y + 12.f) * s, (int)lroundf(11.f * s), FW_SEMIBOLD, u->th.text2, UI_LEFT, 0.f);
+            ui_draw_text(c, head, ox + UI_INSET_TEXT * s, oy + (y + 12.f) * s, (int)lroundf(11.f * s), FW_SEMIBOLD, u->th.text2, UI_LEFT, 0.f);
             y += SP_SECTION_DIP;
         }
         float rx = ox + 8.f * s, ry = oy + y * s, rw = (list - 16.f) * s, rh = SP_ROW_DIP * s;
@@ -858,7 +858,7 @@ static void draw(Popup *p, Ui *u)
         bool inside = ui_inside(u, rx, ry, rw, rh);
         bool sel = i == S.sel;
         if (sel) {
-            canvas_rrect(c, rx, ry + 1.f*s, rw, rh - 2.f*s, 11.f*s, u->th.tile_on, rim, s);
+            canvas_rrect(c, rx, ry + 1.f*s, rw, rh - 2.f*s, UI_RADIUS_CARD*s, u->th.tile_on, rim, s);
         }
         Rgba t1 = u->th.text;
         Rgba t2 = sel ? t1 : u->th.text2;
@@ -940,11 +940,11 @@ static void draw(Popup *p, Ui *u)
     ui_separator(u, ox + 12.f*s, oy + y*s, (W-24.f)*s);
     if (empty) {
         int footer_px = (int)lroundf(11.f*s);
-        if (ui_link(u, 711, ox+10.f*s, oy+(y+19.f)*s, L"App list", footer_px, UI_LEFT)) {
+        if (ui_link(u, 711, ox+UI_INSET_ROW*s, oy+(y+20.f)*s, L"App list", footer_px, UI_LEFT)) {
             select_scope(SP_MODE_APPS);
             u->again = true;
         }
-        if (ui_link(u, 710, ox+72.f*s, oy+(y+19.f)*s,
+        if (ui_link(u, 710, ox+72.f*s, oy+(y+20.f)*s,
                     S.show_hidden ? L"Hide removed" : L"Show removed", footer_px, UI_LEFT)) {
             S.page = 0;
             S.show_hidden = !S.show_hidden;
@@ -953,34 +953,34 @@ static void draw(Popup *p, Ui *u)
             u->again = true;
         }
     } else if (S.mode == SP_MODE_APPS) {
-        if (ui_row(u, 712, ox + 10.f*s, oy + (y+3.f)*s, 98.f*s, 27.f*s,
+        if (ui_row(u, 712, ox + UI_INSET_ROW*s, oy + (y+6.f)*s, 98.f*s, UI_ROW*s,
                    NULL, L"App grid", NULL, false, true, false))
             S.grid_requested = p->done = true;
         if (browse_apps() && S.total_apps > app_page_size() && W >= 450.f) {
             wchar_t count[40];
             swprintf(count, ARRAYSIZE(count), L"%d of %d", S.page * app_page_size() + S.sel + 1, S.total_apps);
-            ui_draw_text(c, count, ox + 150.f*s, oy + (y+19.f)*s, (int)lroundf(11.f*s),
+            ui_draw_text(c, count, ox + 150.f*s, oy + (y+20.f)*s, (int)lroundf(11.f*s),
                          FW_NORMAL, u->th.text2, UI_LEFT, 0.f);
         }
     } else if (!S.nrows) {
-        ui_draw_text(c, L"Esc Close", ox + 17.f*s, oy + (y+19.f)*s, (int)lroundf(11.f*s),
-                     FW_NORMAL, u->th.text2, UI_LEFT, (W-34.f)*s);
+        ui_draw_text(c, L"Esc Close", ox + UI_INSET_TEXT*s, oy + (y+20.f)*s, (int)lroundf(11.f*s),
+                     FW_NORMAL, u->th.text2, UI_LEFT, (W-2.f*UI_INSET_TEXT)*s);
     }
     if (ctrl && u->key == 'G' && (empty || S.mode == SP_MODE_APPS))
         S.grid_requested = p->done = true;
-    if (menubar_power_button(p, u, ox+(W-94.f)*s, oy+(y+5.f)*s, &S.power_at))
+    if (menubar_power_button(p, u, ox+(W-UI_INSET_CARD-84.f)*s, oy+(y+5.f)*s, &S.power_at))
         S.power_pending = u->again = true;
     if (S.nrows) {
         const wchar_t *actions = L"Actions  Ctrl+K";
         int footer_px = (int)lroundf(11.f*s);
         float action_right = ox + (W-104.f)*s;
-        float action_left = action_right - ui_text_w(actions, footer_px, FW_MEDIUM) - 14.f*s;
+        float action_left = action_right - ui_text_w(actions, footer_px, FW_MEDIUM) - 2.f*UI_GAP*s;
         if (W >= (empty ? 504.f : 382.f))
             ui_draw_text(c, S.action_focus >= 0 ? L"Enter to run" : S.rows[S.sel].answer ? L"Enter to copy" :
                              S.browsing && can_preview(&S.rows[S.sel]) ? L"Space to preview" :
-                             L"Enter to open", action_left - 10.f*s, oy + (y+19.f)*s, footer_px,
+                             L"Enter to open", action_left - 10.f*s, oy + (y+20.f)*s, footer_px,
                          FW_NORMAL, u->th.text2, UI_RIGHT, 105.f*s);
-        bool tapped = ui_link(u, 713, action_right, oy + (y+19.f)*s, actions, footer_px, UI_RIGHT);
+        bool tapped = ui_link(u, 713, action_right, oy + (y+20.f)*s, actions, footer_px, UI_RIGHT);
         if (!S.context_pending && (action_key || tapped)) {
             request_actions(p, &S.rows[S.sel], (POINT){(LONG)action_left, (LONG)(oy+y*s)});
             u->again = true;
@@ -1061,7 +1061,7 @@ static void show_launcher(void)
     p.anchor.top = p.anchor.bottom - 1;
     p.w = width;
     p.h = spotlight_home_height(S.home_cap/S.home_columns);
-    p.radius = 26.f;
+    p.radius = UI_RADIUS_PANEL;
 
     S.p = &p;
     if (popup_open(&p)) {

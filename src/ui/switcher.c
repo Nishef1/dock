@@ -13,7 +13,7 @@
 #include <string.h>
 #include <wchar.h>
 
-#define SWITCHER_PAD 18.f
+#define SWITCHER_PAD 16.f
 #define SWITCHER_FOOTER 48.f
 #define SWITCHER_MIN_WIDTH 440.f
 #define SWITCHER_TILE_PAD 10.f
@@ -479,7 +479,7 @@ static void draw(Popup *p, Ui *u)
         shown[S->view[i]] = true;
         float x = center + S->slot[i].x * s, y = top + (float)row * h, w = S->slot[i].w * s;
         if (i == S->selected)
-            canvas_rrect(u->c, x + 3.f * s, y + 3.f * s, w - 6.f * s, h - 6.f * s, 14.f * s,
+            canvas_rrect(u->c, x + 3.f * s, y + 3.f * s, w - 6.f * s, h - 6.f * s, UI_RADIUS_CARD * s,
                          u->th.pressed, u->th.accent, 2.5f * s);
         if (shows_previews()) {
             draw_preview_cell(p, u, entry, x, y, w, h);
@@ -529,7 +529,7 @@ static void show(void)
     p->tick_rect = (RECT){ 0, 0, 1, 1 };
     p->place = POP_CENTER;
     p->anchor = mi.rcWork;
-    p->radius = 26.f;
+    p->radius = UI_RADIUS_PANEL;
     p->first_glass = p->no_activate = p->instant = p->separate_context_click = true;
     p->s = (float)win_dpi(NULL) / 96.f;
     S->room_w = (float)(mi.rcWork.right - mi.rcWork.left) / p->s - 96.f;

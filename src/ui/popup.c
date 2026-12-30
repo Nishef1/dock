@@ -364,7 +364,7 @@ bool popup_open(Popup *p)
     register_class();
     if (g_depth >= MAX_STACK) return false;
     if (p->menu_surface) p->first_glass = true;
-    if (p->radius <= 0.f) p->radius = 12.f;
+    if (p->radius <= 0.f) p->radius = UI_RADIUS_MENU;
     p->s = (float)win_dpi(NULL) / 96.f;
     p->done = p->back = false;
     p->switch_to = -1;
