@@ -23,7 +23,7 @@ struct Popup {
     RECT      anchor;
     int       place;
     float     w, h;
-    float     radius;
+    float     radius, aside;
     int       tick_ms;
     uint64_t  tick_deadline;
     RECT      tick_rect;

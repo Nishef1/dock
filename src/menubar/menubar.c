@@ -61,7 +61,7 @@
 typedef enum {
     EL_SYSTEM, EL_APPNAME, EL_MENU, EL_INPUT, EL_WEATHER, EL_BATTERY, EL_WIFI, EL_VOLUME,
     EL_SEARCH, EL_CONTROL, EL_CLOCK, EL_STATS, EL_DATE, EL_DATE_SOLAR, EL_TRAY_APP, EL_TRAY_OVERFLOW,
-    EL_WORKSPACE, EL_WORKSPACE_ADD, EL_MEDIA, EL_AI_USAGE, EL_NOTICE, EL_ACCESSORY, EL_MEDIA_VOLUME
+    EL_WORKSPACE, EL_WORKSPACE_ADD, EL_MEDIA, EL_AI_USAGE, EL_NOTICE, EL_ACCESSORY
 } ElKind;
 
 typedef WorkspaceApps WorkspaceSnapshot;
@@ -677,7 +677,6 @@ static ElKind bar_group(ElKind kind)
     switch (kind) {
     case EL_DATE: case EL_DATE_SOLAR: case EL_CLOCK: return EL_CLOCK;
     case EL_BATTERY: case EL_ACCESSORY: case EL_WIFI: case EL_VOLUME: return EL_VOLUME;
-    case EL_MEDIA_VOLUME: return EL_MEDIA;
     case EL_SEARCH: case EL_CONTROL: case EL_AI_USAGE: case EL_NOTICE: return EL_CONTROL;
     case EL_SYSTEM: case EL_APPNAME: return EL_APPNAME;
     case EL_TRAY_OVERFLOW: return EL_TRAY_APP;
@@ -765,7 +764,7 @@ static void layout_status_items(float *right, float floor, float gap, const El *
 static MenuBarBands layout_pinned_status(float gap)
 {
     El *group[4] = {NULL, NULL, NULL, NULL};
-    El *media = NULL, *speaker = NULL, *bell = NULL;
+    El *media = NULL, *bell = NULL;
     int clock = cfg()->mb_clock_position, weather = cfg()->mb_weather_position;
     for (int i = 0; i < b.nel; i++) {
         El *e = &b.el[i];
@@ -773,7 +772,6 @@ static MenuBarBands layout_pinned_status(float gap)
         else if (e->kind == EL_DATE_SOLAR) group[1] = e;
         else if (e->kind == EL_DATE) group[2] = e;
         else if (e->kind == EL_MEDIA) media = e;
-        else if (e->kind == EL_MEDIA_VOLUME) speaker = e;
         else if (e->kind == EL_NOTICE) bell = e;
         else if (e->kind == EL_WEATHER && weather != BAR_POSITION_RIGHT) group[3] = e;
     }
@@ -796,16 +794,10 @@ static MenuBarBands layout_pinned_status(float gap)
     }
     MenuBarBands bnd = menu_bar_bands((float)b.win_w, gap, widths[0], widths[1], widths[2]);
     if (media) {
-        float span = media->w + (speaker ? speaker->w : 0.f);
-        if (menu_bar_media_bands(&bnd, (float)b.win_w, gap, widths[BAR_POSITION_CENTER], span)) {
-            media->x = ((float)b.win_w - span) * 0.5f;
+        if (menu_bar_media_bands(&bnd, (float)b.win_w, gap, widths[BAR_POSITION_CENTER], media->w)) {
+            media->x = ((float)b.win_w - media->w) * 0.5f;
             media->band = BAR_POSITION_CENTER;
         } else media->w = 0.f;
-        if (speaker) {
-            if (media->w <= 0.f) speaker->w = 0.f;
-            speaker->x = media->x + media->w;
-            speaker->band = BAR_POSITION_CENTER;
-        }
     }
     float x[3] = {bnd.start[0], bnd.start[1], bnd.start[2]};
     float clock_start = x[clock], clock_width = 0.f;
@@ -998,10 +990,8 @@ static void rebuild(void)
             if (!b.tray_panel[i]) add(EL_TRAY_APP, L"", true, i, false);
         if (b.tray_hidden || b.fly_held) add(EL_TRAY_OVERFLOW, GL_DOWN, true, 0, true);
     }
-    if (cfg()->mb_now_playing && (b.media_want || b.media_amount > 0.f)) {
+    if (cfg()->mb_now_playing && (b.media_want || b.media_amount > 0.f))
         add(EL_MEDIA, L"", true, 0, false);
-        if (cfg()->mb_volume) add(EL_MEDIA_VOLUME, L"", true, 0, false);
-    }
     if (cfg()->mb_ai_usage && b.ai.count) {
         int64_t now = ai_usage_now();
         for (int i = b.ai.count-1; i >= 0; i--)
@@ -1017,10 +1007,6 @@ static void rebuild(void)
         if (e->kind == EL_MEDIA) {
             float title = ui_text_w(media_title(), bar_text_size(EL_MENU), FW_SEMIBOLD);
             e->w = fminf(60.f*s + title, fminf(216.f*s, b.win_w*0.24f));
-            continue;
-        }
-        if (e->kind == EL_MEDIA_VOLUME) {
-            e->w = fminf(24.f*s, (float)b.win_h - 6.f*s) + 6.f*s;
             continue;
         }
         if (e->kind == EL_AI_USAGE) {
@@ -1090,7 +1076,7 @@ static void rebuild(void)
     if (b.log_layout) {
         static const char *names[] = { "system", "appname", "menu", "input", "weather", "battery", "wifi", "volume",
                                        "search", "control", "clock", "stats", "date", "persian-date", "tray-app", "tray-overflow",
-                                       "workspace", "workspace-add", "now-playing", "ai-usage", "notifications", "accessory-battery", "media-volume" };
+                                       "workspace", "workspace-add", "now-playing", "ai-usage", "notifications", "accessory-battery" };
         b.log_layout = false;
         trace("menubar layout begin");
         for (int i = 0; i < b.nel; i++)
@@ -1870,19 +1856,6 @@ static void render(void)
             ui_draw_glyph(c, GL_CLOSE, close_x, cy, (int)lroundf(10.f*s), text);
             continue;
         }
-        if (e->kind == EL_MEDIA_VOLUME) {
-            float amount = clampf(b.media_amount, 0.f, 1.f);
-            if (amount <= 0.f) continue;
-            float ph = fminf(24.f*s, H-6.f*s), cx = e->x + e->w*0.5f;
-            Rgba plate = light_text ? (Rgba){0.f, 0.f, 0.f, 0.21f} : (Rgba){1.f, 1.f, 1.f, 0.45f};
-            Rgba edge = light_text ? (Rgba){1.f, 1.f, 1.f, 0.18f} : (Rgba){0.f, 0.f, 0.f, 0.12f};
-            plate.a *= amount;
-            edge.a *= amount;
-            text.a *= amount;
-            canvas_rrect(c, cx-ph*.5f, cy-ph*.5f, ph, ph, ph*.5f, plate, edge, 0.65f*s);
-            panel_volume_icon(c, cx, cy, ph / 24.f * 0.75f, b.volume_drawn, text);
-            continue;
-        }
         if (e->kind == EL_ACCESSORY) {
             float left = e->x+(e->w-e->icon_w-e->mask.w)*.5f;
             unsigned cls = b.accessory_class[e->index];
@@ -2604,8 +2577,7 @@ static int open_one(int i, HWND target)
     case EL_WEATHER: next = panel_show(PANEL_WEATHER, &ph); break;
     case EL_BATTERY: next = panel_show(PANEL_BATTERY, &ph); break;
     case EL_WIFI:    next = panel_show(PANEL_WIFI, &ph); break;
-    case EL_VOLUME:
-    case EL_MEDIA_VOLUME: next = panel_show(PANEL_SOUND, &ph); break;
+    case EL_VOLUME:  next = panel_show(PANEL_SOUND, &ph); break;
     case EL_CONTROL: next = panel_show(PANEL_CONTROL, &ph); break;
     case EL_NOTICE:
         notice_center(o.anchor, true);
@@ -3070,7 +3042,7 @@ static LRESULT CALLBACK bar_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         POINT pt = { GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
         if (ScreenToClient(h, &pt) && pt.y >= 0 && pt.y < b.win_h) {
             int i = hit(pt.x);
-            if (i >= 0 && (b.el[i].kind == EL_VOLUME || b.el[i].kind == EL_MEDIA_VOLUME)) {
+            if (i >= 0 && b.el[i].kind == EL_VOLUME) {
                 audio_step_volume(0.02f * (float)GET_WHEEL_DELTA_WPARAM(wp) / WHEEL_DELTA);
                 return 0;
             }

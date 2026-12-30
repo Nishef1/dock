@@ -5,6 +5,7 @@
 #include "system/media.h"
 #include "system/sound_motion.h"
 #include "core/platform.h"
+#include "core/motion.h"
 #include "settings/settings.h"
 #include "launchpad/launchpad.h"
 #include <shellapi.h>
@@ -42,7 +43,8 @@ static struct {
     float      seek_preview;
     float      vol;
     float      sound_visual, brightness_visual;
-    LARGE_INTEGER sound_at, brightness_at;
+    LARGE_INTEGER sound_at, brightness_at, aside_since, wave_at;
+    float      wave_amp, wave_phase;
     bool       mute, have_audio, have_system_volume, mic_mute, have_mic;
     float      system_volume;
     AudioDevice outs[12];
@@ -81,6 +83,8 @@ static struct {
 static const Config *cfg(void) { return &app.cfg; }
 
 enum { APP_SLIDER = 540 };
+#define MEDIA_CAPSULE_W 40.f
+#define MEDIA_ASIDE 50.f
 
 static void read_sessions(void)
 {
@@ -126,7 +130,7 @@ static void read_system(void)
 void panel_volume_changed(float level, bool mute)
 {
     if (!S.p || (S.vol == level && S.mute == mute)) return;
-    if (S.p->ui.active == 52 || S.p->ui.active == 500) return;
+    if (S.p->ui.active == 52 || S.p->ui.active == 65 || S.p->ui.active == 500) return;
     S.vol = level;
     S.mute = mute;
     popup_invalidate();
@@ -160,6 +164,7 @@ static void go(int view)
     S.view = view;
     S.seek_token = 0;
     media_watch(view == PANEL_CONTROL || view == PANEL_MEDIA);
+    if (view == PANEL_MEDIA) S.have_audio = audio_get(&S.vol, &S.mute);
     S.pass_for = -1;
     if (view == PANEL_BLUETOOTH) S.bt_page = 0;
     S.first_read_pending = false;
@@ -316,6 +321,25 @@ static void media_buttons(Ui *u, const MediaState *a, float center, float y)
         media_action(a->token, MEDIA_NEXT, 0);
 }
 
+static void media_wave_step(Ui *u, bool playing)
+{
+    float peak = 0.f;
+    if (playing && !audio_peak(&peak)) peak = 0.f;
+    LARGE_INTEGER now, frequency;
+    QueryPerformanceCounter(&now);
+    QueryPerformanceFrequency(&frequency);
+    float dt = S.wave_at.QuadPart
+                   ? fminf(0.05f, (float)((double)(now.QuadPart - S.wave_at.QuadPart) / (double)frequency.QuadPart))
+                   : 0.f;
+    S.wave_at = now;
+    float target = playing ? 1.8f + 5.f*sqrtf(peak) : 0.f;
+    S.wave_amp += (target - S.wave_amp) * fminf(1.f, dt*7.f);
+    if (playing || S.wave_amp > 0.05f) {
+        S.wave_phase = fmodf(S.wave_phase + dt*(2.6f + 3.f*peak), 62.831853f);
+        u->again = true;
+    } else S.wave_amp = 0.f;
+}
+
 static void draw_media_timeline(Popup *p, Ui *u, const MediaState *a, float left, float top,
                                 float w, float extra, bool expanded, bool interactive)
 {
@@ -360,9 +384,16 @@ static void draw_media_timeline(Popup *p, Ui *u, const MediaState *a, float left
     Rgba fill = u->th.accent;
     fill.a *= seekable ? 1.f : .82f;
     float length = fmaxf(0.f, x1-x0), at = x0+length*value;
-    canvas_rrect(u->c, x0, cy-track_h*.5f, length, track_h, track_h*.5f, track, track, 0);
-    if (at > x0)
-        canvas_rrect(u->c, x0, cy-track_h*.5f, at-x0, track_h, track_h*.5f, fill, fill, 0);
+    float swell = expanded && u->active != slider ? fminf(3.4f, S.wave_amp*0.75f)*s : 0.f;
+    float rest = swell > 0.f ? at : x0;
+    if (x1 > rest)
+        canvas_rrect(u->c, rest, cy-track_h*.5f, x1-rest, track_h, track_h*.5f, track, track, 0);
+    if (at > x0) {
+        if (swell > 0.f)
+            canvas_wave_line(u->c, x0, at, cy, swell, S.wave_phase*1.6f, 22.f*s, track_h, fill);
+        else
+            canvas_rrect(u->c, x0, cy-track_h*.5f, at-x0, track_h, track_h*.5f, fill, fill, 0);
+    }
     if (seekable) {
         float r = (active ? 5.4f : 3.8f)*s;
         Rgba dot = active ? u->th.on_accent : fill;
@@ -388,7 +419,7 @@ static bool draw_media_tick(Popup *p, Ui *u)
     media_timeline_state(&a);
     if (!a.token || a.token != S.media_drawn_token) return false;
     float s = u->s;
-    draw_media_timeline(p, u, &a, p->ox+12.f*s, p->oy+9.f*s, (p->w-24.f)*s, 38.f*s, true, false);
+    draw_media_timeline(p, u, &a, p->ox+12.f*s, p->oy+9.f*s, (p->w-p->aside-24.f)*s, 38.f*s, true, false);
     return true;
 }
 
@@ -441,6 +472,7 @@ static float draw_media(Popup *p, Ui *u, float y, float width)
     if (a.count > 1 && ui_round_button(u, 63, left + w - 22.f*s, top + 17.f*s, 12.f*s, GL_UPDOWN, false, true))
         media_action(a.token, MEDIA_SOURCE, 0);
 
+    if (expanded) media_wave_step(u, a.playing && popup_anim_seconds() > 0.f);
     draw_media_timeline(p, u, &a, left, top, w, extra, expanded, true);
 
     media_buttons(u, &a, buttons_x, buttons_y);
@@ -2186,6 +2218,64 @@ static void draw_ai_usage(Popup *p, Ui *u)
     p->h = bottom+35.f;
 }
 
+static void draw_media_volume(Popup *p, Ui *u)
+{
+    if (p->aside <= 0.f || !S.have_audio) return;
+    float k = 1.f;
+    if (popup_anim_seconds() > 0.f) {
+        LARGE_INTEGER now, frequency;
+        QueryPerformanceCounter(&now);
+        QueryPerformanceFrequency(&frequency);
+        if (p->t < 1.f) { u->again = true; return; }
+        if (!S.aside_since.QuadPart) S.aside_since = now;
+        float seconds = (float)((double)(now.QuadPart - S.aside_since.QuadPart) / (double)frequency.QuadPart);
+        if (seconds < MOTION_MENU_SECONDS) {
+            k = motion_spring_at(seconds, MOTION_MENU_FREQUENCY, MOTION_MENU_DAMPING);
+            u->again = true;
+        }
+    }
+    float s = u->s, grow = 0.6f + 0.4f*k;
+    float w = MEDIA_CAPSULE_W*s, full = p->h*s, h = full*grow;
+    float x = p->ox + (p->w - MEDIA_CAPSULE_W - 16.f*(1.f - k))*s, y = p->oy + (full - h)*0.5f;
+    ui_panel_styled(u->c, &p->glass, p->x, p->y, x, y, w, h, w*0.5f, s, p->surface_style);
+    float inset = 4.f*s, ix = x + inset, iy = y + inset, iw = w - 2.f*inset, ih = h - 2.f*inset;
+    float cx = x + w*0.5f, my = y + h - 22.f*s, mr = 15.f*s;
+    bool over = ui_inside(u, cx - mr, my - mr, 2.f*mr, 2.f*mr);
+    if (over && u->pressed && !u->context_click && !u->consumed) { u->active = 66; u->consumed = true; }
+    if (u->active == 66 && u->released) {
+        u->active = 0;
+        if (over) {
+            S.mute = !S.mute;
+            audio_set_mute(S.mute);
+            p->dirty = true;
+        }
+    }
+    float v = S.mute ? 0.f : S.vol;
+    if (ui_vslider_input(u, 65, ix, iy, iw, ih, &v)) {
+        S.vol = v;
+        S.mute = false;
+        audio_set_volume(v);
+    }
+    float shown = animate_level(p, u, v, u->active == 65, &S.sound_visual, &S.sound_at);
+
+    canvas_rrect(u->c, ix, iy, iw, ih, iw*0.5f, u->th.track, u->th.sep, fmaxf(1.f, 0.6f*s));
+    if (shown > 0.005f) {
+        float level = iy + ih*(1.f - shown);
+        float swell = S.wave_amp * s * fminf(1.f, 8.f*fminf(shown, 1.f - shown));
+        Rgba back = u->th.accent, front = u->th.accent;
+        back.a = 0.45f;
+        front.a = 0.92f;
+        canvas_wave_fill(u->c, ix, iy, iw, ih, iw*0.5f, level - swell*0.35f, swell*0.8f,
+                         -S.wave_phase*0.7f + 2.1f, back);
+        canvas_wave_fill(u->c, ix, iy, iw, ih, iw*0.5f, level, swell, S.wave_phase, front);
+    }
+    wchar_t percent[8];
+    swprintf(percent, ARRAYSIZE(percent), L"%d", (int)lroundf(v*100.f));
+    ui_draw_text(u->c, percent, cx, y + 19.f*s, (int)lroundf(11.f*s), FW_SEMIBOLD,
+                 shown > 0.9f ? u->th.on_accent : u->th.text, UI_CENTER, 0.f);
+    panel_volume_icon(u->c, cx, my, s*0.85f, shown, shown > 0.2f ? u->th.on_accent : u->th.text);
+}
+
 static void draw(Popup *p, Ui *u)
 {
     S.p = p;
@@ -2211,7 +2301,10 @@ static void draw(Popup *p, Ui *u)
     switch (S.view) {
     case PANEL_CONTROL:   draw_control(p, u); break;
     case PANEL_WINDOWS:   draw_windows_controls(p, u); break;
-    case PANEL_MEDIA:     draw_media(p, u, 9.f, p->w); break;
+    case PANEL_MEDIA:
+        draw_media(p, u, 9.f, p->w - p->aside);
+        draw_media_volume(p, u);
+        break;
     case PANEL_AI_USAGE:  draw_ai_usage(p, u); break;
     case PANEL_WIFI:      draw_wifi(p, u); break;
     case PANEL_SOUND:     draw_sound(p, u); break;
@@ -2263,7 +2356,10 @@ int panel_show(int which, const PanelHost *h)
     p.place = POP_BELOW_RIGHT;
     if (which == PANEL_KEYBOARD) p.place = POP_BELOW;
     if (which == PANEL_MEDIA) p.place = POP_BELOW_CENTER;
-    p.w = panel_width(which);
+    S.aside_since.QuadPart = S.wave_at.QuadPart = 0;
+    S.wave_amp = S.wave_phase = 0.f;
+    p.aside = which == PANEL_MEDIA && S.have_audio ? MEDIA_ASIDE : 0.f;
+    p.w = panel_width(which) + p.aside;
     p.h = which == PANEL_MEDIA ? 169.f : which == PANEL_KEYBOARD ? 123.f + 27.f * (float)S.nkb : which == PANEL_SOUND
         ? 206.f + (S.have_audio ? 34.f : 0.f) + (S.nouts ? 29.f * (float)S.nouts : 28.f) +
           (S.napps ? 24.f + 26.f * (float)S.napps : 0.f) : 200.f;
@@ -2299,6 +2395,7 @@ int panel_show(int which, const PanelHost *h)
         app_set_config(&next);
     } else if (S.keyboard_action == 4) open_uri(L"ms-settings:typing");
     media_watch(false);
+    audio_peak(NULL);
     stats_cpu_details(false);
     if (S.stats_on) { stats_hold(false); S.stats_on = false; }
     S.p = NULL;

@@ -26,6 +26,7 @@ typedef struct AudioSession {
 int  audio_sessions(AudioSession *out, int cap);
 bool audio_session_set(DWORD pid, float level);
 bool audio_get(float *volume, bool *mute);
+bool audio_peak(float *level);
 void audio_watch(HWND target, UINT message);
 bool audio_system_sounds(float *level, bool set);
 void audio_bin_emptied(void);

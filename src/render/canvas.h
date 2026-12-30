@@ -25,6 +25,10 @@ void canvas_image(Canvas *c, const Image *src, float x, float y, float size,
                   float alpha, float brightness);
 void canvas_mask(Canvas *c, const Mask *m, int x, int y, Rgba col);
 void canvas_mask_swung(Canvas *c, const Mask *m, int x, int y, float angle, Rgba col);
+void canvas_wave_fill(Canvas *c, float x, float y, float w, float h, float radius,
+                      float level, float amplitude, float phase, Rgba col);
+void canvas_wave_line(Canvas *c, float x0, float x1, float cy, float amplitude, float phase,
+                      float wavelength, float thickness, Rgba col);
 void canvas_mask_hclip(Canvas *c, const Mask *m, float x, int y, int left, int right,
                        float fade_left, float fade_right, Rgba col);
 bool text_reads_rtl(const wchar_t *text);
@@ -39,7 +43,7 @@ float sd_rrect(float px, float py, float cx, float cy, float hw, float hh, float
 typedef struct CanvasBox { float x, y, w, h; } CanvasBox;
 
 bool canvas_morph(Canvas *into, const Canvas *content, const Image *surface, CanvasBox panel,
-                  float margin_x, float margin_y, float radius, float reveal);
+                  float margin_x, float margin_y, float trim, float radius, float reveal);
 void blit_scaled(uint32_t *dst, int dw, int dh, const Image *src,
                  float x0, float y0, float size, float alpha, float brightness);
 

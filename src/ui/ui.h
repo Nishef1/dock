@@ -182,6 +182,7 @@ int  ui_toggle_tile(Ui *u, int id, float x, float y, float w, float h, const wch
                     const wchar_t *title, const wchar_t *status, bool on, bool enabled, bool detail);
 bool ui_slider_input(Ui *u, int id, float x, float y, float w, float h, float *value);
 void ui_slider_draw(Ui *u, float x, float y, float w, float h, const wchar_t *glyph, float value);
+bool ui_vslider_input(Ui *u, int id, float x, float y, float w, float h, float *value);
 bool ui_slider(Ui *u, int id, float x, float y, float w, float h, const wchar_t *glyph, float *value);
 bool ui_text_field(Ui *u, int id, float x, float y, float w, float h, wchar_t *buf, int cap,
                    const wchar_t *placeholder, const wchar_t *glyph, bool password);

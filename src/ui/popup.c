@@ -28,7 +28,7 @@ typedef struct PopupFade {
     CanvasBox rest, back;
     Image surface;
     POINTFLOAT margin;
-    float radius;
+    float radius, trim;
     RECT home;
     LARGE_INTEGER last_tick;
     unsigned frames;
@@ -163,7 +163,8 @@ static bool zooms(const Popup *p)
 
 static POINTFLOAT pivot_of(const Popup *p)
 {
-    float left = p->ox, top = p->oy, w = (float)p->cw - 2.f * p->ox, h = (float)p->ch - 2.f * p->oy;
+    float left = p->ox, top = p->oy, w = (float)p->cw - 2.f * p->ox - p->aside * p->s;
+    float h = (float)p->ch - 2.f * p->oy;
     switch (p->place) {
     case POP_ABOVE:        return (POINTFLOAT){ left + w * 0.5f, top + h };
     case POP_CENTER:       return (POINTFLOAT){ left + w * 0.5f, top + h * 0.5f };
@@ -178,7 +179,7 @@ static bool same_box(CanvasBox a, CanvasBox b) { return a.x == b.x && a.y == b.y
 
 static CanvasBox source_of(const Popup *p)
 {
-    float w = (float)p->cw - 2.f * p->ox, h = (float)p->ch - 2.f * p->oy;
+    float w = (float)p->cw - 2.f * p->ox - p->aside * p->s, h = (float)p->ch - 2.f * p->oy;
     if (p->parent || p->place == POP_CENTER) {
         POINTFLOAT pivot = pivot_of(p);
         return (CanvasBox){ pivot.x + (p->ox - pivot.x) * 0.82f, pivot.y + (p->oy - pivot.y) * 0.82f,
@@ -195,7 +196,7 @@ static CanvasBox source_of(const Popup *p)
 
 static CanvasBox panel_of(const Popup *p)
 {
-    return (CanvasBox){ p->ox, p->oy, (float)p->cw - 2.f * p->ox, (float)p->ch - 2.f * p->oy };
+    return (CanvasBox){ p->ox, p->oy, (float)p->cw - 2.f * p->ox - p->aside * p->s, (float)p->ch - 2.f * p->oy };
 }
 
 static CanvasBox between(CanvasBox a, CanvasBox b, float kx, float ky)
@@ -232,7 +233,8 @@ static float alpha_span(const Popup *p)
 static bool present_boxed(Popup *p, int x, int y, int a, CanvasBox box)
 {
     bool scaled = !same_box(box, panel_of(p)) &&
-                  canvas_morph(&p->zoomed, &p->cv, &p->body, box, p->ox, p->oy, p->radius * p->s, reveal_at(p->t));
+                  canvas_morph(&p->zoomed, &p->cv, &p->body, box, p->ox, p->oy, p->aside * p->s,
+                               p->radius * p->s, reveal_at(p->t));
     if (!scaled) canvas_free(&p->zoomed);
     if (!canvas_present_alpha(scaled ? &p->zoomed : &p->cv, p->hwnd, x, y, a)) return false;
     p->shown_box = scaled ? box : panel_of(p);
@@ -280,7 +282,7 @@ static void layout(Popup *p)
     case POP_BELOW_CENTER: {
         int available = mon.right - mon.left - (int)lroundf(12.f*s);
         if (available > 0 && bw > available) { bw = available; p->w = (float)bw / s; }
-        bx = (a->left + a->right - bw) / 2;
+        bx = (a->left + a->right - bw + (int)lroundf(p->aside * s)) / 2;
         by = a->bottom + gap;
         break;
     }
@@ -463,6 +465,7 @@ void popup_close(Popup *p)
                     g_fade[before].seconds = popup_anim_seconds() * MOTION_MENU_CLOSE_SECONDS / 0.2f;
                     g_fade[before].radius = p->radius * p->s;
                     g_fade[before].margin = (POINTFLOAT){ p->ox, p->oy };
+                    g_fade[before].trim = p->aside * p->s;
                     g_fade[before].surface = p->body;
                     p->body = (Image){ 0 };
                 }
@@ -663,7 +666,8 @@ void popup_fade_tick(void)
             bool scaled = fade->shrinks &&
                           canvas_morph(&fade->zoomed, &fade->canvas, &fade->surface,
                                        between(fade->rest, fade->back, travel, travel),
-                                       fade->margin.x, fade->margin.y, fade->radius, fmaxf(0.f, 1.f - 1.6f * travel));
+                                       fade->margin.x, fade->margin.y, fade->trim, fade->radius,
+                                       fmaxf(0.f, 1.f - 1.6f * travel));
             bool submitted = scaled ? canvas_present_alpha(&fade->zoomed, fade->h, x, y, alpha)
                                     : layered_pose(&fade->canvas, fade->h, x, y, alpha);
             app_frame_submission(fade->h, submitted);
@@ -757,7 +761,7 @@ static void render(Popup *p)
         } else {
             canvas_clear(c);
             if (!p->plain)
-                ui_panel_styled(c, &p->glass, p->x, p->y, p->ox, p->oy, p->w * p->s,
+                ui_panel_styled(c, &p->glass, p->x, p->y, p->ox, p->oy, (p->w - p->aside) * p->s,
                                 p->h * p->s, p->radius * p->s, p->s, p->surface_style);
             else if (p->body_draw)
                 p->body_draw(p, c);

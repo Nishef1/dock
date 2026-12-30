@@ -455,7 +455,7 @@ void blit_scaled(uint32_t *dst, int dw, int dh, const Image *src,
 }
 
 bool canvas_morph(Canvas *into, const Canvas *content, const Image *surface, CanvasBox panel,
-                  float margin_x, float margin_y, float radius, float reveal)
+                  float margin_x, float margin_y, float trim, float radius, float reveal)
 {
     int w = content->w, h = content->h;
     if (!content->px || !surface->px || surface->w != w || surface->h != h || !canvas_resize(into, w, h))
@@ -474,7 +474,7 @@ bool canvas_morph(Canvas *into, const Canvas *content, const Image *surface, Can
         const uint32_t *from = surface->px + (size_t)(sy < 0 ? 0 : sy >= h ? h - 1 : sy) * (size_t)w;
         for (int x = x0; x < x1; x++) {
             size_t at = (size_t)y * (size_t)w + (size_t)x;
-            int sx = (int)motion_slice((float)x + 0.5f - left, width, (float)w, corner);
+            int sx = (int)motion_slice((float)x + 0.5f - left, width, (float)w - trim, corner);
             uint32_t out = from[sx < 0 ? 0 : sx >= w ? w - 1 : sx];
             uint32_t ink = content->px[at], plain = surface->px[at];
             if (ink != plain && reveal > 0.f) {
@@ -495,6 +495,49 @@ bool canvas_morph(Canvas *into, const Canvas *content, const Image *surface, Can
         }
     }
     return true;
+}
+
+void canvas_wave_fill(Canvas *c, float x, float y, float w, float h, float radius,
+                      float level, float amplitude, float phase, Rgba col)
+{
+    if (!c->px || w <= 0.f || h <= 0.f) return;
+    int x0 = (int)fmaxf(0.f, floorf(x)), x1 = (int)fminf((float)c->w, ceilf(x + w));
+    int y1 = (int)fminf((float)c->h, ceilf(y + h));
+    float cx = x + w * 0.5f, cy = y + h * 0.5f;
+    for (int px = x0; px < x1; px++) {
+        float surface = level + amplitude * sinf(phase + ((float)px + 0.5f - x) * 5.0265482f / w);
+        int y0 = (int)fmaxf(0.f, floorf(fmaxf(y, surface - 1.f)));
+        for (int py = y0; py < y1; py++) {
+            float below = fminf(1.f, fmaxf(0.f, (float)py + 0.5f - surface));
+            float inside = 0.5f - sd_rrect((float)px + 0.5f, (float)py + 0.5f, cx, cy, w * 0.5f, h * 0.5f, radius);
+            float cover = below * fminf(1.f, fmaxf(0.f, inside));
+            if (cover > 0.f) blend_col(&c->px[(size_t)py * (size_t)c->w + (size_t)px], col, cover);
+        }
+    }
+}
+
+void canvas_wave_line(Canvas *c, float x0, float x1, float cy, float amplitude, float phase,
+                      float wavelength, float thickness, Rgba col)
+{
+    if (!c->px || x1 <= x0 || wavelength <= 0.f) return;
+    float half = thickness * 0.5f, turn = 6.2831853f / wavelength, ramp = wavelength * 0.5f;
+    int from = (int)fmaxf(0.f, floorf(x0)), to = (int)fminf((float)c->w, ceilf(x1));
+    for (int px = from; px < to; px++) {
+        float at = (float)px + 0.5f;
+        if (at < x0 || at > x1) continue;
+        float swell = amplitude * fminf(1.f, fminf(at - x0, x1 - at) / ramp);
+        float angle = turn * (at - x0) - phase;
+        float middle = cy + swell * sinf(angle), slope = swell * turn * cosf(angle);
+        float stretch = sqrtf(1.f + slope * slope), reach = half * stretch + 1.f;
+        int y0 = (int)fmaxf(0.f, floorf(middle - reach)), y1 = (int)fminf((float)c->h, ceilf(middle + reach));
+        for (int py = y0; py < y1; py++) {
+            float cover = half + 0.5f - fabsf((float)py + 0.5f - middle) / stretch;
+            if (cover > 0.f)
+                blend_col(&c->px[(size_t)py * (size_t)c->w + (size_t)px], col, fminf(1.f, cover));
+        }
+    }
+    canvas_rrect(c, x0 - half, cy - half, thickness, thickness, half, col, col, 0.f);
+    canvas_rrect(c, x1 - half, cy - half, thickness, thickness, half, col, col, 0.f);
 }
 
 void canvas_image(Canvas *c, const Image *src, float x, float y, float size,

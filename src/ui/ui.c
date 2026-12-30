@@ -369,7 +369,7 @@ int ui_toggle_tile(Ui *u, int id, float x, float y, float w, float h, const wcha
     return 0;
 }
 
-bool ui_slider_input(Ui *u, int id, float x, float y, float w, float h, float *value)
+static bool slider_input(Ui *u, int id, float x, float y, float w, float h, bool vertical, float *value)
 {
     bool inside = ui_inside(u, x, y, w, h);
     if (inside) u->hot = id;
@@ -377,7 +377,8 @@ bool ui_slider_input(Ui *u, int id, float x, float y, float w, float h, float *v
     bool changed = false;
     float v = clampf(*value, 0.f, 1.f);
     if (u->active == id && (u->down || (u->released && !u->context_click))) {
-        float nv = clampf((u->mx - x - h * 0.5f) / fmaxf(1.f, w - h), 0.f, 1.f);
+        float nv = clampf(vertical ? (y + h - u->my) / fmaxf(1.f, h)
+                                   : (u->mx - x - h * 0.5f) / fmaxf(1.f, w - h), 0.f, 1.f);
         if (fabsf(nv - v) > 0.0005f) { v = nv; changed = true; }
     }
     if (u->active == id && u->released) { u->active = 0; changed = true; }
@@ -388,6 +389,16 @@ bool ui_slider_input(Ui *u, int id, float x, float y, float w, float h, float *v
     }
     *value = v;
     return changed;
+}
+
+bool ui_slider_input(Ui *u, int id, float x, float y, float w, float h, float *value)
+{
+    return slider_input(u, id, x, y, w, h, false, value);
+}
+
+bool ui_vslider_input(Ui *u, int id, float x, float y, float w, float h, float *value)
+{
+    return slider_input(u, id, x, y, w, h, true, value);
 }
 
 void ui_slider_draw(Ui *u, float x, float y, float w, float h, const wchar_t *glyph, float v)

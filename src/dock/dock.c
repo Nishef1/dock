@@ -1221,7 +1221,6 @@ bool dock_bottom_shelf(RECT *out)
 {
     if (!d.hwnd || vertical() || d.rest_w <= 0.f) return false;
     *out = shelf_rect();
-    out->top -= (LONG)ceilf(d.M - d.B);
     return true;
 }
 

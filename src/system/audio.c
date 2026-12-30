@@ -257,6 +257,36 @@ bool audio_get(float *volume, bool *mute)
     return true;
 }
 
+typedef struct PeakMeter PeakMeter;
+typedef struct PeakMeterVtbl {
+    HRESULT (STDMETHODCALLTYPE *query)(PeakMeter *self, REFIID id, void **out);
+    ULONG (STDMETHODCALLTYPE *add_ref)(PeakMeter *self);
+    ULONG (STDMETHODCALLTYPE *release)(PeakMeter *self);
+    HRESULT (STDMETHODCALLTYPE *peak)(PeakMeter *self, float *level);
+} PeakMeterVtbl;
+struct PeakMeter { const PeakMeterVtbl *table; };
+
+bool audio_peak(float *level)
+{
+    static const GUID meter_id = {0xC02216F6,0x8C67,0x4B5B,{0x9D,0x00,0xD0,0x08,0xE7,0x3E,0x00,0x64}};
+    static PeakMeter *meter;
+    if (level && !meter) {
+        IMMDeviceEnumerator *e = enumerator();
+        IMMDevice *dev = NULL;
+        if (e && SUCCEEDED(IMMDeviceEnumerator_GetDefaultAudioEndpoint(e, eRender, eMultimedia, &dev)) && dev) {
+            IMMDevice_Activate(dev, &meter_id, CLSCTX_ALL, NULL, (void **)&meter);
+            IMMDevice_Release(dev);
+        }
+        if (e) IMMDeviceEnumerator_Release(e);
+    }
+    bool read = level && meter && SUCCEEDED(meter->table->peak(meter, level));
+    if (meter && !read) {
+        meter->table->release(meter);
+        meter = NULL;
+    }
+    return read;
+}
+
 static bool play_feedback(bool empty_bin)
 {
     enum { RATE = 16000, SAMPLES = 1280, BYTES = SAMPLES * 2 };
