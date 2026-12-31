@@ -104,6 +104,7 @@ static void read_sessions(void)
 
 static void read_system(void)
 {
+    uint64_t started = trace_time_us();
     int view = S.view;
     if (view == PANEL_CONTROL || view == PANEL_SOUND) S.have_audio = audio_get(&S.vol, &S.mute);
     if (view == PANEL_CONTROL) {
@@ -136,6 +137,7 @@ static void read_system(void)
     }
     if (view == PANEL_STATS) { stats_get(&S.st); net_read(&S.net); }
     S.read_at = GetTickCount64();
+    if (started) trace("panel: view=%d read-us=%llu", view, (unsigned long long)(trace_time_us() - started));
 }
 
 void panel_volume_changed(float level, bool mute)
@@ -174,7 +176,7 @@ static void go(int view)
     if (S.p && S.view != view) {
         bool back = view == PANEL_CONTROL || view == PANEL_STATS ||
                     (view >= PANEL_MEMORY && view <= PANEL_DISK && S.view >= PANEL_CPU_PREFS);
-        int drift = system_reduces_motion() ? 0 : (int)lroundf((back ? 16.f : -16.f) * S.p->s);
+        int drift = system_reduces_motion() ? 0 : back ? 1 : -1;
         popup_crossfade_from_current(S.p, drift);
     }
     S.view = view;

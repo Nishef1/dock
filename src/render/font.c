@@ -25,7 +25,7 @@ int font_render_style(int *pixels, int *weight)
     int scaled = (int)((float)*pixels * text_scale * 0.01f + 0.5f);
     *pixels = scaled > 0 ? scaled : 1;
     if (always_bold && *weight < FW_BOLD) *weight = FW_BOLD;
-    return high_quality && *pixels <= 24 ? 2 : 1;
+    return high_quality && *pixels <= 24 ? 4 : 1;
 }
 
 static bool register_fonts(int first, int last)
@@ -162,7 +162,13 @@ const wchar_t *font_face_for_text(const wchar_t *face, const wchar_t *text)
 
 const wchar_t *font_face_for_weight(const wchar_t *face, int *weight)
 {
-    if (!face || _wcsicmp(face, FONT_PREFERRED) || *weight >= FW_BOLD) return face;
+    if (!face || *weight >= FW_BOLD) return face;
+    if (!_wcsicmp(face, FONT_BUILTIN) && registered && *weight >= FW_MEDIUM) {
+        const wchar_t *cut = *weight >= FW_SEMIBOLD ? FONT_BUILTIN L" SemiBold" : FONT_BUILTIN L" Medium";
+        *weight = FW_NORMAL;
+        return cut;
+    }
+    if (_wcsicmp(face, FONT_PREFERRED)) return face;
     InitOnceExecuteOnce(&default_once, load_default, NULL, NULL);
     if (*weight >= FW_SEMIBOLD && inter_semibold) {
         *weight = FW_NORMAL;

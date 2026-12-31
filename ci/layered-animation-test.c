@@ -15,7 +15,7 @@ static bool text_edges(void)
     if (!font_configure(true, false, 100.f) || font_configure(true, false, 100.f)) return false;
     px_setting = 16;
     weight_setting = FW_MEDIUM;
-    if (font_render_style(&px_setting, &weight_setting) != 2 ||
+    if (font_render_style(&px_setting, &weight_setting) != 4 ||
         px_setting != 16 || weight_setting != FW_MEDIUM) return false;
     const wchar_t *automatic = font_face(L"auto");
     const wchar_t *expected = !wcscmp(automatic, FONT_PREFERRED) ? FONT_PREFERRED :

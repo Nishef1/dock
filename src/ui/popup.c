@@ -111,7 +111,7 @@ static LRESULT CALLBACK popup_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     case WM_TIMER:
         if (wp != TIMER_POPUP_GLASS) break;
         if (!p || p->done) { KillTimer(h, wp); return 0; }
-        if (p->resizing || p->ui.down || p->t < 1.f || g_stack[g_depth - 1] != p) return 0;
+        if (p->resizing || p->ui.down || p->t < 1.f || p->trans_from.px || g_stack[g_depth - 1] != p) return 0;
         KillTimer(h, wp);
         if (!p->plain && popup_style(p) == STYLE_SOLID) return 0;
         image_free(&p->glass_from);
@@ -352,6 +352,14 @@ static void capture(Popup *p)
     glass_capture_reduced(&p->glass, rc, capture_blur(p), ex, n, capture_divisor(p));
 }
 
+static bool glass_reaches(const Popup *p)
+{
+    GlassBounds body = glass_body_bounds(p->x, p->y, p->cw, p->ch, (int)p->ox, (int)p->oy);
+    const RECT *have = &p->glass.rc;
+    return !p->plain && p->trans_from.px && p->glass.clean && body.left >= have->left && body.top >= have->top &&
+           body.right <= have->right && body.bottom <= have->bottom;
+}
+
 static void remember_return_window(void)
 {
     HWND fg = GetForegroundWindow();
@@ -427,6 +435,8 @@ bool popup_open(Popup *p)
     return true;
 }
 
+static void page_end(Popup *p);
+
 void popup_close(Popup *p)
 {
     int at = -1;
@@ -440,6 +450,8 @@ void popup_close(Popup *p)
     if (GetCapture() == p->hwnd) ReleaseCapture();
     if (p->hwnd) {
         KillTimer(p->hwnd, TIMER_POPUP_GLASS);
+        if (p->trans_at.QuadPart && canvas_present_alpha(&p->cv, p->hwnd, p->x, p->y, p->shown_alpha))
+            p->shown_at = (POINT){ p->x, p->y };
         bool fade = !p->instant && p->switch_to < 0 && p->shown_alpha > 0;
         if (fade && !p->parent && GetForegroundWindow() == p->hwnd && g_depth == 0)
             restore_foreground();
@@ -492,7 +504,7 @@ void popup_close(Popup *p)
     image_free(&p->body);
     image_free(&p->glass_from);
     image_free(&p->before_click);
-    image_free(&p->trans_from);
+    page_end(p);
     if (g_depth && !g_stack[g_depth - 1]->no_activate) SetForegroundWindow(g_stack[g_depth - 1]->hwnd);
 }
 
@@ -581,16 +593,76 @@ static void animate_frame(Popup *p)
     record_presentation(p, x, y, a);
 }
 
+static void page_end(Popup *p)
+{
+    image_free(&p->trans_from);
+    image_free(&p->trans_plain);
+    p->trans_wait = false;
+    p->trans_at.QuadPart = 0;
+}
+
 void popup_crossfade_from_current(Popup *p, int drift_x)
 {
-    const Image *from = &p->before_click;
-    if (!p->painted || !from->px || popup_anim_seconds() <= 0.f) return;
-    image_free(&p->trans_from);
-    if (!image_alloc(&p->trans_from, from->w, from->h)) return;
-    memcpy(p->trans_from.px, from->px, (size_t)from->w * (size_t)from->h * 4u);
+    Image *from = &p->before_click;
+    if (!p->painted || !from->px || !p->body.px || p->body.w != from->w || p->body.h != from->h ||
+        popup_anim_seconds() <= 0.f) return;
+    page_end(p);
+    if (!image_alloc(&p->trans_plain, from->w, from->h)) return;
+    memcpy(p->trans_plain.px, p->body.px, (size_t)from->w * (size_t)from->h * 4u);
+    p->trans_from = *from;
+    *from = (Image){0};
+    p->trans_home = (RECT){ p->x, p->y, p->x + p->cw, p->y + p->ch };
     p->trans_dir = drift_x < 0 ? 1 : drift_x > 0 ? -1 : 0;
-    QueryPerformanceCounter(&p->trans_at);
+    p->trans_wait = true;
+    p->t = 1.f;
+    image_free(&p->glass_from);
     p->dirty = true;
+}
+
+static bool page_frame(Popup *p)
+{
+    float seconds = popup_anim_seconds() * MOTION_PAGE_STRETCH;
+    float time = p->trans_at.QuadPart || seconds <= 0.f ? 1.f : 0.f;
+    if (p->trans_at.QuadPart && seconds > 0.f) {
+        LARGE_INTEGER now, frequency;
+        QueryPerformanceFrequency(&frequency);
+        QueryPerformanceCounter(&now);
+        time = (float)((double)(now.QuadPart - p->trans_at.QuadPart) / (double)frequency.QuadPart) / seconds;
+    } else QueryPerformanceCounter(&p->trans_at);
+    if (time >= 1.f || !p->body.px || p->body.w != p->cw || p->body.h != p->ch) {
+        page_end(p);
+        return false;
+    }
+    RECT home = { p->x, p->y, p->x + p->cw, p->y + p->ch }, all;
+    UnionRect(&all, &home, &p->trans_home);
+    float e = motion_panel_progress(time), reach = MOTION_PAGE_TRAVEL * p->s * (float)p->trans_dir;
+    CanvasBox to = panel_of(p), from = { p->ox, p->oy, (float)p->trans_from.w - 2.f * p->ox - p->aside * p->s,
+                                         (float)p->trans_from.h - 2.f * p->oy };
+    to.x += (float)(home.left - all.left);
+    to.y += (float)(home.top - all.top);
+    from.x += (float)(p->trans_home.left - all.left);
+    from.y += (float)(p->trans_home.top - all.top);
+    CanvasBox panel = between(from, to, e, e);
+    int top = (int)lroundf(panel.y - p->oy);
+    CanvasPage page[2] = {
+        { p->trans_from.px, p->trans_plain.px, p->trans_from.w, p->trans_from.h, top,
+          panel.x - p->ox - reach * e, motion_page_leave(e) },
+        { p->cv.px, p->body.px, p->cw, p->ch, top, panel.x - p->ox + reach * (1.f - e), motion_page_enter(e) }
+    };
+    if (!canvas_pages(&p->zoomed, all.right - all.left, all.bottom - all.top, page, panel, p->ox,
+                      p->radius * p->s, e)) {
+        page_end(p);
+        return false;
+    }
+    bool ok = canvas_present_alpha(&p->zoomed, p->hwnd, all.left, all.top, 255);
+    app_frame_submission(p->hwnd, ok);
+    if (!ok) {
+        page_end(p);
+        return false;
+    }
+    p->painted = true;
+    record_presentation(p, all.left, all.top, 255);
+    return true;
 }
 
 static void glide_from_previous(Popup *p)
@@ -632,7 +704,7 @@ bool popup_fading(void) { return g_nfade > 0; }
 
 bool popup_moving(void)
 {
-    return g_nfade > 0 || (g_depth && g_stack[g_depth - 1]->t < 1.f);
+    return g_nfade > 0 || (g_depth && (g_stack[g_depth - 1]->t < 1.f || g_stack[g_depth - 1]->trans_from.px));
 }
 
 void popup_fade_tick(void)
@@ -791,7 +863,9 @@ static void render(Popup *p)
         if (!resized && !first_surface) break;
         if (resized) layout(p);
         image_free(&p->body);
-        if (p->plain || (p->surface_style != STYLE_SOLID && (!app.cfg.fast_popups || p->first_glass))) {
+        if (glass_reaches(p)) {
+            p->capture_requested = true;
+        } else if (p->plain || (p->surface_style != STYLE_SOLID && (!app.cfg.fast_popups || p->first_glass))) {
             capture(p);
             if (first_surface) trace("popup: first glass after layout %dx%d ready=%d", p->cw, p->ch, (int)p->glass.clean);
             if (p->first_glass && !p->plain && !p->glass.clean)
@@ -845,53 +919,16 @@ static void render(Popup *p)
         }
     }
     if (p->trans_from.px) {
-        static LARGE_INTEGER frequency;
-        LARGE_INTEGER now;
-        if (!frequency.QuadPart) QueryPerformanceFrequency(&frequency);
-        QueryPerformanceCounter(&now);
-        float dur = fmaxf(0.18f, popup_anim_seconds() * 0.95f);
-        float k = (float)((double)(now.QuadPart - p->trans_at.QuadPart) / (double)frequency.QuadPart) / dur;
-        if (k >= 1.f) {
-            image_free(&p->trans_from);
-        } else {
-            float e = smooth_step(k);
-            float keep_f = 1.f - e;
-            int shift_old = (int)lroundf((float)(-p->trans_dir) * 20.f * p->s * e);
-            int shift_new = (int)lroundf((float)(p->trans_dir) * 20.f * p->s * keep_f);
-            unsigned w_old = (unsigned)lroundf(256.f * keep_f);
-            unsigned w_new = 256u - w_old;
-            int pad_l = (int)p->ox, pad_r = p->cw - (int)p->ox;
-            int pad_t = (int)p->oy, pad_b = p->ch - (int)p->oy;
-            int fw = p->trans_from.w, fh = p->trans_from.h;
-            uint32_t *copy = malloc((size_t)p->cw * (size_t)p->ch * 4u);
-            if (copy) {
-                memcpy(copy, p->cv.px, (size_t)p->cw * (size_t)p->ch * 4u);
-                for (int row = pad_t; row < pad_b && row < p->ch; row++) {
-                    uint32_t *dst = p->cv.px + (size_t)row * (size_t)p->cw;
-                    const uint32_t *nr = copy + (size_t)row * (size_t)p->cw;
-                    for (int col = pad_l; col < pad_r && col < p->cw; col++) {
-                        int sc = col - shift_new;
-                        int oc = col - shift_old;
-                        uint32_t np = (sc >= pad_l && sc < pad_r) ? nr[sc] : nr[col];
-                        uint32_t op = np;
-                        if (row < fh) {
-                            const uint32_t *orow = p->trans_from.px + (size_t)row * (size_t)fw;
-                            if (oc >= pad_l && oc < pad_r && oc < fw) op = orow[oc];
-                            else if (col < fw) op = orow[col];
-                        }
-                        if ((np >> 24) == 0 && (op >> 24) != 0) op = np;
-                        uint32_t out = 0;
-                        for (unsigned sh = 0; sh < 32; sh += 8) {
-                            unsigned va = (op >> sh) & 255u, vb = (np >> sh) & 255u;
-                            out |= ((va * w_old + vb * w_new) >> 8) << sh;
-                        }
-                        dst[col] = out;
-                    }
-                }
-                free(copy);
-            }
-            partial = false;
+        if (p->trans_wait) {
+            p->trans_wait = false;
+            p->dirty = true;
+            return;
         }
+        if (page_frame(p)) {
+            p->dirty = p->glass_from.px != NULL;
+            return;
+        }
+        partial = false;
     }
     int x, y, a;
     pose(p, &x, &y, &a);
@@ -910,7 +947,7 @@ static void render(Popup *p)
         p->painted = true;
     }
     record_presentation(p, x, y, a);
-    p->dirty = p->glass_from.px != NULL || p->trans_from.px != NULL;
+    p->dirty = p->glass_from.px != NULL;
 }
 
 
@@ -968,6 +1005,12 @@ static bool resize_input(Popup *p, const MSG *m)
 
 static void feed(Popup *p, const MSG *m)
 {
+    MSG moved;
+    if (p->trans_at.QuadPart && m->message >= WM_MOUSEFIRST && m->message <= WM_MOUSELAST && m->message != WM_MOUSEWHEEL) {
+        moved = *m;
+        moved.lParam = MAKELPARAM(m->pt.x - p->x, m->pt.y - p->y);
+        m = &moved;
+    }
     if (resize_input(p, m)) return;
     Ui *u = &p->ui;
     switch (m->message) {
@@ -1126,7 +1169,7 @@ static void pump(void)
 static bool redraw_tick(Popup *p)
 {
     if (!p->tick_draw || p->dirty || !p->painted || p->t < 1.f ||
-        p->shown_alpha != 255 || p->glass_from.px || !p->body.px ||
+        p->shown_alpha != 255 || p->glass_from.px || p->trans_from.px || !p->body.px ||
         p->body.w != p->cv.w || p->body.h != p->cv.h) return false;
     RECT r = p->tick_rect;
     if (r.left >= r.right || r.top >= r.bottom) return false;
@@ -1143,6 +1186,7 @@ bool popup_step(Popup *p)
     if (motion_tick_due(GetTickCount64(), p->tick_ms > 0 ? (unsigned)p->tick_ms : 0, &p->tick_deadline) &&
         !redraw_tick(p)) p->dirty = true;
     if (p->dirty) render(p);
+    else if (p->trans_from.px) p->dirty = !page_frame(p);
     else if (p->t < 1.f) { advance(p); animate_frame(p); }
     if (p->done) return false;
 

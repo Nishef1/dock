@@ -40,6 +40,14 @@ float sd_rrect(float px, float py, float cx, float cy, float hw, float hh, float
 
 typedef struct CanvasBox { float x, y, w, h; } CanvasBox;
 
+typedef struct CanvasPage {
+    const uint32_t *ink, *plain;
+    int   w, h, y;
+    float x, share;
+} CanvasPage;
+
+bool canvas_pages(Canvas *into, int w, int h, const CanvasPage page[2], CanvasBox panel, float margin,
+                  float radius, float blend);
 bool canvas_morph(Canvas *into, const Canvas *content, const Image *surface, CanvasBox panel,
                   float margin_x, float margin_y, float trim, float radius, float reveal);
 void blit_scaled(uint32_t *dst, int dw, int dh, const Image *src,

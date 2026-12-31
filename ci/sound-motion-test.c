@@ -9,6 +9,8 @@ int main(void)
     assert(up > 0.2f && up < 0.8f);
     assert(down > 0.2f && down < 0.8f);
     assert(sound_motion(0.2f, 0.8f, 0.016f, true) == 0.8f);
+    assert(motion_page_leave(0.f) == 1.f && motion_page_leave(0.5f) == 0.f);
+    assert(motion_page_enter(0.3f) == 0.f && motion_page_enter(1.f) == 1.f);
     float eased = motion_approach(0.f, 1.f, 1.f / 30.f, 18.f);
     assert(eased > 0.f && eased < 0.6f);
     assert(motion_approach(0.998f, 1.f, 0.016f, 18.f) == 1.f);

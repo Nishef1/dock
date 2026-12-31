@@ -425,13 +425,12 @@ static bool status_control(ElKind kind)
 static int bar_text_size(ElKind kind)
 {
     int px = (int)font_px();
-    if (kind == EL_CLOCK) return px + (int)fmaxf(1.f, roundf(b.s));
+    if (kind == EL_CLOCK || kind == EL_DATE_SOLAR) return px + (int)fmaxf(1.f, roundf(b.s));
     return px;
 }
 
 static int bar_text_weight(ElKind kind)
 {
-    if (kind == EL_DATE || kind == EL_MENU) return FW_NORMAL;
     return kind == EL_CLOCK || kind == EL_WORKSPACE ? FW_SEMIBOLD : FW_MEDIUM;
 }
 
@@ -707,9 +706,8 @@ static BarFamily bar_family(ElKind kind)
     case EL_TRAY_APP: case EL_TRAY_OVERFLOW: return BAR_FAMILY_TRAY;
     case EL_STATS: return BAR_FAMILY_STATS;
     case EL_AI_USAGE: return BAR_FAMILY_AI;
-    case EL_BATTERY: case EL_ACCESSORY: case EL_WIFI: case EL_VOLUME: return BAR_FAMILY_STATUS;
-    case EL_SHELF: case EL_CLIPBOARD: case EL_TIMER: return BAR_FAMILY_TOOLS;
-    case EL_SEARCH: case EL_CONTROL: case EL_NOTICE: return BAR_FAMILY_ICONS;
+    case EL_BATTERY: case EL_ACCESSORY: case EL_WIFI: case EL_VOLUME: case EL_SEARCH: case EL_CONTROL:
+    case EL_SHELF: case EL_CLIPBOARD: case EL_TIMER: return BAR_FAMILY_ICONS;
     default: return BAR_FAMILY_NONE;
     }
 }
@@ -1052,7 +1050,8 @@ static void rebuild(void)
             continue;
         }
         if (e->kind == EL_TRAY_APP) {
-            e->w = tray_icon_size() + gap;
+            e->pad = roundf(gap * 0.5f);
+            e->w = tray_icon_size() + e->pad;
             continue;
         }
         if (e->kind == EL_APPNAME && !e->text[0]) { e->w = app_icon_size() + gap; continue; }

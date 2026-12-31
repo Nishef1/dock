@@ -163,6 +163,12 @@ docs/                       this file and DEPENDENCIES.md
   highlighted row, 12 for a card, 16 for text. Corners nest, so an outer radius is always
   the inner radius plus the gap between them (row 8 in a menu 12, card 12 in a panel 24).
   Reuse these names instead of adding another number.
+- **Bar items sit in groups.** `menu_bar_item_gap` sets the distance: 1 to 1.25 spacing units
+  inside a group and 3.25 between groups. The groups are the tray, the usage meters, and
+  the status and tool icons; the bell stands alone.
+- **Panel pages share one glass sheet.** `popup_crossfade_from_current` keeps the old page, and
+  `canvas_pages` resizes the glass while the old content leaves and the new content enters.
+  Periodic glass captures wait until the move ends.
 - **The dock grows only from an icon.** `hover_icon` starts magnification on the icon itself
   and, once started, keeps it up to the top of the grown icon. The rest of the dock window,
   such as its shadow, only keeps an auto-hidden dock open.

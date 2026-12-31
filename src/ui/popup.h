@@ -68,8 +68,10 @@ struct Popup {
     Canvas    cv, zoomed;
     CanvasBox shown_box;
     Glass     glass;
-    Image     body, glass_from, before_click, trans_from;
+    Image     body, glass_from, before_click, trans_from, trans_plain;
     int       trans_dir;
+    RECT      trans_home;
+    bool      trans_wait;
     float     s;
     int       x, y, cw, ch;
     float     ox, oy;

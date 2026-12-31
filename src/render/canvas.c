@@ -454,6 +454,78 @@ void blit_scaled(uint32_t *dst, int dw, int dh, const Image *src,
     }
 }
 
+static uint32_t add_ink(uint32_t out, uint32_t ink, uint32_t plain, float share)
+{
+    uint32_t mixed = 0;
+    for (int shift = 24; shift >= 0; shift -= 8) {
+        int value = (int)((out >> shift) & 255u) +
+                    (int)((float)((int)((ink >> shift) & 255u) - (int)((plain >> shift) & 255u)) * share);
+        int ceiling = shift == 24 ? 255 : (int)(mixed >> 24);
+        value = value < 0 ? 0 : value > ceiling ? ceiling : value;
+        mixed |= (uint32_t)value << shift;
+    }
+    return mixed;
+}
+
+static int page_slice(int at, float start, float extent, int source, float corner)
+{
+    float local = (float)at + 0.5f - start;
+    if (local < 0.f || local >= extent) return -1;
+    int from = (int)motion_slice(local, extent, (float)source, corner);
+    return from < 0 ? 0 : from >= source ? source - 1 : from;
+}
+
+static uint32_t page_ink(uint32_t out, const CanvasPage *page, int x, int y, float part, float share)
+{
+    if (y < 0 || y >= page->h) return out;
+    size_t row = (size_t)y * (size_t)page->w;
+    if (x >= 0 && x < page->w && page->ink[row + (size_t)x] != page->plain[row + (size_t)x])
+        out = add_ink(out, page->ink[row + (size_t)x], page->plain[row + (size_t)x], share * (1.f - part));
+    if (part > 0.f && x > 0 && x <= page->w && page->ink[row + (size_t)x - 1] != page->plain[row + (size_t)x - 1])
+        out = add_ink(out, page->ink[row + (size_t)x - 1], page->plain[row + (size_t)x - 1], share * part);
+    return out;
+}
+
+bool canvas_pages(Canvas *into, int w, int h, const CanvasPage page[2], CanvasBox panel, float margin,
+                  float radius, float blend)
+{
+    if (!canvas_resize(into, w, h)) return false;
+    int *columns = malloc((size_t)w * 2u * sizeof *columns);
+    if (!columns) return false;
+    canvas_clear(into);
+    GdiFlush();
+    float left = panel.x - margin, top = panel.y - margin;
+    float width = panel.w + 2.f * margin, height = panel.h + 2.f * margin, corner = margin + radius;
+    for (int i = 0; i < 2; i++)
+        for (int x = 0; x < w; x++) columns[i * w + x] = page_slice(x, left, width, page[i].w, corner);
+    unsigned late = (unsigned)lroundf(256.f * fminf(1.f, fmaxf(0.f, blend))), early = 256u - late;
+    float cx = panel.x + panel.w * 0.5f, cy = panel.y + panel.h * 0.5f;
+    for (int y = 0; y < h; y++) {
+        int rows[2] = { page_slice(y, top, height, page[0].h, corner), page_slice(y, top, height, page[1].h, corner) };
+        if (rows[0] < 0 || rows[1] < 0) continue;
+        const uint32_t *first = page[0].plain + (size_t)rows[0] * (size_t)page[0].w;
+        const uint32_t *second = page[1].plain + (size_t)rows[1] * (size_t)page[1].w;
+        uint32_t *to = into->px + (size_t)y * (size_t)w;
+        for (int x = 0; x < w; x++) {
+            if (columns[x] < 0 || columns[w + x] < 0) continue;
+            uint32_t a = first[columns[x]], b = second[columns[w + x]];
+            uint32_t low = (((a & 0xff00ffu) * early + (b & 0xff00ffu) * late) >> 8) & 0xff00ffu;
+            uint32_t high = (((a >> 8) & 0xff00ffu) * early + ((b >> 8) & 0xff00ffu) * late) & 0xff00ff00u;
+            uint32_t out = low | high;
+            float cover = 0.5f - sd_rrect((float)x + 0.5f, (float)y + 0.5f, cx, cy, panel.w * 0.5f, panel.h * 0.5f, radius);
+            if (cover > 0.f) for (int i = 0; i < 2; i++) {
+                float share = page[i].share * fminf(1.f, cover);
+                if (share <= 0.f) continue;
+                float base = floorf(page[i].x);
+                out = page_ink(out, &page[i], x - (int)base, y - page[i].y, page[i].x - base, share);
+            }
+            to[x] = out;
+        }
+    }
+    free(columns);
+    return true;
+}
+
 bool canvas_morph(Canvas *into, const Canvas *content, const Image *surface, CanvasBox panel,
                   float margin_x, float margin_y, float trim, float radius, float reveal)
 {
@@ -481,15 +553,7 @@ bool canvas_morph(Canvas *into, const Canvas *content, const Image *surface, Can
                 float cover = 0.5f - sd_rrect((float)x + 0.5f, (float)y + 0.5f, cx, cy,
                                               panel.w * 0.5f, panel.h * 0.5f, round);
                 float share = reveal * fminf(1.f, fmaxf(0.f, cover));
-                uint32_t mixed = 0;
-                for (int shift = 24; shift >= 0; shift -= 8) {
-                    int value = (int)((out >> shift) & 255u) +
-                                (int)((float)((int)((ink >> shift) & 255u) - (int)((plain >> shift) & 255u)) * share);
-                    int ceiling = shift == 24 ? 255 : (int)(mixed >> 24);
-                    value = value < 0 ? 0 : value > ceiling ? ceiling : value;
-                    mixed |= (uint32_t)value << shift;
-                }
-                out = mixed;
+                out = add_ink(out, ink, plain, share);
             }
             into->px[at] = out;
         }
@@ -687,13 +751,16 @@ bool text_mask_fit(const wchar_t *text, const wchar_t *face, int px_height, int 
         if (out->a) {
             const uint32_t *pixels = (const uint32_t *)bits;
             const unsigned denom = 3u * (unsigned)(sample * sample);
+            uint8_t ink[256];
+            for (int i = 0; i < 256; i++)
+                ink[i] = px_height <= 16 && sample > 1 ? (uint8_t)lroundf(255.f * powf((float)i / 255.f, 0.8f)) : (uint8_t)i;
             for (int y = 0; y < mh; y++) for (int x = 0; x < mw; x++) {
                 unsigned total = 0;
                 for (int dy = 0; dy < sample; dy++) for (int dx = 0; dx < sample; dx++) {
                     uint32_t v = pixels[(y * sample + dy) * w + x * sample + dx];
                     total += ((v >> 16) & 255u) + ((v >> 8) & 255u) + (v & 255u);
                 }
-                out->a[y * mw + x] = (uint8_t)((total + denom / 2) / denom);
+                out->a[y * mw + x] = ink[(total + denom / 2) / denom];
             }
             out->w = mw;
             out->h = mh;

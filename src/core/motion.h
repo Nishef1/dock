@@ -172,6 +172,21 @@ static inline float motion_panel_close_travel(float progress)
     return 1.f - motion_panel_close_alpha(progress);
 }
 
+#define MOTION_PAGE_STRETCH 2.4f
+#define MOTION_PAGE_TRAVEL  44.f
+
+static inline float motion_page_leave(float progress)
+{
+    float left = 1.f - fminf(1.f, fmaxf(0.f, progress / 0.5f));
+    return left * left * (3.f - 2.f * left);
+}
+
+static inline float motion_page_enter(float progress)
+{
+    float shown = fminf(1.f, fmaxf(0.f, (progress - 0.3f) / 0.7f));
+    return shown * shown * (3.f - 2.f * shown);
+}
+
 #define MOTION_POOF_SECONDS 0.42f
 #define MOTION_POOF_PUFFS   9
 
