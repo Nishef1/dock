@@ -105,6 +105,31 @@ static inline bool lp_search_visible(bool home, bool show_removed, bool hidden)
     return home ? hidden == show_removed : show_removed || !hidden;
 }
 
+static inline bool lp_ends_with(const wchar_t *text, const wchar_t *tail)
+{
+    size_t n = wcslen(text), m = wcslen(tail);
+    return n >= m && !_wcsicmp(text + n - m, tail);
+}
+
+static inline bool lp_starts_with(const wchar_t *text, const wchar_t *head)
+{
+    return !_wcsnicmp(text, head, wcslen(head));
+}
+
+static inline bool lp_skip_app(const wchar_t *name, const wchar_t *target)
+{
+    static const wchar_t *const bad_ext[] = { L".txt", L".chm", L".pdf", L".htm", L".html", L".url", L".ini", L".log", L".rtf" };
+    if (!_wcsicmp(name, L"uninstall") || lp_starts_with(name, L"uninstall ") ||
+        lp_starts_with(name, L"uninstall-") || lp_starts_with(name, L"uninstall_") ||
+        lp_ends_with(name, L" uninstall")) return true;
+    if (lp_contains(target, L"unins0") || lp_ends_with(target, L"\\uninstall.exe") ||
+        lp_ends_with(target, L"\\uninst.exe") || lp_starts_with(target, L"http://") ||
+        lp_starts_with(target, L"https://")) return true;
+    for (size_t i = 0; i < sizeof bad_ext / sizeof bad_ext[0]; i++)
+        if (lp_ends_with(target, bad_ext[i])) return true;
+    return false;
+}
+
 static inline bool lp_rank_match(int view, LpUsage usage)
 {
     return view == LP_RECENT ? usage.last != 0 : view == LP_FREQUENT ? usage.launches != 0 : true;

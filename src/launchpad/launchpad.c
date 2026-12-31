@@ -89,11 +89,7 @@ static bool contains_i(const wchar_t *hay, const wchar_t *needle)
 
 static bool skip_entry(const wchar_t *name, const wchar_t *target)
 {
-    static const wchar_t *bad_ext[] = { L".txt", L".chm", L".pdf", L".htm", L".html", L".url", L".ini", L".log", L".rtf" };
-    if (contains_i(name, L"uninstall") || contains_i(target, L"unins0")) return true;
-    for (size_t i = 0; i < sizeof bad_ext / sizeof bad_ext[0]; i++)
-        if (text_ends_with(target, bad_ext[i])) return true;
-    return false;
+    return lp_skip_app(name, target);
 }
 
 static void add_app(LpApp *list, int *n, const wchar_t *name, const wchar_t *path, bool game, const wchar_t *art)
