@@ -27,7 +27,7 @@ typedef struct Item {
     DWORD    transient_pid;
     HWND     wins[ITEM_MAX_WINDOWS], order[ITEM_MAX_WINDOWS];
     int      nwin, minimized;
-    HANDLE   thumb;
+    HANDLE   thumb, thumb_low;
     RECT     thumb_box;
     bool     thumb_shown, thumb_live;
     bool     attention;

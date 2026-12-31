@@ -178,6 +178,10 @@ docs/                       this file and DEPENDENCIES.md
 - **The dock grows only from an icon.** `hover_icon` starts magnification on the icon itself
   and, once started, keeps it up to the top of the grown icon. The rest of the dock window,
   such as its shadow, only keeps an auto-hidden dock open.
+- **Minimizing pours the window into its tile.** `genie_place` cuts one live DWM thumbnail into
+  strips and moves each along the funnel, so it works after the window is already minimized and
+  copies no pixels. `quiet_system_minimize` turns off the Windows transition for the active
+  window only, and gives it back when another window becomes active or Dock exits.
 - **Our own menus.** Every menu bar item opens a Dock popup (`ui/popup.c`), never
   a Windows flyout. An app's real menu bar is read with `GetMenu()` and shown through
   `ui/menu.c`; the chosen command is posted back to the app as `WM_COMMAND`.

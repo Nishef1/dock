@@ -12,6 +12,20 @@ bool thumbnail_live(HTHUMBNAIL thumb, HWND window)
     return source.cx * 2 >= normal.right - normal.left && source.cy * 2 >= normal.bottom - normal.top;
 }
 
+void thumbnail_crop(HTHUMBNAIL thumb, RECT source, RECT box, BYTE opacity, bool shown)
+{
+    if (!thumb) return;
+    DWM_THUMBNAIL_PROPERTIES properties = {0};
+    properties.dwFlags = DWM_TNP_RECTDESTINATION | DWM_TNP_VISIBLE | DWM_TNP_OPACITY | DWM_TNP_SOURCECLIENTAREAONLY;
+    if (source.right > source.left && source.bottom > source.top) properties.dwFlags |= DWM_TNP_RECTSOURCE;
+    properties.rcSource = source;
+    properties.rcDestination = box;
+    properties.fVisible = shown;
+    properties.opacity = opacity;
+    properties.fSourceClientAreaOnly = FALSE;
+    DwmUpdateThumbnailProperties(thumb, &properties);
+}
+
 void thumbnail_place(HTHUMBNAIL thumb, RECT box, bool shown)
 {
     if (!thumb) return;
@@ -26,11 +40,5 @@ void thumbnail_place(HTHUMBNAIL thumb, RECT box, bool shown)
         box.right = box.left + w;
         box.bottom = box.top + h;
     }
-    DWM_THUMBNAIL_PROPERTIES properties = {0};
-    properties.dwFlags = DWM_TNP_RECTDESTINATION | DWM_TNP_VISIBLE | DWM_TNP_OPACITY | DWM_TNP_SOURCECLIENTAREAONLY;
-    properties.rcDestination = box;
-    properties.fVisible = shown;
-    properties.opacity = 255;
-    properties.fSourceClientAreaOnly = FALSE;
-    DwmUpdateThumbnailProperties(thumb, &properties);
+    thumbnail_crop(thumb, (RECT){ 0, 0, source.cx, source.cy }, box, 255, shown);
 }

@@ -142,7 +142,7 @@ static void hud_draw(void)
 
 static void hud_present(void)
 {
-    if (!V.hwnd && !(V.hwnd = win_overlay(L"DockVolumeHud"))) return;
+    if (!V.hwnd && !(V.hwnd = win_overlay(L"DockVolumeHud", 0))) return;
     float scale = (float)win_dpi(NULL) / 96.f;
     V.scale = scale;
     V.w = (int)lroundf((HUD_WIDTH + 2 * HUD_MARGIN) * scale);

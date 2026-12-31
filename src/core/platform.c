@@ -10,13 +10,13 @@
 #include <stdio.h>
 #include <stdarg.h>
 
-HWND win_overlay(const wchar_t *class_name)
+HWND win_overlay(const wchar_t *class_name, DWORD style)
 {
     WNDCLASSEXW wc = {.cbSize = sizeof wc, .hInstance = GetModuleHandleW(NULL),
                       .lpfnWndProc = DefWindowProcW, .lpszClassName = class_name};
     RegisterClassExW(&wc);
     return CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_TOPMOST |
-                           WS_EX_NOACTIVATE, class_name, L"Dock", WS_POPUP, 0, 0, 1, 1,
+                           WS_EX_NOACTIVATE | style, class_name, L"Dock", WS_POPUP, 0, 0, 1, 1,
                            NULL, NULL, wc.hInstance, NULL);
 }
 

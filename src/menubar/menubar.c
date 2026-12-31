@@ -1648,7 +1648,7 @@ static void fly_present(void)
 
 static void fly_begin(uint64_t id, float x, float y)
 {
-    if (!b.fly_hwnd && !(b.fly_hwnd = win_overlay(L"DockTrayFly"))) return;
+    if (!b.fly_hwnd && !(b.fly_hwnd = win_overlay(L"DockTrayFly", 0))) return;
     b.fly_active = b.fly_held = true;
     b.fly_id = id;
     b.fly_x = x;
