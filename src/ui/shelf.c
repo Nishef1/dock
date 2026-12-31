@@ -402,7 +402,7 @@ static void draw_shelf(Popup *p, Ui *u)
     }
 }
 
-void shelf_open(RECT anchor)
+int shelf_open(RECT anchor, const PopupBar *bar)
 {
     int shown = S.count > 6 ? 6 : S.count;
     float height = S.count ? SHELF_HEADER + 12.f + (float)shown * SHELF_ROW_H + SHELF_FOOTER
@@ -415,7 +415,9 @@ void shelf_open(RECT anchor)
     p.h = height;
     p.radius = UI_RADIUS_PANEL;
     p.first_glass = true;
+    popup_set_bar(&p, bar);
     popup_run(&p);
     S.drag_armed = false;
     free_icons();
+    return p.switch_to;
 }

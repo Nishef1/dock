@@ -14,6 +14,13 @@ enum {
     POP_BELOW_CENTER
 };
 
+typedef struct PopupBar {
+    HWND  hwnd;
+    int (*hit)(POINT pt, void *ctx);
+    void *ctx;
+    int   current;
+} PopupBar;
+
 typedef struct Popup Popup;
 typedef void (*PopupDraw)(Popup *p, Ui *u);
 
@@ -75,6 +82,7 @@ struct Popup {
     float open_from, glide;
 };
 
+void popup_set_bar(Popup *p, const PopupBar *bar);
 int  popup_run(Popup *p);
 bool popup_open(Popup *p);
 bool popup_step(Popup *p);

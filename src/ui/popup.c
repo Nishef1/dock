@@ -1131,6 +1131,15 @@ bool popup_step(Popup *p)
     return !p->done;
 }
 
+void popup_set_bar(Popup *p, const PopupBar *bar)
+{
+    if (!p || !bar) return;
+    p->bar = bar->hwnd;
+    p->bar_hit = bar->hit;
+    p->bar_ctx = bar->ctx;
+    p->bar_current = bar->current;
+}
+
 int popup_run(Popup *p)
 {
     if (!popup_open(p)) return 0;

@@ -1182,7 +1182,7 @@ static void draw_history(Popup *p, Ui *u)
     ui_draw_text(u->c, L"Esc", x + w, footer_top + CLIP_FOOTER_H * 0.5f * s, (int)lroundf(10.f * s), FW_MEDIUM, u->th.text3, UI_RIGHT, 30.f * s);
 }
 
-static void open_with_filter(RECT anchor, int filt)
+static int open_with_filter(RECT anchor, int filt, const PopupBar *bar)
 {
     clipboard_hist_load();
     C.query[0] = 0;
@@ -1202,8 +1202,10 @@ static void open_with_filter(RECT anchor, int filt)
     p.h = CLIP_HEADER_H + CLIP_SEARCH_H + CLIP_FILTER_H + 8.f + (float)shown * CLIP_ROW_H + preview_h + CLIP_FOOTER_H;
     p.radius = UI_RADIUS_PANEL;
     p.first_glass = true;
+    popup_set_bar(&p, bar);
     popup_run(&p);
+    return p.switch_to;
 }
 
-void clipboard_hist_open(RECT anchor) { open_with_filter(anchor, FILT_ALL); }
-void clipboard_hist_open_snippets(RECT anchor) { open_with_filter(anchor, FILT_SNIPPETS); }
+int clipboard_hist_open(RECT anchor, const PopupBar *bar) { return open_with_filter(anchor, FILT_ALL, bar); }
+void clipboard_hist_open_snippets(RECT anchor) { open_with_filter(anchor, FILT_SNIPPETS, NULL); }

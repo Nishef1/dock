@@ -2688,6 +2688,7 @@ static int open_one(int i, HWND target)
     ph.bar_hit = bar_hit;
     ph.bar_current = i;
     ph.target = target;
+    PopupBar bar = { b.hwnd, bar_hit, NULL, i };
 
     int next = -1, cmd = 0;
     HMENU m = NULL;
@@ -2748,17 +2749,19 @@ static int open_one(int i, HWND target)
     case EL_VOLUME:  next = panel_show(PANEL_SOUND, &ph); break;
     case EL_CONTROL: next = panel_show(PANEL_CONTROL, &ph); break;
     case EL_NOTICE:
-        notice_center(o.anchor, true);
+        next = notice_center(o.anchor, true, &bar);
         break;
-    case EL_SHELF:
-        shelf_open(o.anchor);
-        rebuild();
+    case EL_SHELF: {
+        int before = shelf_count();
+        next = shelf_open(o.anchor, &bar);
+        if (shelf_count() != before || next < 0) rebuild();
         b.open = -1;
         b.dirty = true;
         app_wake();
         break;
+    }
     case EL_CLIPBOARD:
-        clipboard_hist_open(o.anchor);
+        next = clipboard_hist_open(o.anchor, &bar);
         b.open = -1;
         b.dirty = true;
         app_wake();
@@ -3384,7 +3387,11 @@ static LRESULT CALLBACK bar_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         else if (index >= 0 && b.el[index].kind == EL_TRAY_APP) tray_context_menu(index);
         else if (index >= 0 && b.el[index].kind == EL_TRAY_OVERFLOW) return 0;
         else if (index >= 0 && b.el[index].kind == EL_WORKSPACE) workspace_context(b.el[index].index);
-        else if (index >= 0 && b.el[index].kind == EL_NOTICE) notice_center(item_rect(&b.el[index]), false);
+        else if (index >= 0 && b.el[index].kind == EL_NOTICE) {
+            PopupBar bar = { b.hwnd, bar_hit, NULL, index };
+            int next = notice_center(item_rect(&b.el[index]), false, &bar);
+            if (next >= 0) open_element(next);
+        }
         else if (index >= 0 && b.el[index].kind == EL_SHELF) {
             if (shelf_count() > 0) { shelf_clear(); rebuild(); }
             else open_element(index);
@@ -3403,7 +3410,9 @@ static LRESULT CALLBACK bar_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         if (added > 0) {
             for (int i = 0; i < b.nel; i++)
                 if (b.el[i].kind == EL_SHELF) {
-                    shelf_open(item_rect(&b.el[i]));
+                    PopupBar bar = { b.hwnd, bar_hit, NULL, i };
+                    int next = shelf_open(item_rect(&b.el[i]), &bar);
+                    if (next >= 0) open_element(next);
                     rebuild();
                     break;
                 }

@@ -900,17 +900,17 @@ static void open_windows_notifications(void)
     send_chord(VK_LWIN, 0, key);
 }
 
-void notice_center(RECT anchor, bool open_native_if_disconnected)
+int notice_center(RECT anchor, bool open_native_if_disconnected, const PopupBar *bar)
 {
-    if (center_open) return;
+    if (center_open) return -1;
     if (open_native_if_disconnected && !windows.connected && !local_count) {
         open_windows_notifications();
-        return;
+        return -1;
     }
     RECT area;
     popup_work_area(&anchor, &area);
-    HWND bar = menubar_hwnd();
-    float scale = (float)win_dpi(bar) / 96.f;
+    HWND mb = menubar_hwnd();
+    float scale = (float)win_dpi(mb) / 96.f;
     CenterView view = {0};
     unsigned total = local_count + windows.count;
     Popup p = {0};
@@ -922,14 +922,15 @@ void notice_center(RECT anchor, bool open_native_if_disconnected)
     p.h = fminf(fmaxf(190.f, NOTICE_CHROME + NOTICE_ROW * fminf((float)total, 6.f)), (area.bottom-anchor.bottom)/scale-20.f);
     if (p.w < 180.f || p.h < 178.f) {
         open_windows_notifications();
-        return;
+        return -1;
     }
     p.radius = UI_RADIUS_PANEL;
     p.first_glass = true;
     p.menubar_surface = true;
+    popup_set_bar(&p, bar);
     if (!popup_open(&p)) {
         open_windows_notifications();
-        return;
+        return -1;
     }
     center_open = true;
     known_count = seen_count;
@@ -944,6 +945,7 @@ void notice_center(RECT anchor, bool open_native_if_disconnected)
     if (p.result == 2) open_uri(L"ms-settings:notifications");
     if (p.result == 3) open_notification_setup();
     if (p.result == 4) open_entry(&view.opened);
+    return p.switch_to;
 }
 
 static void add_history(const NoticeEntry *entry)

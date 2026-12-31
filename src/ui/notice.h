@@ -3,6 +3,8 @@
 
 #include "core/common.h"
 
+typedef struct PopupBar PopupBar;
+
 #define WM_NOTICE_SNAPSHOT (WM_APP + 63)
 
 void notice_listen(HWND window);
@@ -12,7 +14,7 @@ bool notice_badge_busy(void);
 void notice_badge_frame(float dt);
 float notice_badge_scale(void);
 float notice_bell_tilt(void);
-void notice_center(RECT anchor, bool open_native_if_disconnected);
+int  notice_center(RECT anchor, bool open_native_if_disconnected, const PopupBar *bar);
 void notice_preview(void);
 void notice_device_event(WPARAM event, LPARAM detail);
 void notice_shutdown(void);

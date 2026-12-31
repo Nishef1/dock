@@ -94,7 +94,7 @@ static void run_command(const wchar_t *command)
         LONG cx = (mon.left + mon.right) / 2 + 170;
         RECT anchor = { cx, mon.top + 36, cx + 1, mon.top + 37 };
         if (!wcscmp(command, L"dock://snippets")) clipboard_hist_open_snippets(anchor);
-        else clipboard_hist_open(anchor);
+        else clipboard_hist_open(anchor, NULL);
     }
     else if (!wcscmp(command, L"dock://picker")) tools_color_picker();
     else if (!wcscmp(command, L"dock://screenshot")) tools_screenshot(false);
