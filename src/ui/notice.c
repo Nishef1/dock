@@ -99,6 +99,9 @@ static unsigned apps_count;
 typedef struct SystemNotice { const wchar_t *id, *glyph, *page; } SystemNotice;
 
 static const SystemNotice kSystemNotices[] = {
+    {L"Windows.SystemToast.AutoPlay", GL_DISK, L"shell:MyComputerFolder"},
+    {L"Windows.SystemToast.DeviceSetupManager", GL_DISK, L"shell:MyComputerFolder"},
+    {L"Windows.SystemToast.NfpAppLaunch", GL_DISK, L"shell:MyComputerFolder"},
     {L"Windows.Defender.SecurityCenter", GL_SHIELD, L"windowsdefender:"},
     {L"Windows.SystemToast.SecurityAndMaintenance", GL_SHIELD, L"windowsdefender:"},
     {L"Windows.SystemToast.WindowsUpdate", GL_REFRESH, L"ms-settings:windowsupdate"},
@@ -729,11 +732,19 @@ static void forget_id(uint32_t id)
         if (windows.entries[i].id == id) { forget_entry(&windows.entries[i]); return; }
 }
 
+static bool is_autoplay_notice(const NoticeEntry *e)
+{
+    return wcsstr(e->source, L"AutoPlay") || wcsstr(e->title, L"AutoPlay") ||
+           wcsstr(e->app, L"AutoPlay");
+}
+
 static void open_entry(const NoticeEntry *e)
 {
     const SystemNotice *system = system_notice(e->app);
     const NoticeApp *a = entry_app(e);
-    bool opened = dock_show_app(e->app, e->source);
+    bool opened = false;
+    if (is_autoplay_notice(e)) opened = open_uri(L"shell:MyComputerFolder");
+    if (!opened) opened = dock_show_app(e->app, e->source);
     if (!opened && a && a->path[0]) opened = open_uri(a->path);
     if (!opened && system) opened = open_uri(system->page);
     trace("notice: opened from the center=%d", opened);

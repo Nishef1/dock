@@ -65,6 +65,14 @@ const wchar_t *wifi_status_text(void);
 
 
 enum { NET_NONE = 0, NET_ETHERNET, NET_WIFI };
+#define NET_ADAPTER_MAX 4
+
+typedef struct NetAdapter {
+    wchar_t name[64];
+    wchar_t ip[48];
+    bool    vpn;
+    bool    active;
+} NetAdapter;
 
 typedef struct NetState {
     int     kind;
@@ -75,6 +83,13 @@ typedef struct NetState {
     wchar_t name[64];
     wchar_t device[128];
     wchar_t ip[48];
+    wchar_t vpn_name[64];
+    wchar_t vpn_ip[48];
+    wchar_t public_ip[48];
+    wchar_t country[4];
+    wchar_t country_name[32];
+    NetAdapter adapters[NET_ADAPTER_MAX];
+    int     adapter_count;
     unsigned long long speed;
 } NetState;
 

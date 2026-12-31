@@ -1,4 +1,5 @@
 #include "clipboard_hist.h"
+#include "app/app.h"
 #include "popup.h"
 #include "ui.h"
 #include "core/platform.h"
@@ -21,7 +22,7 @@ enum {
     CLIP_HEADER_H = 44,
     CLIP_SEARCH_H = 38,
     CLIP_FILTER_H = 32,
-    CLIP_ROW_H = 56,
+    CLIP_ROW_H = 48,
     CLIP_PREVIEW_H = 74,
     CLIP_FOOTER_H = 30
 };
@@ -1068,7 +1069,7 @@ static void draw_history(Popup *p, Ui *u)
                 Rgba rim = selected ? (Rgba){u->th.accent.r, u->th.accent.g, u->th.accent.b, 0.55f} : bg;
                 canvas_rrect(u->c, x, ry + 2.f * s, rw, row_h - 4.f * s, 10.f * s, bg, rim, selected ? 1.2f * s : 0.f);
             }
-            float bsz = 30.f * s;
+            float bsz = 28.f * s;
             draw_badge(u, item, x + 8.f * s, ry + row_h * 0.5f, bsz);
 
             bool can_pin = item->kind != CLIP_IMAGE;
@@ -1086,12 +1087,12 @@ static void draw_history(Popup *p, Ui *u)
             else swprintf(meta, ARRAYSIZE(meta), L"%ls  \x00B7  %d chars", age, item->len);
             if (idx == 0 && !item->pinned) {
                 float dot_r = 3.f * s;
-                canvas_rrect(u->c, tx, ry + row_h * 0.5f + 10.f * s - dot_r, dot_r * 2.f, dot_r * 2.f, dot_r,
+                canvas_rrect(u->c, tx, ry + row_h * 0.5f + 9.f * s - dot_r, dot_r * 2.f, dot_r * 2.f, dot_r,
                              u->th.accent, u->th.accent, 0.f);
-                ui_draw_text(u->c, meta, tx + 10.f * s, ry + row_h * 0.5f + 10.f * s, (int)lroundf(10.5f * s),
+                ui_draw_text(u->c, meta, tx + 10.f * s, ry + row_h * 0.5f + 9.f * s, (int)lroundf(10.5f * s),
                              FW_NORMAL, u->th.text3, UI_LEFT, tw - 10.f * s);
             } else {
-                ui_draw_text(u->c, meta, tx, ry + row_h * 0.5f + 10.f * s, (int)lroundf(10.5f * s),
+                ui_draw_text(u->c, meta, tx, ry + row_h * 0.5f + 9.f * s, (int)lroundf(10.5f * s),
                              FW_NORMAL, u->th.text3, UI_LEFT, tw);
             }
 
@@ -1172,14 +1173,21 @@ static int open_with_filter(RECT anchor, int filt, const PopupBar *bar)
     C.scroll = 0.f;
     C.focused = false;
     C.mx_last = C.my_last = -1e6f;
-    int shown = C.count > 5 ? 5 : C.count < 3 ? 3 : C.count;
+    int want_rows = (int)lroundf(app.cfg.mb_clipboard_rows);
+    if (want_rows < 3) want_rows = 3;
+    if (want_rows > 15) want_rows = 15;
     float preview_h = C.count ? CLIP_PREVIEW_H : 0.f;
+    float chrome = CLIP_HEADER_H + CLIP_SEARCH_H + CLIP_FILTER_H + 8.f + preview_h + CLIP_FOOTER_H;
+    RECT work;
+    popup_work_area(&anchor, &work);
+    float scale = (float)win_dpi(NULL) / 96.f;
+    float max_h = fmaxf(chrome + 3.f * CLIP_ROW_H, (float)(work.bottom - anchor.bottom) / scale - 24.f);
     Popup p = {0};
     p.draw = draw_history;
     p.place = POP_BELOW_RIGHT;
     p.anchor = anchor;
     p.w = CLIP_WIDTH;
-    p.h = CLIP_HEADER_H + CLIP_SEARCH_H + CLIP_FILTER_H + 8.f + (float)shown * CLIP_ROW_H + preview_h + CLIP_FOOTER_H;
+    p.h = fminf(chrome + (float)want_rows * CLIP_ROW_H, max_h);
     p.radius = UI_RADIUS_PANEL;
     p.first_glass = true;
     popup_set_bar(&p, bar);
