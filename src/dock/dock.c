@@ -505,7 +505,8 @@ static bool wants_tile(const Item *it)
 
 static bool load_windows_art_path(Item *it, const wchar_t *path)
 {
-    return wants_tile(it) ? icon_load_without_shadow(path, d.icon_px, &it->icon) : icon_load(path, d.icon_px, &it->icon);
+    int src_px = wants_tile(it) && d.icon_px < 256 ? 256 : d.icon_px;
+    return wants_tile(it) ? icon_load_without_shadow(path, src_px, &it->icon) : icon_load(path, d.icon_px, &it->icon);
 }
 
 static bool load_windows_art(Item *it)
@@ -845,7 +846,8 @@ static void update_geometry_mode(bool preview)
     compute_metrics();
 
     if (!preview) {
-        int want_px = (int)ceilf(d.M * 1.15f);
+        int want_px = (int)ceilf(d.M * 2.f);
+        if (want_px < 128) want_px = 128;
         if (want_px != d.icon_px) {
             d.icon_px = want_px;
             reload_all_icons();
