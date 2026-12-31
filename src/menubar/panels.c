@@ -267,17 +267,20 @@ void stats_sparkline(Canvas *c, float x, float y, float w, float h, const float 
     bg.a = 0.07f;
     canvas_rrect(c, x, y, w, h, 4.f * s, bg, bg, 0.f);
     if (max <= 0.f) return;
-    float bw = w / (float)STAT_HISTORY;
+    float bw = w / (float)STAT_HISTORY, base_h = fmaxf(1.f, 1.5f * s);
     for (int i = STAT_HISTORY - n; i < STAT_HISTORY; i++) {
         float k = v[i] / max;
         if (k > 1.f) k = 1.f;
-        if (k <= 0.f) continue;
-        float bh = fmaxf(1.f, k * (h - 2.f * s)), bx = x + (float)i * bw;
-        Rgba f = col;
-        f.a = 0.30f;
-        canvas_fill_rect(c, bx, y + h - 1.f * s - bh, bw + 0.5f, bh, f);
-        f.a = 0.95f;
-        canvas_fill_rect(c, bx, y + h - 1.f * s - bh, bw + 0.5f, fmaxf(1.f, 1.5f * s), f);
+        if (k < 0.f) k = 0.f;
+        float bh = k > 0.f ? fmaxf(base_h, k * (h - 2.f * s)) : base_h, bx = x + (float)i * bw;
+        if (k > 0.f) {
+            Rgba f = col;
+            f.a = 0.30f;
+            canvas_fill_rect(c, bx, y + h - 1.f * s - bh, bw + 0.5f, bh, f);
+        }
+        Rgba line = col;
+        line.a = k > 0.f ? 0.95f : 0.28f;
+        canvas_fill_rect(c, bx, y + h - 1.f * s - bh, bw + 0.5f, base_h, line);
     }
 }
 
@@ -1710,10 +1713,45 @@ static void draw_weather(Popup *p, Ui *u)
 
 static void meter(Ui *u, float x, float y, float w, float fraction)
 {
-    float s = u->s;
-    canvas_rrect(u->c, x, y, w, 5.f * s, 2.5f * s, u->th.track, u->th.track, 0.f);
-    if (fraction > 0.f)
-        canvas_rrect(u->c, x, y, fminf(fraction, 1.f) * w, 5.f * s, 2.5f * s, u->th.accent, u->th.accent, 0.f);
+    float s = u->s, h = 5.f * s;
+    canvas_rrect(u->c, x, y, w, h, h * 0.5f, u->th.track, u->th.track, 0.f);
+    if (fraction > 0.f) {
+        float fw = fmaxf(h, fminf(fraction, 1.f) * w);
+        canvas_rrect(u->c, x, y, fw, h, h * 0.5f, u->th.accent, u->th.accent, 0.f);
+    }
+}
+
+static bool *stat_flag(Config *c, int kind)
+{
+    switch (kind) {
+    case STAT_CPU: return &c->st_cpu;
+    case STAT_RAM: return &c->st_ram;
+    case STAT_GPU: return &c->st_gpu;
+    case STAT_DISK: return &c->st_disk;
+    default: return &c->st_menubar;
+    }
+}
+
+static void stats_metric_footer(Ui *u, Popup *p, int kind, float y)
+{
+    float s = u->s, left = p->ox + UI_INSET_TEXT * s, right = p->ox + (p->w - UI_INSET_TEXT) * s;
+    float cy = p->oy + (y + PANEL_FOOTER * 0.5f) * s;
+    int small_px = (int)lroundf(12.f * s);
+    ui_separator(u, left, p->oy + y * s, right - left);
+    if (ui_link(u, 1890 + kind, left, cy, L"Usage Settings\x2026", small_px, UI_LEFT)) {
+        settings_open_group(GROUP_STATS);
+        p->done = true;
+    }
+    bool on = *stat_flag(&app.cfg, kind);
+    ui_draw_text(u->c, L"Menu bar", right - 42.f * s, cy, small_px, FW_NORMAL, u->th.text2, UI_RIGHT, 0.f);
+    if (pswitch(u, 1895 + kind, right - 34.f * s, cy, on, true)) {
+        Config c = app.cfg;
+        bool *flag = stat_flag(&c, kind);
+        *flag = !*flag;
+        app_set_config(&c);
+        settings_sync();
+        u->again = true;
+    }
 }
 
 static void process_icon(Ui *u, const wchar_t *path, float cx, float cy, int *budget)
@@ -1744,7 +1782,9 @@ static void draw_memory(Popup *p, Ui *u)
     meter(u, x + UI_PAD_CARD * s, oy + 125.f * s, w - 2.f * UI_PAD_CARD * s, t->valid ? t->pct[STAT_RAM] / 100.f : 0.f);
     ui_draw_text(u->c, used, x + UI_PAD_CARD * s, oy + 147.f * s, px, FW_SEMIBOLD, u->th.text, UI_LEFT, 0);
     ui_draw_text(u->c, total, xr, oy + 147.f * s, px, FW_NORMAL, u->th.text2, UI_RIGHT, 0);
-    ui_card(u, x, oy + 176.f * s, w, 150.f * s);
+    int prows = t->process_count ? (t->process_count < STAT_PROCESS_MAX ? t->process_count : STAT_PROCESS_MAX) : 1;
+    float proc_h = 44.f + (float)prows * 22.f + 8.f;
+    ui_card(u, x, oy + 176.f * s, w, proc_h * s);
     ui_draw_text(u->c, L"Top processes", x + UI_PAD_CARD * s, oy + 196.f * s, px, FW_SEMIBOLD, u->th.text, UI_LEFT, 0);
     ui_draw_text(u->c, L"Working set", xr, oy + 196.f * s, (int)lroundf(11.f * s), FW_MEDIUM, u->th.text2, UI_RIGHT, 0);
     int budget = STAT_PROCESS_MAX;
@@ -1757,7 +1797,7 @@ static void draw_memory(Popup *p, Ui *u)
     }
     if (!t->process_count)
         ui_draw_text(u->c, L"No readings yet", x + UI_PAD_CARD * s, oy + 226.f * s, px, FW_NORMAL, u->th.text2, UI_LEFT, 0);
-    float last = 334.f;
+    float last = 176.f + proc_h + UI_GAP;
     if (t->valid && t->dimm_count > 0) {
         ui_card(u, x, oy + last*s, w, (39.f + 23.f*(float)t->dimm_count)*s);
         ui_draw_text(u->c, L"Memory modules", x + UI_PAD_CARD*s, oy + (last+18.f)*s, px, FW_SEMIBOLD, u->th.text, UI_LEFT, 0);
@@ -1777,7 +1817,8 @@ static void draw_memory(Popup *p, Ui *u)
         }
         last += 39.f + 23.f*(float)t->dimm_count + UI_GAP;
     }
-    p->h = last + UI_INSET_CARD - UI_GAP;
+    stats_metric_footer(u, p, STAT_RAM, last);
+    p->h = last + PANEL_FOOTER;
 }
 
 static void draw_cpu(Popup *p, Ui *u)
@@ -1799,7 +1840,9 @@ static void draw_cpu(Popup *p, Ui *u)
                     t->valid ? t->nhist : 0, 100.f, panel_load_color(total, u->th.accent), s);
     ui_draw_text(u->c, L"Total usage", x + UI_PAD_CARD*s, y + 142.f*s, px, FW_NORMAL, u->th.text2, UI_LEFT, 0);
     ui_draw_text(u->c, usage, end, y + 142.f*s, px, FW_SEMIBOLD, u->th.text, UI_RIGHT, 0);
-    ui_card(u, x, y + 168.f*s, w, 140.f*s);
+    int prows = t->cpu_process_count ? t->cpu_process_count : 1;
+    float proc_h = 40.f + (float)prows * 21.f + 8.f;
+    ui_card(u, x, y + 168.f*s, w, proc_h*s);
     ui_draw_text(u->c, L"Top processes", x + UI_PAD_CARD*s, y + 186.f*s, px, FW_SEMIBOLD, u->th.text, UI_LEFT, 0);
     ui_draw_text(u->c, L"CPU usage", end, y + 186.f*s, px, FW_NORMAL, u->th.text2, UI_RIGHT, 0);
     int budget = STAT_PROCESS_MAX;
@@ -1814,6 +1857,7 @@ static void draw_cpu(Popup *p, Ui *u)
     if (!t->cpu_process_count)
         ui_draw_text(u->c, t->cpu_process_ready ? L"No active process readings" : L"Sampling processes…",
                      x + UI_PAD_CARD*s, y + 217.f*s, px, FW_NORMAL, u->th.text2, UI_LEFT, 0);
+    float thread_top = 168.f + proc_h + UI_GAP;
     int pages = (t->cpu_thread_count + 15)/16;
     if (S.cpu_thread_page >= pages) S.cpu_thread_page = 0;
     int first = S.cpu_thread_page*16, n = t->cpu_thread_count - first;
@@ -1822,13 +1866,13 @@ static void draw_cpu(Popup *p, Ui *u)
     if (expected > 16) expected = 16;
     int rows = n ? (n + 1)/2 : expected > 0 ? (expected + 1)/2 : 1;
     float block = 39.f + (float)rows*21.f + (pages > 1 ? 28.f : 0.f);
-    ui_card(u, x, y + 316.f*s, w, block*s);
-    ui_draw_text(u->c, L"Logical processors", x + UI_PAD_CARD*s, y + 335.f*s,
+    ui_card(u, x, y + thread_top*s, w, block*s);
+    ui_draw_text(u->c, L"Logical processors", x + UI_PAD_CARD*s, y + (thread_top + 19.f)*s,
                  px, FW_SEMIBOLD, u->th.text, UI_LEFT, 0);
-    if (!n) ui_draw_text(u->c, L"Waiting for Windows counters", x + UI_PAD_CARD*s, y + 362.f*s,
+    if (!n) ui_draw_text(u->c, L"Waiting for Windows counters", x + UI_PAD_CARD*s, y + (thread_top + 46.f)*s,
                          px, FW_NORMAL, u->th.text2, UI_LEFT, 0);
     for (int i = 0; i < n; i++) {
-        float bx = x + (UI_PAD_CARD + (i%2)*152.f)*s, cy = y + (358.f + (i/2)*21.f)*s;
+        float bx = x + (UI_PAD_CARD + (i%2)*152.f)*s, cy = y + (thread_top + 42.f + (i/2)*21.f)*s;
         wchar_t label[22];
         const CpuThreadSample *thread = &t->cpu_threads[first+i];
         swprintf(label, ARRAYSIZE(label), L"%u:%u", thread->group, thread->index);
@@ -1838,13 +1882,15 @@ static void draw_cpu(Popup *p, Ui *u)
         ui_draw_text(u->c, usage, bx + 130.f*s, cy, px, FW_SEMIBOLD, u->th.text, UI_RIGHT, 0);
     }
     if (pages > 1) {
-        float cy = y + (316.f + block - 32.f)*s;
+        float cy = y + (thread_top + block - 32.f)*s;
         if (ui_row(u, 1882, x + UI_GAP_TIGHT*s, cy, 103.f*s, UI_ROW*s, NULL, L"Previous", NULL,
                    false, S.cpu_thread_page > 0, false)) { S.cpu_thread_page--; u->again = true; }
         if (ui_row(u, 1883, end - 79.f*s, cy, 87.f*s, UI_ROW*s, NULL, L"Next", NULL,
                    false, S.cpu_thread_page + 1 < pages, false)) { S.cpu_thread_page++; u->again = true; }
     }
-    p->h = 316.f + block + UI_INSET_CARD;
+    float last = thread_top + block + UI_GAP;
+    stats_metric_footer(u, p, STAT_CPU, last);
+    p->h = last + PANEL_FOOTER;
 }
 
 static void celsius_text(int celsius, wchar_t *out, int cap)
@@ -1916,7 +1962,9 @@ static void draw_gpu(Popup *p, Ui *u)
     }
     top += 35.f + 21.f*STAT_GPU_ENGINES + UI_GAP;
 
-    ui_card(u, x, y + top*s, w, 140.f*s);
+    int prows = t->gpu_process_count ? t->gpu_process_count : 1;
+    float proc_h = 40.f + (float)prows * 21.f + 8.f;
+    ui_card(u, x, y + top*s, w, proc_h*s);
     ui_draw_text(u->c, L"Top processes", x + UI_PAD_CARD*s, y + (top + 19.f)*s, px, FW_SEMIBOLD, u->th.text, UI_LEFT, 0);
     ui_draw_text(u->c, L"GPU usage", end, y + (top + 19.f)*s, px, FW_NORMAL, u->th.text2, UI_RIGHT, 0);
     int budget = STAT_PROCESS_MAX;
@@ -1931,7 +1979,9 @@ static void draw_gpu(Popup *p, Ui *u)
     if (!t->gpu_process_count)
         ui_draw_text(u->c, L"No active graphics processes", x + UI_PAD_CARD*s, y + (top + 50.f)*s, px, FW_NORMAL,
                      u->th.text2, UI_LEFT, 0);
-    p->h = top + 140.f + UI_INSET_CARD;
+    float last = top + proc_h + UI_GAP;
+    stats_metric_footer(u, p, STAT_GPU, last);
+    p->h = last + PANEL_FOOTER;
 }
 
 static void draw_disk(Popup *p, Ui *u)
@@ -1993,13 +2043,14 @@ static void draw_disk(Popup *p, Ui *u)
         u->again = true;
     }
     top += UI_ROW + UI_GAP;
-    p->h = top + UI_INSET_CARD - UI_GAP;
+    stats_metric_footer(u, p, STAT_DISK, top);
+    p->h = top + PANEL_FOOTER;
 }
 
 static void draw_thermals(Popup *p, Ui *u)
 {
-    float s = u->s, x = p->ox + 12.f * s, w = 286.f * s, oy = p->oy;
-    p->w = 310.f;
+    float s = u->s, x = p->ox + 12.f * s, w = 306.f * s, oy = p->oy;
+    p->w = 330.f;
     if (header(u, p, L"Temperatures", 0, false, NULL)) { go(PANEL_STATS); return; }
     const Stats *t = &S.st;
     int px = (int)lroundf(13.f * s);
@@ -2043,7 +2094,7 @@ static int prefs_parent(int view)
 static void draw_metric(Popup *p, Ui *u, int kind)
 {
     float s = u->s, x = p->ox, y = p->oy;
-    p->w = 310.f;
+    p->w = 330.f;
     const wchar_t *title = kind == STAT_CPU ? L"Processor" : kind == STAT_GPU ? L"Graphics" : kind == STAT_RAM ? L"Memory" : L"Storage";
     if (header(u, p, title, 0, false, NULL)) {
         go(prefs_parent(S.view));
@@ -2053,10 +2104,10 @@ static void draw_metric(Popup *p, Ui *u, int kind)
     float v = st->valid ? st->pct[kind] : -1.f;
     wchar_t value[24] = L"\x2014";
     if (v >= 0.f) swprintf(value, ARRAYSIZE(value), L"%.0f%%", v);
-    ui_card(u, x + 12.f*s, y + PANEL_TOP*s, 286.f*s, 84.f*s);
+    ui_card(u, x + 12.f*s, y + PANEL_TOP*s, 306.f*s, 84.f*s);
     ui_draw_text(u->c, value, x + 24.f*s, y + 77.f*s, (int)lroundf(19.f*s),
                  FW_SEMIBOLD, u->th.text, UI_LEFT, 0);
-    stats_sparkline(u->c, x + 24.f*s, y + 98.f*s, 262.f*s, 28.f*s,
+    stats_sparkline(u->c, x + 24.f*s, y + 98.f*s, 282.f*s, 28.f*s,
                     st->hist[kind], st->valid ? st->nhist : 0, 100.f, panel_load_color(v, u->th.accent), s);
     Config c = app.cfg;
     bool changed = false;
@@ -2065,7 +2116,7 @@ static void draw_metric(Popup *p, Ui *u, int kind)
     ui_draw_text(u->c, L"Menu bar display", x + UI_INSET_TEXT*s, y + 153.f*s, (int)lroundf(11.f*s),
                  FW_SEMIBOLD, u->th.text2, UI_LEFT, 0);
     for (int i = 0; i < (int)ARRAYSIZE(modes); i++) {
-        if (ui_row(u, 1750 + i, x + UI_INSET_ROW*s, y + (164.f + UI_ROW*(float)i)*s, 294.f*s, UI_ROW*s,
+        if (ui_row(u, 1750 + i, x + UI_INSET_ROW*s, y + (164.f + UI_ROW*(float)i)*s, 314.f*s, UI_ROW*s,
                    NULL, modes[i], c.st_display[kind] == i ? L"Selected" : NULL, false, true, false)) {
             c.st_display[kind] = i;
             changed = true;
@@ -2074,10 +2125,10 @@ static void draw_metric(Popup *p, Ui *u, int kind)
     p->h = 368.f;
     if (kind == STAT_CPU || kind == STAT_RAM) {
         static const wchar_t *const markers[] = { L"Label", L"Icon", L"Both" };
-        ui_separator(u, x + UI_INSET_TEXT*s, y + 364.f*s, 278.f*s);
+        ui_separator(u, x + UI_INSET_TEXT*s, y + 364.f*s, 298.f*s);
         ui_section(u, x + UI_INSET_TEXT*s, y + 380.f*s, L"Menu bar label");
         for (int i = 0; i < (int)ARRAYSIZE(markers); i++) {
-            if (ui_row(u, 1764 + i, x + (UI_INSET_ROW + 99.f*i)*s, y + 392.f*s, 96.f*s, UI_ROW*s,
+            if (ui_row(u, 1764 + i, x + (UI_INSET_ROW + 105.f*i)*s, y + 392.f*s, 102.f*s, UI_ROW*s,
                        NULL, markers[i], NULL, c.st_marker[kind] == i, true, false)) {
                 c.st_marker[kind] = i;
                 changed = true;
@@ -2093,7 +2144,7 @@ static void draw_metric(Popup *p, Ui *u, int kind)
                      (int)lroundf(12.f*s), FW_SEMIBOLD, u->th.text, UI_LEFT, 0);
         ui_draw_text(u->c, temp, x + UI_INSET_TEXT*s, y + 398.f*s,
                      (int)lroundf(11.f*s), FW_NORMAL, u->th.text2, UI_LEFT, 0);
-        if (pswitch(u, 1760, x + 260.f*s, y + 376.f*s, c.st_gpu_temp, true)) {
+        if (pswitch(u, 1760, x + 280.f*s, y + 376.f*s, c.st_gpu_temp, true)) {
             c.st_gpu_temp = !c.st_gpu_temp;
             changed = true;
         }
@@ -2104,13 +2155,23 @@ static void draw_metric(Popup *p, Ui *u, int kind)
         p->h += 28.f;
     }
     if (changed) { app_set_config(&c); settings_sync(); u->again = true; }
+    stats_metric_footer(u, p, kind, p->h);
+    p->h += PANEL_FOOTER;
 }
 
 static void draw_stats(Popup *p, Ui *u)
 {
     float s = u->s, W = 330.f, ox = p->ox, oy = p->oy;
     p->w = W;
-    if (header(u, p, L"Activity", 0, false, NULL)) { go(PANEL_CONTROL); return; }
+    bool flip = false;
+    if (header(u, p, L"Activity", 1703, app.cfg.st_menubar, &flip)) { go(PANEL_CONTROL); return; }
+    if (flip) {
+        Config c = app.cfg;
+        c.st_menubar = !c.st_menubar;
+        app_set_config(&c);
+        settings_sync();
+        u->again = true;
+    }
     const Stats *t = &S.st;
     float y = PANEL_TOP;
     if (ui_row(u, 1701, ox + UI_INSET_ROW*s, oy + y*s, 153.f*s, UI_ROW*s, GL_MEMORY, L"Memory", L">", false, true, false)) {
@@ -2178,9 +2239,19 @@ static void draw_stats(Popup *p, Ui *u)
         }
         y += 74.f + UI_GAP;
     }
-    if (footer_link(u, p, 1700, y, L"Task Manager\x2026")) {
-        open_task_manager();
-        p->done = true;
+    {
+        float left = ox + UI_INSET_TEXT * s, right = ox + (W - UI_INSET_TEXT) * s;
+        float cy = oy + (y + PANEL_FOOTER * 0.5f) * s;
+        int small_px = (int)lroundf(12.f * s);
+        ui_separator(u, left, oy + y * s, right - left);
+        if (ui_link(u, 1700, left, cy, L"Task Manager\x2026", small_px, UI_LEFT)) {
+            open_task_manager();
+            p->done = true;
+        }
+        if (ui_link(u, 1704, right, cy, L"Usage Settings\x2026", small_px, UI_RIGHT)) {
+            settings_open_group(GROUP_STATS);
+            p->done = true;
+        }
     }
     p->h = y + PANEL_FOOTER;
 }
@@ -2296,7 +2367,14 @@ static void draw_ai_usage(Popup *p, Ui *u)
     int64_t now = ai_usage_now();
     ui_draw_glyph(u->c, GL_SPARKLE, x+24.f*s, y+24.f*s, (int)lroundf(15.f*s), u->th.accent);
     ui_draw_text(u->c, L"AI subscriptions", x+40.f*s, y+24.f*s, (int)lroundf(15.f*s),
-                 FW_SEMIBOLD, u->th.text, UI_LEFT, (p->w-108.f)*s);
+                 FW_SEMIBOLD, u->th.text, UI_LEFT, (p->w-134.f)*s);
+    if (pswitch(u, 4404, x+(p->w-UI_INSET_TEXT-68.f)*s, y+24.f*s, app.cfg.mb_ai_usage, true)) {
+        Config next = app.cfg;
+        next.mb_ai_usage = !next.mb_ai_usage;
+        app_set_config(&next);
+        settings_sync();
+        u->again = true;
+    }
     if (ui_round_button(u, 4400, x+(p->w-UI_INSET_TEXT-13.f)*s, y+24.f*s, 13.f*s, GL_REFRESH, false, !usage.busy))
         ai_usage_request(true);
     float bottom = 48.f;
@@ -2304,11 +2382,21 @@ static void draw_ai_usage(Popup *p, Ui *u)
         if (ai_usage_provider_visible(&usage.provider[i],
                                       i >= AI_BUILTIN_PROVIDERS || app.cfg.mb_ai_providers[i], now))
             bottom = draw_usage_provider(p, u, &usage, i, now, bottom);
-    if (footer_link(u, p, 4401, bottom, L"Open usage folder…")) {
-        wchar_t path[PATH_CAP];
-        if (ai_usage_path(NULL, path) && (CreateDirectoryW(path, NULL) || GetLastError() == ERROR_ALREADY_EXISTS))
-            open_uri(path);
-        p->done = true;
+    {
+        float left = x + UI_INSET_TEXT * s, right = x + (p->w - UI_INSET_TEXT) * s;
+        float cy = y + (bottom + PANEL_FOOTER * 0.5f) * s;
+        int small_px = (int)lroundf(12.f * s);
+        ui_separator(u, left, y + bottom * s, right - left);
+        if (ui_link(u, 4401, left, cy, L"Open usage folder…", small_px, UI_LEFT)) {
+            wchar_t path[PATH_CAP];
+            if (ai_usage_path(NULL, path) && (CreateDirectoryW(path, NULL) || GetLastError() == ERROR_ALREADY_EXISTS))
+                open_uri(path);
+            p->done = true;
+        }
+        if (ui_link(u, 4405, right, cy, L"Settings…", small_px, UI_RIGHT)) {
+            settings_open_group(GROUP_MENUBAR);
+            p->done = true;
+        }
     }
     p->h = bottom+PANEL_FOOTER;
 }
