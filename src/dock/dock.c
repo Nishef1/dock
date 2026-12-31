@@ -136,9 +136,11 @@ static struct {
 
     HWND       min_overlay;
     HTHUMBNAIL min_thumb;
-    RECT       min_from, min_to;
+    Image      min_src;
+    Canvas     min_canvas;
+    RECT       min_from, min_to, min_union;
     float      min_t, min_dur;
-    bool       min_active;
+    bool       min_active, min_genie;
 } d;
 
 static void update_geometry(void);
@@ -331,7 +333,8 @@ static void layout(float center, float hover, float mouse_u, bool clamp, float *
     float inner0 = 0.f;
     for (int i = 0; i < d.nslots; i++) {
         Slot *s = &d.slots[i];
-        s->base_w = s->sep ? d.sep_w * s->presence : (d.B + d.gap) * s->presence;
+        bool win = !s->sep && s->item >= 0 && d.items[s->item].kind == ITEM_WINDOW && !vertical();
+        s->base_w = s->sep ? d.sep_w * s->presence : ((win ? d.B * 1.18f : d.B) + d.gap) * s->presence;
         inner0 += s->base_w;
     }
     float W0 = inner0 + 2.f * hpad;
@@ -349,8 +352,9 @@ static void layout(float center, float hover, float mouse_u, bool clamp, float *
             s->size = 0.f;
         } else {
             float f = magnify ? falloff(fabsf(mouse_u - (s->base_u + s->base_w * 0.5f)), range) * hover : 0.f;
+            bool win = s->item >= 0 && d.items[s->item].kind == ITEM_WINDOW && !vertical();
             s->size = (d.B + (d.M - d.B) * f) * s->presence;
-            s->w = s->size + d.gap * s->presence;
+            s->w = (win ? s->size * 1.18f : s->size) + d.gap * s->presence;
         }
         inner += s->w;
     }
@@ -1072,74 +1076,46 @@ static void hide_window_thumbs(void)
 static void draw_window_tile(Canvas *c, Item *it, float x, float y, float size, float alpha, float bright)
 {
     float s = d.scale;
-    float aspect = 1.45f;
+    float aspect = 1.48f;
     WINDOWPLACEMENT wp = { .length = sizeof wp };
     if (it->transient_window && IsWindow(it->transient_window) && GetWindowPlacement(it->transient_window, &wp)) {
         float ww = (float)(wp.rcNormalPosition.right - wp.rcNormalPosition.left);
         float wh = (float)(wp.rcNormalPosition.bottom - wp.rcNormalPosition.top);
-        if (ww > 20.f && wh > 20.f) aspect = clampf(ww / wh, 1.05f, 1.65f);
+        if (ww > 20.f && wh > 20.f) aspect = clampf(ww / wh, 1.12f, 1.62f);
     }
-    float card_w = size * 0.96f;
-    float card_h = clampf(card_w / aspect, size * 0.62f, size * 0.86f);
-    float cx = x + (size - card_w) * 0.5f;
-    float cy = y + (size - card_h) * 0.72f;
-    float rad = fmaxf(4.f * s, card_h * 0.14f);
-    float bar_h = fmaxf(6.f * s, card_h * 0.21f);
+    float slot_w = vertical() ? size : size * 1.18f;
+    float card_w = vertical() ? size * 0.96f : size * 1.14f;
+    float card_h = clampf(card_w / aspect, size * 0.66f, size * 0.88f);
+    float cx = x + (slot_w - card_w) * 0.5f;
+    float cy = y + (size - card_h) - fmaxf(1.f, 1.5f * s);
+    float rad = fmaxf(4.5f * s, card_h * 0.14f);
     float pad = fmaxf(1.5f * s, size * 0.04f);
 
     if (alpha > 0.05f)
-        canvas_rrect_shadow(c, cx, cy, card_w, card_h, rad, 8.f * s, 2.5f * s, (app.dark ? 0.42f : 0.26f) * alpha);
+        canvas_rrect_shadow(c, cx, cy, card_w, card_h, rad, 8.f * s, 2.5f * s, (app.dark ? 0.42f : 0.25f) * alpha);
 
-    Rgba plate = app.dark ? (Rgba){ 0.14f, 0.15f, 0.18f, 0.92f * alpha }
-                          : (Rgba){ 0.96f, 0.97f, 0.99f, 0.95f * alpha };
-    Rgba rim = app.dark ? (Rgba){ 1.f, 1.f, 1.f, 0.22f * alpha }
-                        : (Rgba){ 0.f, 0.f, 0.f, 0.14f * alpha };
+    Rgba plate = app.dark ? (Rgba){ 0.14f, 0.15f, 0.18f, 0.72f * alpha }
+                          : (Rgba){ 0.97f, 0.98f, 1.00f, 0.82f * alpha };
+    Rgba rim = app.dark ? (Rgba){ 1.f, 1.f, 1.f, 0.24f * alpha }
+                        : (Rgba){ 0.f, 0.f, 0.f, 0.15f * alpha };
     if (d.hot >= 0 && d.hot < d.count && &d.items[d.hot] == it) {
         rim = d.theme.active_dot;
-        rim.a = 0.85f * alpha;
+        rim.a = 0.88f * alpha;
     }
     canvas_rrect(c, cx, cy, card_w, card_h, rad, plate, rim, fmaxf(1.f, 1.f * s));
 
-    Rgba bar_bg = app.dark ? (Rgba){ 1.f, 1.f, 1.f, 0.06f * alpha }
-                           : (Rgba){ 0.f, 0.f, 0.f, 0.045f * alpha };
-    canvas_rrect(c, cx + 1.f, cy + 1.f, card_w - 2.f, bar_h, fmaxf(2.f, rad - 1.f), bar_bg, bar_bg, 0.f);
-    float dot_r = fmaxf(1.1f, bar_h * 0.18f);
-    float dot_y = cy + bar_h * 0.52f;
-    float dot_x0 = cx + rad * 0.55f + dot_r;
-    float dot_gap = dot_r * 2.65f;
-    static const Rgba lights[3] = {
-        { 1.00f, 0.37f, 0.34f, 0.92f },
-        { 0.99f, 0.74f, 0.18f, 0.92f },
-        { 0.16f, 0.78f, 0.25f, 0.92f },
-    };
-    for (int k = 0; k < 3; k++) {
-        Rgba lc = lights[k];
-        lc.a *= alpha;
-        float lx = dot_x0 + (float)k * dot_gap;
-        if (lx + dot_r < cx + card_w - rad * 0.4f)
-            canvas_rrect(c, lx - dot_r, dot_y - dot_r, dot_r * 2.f, dot_r * 2.f, dot_r, lc, lc, 0.f);
-    }
-
-    RECT box = { (LONG)lroundf(cx + pad), (LONG)lroundf(cy + bar_h + 1.f),
+    RECT box = { (LONG)lroundf(cx + pad), (LONG)lroundf(cy + pad),
                  (LONG)lroundf(cx + card_w - pad), (LONG)lroundf(cy + card_h - pad) };
     place_window_thumb(it, box, alpha > 0.5f);
     if (it->thumb_live) return;
 
-    Rgba line = app.dark ? (Rgba){ 1.f, 1.f, 1.f, 0.08f * alpha }
-                         : (Rgba){ 0.f, 0.f, 0.f, 0.06f * alpha };
-    float body_x = cx + pad * 2.2f, body_w = card_w - pad * 4.4f;
-    float body_y = cy + bar_h + (card_h - bar_h) * 0.26f;
-    if (body_w > 12.f) {
-        canvas_rrect(c, body_x, body_y, body_w * 0.55f, fmaxf(2.f, 2.2f * s), 1.f * s, line, line, 0.f);
-        canvas_rrect(c, body_x, body_y + 5.f * s, body_w * 0.85f, fmaxf(2.f, 2.2f * s), 1.f * s, line, line, 0.f);
-    }
     const wchar_t *owner;
     const IconMips *art = dock_window_art(it->transient_window, &owner);
-    float icon_sz = fminf(card_w, card_h - bar_h) * 0.72f;
+    float icon_sz = fminf(card_w, card_h) * 0.68f;
     const Image *image = icon_pick(art ? art : &it->icon, icon_sz);
     if (image) {
         float ix = cx + (card_w - icon_sz) * 0.5f;
-        float iy = cy + bar_h + (card_h - bar_h - icon_sz) * 0.5f;
+        float iy = cy + (card_h - icon_sz) * 0.5f;
         canvas_image(c, image, ix, iy, icon_sz, alpha, bright);
     }
 }
@@ -1516,13 +1492,138 @@ static void min_anim_stop(void)
         DestroyWindow(d.min_overlay);
         d.min_overlay = NULL;
     }
+    image_free(&d.min_src);
+    canvas_free(&d.min_canvas);
     d.min_active = false;
+    d.min_genie = false;
+}
+
+static bool capture_window_for_genie(HWND window, RECT from, Image *out)
+{
+    int fw = from.right - from.left, fh = from.bottom - from.top;
+    if (fw < 40 || fh < 40) return false;
+    int tw = fw, th = fh;
+    if (tw > 640) {
+        th = (int)lroundf((float)fh * 640.f / (float)fw);
+        tw = 640;
+    }
+    if (th > 480) {
+        tw = (int)lroundf((float)tw * 480.f / (float)th);
+        th = 480;
+    }
+    if (tw < 16 || th < 16) return false;
+
+    HDC scr = GetDC(NULL);
+    if (!scr) return false;
+    HDC full_dc = CreateCompatibleDC(scr);
+    BITMAPINFO bi = {0};
+    bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bi.bmiHeader.biWidth = fw;
+    bi.bmiHeader.biHeight = -fh;
+    bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 32;
+    bi.bmiHeader.biCompression = BI_RGB;
+    void *full_bits = NULL;
+    HBITMAP full_bmp = CreateDIBSection(scr, &bi, DIB_RGB_COLORS, &full_bits, NULL, 0);
+    bool ok = full_dc && full_bmp && full_bits && image_alloc(out, tw, th);
+    if (ok) {
+        HGDIOBJ old_full = SelectObject(full_dc, full_bmp);
+        BOOL printed = PrintWindow(window, full_dc, PW_RENDERFULLCONTENT);
+        if (!printed) BitBlt(full_dc, 0, 0, fw, fh, scr, from.left, from.top, SRCCOPY | CAPTUREBLT);
+        const uint32_t *src = (const uint32_t *)full_bits;
+        bool has_alpha = false;
+        for (int i = 0; i < fw * fh; i += 37) {
+            if ((src[i] >> 24) != 0) { has_alpha = true; break; }
+        }
+        for (int y = 0; y < th; y++) {
+            int sy = y * fh / th;
+            const uint32_t *sr = src + (size_t)sy * (size_t)fw;
+            uint32_t *dr = out->px + (size_t)y * (size_t)tw;
+            for (int x = 0; x < tw; x++) {
+                uint32_t c = sr[x * fw / tw];
+                if (!has_alpha) c |= 0xFF000000u;
+                dr[x] = c;
+            }
+        }
+        SelectObject(full_dc, old_full);
+    }
+    if (full_bmp) DeleteObject(full_bmp);
+    if (full_dc) DeleteDC(full_dc);
+    ReleaseDC(NULL, scr);
+    if (!ok) image_free(out);
+    return ok;
+}
+
+static void genie_render(float p)
+{
+    int cw = d.min_canvas.w, ch = d.min_canvas.h;
+    int ox = d.min_union.left, oy = d.min_union.top;
+    int sw = d.min_src.w, sh = d.min_src.h;
+    memset(d.min_canvas.px, 0, (size_t)cw * (size_t)ch * 4u);
+
+    float fl = (float)(d.min_from.left - ox), fr = (float)(d.min_from.right - ox);
+    float ft = (float)(d.min_from.top - oy), fb = (float)(d.min_from.bottom - oy);
+    float tl = (float)(d.min_to.left - ox), tr = (float)(d.min_to.right - ox);
+    float tt = (float)(d.min_to.top - oy), tb = (float)(d.min_to.bottom - oy);
+
+    float p_top = clampf((p - 0.18f) / 0.82f, 0.f, 1.f);
+    float p_bot = clampf(p / 0.72f, 0.f, 1.f);
+    float e_top = p_top * p_top * (3.f - 2.f * p_top);
+    float e_bot = 1.f - powf(1.f - p_bot, 2.2f);
+    float cur_top = ft + (tt - ft) * e_top;
+    float cur_bot = fb + (tb - fb) * e_bot;
+    if (cur_bot <= cur_top + 1.f) cur_bot = cur_top + 1.f;
+    float alpha = 1.f - clampf((p - 0.72f) / 0.28f, 0.f, 1.f);
+
+    int y0 = (int)floorf(cur_top), y1 = (int)ceilf(cur_bot);
+    if (y0 < 0) y0 = 0;
+    if (y1 > ch) y1 = ch;
+    float inv_span = 1.f / (cur_bot - cur_top);
+    float from_h = fmaxf(1.f, fb - ft);
+
+    for (int y = y0; y < y1; y++) {
+        float v = ((float)y + 0.5f - cur_top) * inv_span;
+        v = clampf(v, 0.f, 1.f);
+        int sy = (int)(v * (float)(sh - 1));
+        const uint32_t *sr = d.min_src.px + (size_t)sy * (size_t)sw;
+
+        float depth = clampf(((float)y - ft) / fmaxf(1.f, tb - ft), 0.f, 1.f);
+        float pinch = clampf(p * 1.15f * (0.25f + 0.95f * depth), 0.f, 1.f);
+        float curve = pinch * pinch * (3.f - 2.f * pinch);
+        float rl = fl + (tl - fl) * curve;
+        float rr = fr + (tr - fr) * curve;
+        if (rr <= rl + 1.f) continue;
+        int x0 = (int)floorf(rl), x1 = (int)ceilf(rr);
+        if (x0 < 0) x0 = 0;
+        if (x1 > cw) x1 = cw;
+        float inv_w = 1.f / (rr - rl);
+        uint32_t *dr = d.min_canvas.px + (size_t)y * (size_t)cw;
+        uint32_t af = (uint32_t)lroundf(alpha * (1.f - 0.15f * (from_h < 1.f ? 0.f : 1.f - v)) * 255.f);
+        if (af == 0) continue;
+        for (int x = x0; x < x1; x++) {
+            float u = ((float)x + 0.5f - rl) * inv_w;
+            if (u < 0.f || u >= 1.f) continue;
+            uint32_t px = sr[(int)(u * (float)sw)];
+            uint32_t sa = (px >> 24) * af / 255u;
+            if (!sa) continue;
+            uint32_t r = ((px >> 16) & 0xFFu) * af / 255u;
+            uint32_t g = ((px >> 8) & 0xFFu) * af / 255u;
+            uint32_t b = (px & 0xFFu) * af / 255u;
+            dr[x] = (sa << 24) | (r << 16) | (g << 8) | b;
+        }
+    }
+    canvas_present_alpha(&d.min_canvas, d.min_overlay, ox, oy, 255);
 }
 
 static void min_anim_apply(void)
 {
-    if (!d.min_active || !d.min_overlay || !d.min_thumb) return;
+    if (!d.min_active || !d.min_overlay) return;
     float p = clampf(d.min_t / d.min_dur, 0.f, 1.f);
+    if (d.min_genie) {
+        genie_render(p);
+        return;
+    }
+    if (!d.min_thumb) return;
     float e = p * p * (3.f - 2.f * p);
     float l = (float)d.min_from.left + (float)(d.min_to.left - d.min_from.left) * e;
     float t = (float)d.min_from.top + (float)(d.min_to.top - d.min_from.top) * e;
@@ -1557,7 +1658,8 @@ static bool min_anim_step(float dt)
 
 void dock_window_minimized(HWND window)
 {
-    if (!d.hwnd || app.fullscreen || system_reduces_motion() || !IsWindow(window) || app_owns(window)) return;
+    if (!d.hwnd || app.fullscreen || cfg()->minimize_effect == MINIMIZE_NONE ||
+        system_reduces_motion() || !IsWindow(window) || app_owns(window)) return;
     if (window_is_desktop(window) || window_is_taskbar(window)) return;
     RECT from = {0};
     if (!IsIconic(window)) from = apps_visible_bounds(window);
@@ -1591,16 +1693,38 @@ void dock_window_minimized(HWND window)
                 (LONG)lroundf(cx + half), (LONG)lroundf(cy + half) };
 
     min_anim_stop();
+    d.min_from = from;
+    d.min_to = to;
+    d.min_t = 0.f;
     d.min_overlay = win_overlay(L"DockMinAnim");
     if (!d.min_overlay) return;
+
+    bool try_genie = cfg()->minimize_effect == MINIMIZE_GENIE && !IsIconic(window);
+    if (try_genie) {
+        UnionRect(&d.min_union, &from, &to);
+        int uw = d.min_union.right - d.min_union.left, uh = d.min_union.bottom - d.min_union.top;
+        if (uw > 0 && uh > 0 && uw <= 4096 && uh <= 2160 &&
+            capture_window_for_genie(window, from, &d.min_src) &&
+            canvas_resize(&d.min_canvas, uw, uh)) {
+            d.min_genie = true;
+            d.min_dur = 0.36f;
+            d.min_active = true;
+            min_anim_apply();
+            ShowWindow(d.min_overlay, SW_SHOWNOACTIVATE);
+            d.animating = true;
+            app_wake();
+            return;
+        }
+        image_free(&d.min_src);
+        canvas_free(&d.min_canvas);
+    }
+
     SetLayeredWindowAttributes(d.min_overlay, 0, 255, LWA_ALPHA);
     if (FAILED(DwmRegisterThumbnail(d.min_overlay, window, &d.min_thumb)) || !d.min_thumb) {
         min_anim_stop();
         return;
     }
-    d.min_from = from;
-    d.min_to = to;
-    d.min_t = 0.f;
+    d.min_genie = false;
     d.min_dur = 0.22f;
     d.min_active = true;
     min_anim_apply();

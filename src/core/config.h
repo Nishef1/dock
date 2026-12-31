@@ -8,6 +8,7 @@ enum { POS_BOTTOM = 0, POS_LEFT, POS_RIGHT };
 enum { CURVE_COSINE = 0, CURVE_GAUSSIAN, CURVE_LINEAR };
 enum { EASE_SMOOTH = 0, EASE_SPRING, EASE_FLUID };
 enum { ICONS_ORIGINAL = 0, ICONS_COLOUR, ICONS_DARK, ICONS_TINTED };
+enum { MINIMIZE_NONE = 0, MINIMIZE_SCALE, MINIMIZE_GENIE };
 enum { ALT_TAB_WINDOWS = 0, ALT_TAB_APPS };
 enum { CORNER_NONE = 0, CORNER_LAUNCHPAD, CORNER_DESKTOP, CORNER_TASKVIEW, CORNER_CONTROL, CORNER_LOCK, CORNER_SCREENSAVER };
 
@@ -25,6 +26,7 @@ typedef struct Config {
     float max_size, magnify_range, magnify_speed;
     int   magnify_curve, easing, frame_rate;
     bool  bounce;
+    int   minimize_effect;
     float bounce_height, bounce_duration, bounce_count, fade_speed, hide_speed;
     bool  drive_notices, autohide, intellihide, show_running, reserve_space, hide_on_fullscreen;
     bool  windows_taskbar_autohide, windows_taskbar_hide;

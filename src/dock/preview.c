@@ -88,6 +88,39 @@ static HWND peek_after(void)
     return after;
 }
 
+static LRESULT CALLBACK peek_window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
+{
+    if (msg == WM_NCHITTEST) return HTTRANSPARENT;
+    if (msg == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
+    if (msg == WM_ERASEBKGND) return 1;
+    if (msg == WM_PAINT) {
+        PAINTSTRUCT paint;
+        HDC dc = BeginPaint(h, &paint);
+        FillRect(dc, &paint.rcPaint, (HBRUSH)GetStockObject(BLACK_BRUSH));
+        EndPaint(h, &paint);
+        return 0;
+    }
+    return DefWindowProcW(h, msg, wp, lp);
+}
+
+static HWND create_peek_window(const wchar_t *name)
+{
+    WNDCLASSEXW wc = {0};
+    wc.cbSize = sizeof wc;
+    wc.hInstance = app.inst;
+    wc.lpfnWndProc = peek_window_proc;
+    wc.lpszClassName = name;
+    RegisterClassExW(&wc);
+    HWND hwnd = CreateWindowExW(WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW |
+                                WS_EX_TOPMOST | WS_EX_NOACTIVATE, name, L"", WS_POPUP,
+                                0, 0, 1, 1, NULL, NULL, app.inst, NULL);
+    if (hwnd) {
+        MARGINS m = { -1, -1, -1, -1 };
+        DwmExtendFrameIntoClientArea(hwnd, &m);
+    }
+    return hwnd;
+}
+
 static HWND create_peek_layer(const wchar_t *name)
 {
     WNDCLASSEXW wc = {0};
@@ -168,7 +201,7 @@ static void peek_at(HWND source)
     mi.cbSize = sizeof mi;
     if (!GetMonitorInfoW(MonitorFromRect(&P.anchor, MONITOR_DEFAULTTONEAREST), &mi)) return;
     RECT m = mi.rcMonitor;
-    if (!P.peek) P.peek = create_peek_layer(L"DockWindowSpotlight");
+    if (!P.peek) P.peek = create_peek_window(L"DockWindowSpotlight");
     if (!P.peek) return;
     if (FAILED(DwmRegisterThumbnail(P.peek, source, &P.peek_thumb))) return;
     SIZE size;
@@ -187,10 +220,11 @@ static void peek_at(HWND source)
     int ww = (int)roundf((float)size.cx * scale), hh = (int)roundf((float)size.cy * scale);
     int x = fit.left - m.left + ((int)w - ww) / 2, y = fit.top - m.top + ((int)h - hh) / 2;
     DWM_THUMBNAIL_PROPERTIES props = {0};
-    props.dwFlags = DWM_TNP_RECTDESTINATION | DWM_TNP_VISIBLE | DWM_TNP_OPACITY;
+    props.dwFlags = DWM_TNP_RECTDESTINATION | DWM_TNP_VISIBLE | DWM_TNP_OPACITY | DWM_TNP_SOURCECLIENTAREAONLY;
     props.rcDestination = (RECT){0, 0, ww, hh};
     props.fVisible = TRUE;
     props.opacity = 255;
+    props.fSourceClientAreaOnly = FALSE;
     HWND after = peek_after();
     if (!SetWindowPos(P.peek, after, m.left + x, m.top + y, ww, hh,
                       SWP_NOACTIVATE | SWP_NOOWNERZORDER)) { stop_peek(); return; }
