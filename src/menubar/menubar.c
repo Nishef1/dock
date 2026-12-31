@@ -704,7 +704,10 @@ static BarFamily bar_family(ElKind kind)
     switch (kind) {
     case EL_TRAY_APP: case EL_TRAY_OVERFLOW: return BAR_FAMILY_TRAY;
     case EL_STATS: return BAR_FAMILY_STATS;
-    case EL_BATTERY: case EL_ACCESSORY: case EL_WIFI: case EL_VOLUME: case EL_SEARCH: case EL_CONTROL: case EL_AI_USAGE: case EL_NOTICE: case EL_SHELF: case EL_CLIPBOARD: return BAR_FAMILY_ICONS;
+    case EL_AI_USAGE: return BAR_FAMILY_AI;
+    case EL_BATTERY: case EL_ACCESSORY: case EL_WIFI: case EL_VOLUME: return BAR_FAMILY_STATUS;
+    case EL_SHELF: case EL_CLIPBOARD: return BAR_FAMILY_TOOLS;
+    case EL_SEARCH: case EL_CONTROL: case EL_NOTICE: return BAR_FAMILY_ICONS;
     default: return BAR_FAMILY_NONE;
     }
 }

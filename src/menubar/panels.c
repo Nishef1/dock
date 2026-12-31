@@ -220,7 +220,8 @@ static bool header(Ui *u, Popup *p, const wchar_t *title, int sw, bool on, bool 
 {
     float s = u->s, x = p->ox + UI_INSET_TEXT * s, cy = p->oy + 24.f * s;
     bool back = false;
-    if (S.root == PANEL_CONTROL || S.view == PANEL_MEMORY || S.view == PANEL_THERMALS || (S.view != S.root && S.view >= PANEL_CPU)) {
+    if (S.root == PANEL_CONTROL || S.view == PANEL_THERMALS || (S.view >= PANEL_MEMORY && S.view <= PANEL_DISK) ||
+        (S.view != S.root && S.view >= PANEL_CPU)) {
         if (ui_round_button(u, 9001, x + 12.f * s, cy, 12.f * s, GL_BACK, false, true)) back = true;
         x += (24.f + UI_GAP) * s;
     }
@@ -228,6 +229,21 @@ static bool header(Ui *u, Popup *p, const wchar_t *title, int sw, bool on, bool 
     if (sw && flip) *flip = pswitch(u, sw, p->ox + (p->w - UI_INSET_TEXT - 34.f) * s, cy, on, true);
     ui_separator(u, p->ox + UI_INSET_TEXT * s, p->oy + 48.f * s, (p->w - 2.f * UI_INSET_TEXT) * s);
     return back;
+}
+
+static bool draw_format_button(Ui *u, Popup *p, int id)
+{
+    float s = u->s, cy = p->oy + 24.f * s, right = p->ox + (p->w - UI_INSET_TEXT) * s;
+    int px = (int)lroundf(12.f * s);
+    const wchar_t *label = L"Format";
+    float tw = ui_text_w(label, px, FW_MEDIUM);
+    float bw = tw + 26.f * s, bh = 24.f * s, bx = right - bw, by = cy - bh * 0.5f;
+    bool over = ui_inside(u, bx, by, bw, bh);
+    Rgba bg = over ? u->th.hover : u->th.tile;
+    canvas_rrect(u->c, bx, by, bw, bh, bh * 0.5f, bg, u->th.sep, fmaxf(1.f, 0.7f * s));
+    ui_draw_text(u->c, label, bx + 10.f * s, cy, px, FW_MEDIUM, over ? u->th.text : u->th.text2, UI_LEFT, 0.f);
+    ui_draw_glyph(u->c, GL_RIGHT, right - 9.f * s, cy, (int)lroundf(10.f * s), over ? u->th.text : u->th.text3);
+    return ui_hit(u, id, bx, by, bw, bh);
 }
 
 static bool footer_link(Ui *u, Popup *p, int id, float y, const wchar_t *text)
@@ -1917,8 +1933,7 @@ static void draw_memory(Popup *p, Ui *u)
     swprintf(total, ARRAYSIZE(total), L"\x2013");
     if (t->valid && t->ram_total) { stats_size_text(t->ram_used, used, 24); stats_size_text(t->ram_total, total, 24); }
     int px = (int)lroundf(13.f * s);
-    if (ui_row(u, 1881, xr - 100.f*s, oy + 10.f*s, 112.f*s, 28.f*s, NULL, L"Display", L">",
-               false, true, false)) { go(PANEL_RAM_PREFS); return; }
+    if (draw_format_button(u, p, 1881)) { go(PANEL_RAM_PREFS); return; }
     ui_card(u, x, oy + 56.f * s, w, 112.f * s);
     ui_draw_text(u->c, L"Physical memory", x + UI_PAD_CARD * s, oy + 73.f * s, px, FW_SEMIBOLD, u->th.text, UI_LEFT, 0);
     if (t->valid) stats_sparkline(u->c, x + UI_PAD_CARD * s, oy + 87.f * s, w - 2.f * UI_PAD_CARD * s, 30.f * s,
@@ -1970,8 +1985,7 @@ static void draw_cpu(Popup *p, Ui *u)
     float s = u->s, x = p->ox + 12.f*s, y = p->oy, w = 306.f*s, end = x+w-UI_PAD_CARD*s;
     p->w = 330.f;
     if (header(u, p, L"Processor", 0, false, NULL)) { go(PANEL_STATS); return; }
-    if (ui_row(u, 1880, end - 100.f*s, y + 10.f*s, 112.f*s, 28.f*s, NULL, L"Display", L">",
-               false, true, false)) { go(PANEL_CPU_PREFS); return; }
+    if (draw_format_button(u, p, 1880)) { go(PANEL_CPU_PREFS); return; }
     const Stats *t = &S.st;
     float total = t->valid ? t->pct[STAT_CPU] : -1.f;
     wchar_t usage[20] = L"\x2014";
@@ -2062,8 +2076,7 @@ static void draw_gpu(Popup *p, Ui *u)
     float s = u->s, x = p->ox + 12.f*s, y = p->oy, w = 306.f*s, end = x+w-UI_PAD_CARD*s;
     p->w = 330.f;
     if (header(u, p, L"Graphics", 0, false, NULL)) { go(PANEL_STATS); return; }
-    if (ui_row(u, 1884, end - 100.f*s, y + 10.f*s, 112.f*s, 28.f*s, NULL, L"Display", L">",
-               false, true, false)) { go(PANEL_GPU_PREFS); return; }
+    if (draw_format_button(u, p, 1884)) { go(PANEL_GPU_PREFS); return; }
     const Stats *t = &S.st;
     float total = t->valid ? t->pct[STAT_GPU] : -1.f;
     wchar_t text[48] = L"\x2014";
@@ -2133,8 +2146,7 @@ static void draw_disk(Popup *p, Ui *u)
     float s = u->s, x = p->ox + 12.f*s, y = p->oy, w = 306.f*s, end = x+w-UI_PAD_CARD*s;
     p->w = 330.f;
     if (header(u, p, L"Storage", 0, false, NULL)) { go(PANEL_STATS); return; }
-    if (ui_row(u, 1885, end - 100.f*s, y + 10.f*s, 112.f*s, 28.f*s, NULL, L"Display", L">",
-               false, true, false)) { go(PANEL_DISK_PREFS); return; }
+    if (draw_format_button(u, p, 1885)) { go(PANEL_DISK_PREFS); return; }
     const Stats *t = &S.st;
     float total = t->valid ? t->pct[STAT_DISK] : -1.f;
     wchar_t text[96] = L"\x2014";

@@ -133,7 +133,7 @@ void edges_apply(void)
         E.fired = E.at_top = E.at_dock = false;
     }
     if (!E.timer) {
-        E.timer = SetTimer(NULL, 0, 32, sample_pointer);
+        E.timer = SetTimer(NULL, 0, 50, sample_pointer);
         trace("edges: watching the pointer (%d)", E.timer != 0);
     }
 }
