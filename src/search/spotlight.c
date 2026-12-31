@@ -1,5 +1,6 @@
 #include "spotlight.h"
 #include "index.h"
+#include "match_model.h"
 #include "spotlight_layout.h"
 #include "calculator.h"
 #include "quicklook.h"
@@ -13,6 +14,7 @@
 #include "ui/menu.h"
 #include "ui/clipboard_hist.h"
 #include "dock/dock.h"
+#include "settings/settings.h"
 #include <shellapi.h>
 #include <shlobj.h>
 #include <shlwapi.h>
@@ -66,9 +68,7 @@ static struct {
 static bool match_action(const wchar_t *name, const wchar_t *query)
 {
     if (!*query) return true;
-    size_t n = wcslen(query);
-    for (; *name; name++) if (!_wcsnicmp(name, query, n)) return true;
-    return false;
+    return search_match_tokens_w(name, query) > 0;
 }
 
 static bool is_command(const Row *r) { return !wcsncmp(r->path, L"dock://", 7); }
@@ -158,7 +158,22 @@ static void refresh_rows(void)
     S.files_current = !files || !wcscmp(for_q, S.query);
     if (!S.files_current) nh = 0;
     int cap = home ? S.home_cap : S.max_rows;
-    if (S.nrows > cap) S.nrows = S.napps = cap;
+    bool reserve_web = S.mode == SP_MODE_ALL && wcslen(S.query) >= 2 && cap >= 4;
+    int list_cap = reserve_web ? cap - 1 : cap;
+    if (S.nrows > list_cap) S.nrows = S.napps = list_cap;
+    int win_reserved = 0;
+    if (S.mode == SP_MODE_ALL && wcslen(S.query) >= 2 && S.win_cache) {
+        for (int i = 0; i < S.win_count && win_reserved < 2; i++) {
+            const SwitchWindow *sw = &S.win_cache[i];
+            if (!IsWindow(sw->hwnd) || !IsWindowVisible(sw->hwnd)) continue;
+            const wchar_t *exe = wcsrchr(sw->exe, L'\\');
+            exe = exe ? exe + 1 : sw->exe;
+            if (match_action(sw->title, S.query) || match_action(exe, S.query)) win_reserved++;
+        }
+    }
+    int body_cap = list_cap - win_reserved;
+    if (body_cap < 1) body_cap = 1;
+    if (S.nrows > body_cap) S.nrows = S.napps = body_cap;
     if (S.mode == SP_MODE_ACTIONS || (S.mode == SP_MODE_ALL && S.query[0])) {
         static const struct { const wchar_t *name, *uri; } actions[] = {
             {L"Lock Screen", L"dock://lock"}, {L"Sleep", L"dock://sleep"},
@@ -170,7 +185,7 @@ static void refresh_rows(void)
             {L"Keyboard settings", L"ms-settings:keyboard"}, {L"Installed apps", L"ms-settings:appsfeatures"},
             {L"Date and time settings", L"ms-settings:dateandtime"}
         };
-        int action_cap = S.mode == SP_MODE_ALL && S.nrows + 1 < cap ? S.nrows + 1 : cap;
+        int action_cap = S.mode == SP_MODE_ALL && S.nrows + 2 < body_cap ? S.nrows + 2 : body_cap;
         for (int i = 0; i < (int)ARRAYSIZE(actions) && S.nrows < action_cap; i++) {
             if (!match_action(actions[i].name, S.query)) continue;
             if (S.mode == SP_MODE_ALL && wcslen(S.query) < 3 && !wcsncmp(actions[i].uri, L"dock://", 7)) continue;
@@ -183,7 +198,7 @@ static void refresh_rows(void)
     }
     int file_start = S.nrows;
     bool files_first = false;
-    for (int priority = 1; priority >= 0 && S.nrows < cap; --priority) for (int i = 0; i < nh && S.nrows < cap; i++) {
+    for (int priority = 1; priority >= 0 && S.nrows < body_cap; --priority) for (int i = 0; i < nh && S.nrows < body_cap; i++) {
         int policy = launchpad_result_policy(hits[i].path);
         bool pinned = (policy & LP_RESULT_PIN) != 0, hidden = (policy & LP_RESULT_HIDE) != 0;
         if (pinned != priority || (hidden && !S.show_hidden)) continue;
@@ -191,8 +206,9 @@ static void refresh_rows(void)
         for (int k = 0; k < S.napps; k++)
             if (!_wcsicmp(S.rows[k].path, hits[i].path)) dup = true;
         if (dup) continue;
-        if (S.nrows == file_start && S.napps && apps[0].score == 1 && !apps[0].pinned)
-            files_first = hits[i].executable_match;
+        if (S.nrows == file_start && S.napps && !apps[0].pinned &&
+            ((apps[0].score == 1 && hits[i].executable_match) || (apps[0].score <= 2 && hits[i].score >= 30.0)))
+            files_first = true;
         Row *r = &S.rows[S.nrows++];
         memset(r, 0, sizeof *r);
         r->dir = hits[i].dir;
@@ -201,7 +217,7 @@ static void refresh_rows(void)
         wcsncpy(r->name, hits[i].name, ARRAYSIZE(r->name) - 1);
         wcsncpy(r->path, hits[i].path, ARRAYSIZE(r->path) - 1);
     }
-    if (files_first) {
+    if (files_first && file_start <= MAX_APPS) {
         Row initial[MAX_APPS];
         int files_count = S.nrows - file_start;
         memcpy(initial, S.rows, file_start * sizeof(Row));
@@ -210,7 +226,7 @@ static void refresh_rows(void)
     }
     if (S.mode == SP_MODE_ALL && wcslen(S.query) >= 2 && S.win_cache) {
         int added_win = 0;
-        for (int i = 0; i < S.win_count && added_win < 4 && S.nrows < cap; i++) {
+        for (int i = 0; i < S.win_count && added_win < 2 && S.nrows < list_cap; i++) {
             const SwitchWindow *sw = &S.win_cache[i];
             if (!IsWindow(sw->hwnd) || !IsWindowVisible(sw->hwnd)) continue;
             const wchar_t *exe = wcsrchr(sw->exe, L'\\');
@@ -798,7 +814,7 @@ static void draw(Popup *p, Ui *u)
         bool files = S.query[0] && app.cfg.sr_enabled && (S.mode == SP_MODE_ALL || S.mode == SP_MODE_FILES);
         if (S.searching_files) index_query(L"");
         S.searching_files = false;
-        S.file_query_after = files ? GetTickCount64() + (index_count(NULL) ? 100 : 0) : 0;
+        S.file_query_after = files ? GetTickCount64() + (index_count(NULL) ? 50 : 0) : 0;
         if (files) p->tick_deadline = S.file_query_after;
     }
     if (S.file_query_after && GetTickCount64() >= S.file_query_after) {
@@ -806,7 +822,7 @@ static void draw(Popup *p, Ui *u)
         S.searching_files = true;
         S.file_query_after = 0;
     }
-    p->tick_ms = S.file_query_after ? 100 : 0;
+    p->tick_ms = S.file_query_after ? 50 : 0;
     bool empty = home_view();
     bool grid = empty && !S.show_hidden;
     refresh_rows();
@@ -968,7 +984,11 @@ static void draw(Popup *p, Ui *u)
         wchar_t where[MAX_PATH];
         if (r->hidden) wcscpy(where, L"Removed from Search");
         else if (r->pinned) wcscpy(where, L"Pinned");
-        else wcscpy(where, row_kind(r));
+        else if (on_disk(r) && !r->app) {
+            wchar_t parent[64];
+            search_parent_label(r->path, parent);
+            wcscpy(where, parent[0] ? parent : row_kind(r));
+        } else wcscpy(where, row_kind(r));
         float room = rx + rw - 12.f*s - (nx + nw + 18.f*s);
         if (show_type && room > 40.f*s)
             ui_draw_text(c, where, rx + rw - 12.f*s, icy, (int)lroundf(11.f*s), FW_NORMAL, t2, UI_RIGHT, room);
@@ -1112,7 +1132,7 @@ static void show_launcher(void)
     S.home_icon_rows = 0;
     free(S.win_cache);
     S.win_cache = calloc(64, sizeof *S.win_cache);
-    S.win_count = S.win_cache ? apps_switch_windows(S.win_cache, 64, NULL, NULL) : 0;
+    S.win_count = S.win_cache ? apps_switch_windows(S.win_cache, 64, NULL, settings_hwnd()) : 0;
     static ULONGLONG last_refresh;
     ULONGLONG now = GetTickCount64();
     if (!last_refresh || now - last_refresh >= 15000 || launchpad_folders_changed()) {

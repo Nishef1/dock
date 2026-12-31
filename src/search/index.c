@@ -1,4 +1,5 @@
 #include "index.h"
+#include "match_model.h"
 #include "app/app.h"
 #include "system/system.h"
 #include "core/platform.h"
@@ -686,19 +687,59 @@ static int by_score(const void *a, const void *b)
     return x < y ? 1 : x > y ? -1 : ((const Cand *)a)->node - ((const Cand *)b)->node;
 }
 
+static double node_path_weight(const Index *ix, int parent)
+{
+    double penalty = 0.0, bonus = 0.0;
+    int p = parent;
+    for (int depth = 0; p >= 0 && depth < 12; depth++) {
+        const Node *nd = &ix->n[p];
+        double w = search_folder_weight_utf8(ix->pool + nd->name, nd->len);
+        if (w < penalty) penalty = w;
+        else if (w > bonus) bonus = w;
+        p = nd->parent;
+    }
+    return penalty < 0.0 ? penalty : bonus;
+}
+
+static bool token_matches_ancestors(const Index *ix, int parent, const wchar_t *tok, int tlen)
+{
+    int p = parent;
+    for (int depth = 0; p >= 0 && depth < 8; depth++) {
+        const Node *nd = &ix->n[p];
+        wchar_t wp[128], fp[128];
+        int m = MultiByteToWideChar(CP_UTF8, 0, ix->pool + nd->name, nd->len, wp, 127);
+        if (m > 0) {
+            wp[m] = 0;
+            int lf = search_fold_copy(wp, fp, 128, NULL, NULL);
+            if (search_find_folded_w(fp, lf, NULL, tok, tlen, NULL) >= 0) return true;
+        }
+        p = nd->parent;
+    }
+    return false;
+}
+
 static void run_query(const wchar_t *wq, LONG revision)
 {
     char q[512];
     int ql = to_utf8(wq, q, sizeof q);
+    wchar_t wtok[SEARCH_MAX_TOKENS][64];
+    int wtlen[SEARCH_MAX_TOKENS];
+    int nt = search_split_tokens_w(wq, wtok, wtlen);
+    bool ascii = search_is_ascii(wq);
+    char atok[SEARCH_MAX_TOKENS][64];
+    int wlen = (int)wcslen(wq);
+    if (ascii) {
+        for (int t = 0; t < nt; t++) {
+            for (int j = 0; j < wtlen[t]; j++) atok[t][j] = (char)wtok[t][j];
+            atok[t][wtlen[t]] = 0;
+        }
+    }
     SearchHit *hits = calloc(HIT_MAX, sizeof *hits);
     if (!hits) return;
     int nh = 0;
-    if (ql > 0) {
-        char upper[sizeof q];
-        for (int j = 0; j < ql; j++) {
-            q[j] = (char)tolower((unsigned char)q[j]);
-            upper[j] = (char)toupper((unsigned char)q[j]);
-        }
+    if (ql > 0 && nt > 0) {
+        for (int j = 0; ascii && j < ql; j++)
+            q[j] = (char)search_ascii_lower((unsigned char)q[j]);
         Cand heap[HIT_MAX * 2];
         int hn = 0;
         AcquireSRWLockShared(&X.lock);
@@ -711,28 +752,84 @@ static void run_query(const wchar_t *wq, LONG revision)
         for (int i = 0; i < ix->count; i++) {
             if (!(i & 4095) && (X.stop || revision != X.query_revision)) break;
             const Node *nd = &ix->n[i];
-            if (nd->len < ql || (nd->flags & F_DEAD) || nd->parent < 0) continue;
+            if ((nd->flags & F_DEAD) || nd->parent < 0) continue;
             const char *nm = ix->pool + nd->name;
-            if (ql <= 2 && _strnicmp(nm, q, (size_t)ql)) continue;
-            int matched = 0;
-            for (int j = 0; j < nd->len && matched < ql; j++)
-                if (nm[j] == q[matched] || nm[j] == upper[matched]) matched++;
-            if (matched != ql) continue;
-            double sc = match(q, nm);
-            if (sc == SCORE_MIN) continue;
-            if (sc == SCORE_MAX) sc = 1000.0;
-            bool sub = false;
-            for (const char *h = nm; *h && !sub; h++)
-                if (!_strnicmp(h, q, (size_t)ql)) sub = true;
-            bool executable = search_executable_match(nm, nd->len, nd->flags & F_DIR, q, ql);
-            if (sub) sc += 1.5;
-            else if (!executable && sc < 0.6 * (double)ql) continue;
-            if (executable) {
-                const char *folder = ix->pool + ix->n[nd->parent].name;
-                sc += search_matches_folder(nm, nd->len - 4, folder) ? 7.0 : 5.0;
+            double sc = -1e9;
+            bool executable = false;
+            if (ascii && nt == 1) {
+                int tlen0 = wtlen[0];
+                const char *tok0 = atok[0];
+                if (nd->len < tlen0) continue;
+                if (wlen == 1 && search_ascii_lower((unsigned char)nm[0]) != (unsigned char)tok0[0]) continue;
+                bool bnd = false;
+                int pos = search_ascii_find(nm, nd->len, tok0, tlen0, &bnd);
+                executable = search_executable_match(nm, nd->len, nd->flags & F_DIR, tok0, tlen0);
+                if (pos >= 0) {
+                    int stem = search_stem_len_utf8(nm, nd->len, (nd->flags & F_DIR) != 0);
+                    if (pos == 0 && nd->len == tlen0) sc = 40.0;
+                    else if (pos == 0 && stem == tlen0) sc = 32.0;
+                    else if (pos == 0) sc = 14.0;
+                    else if (bnd) sc = 8.0;
+                    else sc = 6.0;
+                    if (executable) {
+                        const char *folder = ix->pool + ix->n[nd->parent].name;
+                        sc += search_matches_folder(nm, nd->len - 4, folder) ? 5.0 : 3.0;
+                    }
+                    double len_bonus = 2.5 - 0.04 * (double)nd->len;
+                    if (len_bonus > 0.0) sc += len_bonus;
+                } else if (tlen0 >= 3 && nd->len <= 160) {
+                    int matched = 0;
+                    for (int j = 0; j < nd->len && matched < tlen0; j++)
+                        if (search_ascii_lower((unsigned char)nm[j]) == (unsigned char)tok0[matched]) matched++;
+                    if (matched != tlen0) continue;
+                    double fz = match(tok0, nm);
+                    if (fz == SCORE_MIN || fz < 0.75 * (double)tlen0) continue;
+                    sc = fz > 4.5 ? 4.5 : fz;
+                    double len_bonus = 1.0 - 0.02 * (double)nd->len;
+                    if (len_bonus > 0.0) sc += len_bonus;
+                } else {
+                    continue;
+                }
+            } else {
+                if (ascii && nt > 1) {
+                    bool any_name = false;
+                    for (int t = 0; t < nt; t++)
+                        if (search_ascii_find(nm, nd->len, atok[t], wtlen[t], NULL) >= 0) { any_name = true; break; }
+                    if (!any_name) continue;
+                }
+                wchar_t wname[256], fname[256];
+                bool ws[256];
+                int m = MultiByteToWideChar(CP_UTF8, 0, nm, nd->len, wname, 255);
+                if (m <= 0) continue;
+                wname[m] = 0;
+                int lf = search_fold_copy(wname, fname, 256, ws, NULL);
+                int name_hits = 0;
+                bool all_ok = true, all_bnd = true;
+                int first_pos = -1;
+                for (int t = 0; t < nt; t++) {
+                    bool bnd = false;
+                    int pos = search_find_folded_w(fname, lf, ws, wtok[t], wtlen[t], &bnd);
+                    if (pos >= 0) {
+                        name_hits++;
+                        if (!bnd) all_bnd = false;
+                        if (t == 0) first_pos = pos;
+                    } else if (nt == 1 || !token_matches_ancestors(ix, nd->parent, wtok[t], wtlen[t])) {
+                        all_ok = false;
+                        break;
+                    } else {
+                        all_bnd = false;
+                    }
+                }
+                if (!all_ok || name_hits == 0) continue;
+                if (nt == 1 && wtlen[0] == 1 && first_pos != 0) continue;
+                if (nt == 1 && first_pos == 0 && lf == wtlen[0]) sc = 40.0;
+                else if (nt == 1 && first_pos == 0 && search_stem_len_utf8(nm, nd->len, (nd->flags & F_DIR) != 0) == ql) sc = 32.0;
+                else if (nt == 1 && first_pos == 0) sc = 14.0;
+                else sc = 6.0 + (double)name_hits * 2.5 + (all_bnd ? 2.0 : 0.0);
+                double len_bonus = 2.5 - 0.04 * (double)lf;
+                if (len_bonus > 0.0) sc += len_bonus;
             }
-            if (!_strnicmp(nm, q, (size_t)ql)) sc += 2.0;
-            if (nd->len == ql) sc += 1.0;
+            sc += node_path_weight(ix, nd->parent);
             Cand c = { sc, i, executable };
             heap_push(heap, &hn, HIT_MAX * 2, c);
         }
@@ -741,8 +838,8 @@ static void run_query(const wchar_t *wq, LONG revision)
             SearchHit *h = &hits[nh];
             if (!node_path(ix, heap[k].node, h->path, MAX_PATH)) continue;
             const Node *nd = &ix->n[heap[k].node];
-            MultiByteToWideChar(CP_UTF8, 0, ix->pool + nd->name, -1, h->name, 128);
-            h->name[127] = 0;
+            int wgot = MultiByteToWideChar(CP_UTF8, 0, ix->pool + nd->name, nd->len, h->name, 127);
+            h->name[wgot > 0 ? wgot : 0] = 0;
             h->dir = (nd->flags & F_DIR) != 0;
             h->score = heap[k].score;
             h->executable_match = heap[k].executable_match;

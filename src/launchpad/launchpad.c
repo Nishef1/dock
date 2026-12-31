@@ -1,6 +1,7 @@
 #include "launchpad.h"
 #include "icon_queue.h"
 #include "catalog.h"
+#include "search/match_model.h"
 #include "ui/menu.h"
 #include "app/app.h"
 #include "dock/dock.h"
@@ -759,15 +760,12 @@ bool launchpad_result_option(const wchar_t *path, int option)
 
 static int app_match(const wchar_t *name, const wchar_t *q, const char *fuzzy)
 {
+    int score = search_match_tokens_w(name, q);
+    if (score > 0) return score;
     size_t n = wcslen(q);
-    if (!n) return 0;
-    if (!_wcsicmp(name, q)) return 5;
-    if (!_wcsnicmp(name, q, n)) return 4;
-    for (const wchar_t *p = name + 1; *p; p++)
-        if (!iswalnum(p[-1]) && !_wcsnicmp(p, q, n)) return 3;
-    if (contains_i(name, q)) return 2;
+    if (n < 3 || !fuzzy[0]) return 0;
     char utf8[sizeof(((LpApp *)0)->name) * 2];
-    return fuzzy[0] && WideCharToMultiByte(CP_UTF8, 0, name, -1, utf8, sizeof utf8, NULL, NULL) &&
+    return WideCharToMultiByte(CP_UTF8, 0, name, -1, utf8, sizeof utf8, NULL, NULL) &&
            has_match(fuzzy, utf8);
 }
 
@@ -862,8 +860,9 @@ int launchpad_find(const wchar_t *query, AppHit *out, int cap, bool include_hidd
     char fuzzy[128] = "";
     size_t length = 0;
     while (query[length] && query[length] <= 0x7f && length < sizeof fuzzy - 1) length++;
-    if (length >= 2 && !query[length])
-        for (size_t i = 0; i < length; i++) fuzzy[i] = (char)query[i];
+    if (length >= 3 && !query[length])
+        for (size_t i = 0; i < length; i++)
+            fuzzy[i] = (char)search_ascii_lower((unsigned char)query[i]);
     EnterCriticalSection(&L.lock);
     if (cache.valid && cache.catalog == L.catalog_stamp && cache.policy == L.policy_stamp && cache.cap == cap &&
         cache.usage == L.usage_stamp && cache.page == *page && cache.tracking == L.usage_tracking && cache.hidden == include_hidden && !wcscmp(cache.query, query)) {
@@ -892,7 +891,11 @@ int launchpad_find(const wchar_t *query, AppHit *out, int cap, bool include_hidd
             int score = app_match(a->name, query, fuzzy);
             if (score < 4 && text_ends_with(a->path, L".exe")) {
                 const wchar_t *file = wcsrchr(a->path, L'\\');
-                if (file && !_wcsnicmp(file + 1, query, wcslen(query))) score = 4;
+                if (file) {
+                    int exe_score = search_match_tokens_w(file + 1, query);
+                    if (exe_score >= 4) score = exe_score;
+                    else if (exe_score > score && score == 0) score = exe_score;
+                }
             }
             if (!score) continue;
             int policy = launchpad_result_policy(a->path);
