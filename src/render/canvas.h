@@ -24,6 +24,7 @@ void canvas_rrect_shadow(Canvas *c, float x, float y, float w, float h, float r,
 void canvas_image(Canvas *c, const Image *src, float x, float y, float size,
                   float alpha, float brightness);
 void canvas_mask(Canvas *c, const Mask *m, int x, int y, Rgba col);
+void canvas_mask_centered(Canvas *c, const Mask *m, float cx, float cy, Rgba col);
 void canvas_mask_swung(Canvas *c, const Mask *m, int x, int y, float angle, Rgba col);
 void canvas_fill_below(Canvas *c, float x, float y, float w, float h, float radius, float level, Rgba col);
 void canvas_mask_hclip(Canvas *c, const Mask *m, float x, int y, int left, int right,

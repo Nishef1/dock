@@ -751,6 +751,35 @@ static float mask_at(const Mask *m, int x, int y)
     return x >= 0 && y >= 0 && x < m->w && y < m->h ? (float)m->a[(size_t)y * (size_t)m->w + (size_t)x] : 0.f;
 }
 
+void canvas_mask_centered(Canvas *c, const Mask *m, float cx, float cy, Rgba col)
+{
+    if (!m || !m->a) return;
+    float ox = cx - (float)m->w * 0.5f;
+    float oy = cy - (float)m->h * 0.5f;
+    int bx = (int)floorf(ox), by = (int)floorf(oy);
+    float fx = ox - (float)bx, fy = oy - (float)by;
+    if (fx == 0.f && fy == 0.f) {
+        canvas_mask(c, m, bx, by, col);
+        return;
+    }
+    int mw = m->w + (fx > 0.f), mh = m->h + (fy > 0.f);
+    float ix = 1.f - fx, iy = 1.f - fy;
+    for (int j = 0; j < mh; j++) {
+        int py = by + j;
+        if (py < 0 || py >= c->h) continue;
+        uint32_t *row = c->px + (size_t)py * (size_t)c->w;
+        for (int i = 0; i < mw; i++) {
+            int px = bx + i;
+            if (px < 0 || px >= c->w) continue;
+            float cover = mask_at(m, i, j) * ix * iy +
+                          mask_at(m, i - 1, j) * fx * iy +
+                          mask_at(m, i, j - 1) * ix * fy +
+                          mask_at(m, i - 1, j - 1) * fx * fy;
+            if (cover > 0.f) blend_col(&row[px], col, cover * (1.f / 255.f));
+        }
+    }
+}
+
 void canvas_mask_swung(Canvas *c, const Mask *m, int x, int y, float angle, Rgba col)
 {
     if (!m || !m->a) return;

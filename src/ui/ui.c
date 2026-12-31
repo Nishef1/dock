@@ -188,7 +188,7 @@ void ui_draw_glyph(Canvas *c, const wchar_t *g, float cx, float cy, int px, Rgba
 {
     const Mask *m = ui_text(g, px, FW_NORMAL, true);
     if (!m) return;
-    canvas_mask(c, m, (int)lroundf(cx - (float)m->w * 0.5f), (int)lroundf(cy - (float)m->h * 0.5f), col);
+    canvas_mask_centered(c, m, cx, cy, col);
 }
 
 void ui_draw_glyph_swung(Canvas *c, const wchar_t *g, float cx, float cy, int px, float angle, Rgba col)
