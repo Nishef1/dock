@@ -3,8 +3,10 @@
 #include "menubar/menubar.h"
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
 
-enum { LAP_MAX = 6 };
+enum { LAP_MAX = 6, MODE_TIMER = 0, MODE_CYCLE = 1, MODE_SW = 2 };
+enum { PHASE_WORK = 0, PHASE_SHORT = 1, PHASE_LONG = 2 };
 
 static struct {
     int       mode;
@@ -12,12 +14,17 @@ static struct {
     bool      timer_running;
     ULONGLONG timer_end;
     LONGLONG  timer_left_ms;
+    int       work_min, short_min, long_min, rounds;
+    int       phase, round;
+    bool      cycle_running;
+    ULONGLONG cycle_end;
+    LONGLONG  cycle_left_ms;
     bool      sw_running;
     ULONGLONG sw_start;
     ULONGLONG sw_accum;
     ULONGLONG laps[LAP_MAX];
     int       nlaps;
-} M = { .set_minutes = 5 };
+} M = { .set_minutes = 5, .work_min = 25, .short_min = 2, .long_min = 15, .rounds = 4, .round = 1 };
 
 static void fmt_ms(ULONGLONG ms, bool tenths, wchar_t out[16])
 {
@@ -44,11 +51,47 @@ static ULONGLONG timer_left(void)
     return M.timer_end > now ? M.timer_end - now : 0;
 }
 
+static int phase_minutes(int phase)
+{
+    if (phase == PHASE_SHORT) return M.short_min;
+    if (phase == PHASE_LONG) return M.long_min;
+    return M.work_min;
+}
+
+static ULONGLONG cycle_left(void)
+{
+    if (!M.cycle_running) return M.cycle_left_ms > 0 ? (ULONGLONG)M.cycle_left_ms : (ULONGLONG)phase_minutes(M.phase) * 60000ull;
+    ULONGLONG now = GetTickCount64();
+    return M.cycle_end > now ? M.cycle_end - now : 0;
+}
+
+static void cycle_enter(int phase, int round, bool run)
+{
+    M.phase = phase;
+    M.round = round < 1 ? 1 : round > M.rounds ? M.rounds : round;
+    ULONGLONG dur = (ULONGLONG)phase_minutes(phase) * 60000ull;
+    M.cycle_left_ms = (LONGLONG)dur;
+    M.cycle_end = GetTickCount64() + dur;
+    M.cycle_running = run;
+}
+
+static void cycle_advance(bool run)
+{
+    if (M.phase == PHASE_WORK) {
+        if (M.round >= M.rounds) cycle_enter(PHASE_LONG, M.round, run);
+        else cycle_enter(PHASE_SHORT, M.round, run);
+    } else if (M.phase == PHASE_SHORT) {
+        cycle_enter(PHASE_WORK, M.round + 1, run);
+    } else {
+        cycle_enter(PHASE_WORK, 1, run);
+    }
+}
+
 void timer_panel_start_minutes(int minutes)
 {
     if (minutes < 1) minutes = 1;
     if (minutes > 600) minutes = 600;
-    M.mode = 0;
+    M.mode = MODE_TIMER;
     M.set_minutes = minutes;
     M.timer_left_ms = (LONGLONG)minutes * 60000ll;
     M.timer_end = GetTickCount64() + (ULONGLONG)minutes * 60000ull;
@@ -58,21 +101,34 @@ void timer_panel_start_minutes(int minutes)
 
 void timer_panel_tick(void)
 {
-    if (M.timer_running && GetTickCount64() >= M.timer_end) {
+    ULONGLONG now = GetTickCount64();
+    bool changed = false;
+    if (M.timer_running && now >= M.timer_end) {
         M.timer_running = false;
         M.timer_left_ms = 0;
         MessageBeep(MB_ICONASTERISK);
-        menubar_repaint();
-    } else if (M.timer_running || M.sw_running) {
-        menubar_repaint();
+        changed = true;
     }
+    if (M.cycle_running && now >= M.cycle_end) {
+        cycle_advance(true);
+        MessageBeep(MB_ICONASTERISK);
+        changed = true;
+    }
+    if (changed || M.timer_running || M.cycle_running || M.sw_running)
+        menubar_repaint();
 }
 
 bool timer_panel_badge(wchar_t out[16])
 {
+    if (M.cycle_running) {
+        wchar_t t[16];
+        fmt_ms(cycle_left() + 999ull, false, t);
+        const wchar_t tag = M.phase == PHASE_WORK ? L'W' : M.phase == PHASE_SHORT ? L'B' : L'L';
+        swprintf(out, 16, L"%lc %ls", tag, t);
+        return true;
+    }
     if (M.timer_running) {
-        ULONGLONG left = timer_left();
-        fmt_ms(left + 999ull, false, out);
+        fmt_ms(timer_left() + 999ull, false, out);
         return true;
     }
     if (M.sw_running) {
@@ -82,7 +138,7 @@ bool timer_panel_badge(wchar_t out[16])
     return false;
 }
 
-static void draw_btn(Ui *u, int id, float x, float y, float w, float h, const wchar_t *label, bool primary, bool *clicked)
+static bool draw_btn(Ui *u, int id, float x, float y, float w, float h, const wchar_t *label, bool primary)
 {
     float s = u->s;
     bool over = ui_inside(u, x, y, w, h);
@@ -91,32 +147,47 @@ static void draw_btn(Ui *u, int id, float x, float y, float w, float h, const wc
     Rgba fg = primary ? u->th.on_accent : u->th.text;
     canvas_rrect(u->c, x, y, w, h, UI_RADIUS_CONTROL * s, bg, rim, primary ? 0.f : 0.8f * s);
     ui_draw_text(u->c, label, x + w * 0.5f, y + h * 0.5f, (int)lroundf(12.f * s), FW_SEMIBOLD, fg, UI_CENTER, w - 8.f * s);
-    if (over && u->released && !u->consumed) {
-        u->consumed = true;
-        *clicked = true;
+    return ui_hit(u, id, x, y, w, h);
+}
+
+static void draw_stepper(Ui *u, int id, float x, float y, float w, const wchar_t *label, int *val, int min_v, int max_v, const wchar_t *unit)
+{
+    float s = u->s, h = 26.f * s, cy = y + h * 0.5f, bw = 26.f * s;
+    ui_draw_text(u->c, label, x + 2.f * s, cy, (int)lroundf(11.5f * s), FW_MEDIUM, u->th.text2, UI_LEFT, w * 0.48f);
+    float rx = x + w - bw;
+    if (draw_btn(u, id + 1, rx, y, bw, h, L"+", false) && *val < max_v) {
+        (*val)++;
+        cycle_enter(M.phase, M.round, false);
+        u->again = true;
     }
-    (void)id;
+    wchar_t vbuf[24];
+    swprintf(vbuf, ARRAYSIZE(vbuf), L"%d%ls", *val, unit);
+    ui_draw_text(u->c, vbuf, rx - 28.f * s, cy, (int)lroundf(11.5f * s), FW_SEMIBOLD, u->th.text, UI_CENTER, 48.f * s);
+    if (draw_btn(u, id, rx - 56.f * s - bw, y, bw, h, L"-", false) && *val > min_v) {
+        (*val)--;
+        cycle_enter(M.phase, M.round, false);
+        u->again = true;
+    }
 }
 
 void timer_panel_draw(Popup *p, Ui *u)
 {
-    float s = u->s, W = 280.f, pad = 14.f * s, x = p->ox + pad, w = W * s - 2.f * pad;
+    float s = u->s, W = 292.f, pad = 14.f * s, x = p->ox + pad, w = W * s - 2.f * pad;
     float y = p->oy + 12.f * s;
     p->w = W;
-    p->tick_ms = (M.timer_running || M.sw_running) ? 100 : 0;
+    p->tick_ms = (M.timer_running || M.cycle_running || M.sw_running) ? 100 : 0;
 
-    float tw = (w - 6.f * s) * 0.5f;
-    static const wchar_t *const tabs[2] = { L"Timer", L"Stopwatch" };
-    for (int i = 0; i < 2; i++) {
-        float tx = x + (float)i * (tw + 6.f * s);
+    float tw = (w - 8.f * s) / 3.f;
+    static const wchar_t *const tabs[3] = { L"Timer", L"Cycle", L"Stopwatch" };
+    for (int i = 0; i < 3; i++) {
+        float tx = x + (float)i * (tw + 4.f * s);
         bool on = M.mode == i;
         Rgba bg = on ? u->th.select : u->th.tile;
         Rgba fg = on ? u->th.on_select : u->th.text2;
         canvas_rrect(u->c, tx, y, tw, 26.f * s, 13.f * s, bg, on ? bg : u->th.sep, on ? 0.f : 0.7f * s);
-        ui_draw_text(u->c, tabs[i], tx + tw * 0.5f, y + 13.f * s, (int)lroundf(11.5f * s),
-                     on ? FW_SEMIBOLD : FW_MEDIUM, fg, UI_CENTER, tw - 8.f * s);
-        if (ui_inside(u, tx, y, tw, 26.f * s) && u->released && !u->consumed) {
-            u->consumed = true;
+        ui_draw_text(u->c, tabs[i], tx + tw * 0.5f, y + 13.f * s, (int)lroundf(11.f * s),
+                     on ? FW_SEMIBOLD : FW_MEDIUM, fg, UI_CENTER, tw - 6.f * s);
+        if (ui_hit(u, 590 + i, tx, y, tw, 26.f * s)) {
             M.mode = i;
             u->again = true;
             return;
@@ -124,7 +195,7 @@ void timer_panel_draw(Popup *p, Ui *u)
     }
     y += 38.f * s;
 
-    if (M.mode == 0) {
+    if (M.mode == MODE_TIMER) {
         ULONGLONG left = timer_left();
         wchar_t readout[16];
         fmt_ms(M.timer_running ? left + 999ull : left, false, readout);
@@ -144,8 +215,7 @@ void timer_panel_draw(Popup *p, Ui *u)
                 canvas_rrect(u->c, cx, y, cw, 24.f * s, 8.f * s, bg, sel ? u->th.accent : u->th.sep, 0.8f * s);
                 ui_draw_text(u->c, presets[i].label, cx + cw * 0.5f, y + 12.f * s, (int)lroundf(10.5f * s),
                              sel ? FW_SEMIBOLD : FW_NORMAL, u->th.text, UI_CENTER, cw);
-                if (ui_inside(u, cx, y, cw, 24.f * s) && u->released && !u->consumed) {
-                    u->consumed = true;
+                if (ui_hit(u, 630 + i, cx, y, cw, 24.f * s)) {
                     M.set_minutes = presets[i].min;
                     M.timer_left_ms = (LONGLONG)presets[i].min * 60000ll;
                     u->again = true;
@@ -154,9 +224,8 @@ void timer_panel_draw(Popup *p, Ui *u)
             }
             y += 32.f * s;
             float step_w = 40.f * s;
-            bool hit_minus = false, hit_plus = false;
-            draw_btn(u, 601, x, y, step_w, 26.f * s, L"-1m", false, &hit_minus);
-            draw_btn(u, 602, x + w - step_w, y, step_w, 26.f * s, L"+1m", false, &hit_plus);
+            bool hit_minus = draw_btn(u, 601, x, y, step_w, 26.f * s, L"-1m", false);
+            bool hit_plus = draw_btn(u, 602, x + w - step_w, y, step_w, 26.f * s, L"+1m", false);
             wchar_t cur_m[32];
             swprintf(cur_m, ARRAYSIZE(cur_m), L"%d min", M.set_minutes);
             ui_draw_text(u->c, cur_m, p->ox + W * 0.5f * s, y + 13.f * s, (int)lroundf(12.f * s), FW_MEDIUM, u->th.text2, UI_CENTER, w - 90.f * s);
@@ -165,9 +234,8 @@ void timer_panel_draw(Popup *p, Ui *u)
             y += 34.f * s;
         }
         float bw = (w - 8.f * s) * 0.5f;
-        bool hit_main = false, hit_rst = false;
-        draw_btn(u, 610, x, y, bw, 32.f * s, M.timer_running ? L"Pause" : L"Start", true, &hit_main);
-        draw_btn(u, 611, x + bw + 8.f * s, y, bw, 32.f * s, L"Reset", false, &hit_rst);
+        bool hit_main = draw_btn(u, 610, x, y, bw, 32.f * s, M.timer_running ? L"Pause" : L"Start", true);
+        bool hit_rst = draw_btn(u, 611, x + bw + 8.f * s, y, bw, 32.f * s, L"Reset", false);
         if (hit_main) {
             if (M.timer_running) {
                 M.timer_left_ms = (LONGLONG)timer_left();
@@ -189,6 +257,71 @@ void timer_panel_draw(Popup *p, Ui *u)
             return;
         }
         y += 44.f * s;
+    } else if (M.mode == MODE_CYCLE) {
+        ULONGLONG left = cycle_left();
+        const wchar_t *pname = M.phase == PHASE_WORK ? L"Work" : M.phase == PHASE_SHORT ? L"Short Break" : L"Long Break";
+        Rgba pcol = M.phase == PHASE_WORK ? u->th.accent
+                  : M.phase == PHASE_SHORT ? (Rgba){0.20f, 0.78f, 0.50f, 1.f}
+                  : (Rgba){0.55f, 0.45f, 0.96f, 1.f};
+        wchar_t status[48];
+        swprintf(status, ARRAYSIZE(status), L"%ls  \x00B7  Round %d of %d", pname, M.round, M.rounds);
+        ui_draw_text(u->c, status, p->ox + W * 0.5f * s, y + 8.f * s, (int)lroundf(11.5f * s), FW_SEMIBOLD, pcol, UI_CENTER, w);
+        y += 22.f * s;
+        wchar_t readout[16];
+        fmt_ms(M.cycle_running ? left + 999ull : left, false, readout);
+        ui_draw_text(u->c, readout, p->ox + W * 0.5f * s, y + 24.f * s, (int)lroundf(38.f * s),
+                     FW_SEMIBOLD, u->th.text, UI_CENTER, w);
+        y += 50.f * s;
+
+        float dot_r = 4.f * s, gap = 10.f * s;
+        float total_w = (float)M.rounds * (dot_r * 2.f) + (float)(M.rounds - 1) * gap;
+        float dx = p->ox + (W * s - total_w) * 0.5f;
+        for (int i = 0; i < M.rounds; i++) {
+            bool done = i + 1 < M.round || (i + 1 == M.round && M.phase == PHASE_LONG);
+            bool cur = i + 1 == M.round;
+            Rgba c = done || cur ? pcol : u->th.track;
+            if (cur && !done && M.phase == PHASE_WORK) c.a = 0.75f;
+            canvas_rrect(u->c, dx, y, dot_r * 2.f, dot_r * 2.f, dot_r, c, c, 0.f);
+            dx += dot_r * 2.f + gap;
+        }
+        y += 18.f * s;
+
+        if (!M.cycle_running) {
+            draw_stepper(u, 640, x, y, w, L"Work", &M.work_min, 1, 120, L"m"); y += 30.f * s;
+            draw_stepper(u, 642, x, y, w, L"Break", &M.short_min, 1, 30, L"m"); y += 30.f * s;
+            draw_stepper(u, 644, x, y, w, L"Long break", &M.long_min, 1, 60, L"m"); y += 30.f * s;
+            draw_stepper(u, 646, x, y, w, L"Rounds", &M.rounds, 1, 12, L""); y += 34.f * s;
+        }
+        float bw = (w - 12.f * s) / 3.f;
+        bool hit_main = draw_btn(u, 650, x, y, bw, 32.f * s, M.cycle_running ? L"Pause" : L"Start", true);
+        bool hit_skip = draw_btn(u, 651, x + bw + 6.f * s, y, bw, 32.f * s, L"Skip", false);
+        bool hit_rst = draw_btn(u, 652, x + (bw + 6.f * s) * 2.f, y, bw, 32.f * s, L"Reset", false);
+        if (hit_main) {
+            if (M.cycle_running) {
+                M.cycle_left_ms = (LONGLONG)cycle_left();
+                M.cycle_running = false;
+            } else {
+                ULONGLONG dur = M.cycle_left_ms > 0 ? (ULONGLONG)M.cycle_left_ms : (ULONGLONG)phase_minutes(M.phase) * 60000ull;
+                M.cycle_end = GetTickCount64() + dur;
+                M.cycle_running = true;
+            }
+            menubar_repaint();
+            u->again = true;
+            return;
+        }
+        if (hit_skip) {
+            cycle_advance(M.cycle_running);
+            menubar_repaint();
+            u->again = true;
+            return;
+        }
+        if (hit_rst) {
+            cycle_enter(PHASE_WORK, 1, false);
+            menubar_repaint();
+            u->again = true;
+            return;
+        }
+        y += 44.f * s;
     } else {
         ULONGLONG elapsed = sw_elapsed();
         wchar_t readout[16];
@@ -197,9 +330,8 @@ void timer_panel_draw(Popup *p, Ui *u)
                      FW_SEMIBOLD, u->th.text, UI_CENTER, w);
         y += 58.f * s;
         float bw = (w - 8.f * s) * 0.5f;
-        bool hit_main = false, hit_aux = false;
-        draw_btn(u, 620, x, y, bw, 32.f * s, M.sw_running ? L"Pause" : L"Start", true, &hit_main);
-        draw_btn(u, 621, x + bw + 8.f * s, y, bw, 32.f * s, M.sw_running ? L"Lap" : L"Reset", false, &hit_aux);
+        bool hit_main = draw_btn(u, 620, x, y, bw, 32.f * s, M.sw_running ? L"Pause" : L"Start", true);
+        bool hit_aux = draw_btn(u, 621, x + bw + 8.f * s, y, bw, 32.f * s, M.sw_running ? L"Lap" : L"Reset", false);
         if (hit_main) {
             if (M.sw_running) {
                 M.sw_accum = sw_elapsed();

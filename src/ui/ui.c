@@ -373,9 +373,9 @@ static bool round_button(Ui *u, int id, float cx, float cy, float r, const wchar
         idle.b + (u->th.accent.b - idle.b) * lit, idle.a + (u->th.accent.a - idle.a) * lit };
     bool hit = enabled && clicked(u, id, inside);
     UiMotion motion = ui_control_motion(u, id, inside, inside && u->active == id && u->down);
-    float extent = r * (u->animate_controls ? 1.f + 0.05f*motion.hover - 0.09f*motion.press : 1.f);
-    fill.a = fminf(1.f, fill.a + (u->animate_controls ? 0.18f : 0.08f)*motion.hover);
-    float shade = 1.f - 0.15f*motion.press;
+    float extent = r;
+    fill.a = fminf(1.f, fill.a + (u->animate_controls ? 0.16f : 0.08f)*motion.hover);
+    float shade = 1.f - 0.14f*motion.press;
     fill.r *= shade; fill.g *= shade; fill.b *= shade;
     canvas_rrect(u->c, cx - extent, cy - extent, 2.f * extent, 2.f * extent, extent, fill, fill, 0.f);
     Rgba gc = enabled ? u->th.text : u->th.text3;

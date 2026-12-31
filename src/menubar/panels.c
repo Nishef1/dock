@@ -700,85 +700,92 @@ static void toggle_control(int kind, bool on, int wifi, int bt)
 
 static int control_conn_row(Ui *u, int id, float x, float y, float w, float h,
                             const wchar_t *glyph, const wchar_t *title, const wchar_t *status,
-                            bool on, bool enabled, bool detail)
+                            Rgba tint, bool on, bool enabled, bool detail)
 {
     float s = u->s, ir = 14.f * s, icx = x + 10.f * s + ir, icy = y + h * 0.5f;
+    float badge_right = icx + ir + 4.f * s;
     bool over = enabled && ui_inside(u, x, y, w, h);
-    bool over_body = over && (!detail || ui_inside(u, x, y, w - 22.f * s, h));
-    UiMotion m = ui_control_motion(u, id, over, over && u->active == id && u->down);
+    bool over_badge = over && ui_inside(u, x, y, badge_right - x, h);
+    bool over_detail = over && detail && !over_badge;
+    UiMotion mb = ui_control_motion(u, id, over_badge, over_badge && u->active == id && u->down);
+    UiMotion md = ui_control_motion(u, id + 5000, over_detail, over_detail && u->active == id + 5000 && u->down);
     float lit = ui_state_motion(u, id + 6000, on);
-    if (m.hover > 0.01f || m.press > 0.01f) {
+    if (detail && (md.hover > 0.01f || md.press > 0.01f)) {
         Rgba hov = u->th.hover;
-        hov.a *= fminf(1.f, m.hover + 0.5f * m.press);
-        canvas_rrect(u->c, x + 2.f * s, y + 2.f * s, w - 4.f * s, h - 4.f * s, 9.f * s, hov, hov, 0.f);
+        hov.a *= fminf(1.f, 0.85f * md.hover + 0.45f * md.press);
+        canvas_rrect(u->c, badge_right, y + 3.f * s, x + w - badge_right - 3.f * s, h - 6.f * s, 9.f * s, hov, hov, 0.f);
     }
-    float br = ir * (1.f + 0.05f * m.hover - 0.09f * m.press);
-    Rgba badge = lerp_rgba(u->th.tile_on, u->th.accent, lit);
-    Rgba rim = lerp_rgba(u->th.sep, u->th.accent, lit);
-    float shade = 1.f - 0.15f * m.press;
+    Rgba badge = lerp_rgba(u->th.tile_on, tint, lit);
+    badge.a = fminf(1.f, badge.a + (1.f - lit) * 0.14f * mb.hover);
+    Rgba rim = lerp_rgba(u->th.sep, tint, fmaxf(lit, mb.hover * 0.55f));
+    float shade = 1.f - 0.14f * mb.press;
     badge.r *= shade; badge.g *= shade; badge.b *= shade;
     if (!enabled) badge.a *= 0.45f;
-    canvas_rrect(u->c, icx - br, icy - br, 2.f * br, 2.f * br, br, badge, rim, lit < 0.99f ? fmaxf(1.f, 0.6f * s) : 0.f);
-    Rgba ink = enabled ? lerp_rgba(u->th.text, u->th.on_accent, lit) : u->th.text3;
-    ui_draw_glyph(u->c, glyph, icx, icy, (int)lroundf(14.f * (br / ir)), ink);
-    float tx = icx + ir + 9.f * s, tw = x + w - tx - (detail ? 20.f * s : 8.f * s);
+    canvas_rrect(u->c, icx - ir, icy - ir, 2.f * ir, 2.f * ir, ir, badge, rim, lit < 0.99f ? fmaxf(1.f, 0.7f * s) : 0.f);
+    Rgba ink = enabled ? lerp_rgba(u->th.text, col4(1.f, 1.f, 1.f, 1.f), lit) : u->th.text3;
+    ui_draw_glyph(u->c, glyph, icx, icy, (int)lroundf(13.5f * s), ink);
+    float tx = icx + ir + 9.f * s, tw = x + w - tx - (detail ? 22.f * s : 8.f * s);
     ui_draw_text(u->c, title, tx, icy - 6.5f * s, (int)lroundf(12.5f * s), FW_SEMIBOLD,
                  enabled ? u->th.text : u->th.text3, UI_LEFT, tw);
     ui_draw_text(u->c, status, tx, icy + 7.5f * s, (int)lroundf(10.5f * s), FW_NORMAL,
                  enabled ? u->th.text2 : u->th.text3, UI_LEFT, tw);
     if (detail)
-        ui_draw_glyph(u->c, GL_RIGHT, x + w - (12.f - 2.f * m.hover) * s, icy, (int)lroundf(11.f * s),
-                      over ? u->th.text : u->th.text3);
-    if (!ui_hit(u, id, x, y, w, h)) return 0;
-    return over_body ? 1 : 2;
+        ui_draw_glyph(u->c, GL_RIGHT, x + w - 12.f * s, icy, (int)lroundf(10.5f * s),
+                      over_detail ? u->th.text : u->th.text2);
+    if (enabled && ui_hit(u, id, x, y, badge_right - x, h)) return 1;
+    if (detail && enabled && ui_hit(u, id + 5000, badge_right, y, x + w - badge_right, h)) return 2;
+    return 0;
 }
 
 static bool control_mini_tile(Ui *u, int id, float x, float y, float w, float h,
-                              const wchar_t *glyph, const wchar_t *label, bool on, bool enabled)
+                              const wchar_t *glyph, const wchar_t *label, Rgba tint, bool on, bool enabled)
 {
-    float s = u->s, cx = x + w * 0.5f, cy = y + h * 0.5f;
+    float s = u->s, cx = x + w * 0.5f;
     bool over = enabled && ui_inside(u, x, y, w, h);
     UiMotion m = ui_control_motion(u, id, over, over && u->active == id && u->down);
     float lit = ui_state_motion(u, id + 6000, on);
-    float sc = 1.f - 0.05f * m.press;
-    float dw = w * sc, dh = h * sc, dx = cx - dw * 0.5f, dy = cy - dh * 0.5f;
-    Rgba bg = lerp_rgba(u->th.tile_on, u->th.accent, lit);
-    bg.a = fminf(1.f, bg.a + (1.f - lit) * 0.14f * m.hover);
-    float shade = 1.f - 0.14f * m.press;
+    Rgba active_bg = { tint.r, tint.g, tint.b, u->th.dark ? 0.22f : 0.16f };
+    Rgba bg = lerp_rgba(u->th.tile, active_bg, lit);
+    bg.a = fminf(1.f, bg.a + 0.08f * m.hover);
+    float shade = 1.f - 0.12f * m.press;
     bg.r *= shade; bg.g *= shade; bg.b *= shade;
     if (!enabled) bg.a *= 0.45f;
-    Rgba rim = lerp_rgba(u->th.sep, u->th.accent, fmaxf(lit, m.hover * 0.55f));
-    canvas_rrect(u->c, dx, dy, dw, dh, UI_RADIUS_CARD * s * sc, bg, rim, lit < 0.99f ? fmaxf(1.f, 0.8f * s) : 0.f);
-    Rgba ink = enabled ? lerp_rgba(u->th.text, u->th.on_accent, lit) : u->th.text3;
-    ui_draw_glyph(u->c, glyph, cx, dy + dh * 0.38f, (int)lroundf(17.f * s * sc), ink);
-    ui_draw_text(u->c, label, cx, dy + dh * 0.76f, (int)lroundf(10.5f * s * sc),
-                 on ? FW_SEMIBOLD : FW_MEDIUM, ink, UI_CENTER, dw - 8.f * s);
+    Rgba rim = lerp_rgba(u->th.sep, (Rgba){ tint.r, tint.g, tint.b, 0.45f }, fmaxf(lit, m.hover * 0.45f));
+    canvas_rrect(u->c, x, y, w, h, UI_RADIUS_CARD * s, bg, rim, fmaxf(1.f, 0.75f * s));
+    float br = 12.f * s, bcy = y + h * 0.36f;
+    Rgba bfill = lerp_rgba(u->th.tile_on, tint, lit);
+    if (!enabled) bfill.a *= 0.45f;
+    canvas_rrect(u->c, cx - br, bcy - br, 2.f * br, 2.f * br, br, bfill, bfill, 0.f);
+    Rgba ink = enabled ? lerp_rgba(u->th.text, col4(1.f, 1.f, 1.f, 1.f), lit) : u->th.text3;
+    ui_draw_glyph(u->c, glyph, cx, bcy, (int)lroundf(13.f * s), ink);
+    ui_draw_text(u->c, label, cx, y + h * 0.78f, (int)lroundf(10.5f * s),
+                 on ? FW_SEMIBOLD : FW_MEDIUM, enabled ? u->th.text : u->th.text3, UI_CENTER, w - 8.f * s);
     return enabled && ui_hit(u, id, x, y, w, h);
 }
 
 static bool control_pill_button(Ui *u, int id, float x, float y, float w, float h,
-                                const wchar_t *glyph, const wchar_t *label, bool on, bool enabled)
+                                const wchar_t *glyph, const wchar_t *label, Rgba tint, bool on, bool enabled)
 {
     float s = u->s, cx = x + w * 0.5f, cy = y + h * 0.5f;
     bool over = enabled && ui_inside(u, x, y, w, h);
     UiMotion m = ui_control_motion(u, id, over, over && u->active == id && u->down);
     float lit = ui_state_motion(u, id + 6000, on);
-    float sc = 1.f - 0.045f * m.press;
-    float dw = w * sc, dh = h * sc, dx = cx - dw * 0.5f, dy = cy - dh * 0.5f;
-    Rgba bg = lerp_rgba(u->th.tile_on, u->th.accent, lit);
-    bg.a = fminf(1.f, bg.a + (1.f - lit) * 0.14f * m.hover);
-    float shade = 1.f - 0.14f * m.press;
+    Rgba active_bg = { tint.r, tint.g, tint.b, u->th.dark ? 0.22f : 0.16f };
+    Rgba bg = lerp_rgba(u->th.tile, active_bg, lit);
+    bg.a = fminf(1.f, bg.a + 0.08f * m.hover);
+    float shade = 1.f - 0.12f * m.press;
     bg.r *= shade; bg.g *= shade; bg.b *= shade;
     if (!enabled) bg.a *= 0.45f;
-    Rgba rim = lerp_rgba(u->th.sep, u->th.accent, fmaxf(lit, m.hover * 0.55f));
-    canvas_rrect(u->c, dx, dy, dw, dh, dh * 0.5f, bg, rim, lit < 0.99f ? fmaxf(1.f, 0.8f * s) : 0.f);
-    Rgba ink = enabled ? lerp_rgba(u->th.text, u->th.on_accent, lit) : u->th.text3;
-    int px = (int)lroundf(11.f * s * sc);
+    Rgba rim = lerp_rgba(u->th.sep, (Rgba){ tint.r, tint.g, tint.b, 0.45f }, fmaxf(lit, m.hover * 0.45f));
+    canvas_rrect(u->c, x, y, w, h, h * 0.5f, bg, rim, fmaxf(1.f, 0.75f * s));
+    Rgba ink = enabled ? lerp_rgba(u->th.text2, tint, lit) : u->th.text3;
+    int px = (int)lroundf(11.f * s);
     float tw = ui_text_w(label, px, on ? FW_SEMIBOLD : FW_MEDIUM);
-    float span = 14.f * s * sc + 5.f * s + tw;
+    float span = 14.f * s + 5.f * s + tw;
     float sx = cx - span * 0.5f;
-    ui_draw_glyph(u->c, glyph, sx + 7.f * s * sc, cy, (int)lroundf(13.f * s * sc), ink);
-    ui_draw_text(u->c, label, sx + 19.f * s * sc, cy, px, on ? FW_SEMIBOLD : FW_MEDIUM, ink, UI_LEFT, dw - 24.f * s);
+    ui_draw_glyph(u->c, glyph, sx + 7.f * s, cy, (int)lroundf(12.5f * s), ink);
+    ui_draw_text(u->c, label, sx + 19.f * s, cy, px, on ? FW_SEMIBOLD : FW_MEDIUM,
+                 enabled ? u->th.text : u->th.text3, UI_LEFT, w - 24.f * s);
     return enabled && ui_hit(u, id, x, y, w, h);
 }
 
@@ -804,11 +811,18 @@ static bool draw_control_tiles(Popup *p, Ui *u, float *y, float W)
     float row_h = (conn_h - 8.f) / (float)left_rows;
     ui_card(u, lx, top, col_w * s, conn_h * s);
     float ry = top + 4.f * s;
+    const Rgba tint_focus = col4(0.51f, 0.44f, 0.96f, 1.f);
+    const Rgba tint_dark  = col4(0.42f, 0.50f, 0.90f, 1.f);
+    const Rgba tint_night = col4(0.96f, 0.65f, 0.16f, 1.f);
+    const Rgba tint_awake = col4(0.18f, 0.72f, 0.65f, 1.f);
+    const Rgba tint_mic   = col4(0.20f, 0.76f, 0.45f, 1.f);
+    const Rgba tint_air   = col4(0.98f, 0.56f, 0.14f, 1.f);
+
     if (has_wifi) {
         const wchar_t *st = !wifi_on ? L"Off" : wireless && !S.net.online ? net_status_text(&S.net) :
                             S.cur_ssid[0] ? S.cur_ssid : L"Not connected";
         int hit = control_conn_row(u, 30 + TILE_WIFI, lx, ry, col_w * s, row_h * s,
-                                   wifi_on ? GL_WIFI : GL_WIFI_OFF, L"Wi-Fi", st, wifi_on, wifi >= 0, true);
+                                   wifi_on ? GL_WIFI : GL_WIFI_OFF, L"Wi-Fi", st, u->th.accent, wifi_on, wifi >= 0, true);
         if (hit == 2) { go(PANEL_WIFI); return true; }
         if (hit == 1) toggle_control(TILE_WIFI, !wifi_on, wifi, bt);
         ry += row_h * s;
@@ -819,7 +833,7 @@ static bool draw_control_tiles(Popup *p, Ui *u, float *y, float W)
     {
         int hit = control_conn_row(u, 30 + TILE_BLUETOOTH, lx, ry, col_w * s, row_h * s,
                                    GL_BLUETOOTH, L"Bluetooth", bt == 1 && connected ? devices : ON_OFF(bt == 1),
-                                   bt == 1, bt >= 0, true);
+                                   u->th.accent, bt == 1, bt >= 0, true);
         if (hit == 2) { go(PANEL_BLUETOOTH); return true; }
         if (hit == 1) toggle_control(TILE_BLUETOOTH, bt != 1, wifi, bt);
         ry += row_h * s;
@@ -832,7 +846,8 @@ static bool draw_control_tiles(Popup *p, Ui *u, float *y, float W)
         int hit = control_conn_row(u, 30 + TILE_ETHERNET, lx, ry, col_w * s, row_h * s,
                                    S.net.vpn ? GL_SHIELD :
                                    S.net.online && S.net.kind == NET_ETHERNET ? GL_ETHERNET : GL_NET_OFF,
-                                   eth_title, st, S.net.vpn || (S.net.kind == NET_ETHERNET && S.net.online), true, true);
+                                   eth_title, st, S.net.vpn ? tint_mic : u->th.accent,
+                                   S.net.vpn || (S.net.kind == NET_ETHERNET && S.net.online), true, true);
         if (hit) { go(PANEL_WIFI); return true; }
     }
 
@@ -842,32 +857,32 @@ static bool draw_control_tiles(Popup *p, Ui *u, float *y, float W)
         int left_sec = notice_focus_remaining_seconds();
         wchar_t fstat[24];
         if (left_sec > 0) swprintf(fstat, ARRAYSIZE(fstat), L"%02d:%02d left", left_sec / 60, left_sec % 60);
-        else wcscpy(fstat, ON_OFF(notice_focus_active()));
+        else wcscpy(fstat, notice_focus_active() ? L"Active" : L"Presets");
         int hit = control_conn_row(u, 30 + TILE_FOCUS, rx, top, col_w * s, focus_h * s,
                                    notice_focus_active() ? GL_QUIET : GL_MOON, L"Focus", fstat,
-                                   notice_focus_active(), true, true);
+                                   tint_focus, notice_focus_active(), true, true);
         if (hit == 2) { go(PANEL_FOCUS); return true; }
         if (hit == 1) toggle_control(TILE_FOCUS, !notice_focus_active(), wifi, bt);
     }
 
     float mini_w = (col_w - gap) * 0.5f, my = top + (focus_h + gap) * s;
     if (control_mini_tile(u, 30 + TILE_DARK, rx, my, mini_w * s, mini_h * s,
-                          GL_APPEARANCE, L"Dark", S.dark, true))
+                          GL_APPEARANCE, L"Dark", tint_dark, S.dark, true))
         toggle_control(TILE_DARK, !S.dark, wifi, bt);
     if (control_mini_tile(u, 30 + TILE_WARM, rx + (mini_w + gap) * s, my, mini_w * s, mini_h * s,
-                          GL_MOON, L"Night", night_shift() > 0.f, true))
+                          GL_MOON, L"Night", tint_night, night_shift() > 0.f, true))
         toggle_control(TILE_WARM, !(night_shift() > 0.f), wifi, bt);
 
     *y += conn_h + gap;
     float pill_h = 36.f, pill_w = (W - inset * 2.f - gap * 2.f) / 3.f, py = oy + *y * s;
     if (control_pill_button(u, 30 + TILE_AWAKE, lx, py, pill_w * s, pill_h * s,
-                            GL_AWAKE, L"Awake", awake, true))
+                            GL_AWAKE, L"Awake", tint_awake, awake, true))
         toggle_control(TILE_AWAKE, !awake, wifi, bt);
     if (control_pill_button(u, 30 + TILE_MIC, lx + (pill_w + gap) * s, py, pill_w * s, pill_h * s,
-                            S.mic_mute ? GL_MIC_OFF : GL_MIC, S.mic_mute ? L"Muted" : L"Mic", !S.mic_mute, S.have_mic))
+                            S.mic_mute ? GL_MIC_OFF : GL_MIC, S.mic_mute ? L"Muted" : L"Mic", tint_mic, !S.mic_mute, S.have_mic))
         toggle_control(TILE_MIC, S.mic_mute, wifi, bt);
     if (control_pill_button(u, 30 + TILE_AIRPLANE, lx + (pill_w + gap) * 2.f * s, py, pill_w * s, pill_h * s,
-                            GL_AIRPLANE, L"Airplane", airplane, wifi >= 0 || bt >= 0))
+                            GL_AIRPLANE, L"Airplane", tint_air, airplane, wifi >= 0 || bt >= 0))
         toggle_control(TILE_AIRPLANE, !airplane, wifi, bt);
     *y += pill_h + gap;
 #undef ON_OFF
