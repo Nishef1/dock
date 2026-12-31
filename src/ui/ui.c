@@ -529,6 +529,24 @@ bool ui_hit(Ui *u, int id, float x, float y, float w, float h)
     return clicked(u, id, ui_inside(u, x, y, w, h));
 }
 
+int ui_segmented(Ui *u, int id, float x, float y, float w, float h, const wchar_t *const *labels, int count, int current)
+{
+    float s = u->s, inset = 2.f * s, each = w / (float)count;
+    int hit = -1;
+    canvas_rrect(u->c, x, y, w, h, h * 0.5f, u->th.track, u->th.track, 0.f);
+    for (int i = 0; i < count; i++) {
+        float left = x + (float)i * each;
+        bool on = i == current, inside = ui_inside(u, left, y, each, h);
+        if (on || inside)
+            canvas_rrect(u->c, left + inset, y + inset, each - 2.f * inset, h - 2.f * inset, h * 0.5f - inset,
+                         on ? u->th.tile_on : u->th.hover, on ? u->th.sep : u->th.hover, on ? fmaxf(1.f, 0.7f * s) : 0.f);
+        ui_draw_text(u->c, labels[i], left + each * 0.5f, y + h * 0.5f, (int)lroundf(11.5f * s), FW_MEDIUM,
+                     on || inside ? u->th.text : u->th.text2, UI_CENTER, each - 2.f * inset);
+        if (clicked(u, id + i, inside) && !on) hit = i;
+    }
+    return hit;
+}
+
 bool ui_link(Ui *u, int id, float x, float cy, const wchar_t *text, int px, int align)
 {
     float s = u->s;

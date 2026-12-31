@@ -5,6 +5,7 @@
 #include "core/platform.h"
 #include "core/calendar.h"
 #include "search/match_model.h"
+#include "system/sound_motion.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -18,13 +19,17 @@ enum {
     CLIP_IMG_CAP = 4,
     CLIP_IMG_MAX_BYTES = 4 * 1024 * 1024,
     SNIP_CAP = 32,
-    CLIP_WIDTH = 456,
-    CLIP_HEADER_H = 44,
-    CLIP_SEARCH_H = 38,
-    CLIP_FILTER_H = 32,
-    CLIP_ROW_H = 48,
-    CLIP_PREVIEW_H = 74,
-    CLIP_FOOTER_H = 30
+    CLIP_WIDTH = 372,
+    CLIP_FIELD_H = 30,
+    CLIP_TABS_H = 28,
+    CLIP_LIST_TOP = 86,
+    CLIP_ROW_H = 44,
+    CLIP_ROW_TALL_H = 60,
+    CLIP_ROW_IMAGE_H = 72,
+    CLIP_SECTION_H = 26,
+    CLIP_EMPTY_H = 148,
+    CLIP_FORM_H = 106,
+    CLIP_SIDE = 52
 };
 
 enum {
@@ -57,8 +62,9 @@ typedef struct ClipItem {
     bool      has_color;
     Rgba      color;
     ULONGLONG at;
+    int       wrap;
     BYTE     *dib;
-    size_t    dib_size;
+    size_t    dib_size, packed_size;
     int       img_w, img_h;
     Image     thumb;
 } ClipItem;
@@ -83,6 +89,9 @@ static struct {
     wchar_t  new_trig[32];
     wchar_t  new_body[256];
     float    mx_last, my_last;
+    float    list_h, list_max;
+    float    mark_y, mark_h;
+    LARGE_INTEGER mark_at;
 } C;
 
 
@@ -242,7 +251,8 @@ static void classify_item(ClipItem *item)
     if (item->len <= 40 && (parse_hex_color(item->text, &item->color) || parse_rgb_color(item->text, &item->color))) {
         item->kind = CLIP_COLOR;
         item->has_color = true;
-        wcscpy(item->sub, L"Color");
+        swprintf(item->sub, ARRAYSIZE(item->sub), L"RGB %d, %d, %d", (int)lroundf(item->color.r * 255.f),
+                 (int)lroundf(item->color.g * 255.f), (int)lroundf(item->color.b * 255.f));
     } else if (item->lines == 1 && is_url(item->text, host)) {
         item->kind = CLIP_URL;
         wcscpy(item->sub, host);
@@ -260,6 +270,7 @@ static void classify_item(ClipItem *item)
     } else {
         item->kind = CLIP_TEXT;
         if (item->lines > 1) swprintf(item->sub, ARRAYSIZE(item->sub), L"%d lines", item->lines);
+        else swprintf(item->sub, ARRAYSIZE(item->sub), item->len == 1 ? L"%d character" : L"%d characters", item->len);
     }
     make_preview(item->text, item->kind, item->preview);
 }
@@ -608,6 +619,54 @@ static void insert_item(ClipItem *item)
     C.count++;
 }
 
+enum { PACK_FORMAT = 4 };
+
+typedef LONG (WINAPI *PackSizeFn)(USHORT, PULONG, PULONG);
+typedef LONG (WINAPI *PackFn)(USHORT, PUCHAR, ULONG, PUCHAR, ULONG, ULONG, PULONG, PVOID);
+typedef LONG (WINAPI *UnpackFn)(USHORT, PUCHAR, ULONG, PUCHAR, ULONG, PULONG, PVOID);
+
+static void *pack_workspace(HMODULE ntdll)
+{
+    PackSizeFn sizes = (PackSizeFn)(void *)GetProcAddress(ntdll, "RtlGetCompressionWorkSpaceSize");
+    ULONG room = 0, fragment = 0;
+    return sizes && sizes(PACK_FORMAT, &room, &fragment) >= 0 ? malloc(room) : NULL;
+}
+
+static void pack_image(ClipItem *item)
+{
+    HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+    PackFn pack = (PackFn)(void *)GetProcAddress(ntdll, "RtlCompressBuffer");
+    void *workspace = pack ? pack_workspace(ntdll) : NULL;
+    BYTE *packed = workspace ? malloc(item->dib_size) : NULL;
+    ULONG size = 0;
+    if (packed && pack(PACK_FORMAT, item->dib, (ULONG)item->dib_size, packed, (ULONG)item->dib_size, 4096, &size,
+                       workspace) >= 0 && size && size < item->dib_size) {
+        BYTE *fitted = realloc(packed, size);
+        free(item->dib);
+        item->dib = fitted ? fitted : packed;
+        item->packed_size = size;
+        packed = NULL;
+    }
+    free(packed);
+    free(workspace);
+}
+
+static BYTE *unpack_image(const ClipItem *item)
+{
+    HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+    UnpackFn unpack = (UnpackFn)(void *)GetProcAddress(ntdll, "RtlDecompressBufferEx");
+    void *workspace = unpack ? pack_workspace(ntdll) : NULL;
+    BYTE *raw = workspace ? malloc(item->dib_size) : NULL;
+    ULONG size = 0;
+    if (raw && (unpack(PACK_FORMAT, raw, (ULONG)item->dib_size, item->dib, (ULONG)item->packed_size, &size,
+                       workspace) < 0 || size != item->dib_size)) {
+        free(raw);
+        raw = NULL;
+    }
+    free(workspace);
+    return raw;
+}
+
 void clipboard_hist_capture(HWND owner)
 {
     clipboard_hist_load();
@@ -674,13 +733,6 @@ void clipboard_hist_capture(HWND owner)
         }
         CloseClipboard();
         if (!dib) return;
-        for (int i = 0; i < C.count; i++) {
-            if (C.items[i].kind == CLIP_IMAGE && C.items[i].dib_size == sz && !memcmp(C.items[i].dib, dib, sz)) {
-                C.items[i].at = GetTickCount64();
-                free(dib);
-                return;
-            }
-        }
         ClipItem probe = {0};
         probe.kind = CLIP_IMAGE;
         probe.dib = dib;
@@ -690,8 +742,18 @@ void clipboard_hist_capture(HWND owner)
             free_item(&probe);
             return;
         }
-        swprintf(probe.preview, ARRAYSIZE(probe.preview), L"Image %d \x00D7 %d", probe.img_w, probe.img_h);
-        swprintf(probe.sub, ARRAYSIZE(probe.sub), L"Image \x00B7 %u KB", (unsigned)(sz / 1024u));
+        pack_image(&probe);
+        size_t stored = probe.packed_size ? probe.packed_size : sz;
+        for (int i = 0; i < C.count; i++) {
+            if (C.items[i].kind == CLIP_IMAGE && C.items[i].dib_size == sz &&
+                C.items[i].packed_size == probe.packed_size && !memcmp(C.items[i].dib, probe.dib, stored)) {
+                C.items[i].at = probe.at;
+                free_item(&probe);
+                return;
+            }
+        }
+        swprintf(probe.preview, ARRAYSIZE(probe.preview), L"%d \x00D7 %d", probe.img_w, probe.img_h);
+        swprintf(probe.sub, ARRAYSIZE(probe.sub), L"%u KB", (unsigned)(sz / 1024u));
         insert_item(&probe);
         return;
     }
@@ -702,46 +764,21 @@ static void format_age(ULONGLONG at, wchar_t out[24])
 {
     ULONGLONG now = GetTickCount64();
     ULONGLONG sec = now >= at ? (now - at) / 1000ull : 0;
-    if (sec < 10) wcscpy(out, L"Just now");
-    else if (sec < 60) swprintf(out, 24, L"%llus ago", (unsigned long long)sec);
-    else if (sec < 3600) swprintf(out, 24, L"%llum ago", (unsigned long long)(sec / 60));
-    else if (sec < 86400) swprintf(out, 24, L"%lluh ago", (unsigned long long)(sec / 3600));
-    else swprintf(out, 24, L"%llud ago", (unsigned long long)(sec / 86400));
+    if (sec < 60) wcscpy(out, L"Now");
+    else if (sec < 3600) swprintf(out, 24, L"%llum", (unsigned long long)(sec / 60));
+    else if (sec < 86400) swprintf(out, 24, L"%lluh", (unsigned long long)(sec / 3600));
+    else swprintf(out, 24, L"%llud", (unsigned long long)(sec / 86400));
 }
 
 static const wchar_t *kind_glyph(int kind)
 {
     switch (kind) {
-    case CLIP_URL:   return GL_SEARCH;
+    case CLIP_URL:   return GL_ETHERNET;
     case CLIP_CODE:  return GL_CODE;
     case CLIP_EMAIL: return GL_ENVELOPE;
     case CLIP_PATH:  return GL_FOLDER;
     case CLIP_IMAGE: return GL_IMAGE;
     default:         return GL_DOC;
-    }
-}
-
-static Rgba kind_tint(const UiTheme *th, int kind)
-{
-    switch (kind) {
-    case CLIP_URL:   return (Rgba){0.20f, 0.56f, 0.96f, 0.18f};
-    case CLIP_CODE:  return (Rgba){0.55f, 0.36f, 0.94f, 0.18f};
-    case CLIP_EMAIL: return (Rgba){0.18f, 0.70f, 0.52f, 0.18f};
-    case CLIP_PATH:  return (Rgba){0.92f, 0.62f, 0.16f, 0.18f};
-    case CLIP_IMAGE: return (Rgba){0.94f, 0.38f, 0.56f, 0.18f};
-    default:         return th->tile_on;
-    }
-}
-
-static Rgba kind_fg(const UiTheme *th, int kind)
-{
-    switch (kind) {
-    case CLIP_URL:   return th->dark ? (Rgba){0.45f, 0.75f, 1.00f, 1.f} : (Rgba){0.08f, 0.40f, 0.85f, 1.f};
-    case CLIP_CODE:  return th->dark ? (Rgba){0.74f, 0.60f, 1.00f, 1.f} : (Rgba){0.42f, 0.22f, 0.82f, 1.f};
-    case CLIP_EMAIL: return th->dark ? (Rgba){0.40f, 0.88f, 0.70f, 1.f} : (Rgba){0.08f, 0.52f, 0.38f, 1.f};
-    case CLIP_PATH:  return th->dark ? (Rgba){1.00f, 0.78f, 0.38f, 1.f} : (Rgba){0.74f, 0.44f, 0.04f, 1.f};
-    case CLIP_IMAGE: return th->dark ? (Rgba){1.00f, 0.56f, 0.70f, 1.f} : (Rgba){0.78f, 0.18f, 0.38f, 1.f};
-    default:         return th->text2;
     }
 }
 
@@ -786,381 +823,374 @@ static void toggle_pin(int idx)
 
 static void apply_item(HWND hwnd, const ClipItem *it)
 {
-    if (it->kind == CLIP_IMAGE) clipboard_set_bytes(hwnd, CF_DIB, it->dib, it->dib_size);
+    if (it->kind == CLIP_IMAGE) {
+        BYTE *raw = it->packed_size ? unpack_image(it) : NULL;
+        if (raw || !it->packed_size) clipboard_set_bytes(hwnd, CF_DIB, raw ? raw : it->dib, it->dib_size);
+        free(raw);
+    }
     else if (it->text) clipboard_set_text(hwnd, it->text);
 }
 
-static void draw_wrap_preview(Ui *u, const wchar_t *text, float x, float y, float w, int lines, int px, Rgba col)
+static void measure_wrap(ClipItem *item, float s)
 {
-    float s = u->s, line_h = 16.f * s;
-    const wchar_t *p = text;
-    for (int l = 0; l < lines && *p; l++) {
-        while (*p == L'\r' || *p == L'\n') p++;
-        if (!*p) break;
-        wchar_t buf[160];
-        int n = 0;
-        while (p[n] && p[n] != L'\r' && p[n] != L'\n' && n < 159) {
-            buf[n] = p[n] == L'\t' ? L' ' : p[n];
-            n++;
-        }
-        buf[n] = 0;
-        p += n;
-        ui_draw_text(u->c, buf, x, y + (float)l * line_h, px, FW_NORMAL, col, UI_LEFT, w);
+    if (item->wrap) return;
+    item->wrap = -1;
+    if (item->kind == CLIP_IMAGE || item->has_color) return;
+    float room = ((float)CLIP_WIDTH - 2.f * UI_INSET_CARD - 46.f - UI_GAP - (float)CLIP_SIDE) * s;
+    int px = (int)lroundf(12.5f * s), len = (int)wcslen(item->preview);
+    float full = ui_text_w(item->preview, px, FW_MEDIUM);
+    if (full <= room) return;
+    int at = (int)((float)len * room / full);
+    while (at > 8) {
+        int cut = at;
+        while (cut > at / 2 && item->preview[cut] != L' ') cut--;
+        if (item->preview[cut] == L' ') at = cut;
+        wchar_t head[128];
+        wcsncpy(head, item->preview, (size_t)at);
+        head[at] = 0;
+        if (ui_text_w(head, px, FW_MEDIUM) <= room) break;
+        at = at * 9 / 10;
     }
+    item->wrap = at;
 }
 
-static void draw_badge(Ui *u, const ClipItem *item, float x, float cy, float size)
+static bool starts_section(const int *shown, int k)
 {
-    float s = u->s;
-    float r = 8.f * s;
+    return C.filter == FILT_ALL && (!k || C.items[shown[k]].pinned != C.items[shown[k - 1]].pinned);
+}
+
+static float entry_height(const int *shown, int k)
+{
+    const ClipItem *item = &C.items[shown[k]];
+    float row = item->kind == CLIP_IMAGE ? CLIP_ROW_IMAGE_H : item->wrap > 0 ? CLIP_ROW_TALL_H : CLIP_ROW_H;
+    return row + (starts_section(shown, k) ? (float)CLIP_SECTION_H : 0.f);
+}
+
+static int collect_clips(int shown[CLIP_CAP], float s)
+{
+    int n = 0;
+    for (int i = 0; i < C.count; i++) {
+        if (!passes_filter(&C.items[i], C.filter) || !matches_query(&C.items[i], C.query)) continue;
+        measure_wrap(&C.items[i], s);
+        shown[n++] = i;
+    }
+    return n;
+}
+
+static int collect_snippets(int shown[SNIP_CAP])
+{
+    int n = 0;
+    for (int i = 0; i < C.nsnips; i++)
+        if (!C.query[0] || search_match_tokens_w(C.snips[i].trigger, C.query) > 0 ||
+            search_match_tokens_w(C.snips[i].body, C.query) > 0) shown[n++] = i;
+    return n;
+}
+
+static void fit_list(float s)
+{
+    if (C.adding_snip) { C.list_h = CLIP_FORM_H; return; }
+    if (C.query[0]) return;
+    int shown[CLIP_CAP];
+    float total = 0.f;
+    if (C.filter == FILT_SNIPPETS) total = (float)(C.nsnips * CLIP_ROW_H);
+    else {
+        int n = collect_clips(shown, s);
+        for (int k = 0; k < n && total + entry_height(shown, k) <= C.list_max; k++) total += entry_height(shown, k);
+    }
+    C.list_h = total > 0.f ? fminf(total, C.list_max) : (float)CLIP_EMPTY_H;
+}
+
+static void reset_view(void)
+{
+    C.sel = 0;
+    C.scroll = 0.f;
+    C.mark_h = 0.f;
+}
+
+static int first_for_end(const int *shown, int n)
+{
+    float used = 0.f;
+    int k = n;
+    while (k > 0 && used + entry_height(shown, k - 1) <= C.list_h + 0.5f) used += entry_height(shown, --k);
+    return k < n ? k : n ? n - 1 : 0;
+}
+
+static void draw_mark(Ui *u, float x, float y, float w, float h)
+{
+    float dt = ui_elapsed(&C.mark_at);
+    if (C.mark_h <= 0.f || popup_slide_seconds() <= 0.f) {
+        C.mark_y = y;
+        C.mark_h = h;
+    }
+    C.mark_y = motion_approach(C.mark_y / u->s, y / u->s, dt, 26.f) * u->s;
+    C.mark_h = motion_approach(C.mark_h / u->s, h / u->s, dt, 26.f) * u->s;
+    if (fabsf(C.mark_y - y) < 0.5f && fabsf(C.mark_h - h) < 0.5f) {
+        C.mark_y = y;
+        C.mark_h = h;
+    } else u->again = true;
+    canvas_rrect(u->c, x, C.mark_y, w, C.mark_h, UI_RADIUS_CARD * u->s, u->th.tile_on, u->th.tile_on, 0.f);
+}
+
+static void draw_empty(Ui *u, float x, float y, float w, const wchar_t *glyph, const wchar_t *title, const wchar_t *hint)
+{
+    float s = u->s, cx = x + w * 0.5f, cy = y + fminf(C.list_h, (float)CLIP_EMPTY_H) * 0.5f * s;
+    ui_draw_glyph(u->c, glyph, cx, cy - 26.f * s, (int)lroundf(28.f * s), u->th.text3);
+    ui_draw_text(u->c, title, cx, cy + 8.f * s, (int)lroundf(13.f * s), FW_SEMIBOLD, u->th.text, UI_CENTER, w);
+    ui_draw_text(u->c, hint, cx, cy + 27.f * s, (int)lroundf(11.f * s), FW_NORMAL, u->th.text2, UI_CENTER, w);
+}
+
+static void draw_scrollbar(Ui *u, float x, float y, float before, float shown, float total)
+{
+    float s = u->s, track = (C.list_h - 8.f) * s, thumb = fmaxf(24.f * s, track * shown / total);
+    float at = total > shown ? before / (total - shown) : 0.f;
+    canvas_rrect(u->c, x, y + 4.f * s + (track - thumb) * fminf(1.f, at), 3.f * s, thumb, 1.5f * s,
+                 u->th.text3, u->th.text3, 0.f);
+}
+
+static void draw_badge(Ui *u, const ClipItem *item, float x, float cy, float w, float h)
+{
+    float s = u->s, y = cy - h * 0.5f, r = UI_RADIUS_CONTROL * s;
     if (item->has_color) {
-        Rgba rim = u->th.dark ? (Rgba){1.f, 1.f, 1.f, 0.25f} : (Rgba){0.f, 0.f, 0.f, 0.16f};
-        canvas_rrect(u->c, x, cy - size * 0.5f, size, size, r, item->color, rim, s);
-    } else if (item->kind == CLIP_IMAGE && item->thumb.px) {
-        float sc = fminf(size / (float)item->thumb.w, size / (float)item->thumb.h);
-        float iw = (float)item->thumb.w * sc, ih = (float)item->thumb.h * sc;
-        canvas_image(u->c, &item->thumb, x + (size - iw) * 0.5f, cy - ih * 0.5f, iw, 1.f, 1.f);
-    } else {
-        Rgba bg = kind_tint(&u->th, item->kind);
-        canvas_rrect(u->c, x, cy - size * 0.5f, size, size, r, bg, bg, 0.f);
-        ui_draw_glyph(u->c, kind_glyph(item->kind), x + size * 0.5f, cy, (int)lroundf(14.f * s), kind_fg(&u->th, item->kind));
-    }
-}
-
-static void draw_snippets(Popup *p, Ui *u, float x, float y, float w, float footer_top)
-{
-    float s = u->s;
-    if (C.adding_snip) {
-        ui_draw_text(u->c, L"New Snippet", x, y + 12.f * s, (int)lroundf(12.f * s), FW_SEMIBOLD, u->th.text, UI_LEFT, w);
-        y += 28.f * s;
-        ui_text_field(u, 501, x, y, w, 30.f * s, C.new_trig, ARRAYSIZE(C.new_trig), L"Trigger (e.g. ;email)", NULL, false);
-        y += 38.f * s;
-        ui_text_field(u, 502, x, y, w, 30.f * s, C.new_body, ARRAYSIZE(C.new_body), L"Text ({{date}}, {{jdate}}, {{time}})", NULL, false);
-        y += 40.f * s;
-        float bw = (w - 8.f * s) * 0.5f;
-        if (ui_row(u, 503, x, y, bw, 30.f * s, NULL, L"Save", NULL, false, C.new_trig[0] && C.new_body[0], true)) {
-            if (C.nsnips < SNIP_CAP) {
-                wcscpy(C.snips[C.nsnips].trigger, C.new_trig);
-                wcscpy(C.snips[C.nsnips].body, C.new_body);
-                C.nsnips++;
-                save_snippets();
-            }
-            C.adding_snip = false;
-            C.new_trig[0] = C.new_body[0] = 0;
-            u->again = true;
-            return;
-        }
-        if (ui_row(u, 504, x + bw + 8.f * s, y, bw, 30.f * s, NULL, L"Cancel", NULL, false, true, false)) {
-            C.adding_snip = false;
-            u->again = true;
-            return;
-        }
+        canvas_rrect(u->c, x, y, w, h, r, item->color, u->th.text3, fmaxf(1.f, 0.75f * s));
         return;
     }
-    int matched[SNIP_CAP], nmatch = 0;
-    for (int i = 0; i < C.nsnips; i++) {
-        if (!C.query[0] || search_match_tokens_w(C.snips[i].trigger, C.query) > 0 ||
-            search_match_tokens_w(C.snips[i].body, C.query) > 0) matched[nmatch++] = i;
+    canvas_rrect(u->c, x, y, w, h, r, u->th.tile, u->th.tile, 0.f);
+    if (item->kind == CLIP_IMAGE && item->thumb.px) {
+        float iw = (float)item->thumb.w, ih = (float)item->thumb.h, inset = 3.f * s;
+        float k = fminf((w - 2.f * inset) / iw, (h - 2.f * inset) / ih);
+        canvas_image(u->c, &item->thumb, x + (w - iw * k) * 0.5f, cy - ih * k * 0.5f, iw * k, 1.f, 1.f);
+    } else ui_draw_glyph(u->c, kind_glyph(item->kind), x + w * 0.5f, cy, (int)lroundf(15.f * s), u->th.text);
+}
+
+static void draw_snippet_form(Ui *u, float x, float y, float w)
+{
+    float s = u->s, field = CLIP_FIELD_H * s;
+    ui_text_field(u, 501, x, y, w, field, C.new_trig, ARRAYSIZE(C.new_trig), L"Trigger, such as ;email", NULL, false);
+    y += field + UI_GAP * s;
+    ui_text_field(u, 502, x, y, w, field, C.new_body, ARRAYSIZE(C.new_body),
+                  L"Text, with {{date}}, {{jdate}} or {{time}}", NULL, false);
+    y += field + UI_GAP * s;
+    float bw = (w - UI_GAP * s) * 0.5f;
+    bool save = ui_row(u, 503, x, y, bw, field, GL_CHECK, L"Save", NULL, false, C.new_trig[0] && C.new_body[0], false);
+    bool cancel = ui_row(u, 504, x + bw + UI_GAP * s, y, bw, field, GL_CLOSE, L"Cancel", NULL, false, true, false);
+    if (!save && !cancel) return;
+    if (save && C.nsnips < SNIP_CAP) {
+        wcscpy(C.snips[C.nsnips].trigger, C.new_trig);
+        wcscpy(C.snips[C.nsnips].body, C.new_body);
+        C.nsnips++;
+        save_snippets();
     }
-    float list_h = footer_top - y - 40.f * s;
-    float row_h = 46.f * s;
-    int visible = (int)fmaxf(1.f, floorf(list_h / row_h));
-    for (int k = 0; k < visible && k < nmatch; k++) {
-        int idx = matched[k];
-        float ry = y + (float)k * row_h;
-        bool inside = ui_inside(u, x, ry + 2.f * s, w, row_h - 4.f * s);
-        if (inside) canvas_rrect(u->c, x, ry + 2.f * s, w, row_h - 4.f * s, 9.f * s, u->th.hover, u->th.hover, 0.f);
-        wchar_t exp[256];
-        expand_snippet_text(C.snips[idx].body, exp, ARRAYSIZE(exp));
-        ui_draw_text(u->c, C.snips[idx].trigger, x + 10.f * s, ry + row_h * 0.5f - 7.f * s,
-                     (int)lroundf(12.5f * s), FW_SEMIBOLD, u->th.accent, UI_LEFT, w - 46.f * s);
-        ui_draw_text(u->c, exp, x + 10.f * s, ry + row_h * 0.5f + 9.f * s,
-                     (int)lroundf(11.f * s), FW_NORMAL, u->th.text2, UI_LEFT, w - 46.f * s);
-        bool hit_del = inside && ui_plain_button(u, 600 + idx, x + w - 16.f * s, ry + row_h * 0.5f, 11.f * s, GL_CLOSE, true);
-        if (hit_del) {
-            memmove(&C.snips[idx], &C.snips[idx + 1], (size_t)(C.nsnips - idx - 1) * sizeof C.snips[0]);
-            C.nsnips--;
-            save_snippets();
-            u->again = true;
-            return;
-        }
-        if (inside && u->released && !u->consumed && !hit_del && u->active == 0) {
-            u->consumed = true;
-            clipboard_set_text(p->hwnd, exp);
+    C.adding_snip = false;
+    C.focused = false;
+    u->again = true;
+}
+
+static void draw_snippets(Popup *p, Ui *u, float x, float y, float w, int key, bool enter, bool moved)
+{
+    float s = u->s, row = CLIP_ROW_H * s;
+    int shown[SNIP_CAP], n = collect_snippets(shown);
+    if (!n) {
+        draw_empty(u, x, y, w, GL_CODE, C.nsnips ? L"No Results" : L"No Snippets",
+                   C.nsnips ? L"Try another word" : L"Add text you type often with the plus button");
+        return;
+    }
+    int visible = (int)fmaxf(1.f, floorf((C.list_h + 0.5f) / (float)CLIP_ROW_H)), last = n > visible ? n - visible : 0;
+    if (C.sel >= n) C.sel = n - 1;
+    if (key == VK_DOWN || key == VK_UP) {
+        C.sel = (C.sel + (key == VK_DOWN ? 1 : n - 1)) % n;
+        C.scroll = fminf(fmaxf(C.scroll, (float)(C.sel - visible + 1)), (float)C.sel);
+    }
+    C.scroll = fminf(fmaxf(C.scroll - u->wheel, 0.f), (float)last);
+    int first = (int)C.scroll, remove = -1;
+    float rw = last ? w - UI_GAP * s : w;
+    for (int k = 0; k < visible && first + k < n; k++)
+        if (moved && ui_inside(u, x, y + (float)k * row, rw, row)) C.sel = first + k;
+    if (C.sel >= first && C.sel < first + visible) draw_mark(u, x, y + (float)(C.sel - first) * row, rw, row);
+    for (int k = 0; k < visible && first + k < n; k++) {
+        int i = shown[first + k];
+        float top = y + (float)k * row, cy = top + row * 0.5f;
+        bool selected = C.sel == first + k;
+        wchar_t text[256];
+        expand_snippet_text(C.snips[i].body, text, ARRAYSIZE(text));
+        float room = rw - (UI_INSET_CARD + 36.f) * s;
+        ui_draw_text(u->c, C.snips[i].trigger, x + UI_INSET_CARD * s, cy - 8.f * s, (int)lroundf(12.5f * s), FW_MEDIUM,
+                     u->th.text, UI_LEFT, room);
+        ui_draw_text(u->c, text, x + UI_INSET_CARD * s, cy + 9.f * s, (int)lroundf(11.f * s), FW_NORMAL,
+                     u->th.text2, UI_LEFT, room);
+        if (selected && ui_plain_button(u, 600 + i, x + rw - 18.f * s, cy, 11.f * s, GL_CLOSE, true)) remove = i;
+        if ((selected && enter) || ui_hit(u, 700 + i, x, top, selected ? rw - 36.f * s : rw, row)) {
+            clipboard_set_text(p->hwnd, text);
             p->done = true;
             return;
         }
     }
-    if (ui_row(u, 500, x, footer_top - 34.f * s, w, 28.f * s, GL_ADD, L"Add Snippet", NULL, false, C.nsnips < SNIP_CAP, false)) {
-        C.adding_snip = true;
-        C.new_trig[0] = C.new_body[0] = 0;
-        u->focus = 501;
-        u->again = true;
+    if (last) draw_scrollbar(u, x + w - 3.f * s, y, C.scroll, (float)visible, (float)n);
+    if (remove < 0) return;
+    popup_crossfade_from_current(p, 0);
+    memmove(&C.snips[remove], &C.snips[remove + 1], (size_t)(C.nsnips - remove - 1) * sizeof C.snips[0]);
+    C.nsnips--;
+    save_snippets();
+    u->again = true;
+}
+
+static void draw_clip(Ui *u, const ClipItem *item, float x, float y, float w, float h, bool selected)
+{
+    float s = u->s, cy = y + h * 0.5f, bw = (item->kind == CLIP_IMAGE ? 84.f : 28.f) * s;
+    draw_badge(u, item, x + UI_INSET_ROW * s, cy, bw, item->kind == CLIP_IMAGE ? h - 2.f * UI_INSET_ROW * s : bw);
+    float tx = x + UI_INSET_ROW * s + bw + 10.f * s, room = x + w - CLIP_SIDE * s - tx;
+    float lead = item->wrap > 0 ? 16.f * s : 8.f * s;
+    int px = (int)lroundf(12.5f * s);
+    if (item->wrap > 0) {
+        wchar_t head[128];
+        wcsncpy(head, item->preview, (size_t)item->wrap);
+        head[item->wrap] = 0;
+        const wchar_t *tail = item->preview + item->wrap;
+        while (*tail == L' ') tail++;
+        ui_draw_text(u->c, head, tx, cy - lead, px, FW_MEDIUM, u->th.text, UI_LEFT, room);
+        ui_draw_text(u->c, tail, tx, cy, px, FW_MEDIUM, u->th.text, UI_LEFT, room);
+    } else ui_draw_text(u->c, item->preview, tx, cy - lead, px, FW_MEDIUM, u->th.text, UI_LEFT, room);
+    ui_draw_text(u->c, item->sub, tx, cy + lead + s, (int)lroundf(11.f * s), FW_NORMAL, u->th.text2, UI_LEFT, room);
+    if (selected) return;
+    wchar_t age[24];
+    format_age(item->at, age);
+    ui_draw_text(u->c, age, x + w - UI_INSET_CARD * s, cy, (int)lroundf(11.f * s), FW_NORMAL, u->th.text2, UI_RIGHT, 0.f);
+}
+
+static void draw_clips(Popup *p, Ui *u, float x, float y, float w, int key, bool enter, bool moved)
+{
+    float s = u->s;
+    int shown[CLIP_CAP], n = collect_clips(shown, s);
+    if (!n) {
+        draw_empty(u, x, y, w, L"\xF160", C.query[0] ? L"No Results" : L"Nothing Here Yet",
+                   C.query[0] ? L"Try another word" : C.filter == FILT_PINNED ? L"Pin a clip to keep it here"
+                                                                            : L"Things you copy appear here");
+        return;
     }
+    if (C.sel >= n) C.sel = n - 1;
+    int current = shown[C.sel];
+    if (key == VK_DELETE && (!C.query[0] || (GetKeyState(VK_SHIFT) & 0x8000))) {
+        remove_at(current);
+        u->again = true;
+        return;
+    }
+    if (key == 'P' && (GetKeyState(VK_CONTROL) & 0x8000)) {
+        toggle_pin(current);
+        u->again = true;
+        return;
+    }
+    if (enter) {
+        apply_item(p->hwnd, &C.items[current]);
+        p->done = true;
+        return;
+    }
+    int last = first_for_end(shown, n);
+    if (key == VK_DOWN || key == VK_UP) {
+        C.sel = (C.sel + (key == VK_DOWN ? 1 : n - 1)) % n;
+        C.scroll = fminf(fmaxf(C.scroll, (float)first_for_end(shown, C.sel + 1)), (float)C.sel);
+    }
+    C.scroll = fminf(fmaxf(C.scroll - u->wheel, 0.f), (float)last);
+    int first = (int)C.scroll, end = first;
+    float tops[CLIP_CAP], heights[CLIP_CAP], used = 0.f, before = 0.f, total = 0.f;
+    float rw = last ? w - UI_GAP * s : w;
+    for (int k = 0; k < n; k++) {
+        float height = entry_height(shown, k), head = starts_section(shown, k) ? (float)CLIP_SECTION_H : 0.f;
+        total += height;
+        if (k < first) { before += height; continue; }
+        if (end != k || (used + height > C.list_h + 0.5f && k > first)) continue;
+        tops[k] = y + (used + head) * s;
+        heights[k] = (height - head) * s;
+        used += height;
+        end = k + 1;
+        if (moved && ui_inside(u, x, tops[k], rw, heights[k])) C.sel = k;
+    }
+    if (C.sel >= first && C.sel < end) draw_mark(u, x, tops[C.sel], rw, heights[C.sel]);
+    int pin = -1, remove = -1;
+    bool clear = false;
+    for (int k = first; k < end; k++) {
+        int i = shown[k];
+        const ClipItem *item = &C.items[i];
+        bool selected = C.sel == k;
+        if (starts_section(shown, k)) {
+            float cy = tops[k] - (float)CLIP_SECTION_H * 0.5f * s;
+            ui_section(u, x + UI_GAP_TIGHT * s, cy, item->pinned ? L"Pinned" : L"Recent");
+            if (!item->pinned) clear = ui_link(u, 410, x + w, cy, L"Clear", (int)lroundf(11.f * s), UI_RIGHT);
+        }
+        draw_clip(u, item, x, tops[k], rw, heights[k], selected);
+        float cy = tops[k] + heights[k] * 0.5f;
+        if (selected) {
+            float px = x + rw - 40.f * s;
+            if (item->kind != CLIP_IMAGE && ui_plain_button(u, 200 + i, px, cy, 11.f * s, GL_PIN, true)) pin = i;
+            if (item->pinned) ui_draw_glyph(u->c, GL_PIN, px, cy, (int)lroundf(14.f * s), u->th.accent);
+            if (ui_plain_button(u, 300 + i, x + rw - 16.f * s, cy, 10.f * s, GL_CLOSE, true)) remove = i;
+        }
+        if (ui_hit(u, 800 + i, x, tops[k], selected ? rw - CLIP_SIDE * s : rw, heights[k])) {
+            apply_item(p->hwnd, item);
+            p->done = true;
+            return;
+        }
+    }
+    if (last) draw_scrollbar(u, x + w - 3.f * s, y, before, used, total);
+    if (pin < 0 && remove < 0 && !clear) return;
+    popup_crossfade_from_current(p, 0);
+    if (pin >= 0) toggle_pin(pin);
+    else if (remove >= 0) remove_at(remove);
+    else clear_unpinned();
+    C.mark_h = 0.f;
+    u->again = true;
 }
 
 static void draw_history(Popup *p, Ui *u)
 {
-    float s = u->s, pad = 12.f * s;
-    float x = p->ox + pad, w = p->w * s - 2.f * pad;
-    float y = p->oy;
-
-    float hcy = y + CLIP_HEADER_H * 0.5f * s;
-    Rgba pill_bg = u->th.dark ? (Rgba){u->th.accent.r, u->th.accent.g, u->th.accent.b, 0.22f}
-                              : (Rgba){u->th.accent.r, u->th.accent.g, u->th.accent.b, 0.14f};
-    canvas_rrect(u->c, x, hcy - 13.f * s, 26.f * s, 26.f * s, 8.f * s, pill_bg, pill_bg, 0.f);
-    ui_draw_glyph(u->c, L"\xF160", x + 13.f * s, hcy, (int)lroundf(14.f * s), u->th.accent);
-    ui_draw_text(u->c, L"Clipboard", x + 34.f * s, hcy, (int)lroundf(14.f * s), FW_SEMIBOLD, u->th.text, UI_LEFT, 140.f * s);
-    int pins = pinned_count();
-    wchar_t badge[48];
-    if (pins) swprintf(badge, ARRAYSIZE(badge), L"%d  \x00B7  %d pinned", C.count, pins);
-    else swprintf(badge, ARRAYSIZE(badge), L"%d", C.count);
-    if (C.count && C.filter != FILT_SNIPPETS) {
-        float bx = x + 34.f * s + ui_text_w(L"Clipboard", (int)lroundf(14.f * s), FW_SEMIBOLD) + 8.f * s;
-        int bpx = (int)lroundf(10.5f * s);
-        float bw = ui_text_w(badge, bpx, FW_MEDIUM) + 12.f * s;
-        canvas_rrect(u->c, bx, hcy - 9.f * s, bw, 18.f * s, 9.f * s, u->th.tile_on, u->th.tile_on, 0.f);
-        ui_draw_text(u->c, badge, bx + bw * 0.5f, hcy, bpx, FW_MEDIUM, u->th.text2, UI_CENTER, bw);
-    }
-    int unpinned = C.count - pins;
-    if (C.filter != FILT_SNIPPETS && unpinned > 0) {
-        const wchar_t *clr = pins ? L"Clear Unpinned" : L"Clear All";
-        if (ui_link(u, 410, x + w, hcy, clr, (int)lroundf(11.f * s), UI_RIGHT)) {
-            clear_unpinned();
-            u->again = true;
-            return;
-        }
-    }
-    y += CLIP_HEADER_H * s;
-
+    static const wchar_t *const tabs[FILT_COUNT] = { L"All", L"Pinned", L"Links", L"Code", L"Snippets" };
+    float s = u->s, x = p->ox + UI_INSET_CARD * s, w = (p->w - 2.f * UI_INSET_CARD) * s;
+    float y = p->oy + UI_INSET_CARD * s, field = CLIP_FIELD_H * s;
     if (!C.focused) {
         u->focus = 10;
         C.focused = true;
     }
-    float sw_w = C.query[0] ? w - 26.f * s : w;
-    bool enter = false;
-    if (!C.adding_snip)
-        enter = ui_text_field(u, 10, x, y, sw_w, 32.f * s, C.query, ARRAYSIZE(C.query),
-                              C.filter == FILT_SNIPPETS ? L"Search snippets…" : L"Search clips, URLs, code, images…", GL_SEARCH, false);
-    if (!C.adding_snip && C.query[0] && ui_round_button(u, 11, x + w - 12.f * s, y + 16.f * s, 11.f * s, GL_CLOSE, false, true)) {
-        C.query[0] = 0;
-        C.sel = 0;
-        C.scroll = 0.f;
-        u->again = true;
-        return;
+    int key = u->key;
+    u->key = 0;
+    if (key == VK_TAB && !C.adding_snip) {
+        C.filter = (C.filter + ((GetKeyState(VK_SHIFT) & 0x8000) ? FILT_COUNT - 1 : 1)) % FILT_COUNT;
+        reset_view();
     }
-    y += CLIP_SEARCH_H * s;
-
-    static const wchar_t *const filt_names[FILT_COUNT] = { L"All", L"Pinned", L"Links", L"Code", L"Snippets" };
-    float chip_gap = 5.f * s;
-    float chip_w = (w - (float)(FILT_COUNT - 1) * chip_gap) / (float)FILT_COUNT;
-    for (int f = 0; f < FILT_COUNT; f++) {
-        float cx = x + (float)f * (chip_w + chip_gap);
-        bool on = C.filter == f;
-        Rgba bg = on ? u->th.select : u->th.tile;
-        Rgba rim = on ? u->th.select : u->th.sep;
-        Rgba fg = on ? u->th.on_select : u->th.text2;
-        if (ui_inside(u, cx, y, chip_w, 24.f * s) && !on) bg = u->th.hover;
-        canvas_rrect(u->c, cx, y, chip_w, 24.f * s, 12.f * s, bg, rim, on ? 0.f : 0.75f * s);
-        ui_draw_text(u->c, filt_names[f], cx + chip_w * 0.5f, y + 12.f * s, (int)lroundf(10.5f * s),
-                     on ? FW_SEMIBOLD : FW_MEDIUM, fg, UI_CENTER, chip_w - 6.f * s);
-        if (ui_inside(u, cx, y, chip_w, 24.f * s) && u->released && !u->consumed) {
-            u->consumed = true;
-            C.filter = f;
-            C.adding_snip = false;
-            C.sel = 0;
-            C.scroll = 0.f;
+    bool snippets = C.filter == FILT_SNIPPETS, enter = key == VK_RETURN;
+    if (!C.adding_snip) {
+        wchar_t before[ARRAYSIZE(C.query)];
+        wcscpy(before, C.query);
+        float side = C.query[0] || snippets ? field + UI_GAP_TIGHT * s : 0.f;
+        enter |= ui_text_field(u, 10, x, y, w - side, field, C.query, ARRAYSIZE(C.query),
+                               snippets ? L"Search Snippets" : L"Search Clipboard", GL_SEARCH, false);
+        if (side > 0.f && ui_plain_button(u, 11, x + w - field * 0.5f, y + field * 0.5f, 13.f * s,
+                                          C.query[0] ? GL_CLOSE : GL_ADD, C.query[0] || C.nsnips < SNIP_CAP)) {
+            if (C.query[0]) C.query[0] = 0;
+            else {
+                popup_crossfade_from_current(p, 0);
+                C.adding_snip = true;
+                C.new_trig[0] = C.new_body[0] = 0;
+                u->focus = 501;
+            }
             u->again = true;
-            return;
         }
-    }
-    y += CLIP_FILTER_H * s;
-    ui_separator(u, x, y, w);
-    y += 4.f * s;
-
-    float footer_top = p->oy + p->h * s - CLIP_FOOTER_H * s;
-    if (u->key == VK_TAB && !C.adding_snip) {
-        int step = (GetKeyState(VK_SHIFT) & 0x8000) ? FILT_COUNT - 1 : 1;
-        C.filter = (C.filter + step) % FILT_COUNT;
-        C.sel = 0;
-        C.scroll = 0.f;
-        u->key = 0;
+        if (wcscmp(before, C.query)) reset_view();
+    } else ui_section(u, x + UI_GAP_TIGHT * s, y + field * 0.5f, L"New Snippet");
+    int tab = ui_segmented(u, 420, x, p->oy + 50.f * s, w, CLIP_TABS_H * s, tabs, FILT_COUNT, C.filter);
+    if (tab >= 0) {
+        popup_crossfade_from_current(p, 0);
+        C.filter = tab;
+        C.adding_snip = C.focused = false;
+        reset_view();
         u->again = true;
-        return;
     }
-    if (C.filter == FILT_SNIPPETS) {
-        draw_snippets(p, u, x, y, w, footer_top);
-        ui_separator(u, x, footer_top, w);
-        ui_draw_text(u->c, L"Click snippet to copy  \x00B7  Vars: {{date}} {{jdate}} {{time}}",
-                     x, footer_top + CLIP_FOOTER_H * 0.5f * s, (int)lroundf(10.f * s), FW_NORMAL, u->th.text3, UI_LEFT, w - 34.f * s);
-        ui_draw_text(u->c, L"Esc", x + w, footer_top + CLIP_FOOTER_H * 0.5f * s, (int)lroundf(10.f * s), FW_MEDIUM, u->th.text3, UI_RIGHT, 30.f * s);
-        return;
-    }
-
-    int matched[CLIP_CAP], nmatch = 0;
-    for (int i = 0; i < C.count; i++)
-        if (passes_filter(&C.items[i], C.filter) && matches_query(&C.items[i], C.query))
-            matched[nmatch++] = i;
-
-    if (C.sel >= nmatch) C.sel = nmatch ? nmatch - 1 : 0;
-    if (C.sel < 0) C.sel = 0;
-
-    if (u->key == VK_DOWN && nmatch) { C.sel = (C.sel + 1) % nmatch; u->key = 0; }
-    else if (u->key == VK_UP && nmatch) { C.sel = (C.sel - 1 + nmatch) % nmatch; u->key = 0; }
-    else if (u->key == VK_RETURN) { enter = true; u->key = 0; }
-    else if (u->key == VK_DELETE && nmatch && (!C.query[0] || (GetKeyState(VK_SHIFT) & 0x8000))) {
-        remove_at(matched[C.sel]);
-        u->key = 0;
-        u->again = true;
-        return;
-    } else if ((GetKeyState(VK_CONTROL) & 0x8000) && u->key == 'P' && nmatch) {
-        toggle_pin(matched[C.sel]);
-        u->key = 0;
-        u->again = true;
-        return;
-    }
-
-    if (enter && nmatch) {
-        apply_item(p->hwnd, &C.items[matched[C.sel]]);
-        p->done = true;
-        return;
-    }
-
-    float preview_top = nmatch ? footer_top - CLIP_PREVIEW_H * s : footer_top;
-    float list_h = preview_top - y - 4.f * s;
-    float row_h = CLIP_ROW_H * s;
-    int visible = (int)fmaxf(1.f, floorf(list_h / row_h));
-    int max_scroll = nmatch > visible ? nmatch - visible : 0;
-
-    if (u->wheel != 0.f && max_scroll > 0) {
-        C.scroll -= u->wheel;
-        if (C.scroll < 0.f) C.scroll = 0.f;
-        if (C.scroll > (float)max_scroll) C.scroll = (float)max_scroll;
-        u->wheel = 0.f;
-    }
-    if (C.sel < (int)C.scroll) C.scroll = (float)C.sel;
-    if (C.sel >= (int)C.scroll + visible) C.scroll = (float)(C.sel - visible + 1);
-    if (C.scroll > (float)max_scroll) C.scroll = (float)max_scroll;
-
     bool moved = fabsf(u->mx - C.mx_last) > 0.5f || fabsf(u->my - C.my_last) > 0.5f;
     C.mx_last = u->mx;
     C.my_last = u->my;
-
-    if (!nmatch) {
-        float mid_y = y + list_h * 0.45f;
-        ui_draw_glyph(u->c, L"\xF160", x + w * 0.5f, mid_y - 16.f * s, (int)lroundf(30.f * s), u->th.text3);
-        const wchar_t *empty_msg = C.count ? L"No matching clips" : L"Your clipboard history is empty";
-        const wchar_t *hint_msg = C.count ? L"Try another filter or search term" : L"Copy text, images, links, code, or colors to save them here";
-        ui_draw_text(u->c, empty_msg, x + w * 0.5f, mid_y + 18.f * s, (int)lroundf(13.f * s), FW_SEMIBOLD, u->th.text2, UI_CENTER, w);
-        ui_draw_text(u->c, hint_msg, x + w * 0.5f, mid_y + 38.f * s, (int)lroundf(11.f * s), FW_NORMAL, u->th.text3, UI_CENTER, w);
-    } else {
-        float scroll_room = max_scroll > 0 ? 8.f * s : 0.f;
-        float rw = w - scroll_room;
-        int first = (int)C.scroll;
-        for (int k = 0; k < visible && first + k < nmatch; k++) {
-            int idx = matched[first + k];
-            ClipItem *item = &C.items[idx];
-            float ry = y + (float)k * row_h;
-            bool inside = ui_inside(u, x, ry + 2.f * s, rw, row_h - 4.f * s);
-            if (inside && moved) C.sel = first + k;
-            bool selected = C.sel == first + k;
-            if (selected || inside) {
-                Rgba bg = selected ? u->th.tile_on : u->th.hover;
-                Rgba rim = selected ? (Rgba){u->th.accent.r, u->th.accent.g, u->th.accent.b, 0.55f} : bg;
-                canvas_rrect(u->c, x, ry + 2.f * s, rw, row_h - 4.f * s, 10.f * s, bg, rim, selected ? 1.2f * s : 0.f);
-            }
-            float bsz = 28.f * s;
-            draw_badge(u, item, x + 8.f * s, ry + row_h * 0.5f, bsz);
-
-            bool can_pin = item->kind != CLIP_IMAGE;
-            bool show_actions = selected || inside || item->pinned;
-            float right_pad = (selected || inside) ? (can_pin ? 54.f * s : 32.f * s) : item->pinned ? 30.f * s : 12.f * s;
-            float tx = x + 8.f * s + bsz + 10.f * s;
-            float tw = rw - (tx - x) - right_pad;
-
-            ui_draw_text(u->c, item->preview, tx, ry + row_h * 0.5f - 8.f * s, (int)lroundf(12.5f * s),
-                         selected ? FW_SEMIBOLD : FW_MEDIUM, u->th.text, UI_LEFT, tw);
-
-            wchar_t age[24], meta[96];
-            format_age(item->at, age);
-            if (item->sub[0]) swprintf(meta, ARRAYSIZE(meta), L"%ls  \x00B7  %ls", age, item->sub);
-            else swprintf(meta, ARRAYSIZE(meta), L"%ls  \x00B7  %d chars", age, item->len);
-            if (idx == 0 && !item->pinned) {
-                float dot_r = 3.f * s;
-                canvas_rrect(u->c, tx, ry + row_h * 0.5f + 9.f * s - dot_r, dot_r * 2.f, dot_r * 2.f, dot_r,
-                             u->th.accent, u->th.accent, 0.f);
-                ui_draw_text(u->c, meta, tx + 10.f * s, ry + row_h * 0.5f + 9.f * s, (int)lroundf(10.5f * s),
-                             FW_NORMAL, u->th.text3, UI_LEFT, tw - 10.f * s);
-            } else {
-                ui_draw_text(u->c, meta, tx, ry + row_h * 0.5f + 9.f * s, (int)lroundf(10.5f * s),
-                             FW_NORMAL, u->th.text3, UI_LEFT, tw);
-            }
-
-            bool hit_pin = false, hit_del = false;
-            if (show_actions) {
-                if (can_pin) {
-                    float px_pin = (selected || inside) ? x + rw - 38.f * s : x + rw - 16.f * s;
-                    hit_pin = ui_plain_button(u, 200 + idx, px_pin, ry + row_h * 0.5f, 11.f * s, GL_PIN, true);
-                    if (item->pinned)
-                        ui_draw_glyph(u->c, GL_PIN, px_pin, ry + row_h * 0.5f, (int)lroundf(11.f * s), u->th.accent);
-                }
-                if (selected || inside)
-                    hit_del = ui_plain_button(u, 300 + idx, x + rw - 16.f * s, ry + row_h * 0.5f, 11.f * s, GL_CLOSE, true);
-            }
-            if (hit_pin) { toggle_pin(idx); u->again = true; return; }
-            if (hit_del) { remove_at(idx); u->again = true; return; }
-            if (inside && u->released && !u->consumed && !hit_pin && !hit_del && u->active == 0) {
-                u->consumed = true;
-                apply_item(p->hwnd, item);
-                p->done = true;
-                return;
-            }
-        }
-        if (max_scroll > 0) {
-            float track_x = x + w - 3.f * s;
-            float track_h = list_h - 6.f * s;
-            float thumb_h = fmaxf(20.f * s, track_h * ((float)visible / (float)nmatch));
-            float thumb_y = y + 3.f * s + (track_h - thumb_h) * (C.scroll / (float)max_scroll);
-            canvas_rrect(u->c, track_x, thumb_y, 3.f * s, thumb_h, 1.5f * s, u->th.text3, u->th.text3, 0.f);
-        }
-
-        const ClipItem *cur = &C.items[matched[C.sel]];
-        Rgba card_bg = u->th.dark ? (Rgba){0.f, 0.f, 0.f, 0.22f} : (Rgba){1.f, 1.f, 1.f, 0.42f};
-        canvas_rrect(u->c, x, preview_top + 4.f * s, w, CLIP_PREVIEW_H * s - 8.f * s, 10.f * s,
-                     card_bg, u->th.sep, 0.8f * s);
-        float ptx = x + 12.f * s, ptw = w - 24.f * s;
-        if (cur->kind == CLIP_IMAGE && cur->thumb.px) {
-            float sc = fminf(92.f * s / (float)cur->thumb.w, 54.f * s / (float)cur->thumb.h);
-            float iw = (float)cur->thumb.w * sc, ih = (float)cur->thumb.h * sc;
-            canvas_image(u->c, &cur->thumb, ptx, preview_top + CLIP_PREVIEW_H * 0.5f * s - ih * 0.5f, iw, 1.f, 1.f);
-            ui_draw_text(u->c, cur->preview, ptx + iw + 12.f * s, preview_top + CLIP_PREVIEW_H * 0.5f * s - 8.f * s,
-                         (int)lroundf(13.f * s), FW_SEMIBOLD, u->th.text, UI_LEFT, ptw - iw - 12.f * s);
-            ui_draw_text(u->c, cur->sub, ptx + iw + 12.f * s, preview_top + CLIP_PREVIEW_H * 0.5f * s + 10.f * s,
-                         (int)lroundf(11.f * s), FW_NORMAL, u->th.text2, UI_LEFT, ptw - iw - 12.f * s);
-        } else if (cur->has_color) {
-            draw_badge(u, cur, ptx, preview_top + CLIP_PREVIEW_H * 0.5f * s, 38.f * s);
-            ui_draw_text(u->c, cur->preview, ptx + 50.f * s, preview_top + CLIP_PREVIEW_H * 0.5f * s - 8.f * s,
-                         (int)lroundf(14.f * s), FW_SEMIBOLD, u->th.text, UI_LEFT, ptw - 50.f * s);
-            wchar_t rgb[64];
-            swprintf(rgb, ARRAYSIZE(rgb), L"RGB (%d, %d, %d)",
-                     (int)lroundf(cur->color.r * 255.f),
-                     (int)lroundf(cur->color.g * 255.f),
-                     (int)lroundf(cur->color.b * 255.f));
-            ui_draw_text(u->c, rgb, ptx + 50.f * s, preview_top + CLIP_PREVIEW_H * 0.5f * s + 10.f * s,
-                         (int)lroundf(11.f * s), FW_NORMAL, u->th.text2, UI_LEFT, ptw - 50.f * s);
-        } else {
-            draw_wrap_preview(u, cur->text, ptx, preview_top + 22.f * s, ptw, 2, (int)lroundf(11.5f * s), u->th.text);
-            wchar_t stats[64];
-            swprintf(stats, ARRAYSIZE(stats), cur->lines > 1 ? L"%d chars  \x00B7  %d lines" : L"%d chars", cur->len, cur->lines);
-            ui_draw_text(u->c, stats, ptx, preview_top + CLIP_PREVIEW_H * s - 16.f * s, (int)lroundf(10.f * s),
-                         FW_NORMAL, u->th.text3, UI_LEFT, ptw);
-        }
-    }
-
-    ui_separator(u, x, footer_top, w);
-    ui_draw_text(u->c, L"Enter Copy  \x00B7  \x2191\x2193 Select  \x00B7  Ctrl+P Pin  \x00B7  Del Remove  \x00B7  Tab Filter",
-                 x, footer_top + CLIP_FOOTER_H * 0.5f * s, (int)lroundf(10.f * s), FW_NORMAL, u->th.text3, UI_LEFT, w - 34.f * s);
-    ui_draw_text(u->c, L"Esc", x + w, footer_top + CLIP_FOOTER_H * 0.5f * s, (int)lroundf(10.f * s), FW_MEDIUM, u->th.text3, UI_RIGHT, 30.f * s);
+    fit_list(s);
+    p->h = CLIP_LIST_TOP + C.list_h + UI_INSET_CARD;
+    y = p->oy + CLIP_LIST_TOP * s;
+    if (C.adding_snip) draw_snippet_form(u, x, y, w);
+    else if (C.filter == FILT_SNIPPETS) draw_snippets(p, u, x, y, w, key, enter, moved);
+    else draw_clips(p, u, x, y, w, key, enter, moved);
 }
 
 static int open_with_filter(RECT anchor, int filt, const PopupBar *bar)
@@ -1169,25 +1199,22 @@ static int open_with_filter(RECT anchor, int filt, const PopupBar *bar)
     C.query[0] = 0;
     C.filter = filt;
     C.adding_snip = false;
-    C.sel = 0;
-    C.scroll = 0.f;
     C.focused = false;
     C.mx_last = C.my_last = -1e6f;
-    int want_rows = (int)lroundf(app.cfg.mb_clipboard_rows);
-    if (want_rows < 3) want_rows = 3;
-    if (want_rows > 15) want_rows = 15;
-    float preview_h = C.count ? CLIP_PREVIEW_H : 0.f;
-    float chrome = CLIP_HEADER_H + CLIP_SEARCH_H + CLIP_FILTER_H + 8.f + preview_h + CLIP_FOOTER_H;
+    for (int i = 0; i < C.count; i++) C.items[i].wrap = 0;
+    reset_view();
     RECT work;
     popup_work_area(&anchor, &work);
     float scale = (float)win_dpi(NULL) / 96.f;
-    float max_h = fmaxf(chrome + 3.f * CLIP_ROW_H, (float)(work.bottom - anchor.bottom) / scale - 24.f);
+    float room = (float)(work.bottom - anchor.bottom) / scale - CLIP_LIST_TOP - UI_INSET_CARD - 24.f;
+    C.list_max = fmaxf(3.f * CLIP_ROW_H, fminf(room, clampf(app.cfg.mb_clipboard_rows, 3.f, 15.f) * CLIP_ROW_H));
+    fit_list(scale);
     Popup p = {0};
     p.draw = draw_history;
     p.place = POP_BELOW_RIGHT;
     p.anchor = anchor;
     p.w = CLIP_WIDTH;
-    p.h = fminf(chrome + (float)want_rows * CLIP_ROW_H, max_h);
+    p.h = CLIP_LIST_TOP + C.list_h + UI_INSET_CARD;
     p.radius = UI_RADIUS_PANEL;
     p.first_glass = true;
     popup_set_bar(&p, bar);

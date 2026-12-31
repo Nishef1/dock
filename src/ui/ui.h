@@ -203,6 +203,7 @@ bool ui_text_field(Ui *u, int id, float x, float y, float w, float h, wchar_t *b
                    const wchar_t *placeholder, const wchar_t *glyph, bool password);
 bool ui_hit(Ui *u, int id, float x, float y, float w, float h);
 bool ui_link(Ui *u, int id, float x, float cy, const wchar_t *text, int px, int align);
+int  ui_segmented(Ui *u, int id, float x, float y, float w, float h, const wchar_t *const *labels, int count, int current);
 void ui_separator(Ui *u, float x, float y, float w);
 void ui_section(Ui *u, float x, float y, const wchar_t *title);
 

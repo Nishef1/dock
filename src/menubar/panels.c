@@ -901,20 +901,14 @@ static void draw_display_controls(Popup *p, Ui *u, float *y, float W)
     ui_card(u, PX(12), PY(*y), (W - 24.f) * s, height * s);
     ui_draw_text(u->c, L"Appearance", PX(UI_INSET_CARD + UI_PAD_CARD), PY(*y + 18.f), (int)lroundf(12.5f * s), FW_SEMIBOLD, u->th.text, UI_LEFT, 0.f);
     static const wchar_t *const themes[] = { L"Auto", L"Light", L"Dark" };
-    float track_x = 112.f, track_w = W - 136.f, segment = track_w / 3.f;
-    canvas_rrect(u->c, PX(track_x), PY(*y + 5.f), track_w * s, 26.f * s, 13.f * s, u->th.track, u->th.track, 0.f);
-    for (int i = 0; i < (int)ARRAYSIZE(themes); i++) {
-        float cx = PX(track_x + (i + 0.5f) * segment);
-        if (app.cfg.theme == i)
-            canvas_rrect(u->c, cx - (segment * .5f - 2.f) * s, PY(*y + 7.f), (segment - 4.f) * s, 22.f * s,
-                         11.f * s, u->th.tile_on, u->th.sep, fmaxf(1.f, 0.7f * s));
-        if (ui_link(u, 410 + i, cx, PY(*y + 18.f), themes[i], (int)lroundf(11.5f * s), UI_CENTER) && app.cfg.theme != i) {
-            Config next = app.cfg;
-            next.theme = i;
-            app_set_config(&next);
-            settings_sync();
-            u->again = true;
-        }
+    int chosen = ui_segmented(u, 410, PX(112.f), PY(*y + 5.f), (W - 136.f) * s, 26.f * s, themes, (int)ARRAYSIZE(themes),
+                              app.cfg.theme);
+    if (chosen >= 0) {
+        Config next = app.cfg;
+        next.theme = chosen;
+        app_set_config(&next);
+        settings_sync();
+        u->again = true;
     }
     float sy = *y + 34.f, sx = PX(52.f), sw = (W - 116.f) * s, sh = 22.f * s;
     if (S.have_bright) {
