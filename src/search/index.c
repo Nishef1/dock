@@ -5,6 +5,7 @@
 #include "core/platform.h"
 #include <match.h>
 #include <ctype.h>
+#include <winioctl.h>
 #include <shlobj.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -455,6 +456,192 @@ static void scan_tree(Index *ix, int top, volatile LONG *stop)
 static CRITICAL_SECTION g_walk;
 static bool g_walk_ok;
 
+typedef struct MftRec {
+    uint64_t frn;
+    uint64_t pfrn;
+    uint32_t name;
+    uint16_t len;
+    uint16_t flags;
+} MftRec;
+
+static uint64_t frn_mask(uint64_t frn) { return frn & 0x0000FFFFFFFFFFFFull; }
+
+static int frn_find(const uint64_t *keys, const int32_t *vals, uint32_t mask, uint64_t key)
+{
+    uint32_t h = (uint32_t)((key * 11400714819323198485ull) >> 32) & mask;
+    for (;;) {
+        if (!keys[h]) return -1;
+        if (keys[h] == key) return vals[h];
+        h = (h + 1) & mask;
+    }
+}
+
+static bool scan_ntfs_volume(Index *nx, int root_idx, const wchar_t *drive, volatile LONG *stop)
+{
+    if (!drive || wcslen(drive) != 2 || drive[1] != L':') return false;
+    wchar_t root_path[8], fs_name[32] = L"", vol_path[16];
+    swprintf(root_path, ARRAYSIZE(root_path), L"%ls\\", drive);
+    if (!GetVolumeInformationW(root_path, NULL, 0, NULL, NULL, NULL, fs_name, ARRAYSIZE(fs_name)) ||
+        _wcsicmp(fs_name, L"NTFS") != 0) return false;
+    swprintf(vol_path, ARRAYSIZE(vol_path), L"\\\\.\\%ls", drive);
+    HANDLE vol = CreateFileW(vol_path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                             NULL, OPEN_EXISTING, 0, NULL);
+    if (vol == INVALID_HANDLE_VALUE) return false;
+
+    const DWORD buf_sz = 1u << 20;
+    BYTE *buf = malloc(buf_sz);
+    USN_JOURNAL_DATA jd = {0};
+    DWORD bytes = 0;
+    bool ok = buf != NULL;
+    if (ok && !DeviceIoControl(vol, FSCTL_QUERY_USN_JOURNAL, NULL, 0, &jd, sizeof jd, &bytes, NULL))
+        jd.NextUsn = 0x7FFFFFFFFFFFFFFFll;
+
+    size_t rcap = 65536, rcount = 0;
+    size_t pcap = 1u << 20, pused = 0;
+    MftRec *recs = ok ? malloc(rcap * sizeof *recs) : NULL;
+    char *mpool = ok ? malloc(pcap) : NULL;
+    ok = ok && recs && mpool;
+
+    MFT_ENUM_DATA med = { 0, 0, jd.NextUsn ? jd.NextUsn : 0x7FFFFFFFFFFFFFFFll };
+    while (ok && !*stop) {
+        wait_awake();
+        if (*stop) break;
+        if (!DeviceIoControl(vol, FSCTL_ENUM_USN_DATA, &med, sizeof med, buf, buf_sz, &bytes, NULL)) {
+            DWORD err = GetLastError();
+            if (err == ERROR_HANDLE_EOF) break;
+            ok = false;
+            break;
+        }
+        if (bytes < sizeof(DWORDLONG)) break;
+        med.StartFileReferenceNumber = *(const DWORDLONG *)buf;
+        DWORD off = sizeof(DWORDLONG);
+        while (off + sizeof(USN_RECORD) <= bytes && ok && !*stop) {
+            const USN_RECORD *ur = (const USN_RECORD *)(buf + off);
+            if (!ur->RecordLength || off + ur->RecordLength > bytes) break;
+            off += ur->RecordLength;
+            if (ur->MajorVersion != 2) continue;
+            int wlen = (int)(ur->FileNameLength / sizeof(wchar_t));
+            if (wlen <= 0 || wlen > 512) continue;
+            const wchar_t *wn = (const wchar_t *)((const BYTE *)ur + ur->FileNameOffset);
+            if (wn[0] == L'$') continue;
+            if (skip_attr(ur->FileAttributes)) continue;
+            if (rcount == rcap) {
+                size_t nc = rcap + rcap / 2;
+                MftRec *g = realloc(recs, nc * sizeof *g);
+                if (!g) { ok = false; break; }
+                recs = g;
+                rcap = nc;
+            }
+            char n8[1024];
+            int nlen = WideCharToMultiByte(CP_UTF8, 0, wn, wlen, n8, (int)sizeof n8 - 1, NULL, NULL);
+            if (nlen <= 0) continue;
+            if (pused + (size_t)nlen + 1 > pcap) {
+                size_t nc = pcap + pcap / 2;
+                while (nc < pused + (size_t)nlen + 1) nc += nc / 2;
+                char *g = realloc(mpool, nc);
+                if (!g) { ok = false; break; }
+                mpool = g;
+                pcap = nc;
+            }
+            MftRec *r = &recs[rcount++];
+            r->frn = frn_mask(ur->FileReferenceNumber);
+            r->pfrn = frn_mask(ur->ParentFileReferenceNumber);
+            r->name = (uint32_t)pused;
+            r->len = (uint16_t)nlen;
+            r->flags = (ur->FileAttributes & FILE_ATTRIBUTE_DIRECTORY) ? F_DIR : 0;
+            memcpy(mpool + pused, n8, (size_t)nlen);
+            mpool[pused + (size_t)nlen] = 0;
+            pused += (size_t)nlen + 1;
+        }
+    }
+    CloseHandle(vol);
+    free(buf);
+
+    uint64_t *hkeys = NULL;
+    int32_t *hvals = NULL;
+    uint8_t *state = NULL;
+    int32_t *nx_id = NULL;
+    if (ok && !*stop && rcount > 0) {
+        size_t hcap = 1024;
+        while (rcount > hcap - hcap / 3) hcap <<= 1;
+        uint32_t mask = (uint32_t)(hcap - 1);
+        hkeys = calloc(hcap, sizeof *hkeys);
+        hvals = malloc(hcap * sizeof *hvals);
+        state = calloc(rcount, 1);
+        nx_id = malloc(rcount * sizeof *nx_id);
+        ok = hkeys && hvals && state && nx_id;
+        if (ok) {
+            for (size_t i = 0; i < rcount; i++) {
+                nx_id[i] = -1;
+                uint64_t k = recs[i].frn ? recs[i].frn : 1;
+                uint32_t h = (uint32_t)((k * 11400714819323198485ull) >> 32) & mask;
+                while (hkeys[h]) h = (h + 1) & mask;
+                hkeys[h] = k;
+                hvals[h] = (int32_t)i;
+            }
+            int32_t *chain = malloc(128 * sizeof *chain);
+            wchar_t wnm[520], full[MAX_PATH * 2];
+            for (size_t i = 0; i < rcount && !*stop && chain; i++) {
+                if (state[i]) continue;
+                int depth = 0;
+                int cur = (int)i;
+                int resolved = -1;
+                while (cur >= 0 && depth < 128) {
+                    if (state[cur] == 2 || state[cur] == 3) { resolved = state[cur]; break; }
+                    if (state[cur] == 1) { resolved = 3; break; }
+                    state[cur] = 1;
+                    chain[depth++] = cur;
+                    uint64_t pfrn = recs[cur].pfrn;
+                    if (pfrn == 5) { resolved = 2; break; }
+                    cur = frn_find(hkeys, hvals, mask, pfrn ? pfrn : 1);
+                    if (cur < 0) { resolved = 3; break; }
+                }
+                if (resolved < 0) resolved = 3;
+                int parent_nx = root_idx;
+                for (int k = depth - 1; k >= 0; k--) {
+                    int idx = chain[k];
+                    if (resolved == 2) {
+                        const MftRec *r = &recs[idx];
+                        int m = MultiByteToWideChar(CP_UTF8, 0, mpool + r->name, r->len, wnm, 511);
+                        if (m > 0) {
+                            wnm[m] = 0;
+                            full[0] = 0;
+                            if (X.exclude[0]) {
+                                if (parent_nx == root_idx) swprintf(full, ARRAYSIZE(full), L"%ls\\%ls", drive, wnm);
+                                else {
+                                    wchar_t pp[MAX_PATH * 2 - 4];
+                                    if (node_path(nx, parent_nx, pp, ARRAYSIZE(pp)))
+                                        swprintf(full, ARRAYSIZE(full), L"%ls\\%ls", pp, wnm);
+                                }
+                            }
+                            if (excluded(wnm, full)) {
+                                resolved = 3;
+                                state[idx] = 3;
+                                continue;
+                            }
+                        }
+                        if (nx_id[idx] < 0)
+                            nx_id[idx] = add_node(nx, parent_nx, mpool + r->name, r->len, r->flags);
+                        if (nx_id[idx] < 0) { resolved = 3; state[idx] = 3; continue; }
+                        parent_nx = nx_id[idx];
+                        state[idx] = 2;
+                    } else {
+                        state[idx] = 3;
+                    }
+                }
+            }
+            free(chain);
+        }
+    }
+    free(hkeys);
+    free(hvals);
+    free(state);
+    free(nx_id);
+    free(recs);
+    free(mpool);
+    return ok && !*stop;
+}
+
 static DWORD WINAPI scan_main(void *arg)
 {
     (void)arg;
@@ -465,13 +652,15 @@ static DWORD WINAPI scan_main(void *arg)
     wchar_t roots[MAX_ROOTS][MAX_PATH];
     int nr = list_roots(X.scope, roots);
     char name8[MAX_PATH * 3];
+    bool used_mft = false;
     EnterCriticalSection(&g_walk);
     for (int r = 0; r < nr && !X.stop; r++) {
         int len = to_utf8(roots[r], name8, sizeof name8);
         int i = add_node(&nx, -1, name8, len, F_DIR);
         if (i < 0) continue;
         nx.roots[nx.nroots++] = i;
-        scan_tree(&nx, i, &X.stop);
+        if (scan_ntfs_volume(&nx, i, roots[r], &X.stop)) used_mft = true;
+        else scan_tree(&nx, i, &X.stop);
     }
     LeaveCriticalSection(&g_walk);
     FILETIME ft;
@@ -483,8 +672,8 @@ static DWORD WINAPI scan_main(void *arg)
         X.ix = nx;
         ReleaseSRWLockExclusive(&X.lock);
         ix_free(&old);
-        trace("index: %d entries, %u KB of names, in %lu ms", nx.count, (unsigned)(nx.used / 1024),
-              GetTickCount() - t0);
+        trace("index: %s %d entries, %u KB of names, in %lu ms", used_mft ? "mft" : "walk", nx.count,
+              (unsigned)(nx.used / 1024), GetTickCount() - t0);
         AcquireSRWLockShared(&X.lock);
         cache_save(&X.ix, X.sig);
         ReleaseSRWLockShared(&X.lock);

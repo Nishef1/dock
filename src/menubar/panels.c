@@ -2,6 +2,7 @@
 #include "panels.h"
 #include "ui/notice.h"
 #include "ui/timer_panel.h"
+#include "ui/disk_usage.h"
 #include "app/app.h"
 #include "system/system.h"
 #include "system/media.h"
@@ -1986,6 +1987,11 @@ static void draw_disk(Popup *p, Ui *u)
         ui_draw_text(u->c, L"Reading drives\x2026", x + UI_PAD_CARD*s, y + (top + 22.f)*s, px, FW_NORMAL, u->th.text2, UI_LEFT, 0);
         top += 44.f + UI_GAP;
     }
+    if (ui_row(u, 980, x, y + top * s, w, UI_ROW * s, GL_DISK, L"Analyze Disk Space\x2026", NULL, false, true, false)) {
+        disk_usage_open();
+        u->again = true;
+    }
+    top += UI_ROW + UI_GAP;
     p->h = top + UI_INSET_CARD - UI_GAP;
 }
 

@@ -15,6 +15,7 @@
 #include "ui/clipboard_hist.h"
 #include "ui/tools.h"
 #include "ui/timer_panel.h"
+#include "ui/disk_usage.h"
 #include "ui/notice.h"
 #include "core/calendar.h"
 #include "dock/dock.h"
@@ -98,6 +99,7 @@ static void run_command(const wchar_t *command)
     else if (!wcscmp(command, L"dock://picker")) tools_color_picker();
     else if (!wcscmp(command, L"dock://screenshot")) tools_screenshot(false);
     else if (!wcscmp(command, L"dock://screenshot-save")) tools_screenshot(true);
+    else if (!wcscmp(command, L"dock://disk-usage")) disk_usage_open();
     else if (!wcsncmp(command, L"dock://focus:", 13)) {
         if (!wcscmp(command + 13, L"off") || !wcscmp(command + 13, L"0")) notice_focus_set(0);
         else { int mins = _wtoi(command + 13); if (mins > 0) notice_focus_set(mins); }
@@ -331,6 +333,7 @@ static void refresh_rows(void)
             {L"Color Picker", L"dock://picker"},
             {L"Screenshot Region", L"dock://screenshot"},
             {L"Save Screenshot to Desktop", L"dock://screenshot-save"},
+            {L"Disk Space Analyzer", L"dock://disk-usage"},
             {L"Toggle Dark Mode", L"dock://dark"}, {L"Toggle Night Shift", L"dock://night"},
             {L"Empty Trash", L"dock://trash"}, {L"Restart Dock", L"dock://restart"},
             {L"Sound settings", L"ms-settings:sound"}, {L"Display settings", L"ms-settings:display"},
