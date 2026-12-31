@@ -15,7 +15,7 @@ enum { CORNER_NONE = 0, CORNER_LAUNCHPAD, CORNER_DESKTOP, CORNER_TASKVIEW, CORNE
 typedef struct Config {
     int   style, theme, position;
     wchar_t monitor[CCHDEVICENAME];
-    float icon_size, spacing, margin, roundness;
+    float icon_size, spacing, margin, roundness, label_gap;
     float tint, blur, refraction, highlight, shadow;
     wchar_t accent_color[8];
     bool  icon_shadow, labels, indicators, minimized_windows, follow_pointer, bin_last, auto_separator;

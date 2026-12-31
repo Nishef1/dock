@@ -863,7 +863,7 @@ static void update_geometry_mode(bool preview)
     if (d.appbar) display_area(NULL, &d.work);
 
     float s = d.scale;
-    float room = vertical() ? 250.f * s : d.label_h + 6.f * s;
+    float room = vertical() ? 250.f * s : d.label_h + fmaxf(6.f, cfg()->label_gap) * s;
     d.thick = ceilf(d.margin + d.shelf_h + (d.M - d.B) + d.bounce_h + 10.f * s + room);
     RECT area = d.work;
     if (d.appbar) {
@@ -1182,7 +1182,7 @@ static void draw_label(Canvas *c, const Item *it, const Slot *hs, float v_top)
     float padx = 11.f * s;
     float pw = (float)d.label.w + 2.f * padx, ph = d.label_h;
     float cu = hs->u + hs->w * 0.5f;
-    float gap = 9.f * s;
+    float gap = cfg()->label_gap * s;
     float px, py;
     if (d.pos == POS_LEFT) {
         px = v_top + gap;

@@ -48,6 +48,7 @@ const Setting kSettings[] = {
     { "dock", "bin_last", NULL, SET_BOOL, OFF(bin_last), 1, 0, 1, 1, "", NULL, NULL, L"Keep Recycle Bin at the end", GROUP_LOOK },
     { "dock", "minimized_windows", NULL, SET_BOOL, OFF(minimized_windows), 1, 0, 1, 1, "", NULL, NULL, L"Minimized windows in the Dock", GROUP_LOOK },
     { "dock", "labels",             NULL,            SET_BOOL,  OFF(labels),             1,    0,    1,    1,  "",   NULL, NULL, L"App name above the hovered icon", GROUP_LOOK },
+    { "dock", "label_gap",          NULL,            SET_FLOAT, OFF(label_gap),          4,    0,    32,   1,  "px", NULL, NULL, L"Space above icon for the app name", GROUP_LOOK },
     { "dock", "indicators",         NULL,            SET_BOOL,  OFF(indicators),         1,    0,    1,    1,  "",   NULL, NULL, L"Dots under open apps", GROUP_LOOK },
     { "dock", "accent_color",       NULL,            SET_TEXT,  OFF(accent_color),       0,    0,    8,    0,  "",   "",   NULL, L"Accent colour", GROUP_LOOK },
 
@@ -252,6 +253,7 @@ bool setting_applies(const Config *c, const Setting *s)
 {
     static const struct { size_t setting, parent; int value; bool equal; } rules[] = {
         { OFF(auto_separator), OFF(show_running), 1, true },
+        { OFF(label_gap), OFF(labels), 1, true },
         { OFF(windows_taskbar_autohide), OFF(windows_taskbar_hide), 0, true },
         { OFF(intellihide), OFF(autohide), 0, true },
         { OFF(intellihide), OFF(reserve_space), 0, true },
