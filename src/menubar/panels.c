@@ -784,7 +784,7 @@ static bool control_pill_button(Ui *u, int id, float x, float y, float w, float 
 
 static bool draw_control_tiles(Popup *p, Ui *u, float *y, float W)
 {
-    const float inset = UI_INSET_CARD, gap = UI_GAP;
+    const float inset = UI_INSET_CARD, gap = 10.f;
     float s = u->s, ox = p->ox, oy = p->oy;
     int wifi = radio_state(RADIO_WIFI), bt = radio_state(RADIO_BLUETOOTH), connected = 0;
     bool wifi_on = wifi == 1 || (wifi < 0 && S.wifi_on_now);
@@ -800,7 +800,7 @@ static bool draw_control_tiles(Popup *p, Ui *u, float *y, float W)
     float lx = ox + inset * s, rx = ox + (inset + col_w + gap) * s, top = oy + *y * s;
 
     int left_rows = 2 + (has_eth ? 1 : 0);
-    float conn_h = 136.f;
+    float conn_h = left_rows == 3 ? 144.f : 124.f;
     float row_h = (conn_h - 8.f) / (float)left_rows;
     ui_card(u, lx, top, col_w * s, conn_h * s);
     float ry = top + 4.f * s;
@@ -836,7 +836,7 @@ static bool draw_control_tiles(Popup *p, Ui *u, float *y, float W)
         if (hit) { go(PANEL_WIFI); return true; }
     }
 
-    float focus_h = 64.f, mini_h = conn_h - focus_h - gap;
+    float focus_h = (conn_h - gap) * 0.48f, mini_h = conn_h - focus_h - gap;
     ui_card(u, rx, top, col_w * s, focus_h * s);
     {
         int left_sec = notice_focus_remaining_seconds();
@@ -859,7 +859,7 @@ static bool draw_control_tiles(Popup *p, Ui *u, float *y, float W)
         toggle_control(TILE_WARM, !(night_shift() > 0.f), wifi, bt);
 
     *y += conn_h + gap;
-    float pill_h = 34.f, pill_w = (W - inset * 2.f - gap * 2.f) / 3.f, py = oy + *y * s;
+    float pill_h = 36.f, pill_w = (W - inset * 2.f - gap * 2.f) / 3.f, py = oy + *y * s;
     if (control_pill_button(u, 30 + TILE_AWAKE, lx, py, pill_w * s, pill_h * s,
                             GL_AWAKE, L"Awake", awake, true))
         toggle_control(TILE_AWAKE, !awake, wifi, bt);
@@ -882,7 +882,7 @@ static void draw_display_controls(Popup *p, Ui *u, float *y, float W)
     bool warm = night_shift() > 0.f;
     float height = 36.f + (S.have_bright ? 30.f : 0.f) + (float)S.ndisplays * 46.f + (warm ? 30.f : 0.f);
     ui_card(u, PX(12), PY(*y), (W - 24.f) * s, height * s);
-    ui_draw_text(u->c, L"Dock theme", PX(UI_INSET_CARD + UI_PAD_CARD), PY(*y + 18.f), (int)lroundf(12.5f * s), FW_SEMIBOLD, u->th.text, UI_LEFT, 0.f);
+    ui_draw_text(u->c, L"Appearance", PX(UI_INSET_CARD + UI_PAD_CARD), PY(*y + 18.f), (int)lroundf(12.5f * s), FW_SEMIBOLD, u->th.text, UI_LEFT, 0.f);
     static const wchar_t *const themes[] = { L"Auto", L"Light", L"Dark" };
     float track_x = 112.f, track_w = W - 136.f, segment = track_w / 3.f;
     canvas_rrect(u->c, PX(track_x), PY(*y + 5.f), track_w * s, 26.f * s, 13.f * s, u->th.track, u->th.track, 0.f);

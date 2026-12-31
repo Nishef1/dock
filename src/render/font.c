@@ -124,8 +124,8 @@ static BOOL CALLBACK load_default(PINIT_ONCE once, PVOID param, PVOID *ctx)
     (void)once; (void)param; (void)ctx;
     if (font_available(FONT_PREFERRED)) {
         default_face = FONT_PREFERRED;
-        inter_medium = font_available(L"Inter Medium");
-        inter_semibold = font_available(L"Inter SemiBold");
+        inter_medium = font_available(L"Inter Medium") || register_fonts(209, 209);
+        inter_semibold = font_available(L"Inter SemiBold") || register_fonts(210, 210);
     } else if (register_fonts(208, 208)) {
         default_face = FONT_PREFERRED;
         inter_medium = register_fonts(209, 209);

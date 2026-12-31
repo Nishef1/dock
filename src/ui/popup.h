@@ -68,7 +68,8 @@ struct Popup {
     Canvas    cv, zoomed;
     CanvasBox shown_box;
     Glass     glass;
-    Image     body, glass_from, before_click;
+    Image     body, glass_from, before_click, trans_from;
+    int       trans_dir;
     float     s;
     int       x, y, cw, ch;
     float     ox, oy;
@@ -78,7 +79,7 @@ struct Popup {
     POINT     shown_at;
     bool      dirty, tracking, vsync;
     Ui        ui;
-    LARGE_INTEGER opened_at, glass_swap_at;
+    LARGE_INTEGER opened_at, glass_swap_at, trans_at;
     float open_from, glide;
 };
 

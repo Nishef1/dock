@@ -492,6 +492,7 @@ void popup_close(Popup *p)
     image_free(&p->body);
     image_free(&p->glass_from);
     image_free(&p->before_click);
+    image_free(&p->trans_from);
     if (g_depth && !g_stack[g_depth - 1]->no_activate) SetForegroundWindow(g_stack[g_depth - 1]->hwnd);
 }
 
@@ -584,17 +585,12 @@ void popup_crossfade_from_current(Popup *p, int drift_x)
 {
     const Image *from = &p->before_click;
     if (!p->painted || !from->px || popup_anim_seconds() <= 0.f) return;
-    Canvas ghost = {0};
-    if (!canvas_resize(&ghost, from->w, from->h)) return;
-    memcpy(ghost.px, from->px, (size_t)from->w * (size_t)from->h * 4u);
-    HWND window = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT,
-                                  L"DockPopup", APP_NAME, WS_POPUP, p->shown_at.x, p->shown_at.y,
-                                  from->w, from->h, NULL, NULL, app.inst, NULL);
-    if (window && canvas_present_alpha(&ghost, window, p->shown_at.x, p->shown_at.y, p->shown_alpha)) {
-        ShowWindow(window, SW_SHOWNOACTIVATE);
-        popup_fade_out(window, &ghost, p->shown_alpha, popup_anim_seconds(), drift_x, 0);
-    } else if (window) DestroyWindow(window);
-    canvas_free(&ghost);
+    image_free(&p->trans_from);
+    if (!image_alloc(&p->trans_from, from->w, from->h)) return;
+    memcpy(p->trans_from.px, from->px, (size_t)from->w * (size_t)from->h * 4u);
+    p->trans_dir = drift_x < 0 ? 1 : drift_x > 0 ? -1 : 0;
+    QueryPerformanceCounter(&p->trans_at);
+    p->dirty = true;
 }
 
 static void glide_from_previous(Popup *p)
@@ -848,6 +844,55 @@ static void render(Popup *p)
             partial = false;
         }
     }
+    if (p->trans_from.px) {
+        static LARGE_INTEGER frequency;
+        LARGE_INTEGER now;
+        if (!frequency.QuadPart) QueryPerformanceFrequency(&frequency);
+        QueryPerformanceCounter(&now);
+        float dur = fmaxf(0.18f, popup_anim_seconds() * 0.95f);
+        float k = (float)((double)(now.QuadPart - p->trans_at.QuadPart) / (double)frequency.QuadPart) / dur;
+        if (k >= 1.f) {
+            image_free(&p->trans_from);
+        } else {
+            float e = smooth_step(k);
+            float keep_f = 1.f - e;
+            int shift_old = (int)lroundf((float)(-p->trans_dir) * 20.f * p->s * e);
+            int shift_new = (int)lroundf((float)(p->trans_dir) * 20.f * p->s * keep_f);
+            unsigned w_old = (unsigned)lroundf(256.f * keep_f);
+            unsigned w_new = 256u - w_old;
+            int pad_l = (int)p->ox, pad_r = p->cw - (int)p->ox;
+            int pad_t = (int)p->oy, pad_b = p->ch - (int)p->oy;
+            int fw = p->trans_from.w, fh = p->trans_from.h;
+            uint32_t *copy = malloc((size_t)p->cw * (size_t)p->ch * 4u);
+            if (copy) {
+                memcpy(copy, p->cv.px, (size_t)p->cw * (size_t)p->ch * 4u);
+                for (int row = pad_t; row < pad_b && row < p->ch; row++) {
+                    uint32_t *dst = p->cv.px + (size_t)row * (size_t)p->cw;
+                    const uint32_t *nr = copy + (size_t)row * (size_t)p->cw;
+                    for (int col = pad_l; col < pad_r && col < p->cw; col++) {
+                        int sc = col - shift_new;
+                        int oc = col - shift_old;
+                        uint32_t np = (sc >= pad_l && sc < pad_r) ? nr[sc] : nr[col];
+                        uint32_t op = np;
+                        if (row < fh) {
+                            const uint32_t *orow = p->trans_from.px + (size_t)row * (size_t)fw;
+                            if (oc >= pad_l && oc < pad_r && oc < fw) op = orow[oc];
+                            else if (col < fw) op = orow[col];
+                        }
+                        if ((np >> 24) == 0 && (op >> 24) != 0) op = np;
+                        uint32_t out = 0;
+                        for (unsigned sh = 0; sh < 32; sh += 8) {
+                            unsigned va = (op >> sh) & 255u, vb = (np >> sh) & 255u;
+                            out |= ((va * w_old + vb * w_new) >> 8) << sh;
+                        }
+                        dst[col] = out;
+                    }
+                }
+                free(copy);
+            }
+            partial = false;
+        }
+    }
     int x, y, a;
     pose(p, &x, &y, &a);
     CanvasBox box = box_at(p, p->t), rest = panel_of(p);
@@ -865,7 +910,7 @@ static void render(Popup *p)
         p->painted = true;
     }
     record_presentation(p, x, y, a);
-    p->dirty = p->glass_from.px != NULL;
+    p->dirty = p->glass_from.px != NULL || p->trans_from.px != NULL;
 }
 
 
@@ -1115,7 +1160,7 @@ bool popup_step(Popup *p)
         }
     }
 
-    bool anim = p->t < 1.f || p->vsync || p->ui.moving || p->glass_from.px || p->ui.again || app_busy();
+    bool anim = p->t < 1.f || p->vsync || p->ui.moving || p->glass_from.px || p->trans_from.px || p->ui.again || app_busy();
     if (anim) {
         app_frame_now();
         frame_sync(app.cfg.frame_rate);
