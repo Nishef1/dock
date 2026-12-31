@@ -68,6 +68,12 @@ void popup_invalidate(void)
     if (h) PostMessageW(h, WM_POPUP_DIRTY, 0, 0);
 }
 
+void popup_recapture(Popup *p)
+{
+    if (p && p->hwnd && !p->plain && p->surface_style != STYLE_SOLID)
+        SetTimer(p->hwnd, TIMER_POPUP_GLASS, 40, NULL);
+}
+
 static unsigned g_appearance_version;
 
 void popup_appearance_changed(void)

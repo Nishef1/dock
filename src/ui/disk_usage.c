@@ -42,7 +42,10 @@ static struct {
     DuDrive       drives[DU_MAX_DRIVES];
     int           ndrives;
     float         scroll;
-    ULONGLONG     last_poke;
+    volatile LONG64 last_poke;
+    bool          dragging;
+    POINT         drag_start;
+    int           win_start_x, win_start_y;
 } D;
 
 static void fmt_bytes(uint64_t b, wchar_t out[32])
@@ -112,11 +115,10 @@ static uint64_t folder_bytes(const wchar_t *root)
                 uint64_t sz = ((uint64_t)fd.nFileSizeHigh << 32) | fd.nFileSizeLow;
                 sum += sz;
                 InterlockedIncrement64(&D.files_seen);
-                ULONGLONG now = GetTickCount64();
-                if (now - D.last_poke > 120) {
-                    D.last_poke = now;
+                LONG64 now = (LONG64)GetTickCount64();
+                LONG64 prev = InterlockedCompareExchange64(&D.last_poke, 0, 0);
+                if (now - prev > 200 && InterlockedCompareExchange64(&D.last_poke, now, prev) == prev)
                     popup_invalidate();
-                }
             }
         } while (!D.cancel && FindNextFileW(h, &fd));
         FindClose(h);
@@ -172,7 +174,9 @@ static DWORD WINAPI scan_proc(void *arg)
             }
             total += it->bytes;
             n++;
-            if (n % 2 == 0) {
+            LONG64 now = (LONG64)GetTickCount64();
+            LONG64 prev = InterlockedCompareExchange64(&D.last_poke, 0, 0);
+            if (n == 1 || (now - prev > 250 && InterlockedCompareExchange64(&D.last_poke, now, prev) == prev)) {
                 qsort(list, (size_t)n, sizeof list[0], cmp_desc);
                 AcquireSRWLockExclusive(&D.lock);
                 if (!D.cancel) {
@@ -225,6 +229,7 @@ static void stop_scan(void)
 static void start_scan(const wchar_t *dir)
 {
     stop_scan();
+    D.dragging = false;
     wcsncpy(D.dir, dir, MAX_PATH - 1);
     D.dir[MAX_PATH - 1] = 0;
     size_t len = wcslen(D.dir);
@@ -242,7 +247,7 @@ static void start_scan(const wchar_t *dir)
     if (!req) return;
     wcscpy(req->dir, D.dir);
     InterlockedExchange(&D.scanning, 1);
-    D.last_poke = GetTickCount64();
+    InterlockedExchange64(&D.last_poke, (LONG64)GetTickCount64());
     D.thread = CreateThread(NULL, 0, scan_proc, req, 0, NULL);
     if (!D.thread) {
         free(req);
@@ -286,6 +291,35 @@ static void draw_du(Popup *p, Ui *u)
         reveal_in_explorer(D.dir);
         return;
     }
+    if (u->pressed && !u->consumed && ui_inside(u, p->ox, p->oy, p->w * s - 82.f * s, 44.f * s)) {
+        D.dragging = true;
+        GetCursorPos(&D.drag_start);
+        D.win_start_x = p->x;
+        D.win_start_y = p->y;
+        u->active = 850;
+        u->consumed = true;
+    }
+    if (D.dragging) {
+        if (!u->down || u->released) {
+            D.dragging = false;
+            if (u->active == 850) u->active = 0;
+            popup_recapture(p);
+        } else {
+            POINT cur;
+            GetCursorPos(&cur);
+            int nx = D.win_start_x + (cur.x - D.drag_start.x);
+            int ny = D.win_start_y + (cur.y - D.drag_start.y);
+            if (nx != p->x || ny != p->y) {
+                p->x = nx;
+                p->y = ny;
+                p->shown_at.x = nx;
+                p->shown_at.y = ny;
+                SetWindowPos(p->hwnd, NULL, nx, ny, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            }
+            SetCursor(LoadCursorW(NULL, (LPCWSTR)IDC_SIZEALL));
+            u->again = true;
+        }
+    }
     y += 44.f * s;
 
     if (D.ndrives > 0) {
@@ -310,8 +344,7 @@ static void draw_du(Popup *p, Ui *u)
                 Rgba bar = frac > 0.9f ? (Rgba){0.92f, 0.28f, 0.28f, 1.f} : u->th.accent;
                 canvas_rrect(u->c, dx + 8.f * s, y + 27.f * s, fmaxf(6.f * s, bw * frac), 6.f * s, 3.f * s, bar, bar, 0.f);
             }
-            if (ui_inside(u, dx, y, dw, 42.f * s) && u->released && !u->consumed) {
-                u->consumed = true;
+            if (ui_hit(u, 820 + i, dx, y, dw, 42.f * s)) {
                 start_scan(dr->root);
                 u->again = true;
                 return;
@@ -333,8 +366,7 @@ static void draw_du(Popup *p, Ui *u)
         bool over = ui_inside(u, qx, y, qw, 24.f * s);
         canvas_rrect(u->c, qx, y, qw, 24.f * s, 12.f * s, over ? u->th.hover : u->th.tile, u->th.sep, 0.7f * s);
         ui_draw_text(u->c, quick[i].name, qx + qw * 0.5f, y + 12.f * s, (int)lroundf(10.5f * s), FW_MEDIUM, u->th.text2, UI_CENTER, qw - 6.f * s);
-        if (over && u->released && !u->consumed) {
-            u->consumed = true;
+        if (ui_hit(u, 830 + i, qx, y, qw, 24.f * s)) {
             wchar_t target[MAX_PATH] = L"";
             if (quick[i].csidl == -1) GetTempPathW(ARRAYSIZE(target), target);
             else if (i == 0 && SUCCEEDED(SHGetFolderPathW(NULL, CSIDL_PROFILE, NULL, 0, target))) wcscat(target, L"\\Downloads");
@@ -375,6 +407,8 @@ static void draw_du(Popup *p, Ui *u)
         D.scroll -= u->wheel;
         D.scroll = clampf(D.scroll, 0.f, (float)max_scroll);
         u->wheel = 0.f;
+    } else if (D.scroll > (float)max_scroll) {
+        D.scroll = (float)max_scroll;
     }
     if (!n) {
         ui_draw_text(u->c, D.scanning ? L"Scanning folder sizes\x2026" : L"Empty folder", x + w * 0.5f,
@@ -405,12 +439,12 @@ static void draw_du(Popup *p, Ui *u)
             ui_draw_text(u->c, meta, x + rw - right_pad, ry + row_h * 0.5f, (int)lroundf(11.f * s),
                          FW_NORMAL, u->th.text2, UI_RIGHT, 108.f * s);
             bool hit_open = inside && ui_plain_button(u, 900 + k, x + rw - 14.f * s, ry + row_h * 0.5f, 10.f * s, GL_FOLDER_OPEN, true);
-            if (hit_open || (inside && u->released && !u->consumed)) {
+            bool hit_row = !hit_open && ui_hit(u, 1000 + k, x, ry + 2.f * s, rw - (inside ? 28.f * s : 0.f), row_h - 4.f * s);
+            if (hit_open || hit_row) {
                 wchar_t full[MAX_PATH];
                 size_t dl = wcslen(D.dir);
                 swprintf(full, ARRAYSIZE(full), L"%ls%ls%ls", D.dir, D.dir[dl - 1] == L'\\' ? L"" : L"\\", it->name);
                 ReleaseSRWLockShared(&D.lock);
-                u->consumed = true;
                 if (hit_open || !it->dir) reveal_in_explorer(full);
                 else start_scan(full);
                 u->again = true;
@@ -460,6 +494,7 @@ void disk_usage_open(void)
     popup_run(&p);
 
     stop_scan();
+    D.dragging = false;
     AcquireSRWLockExclusive(&D.lock);
     free(D.items);
     D.items = NULL;

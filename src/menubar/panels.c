@@ -84,7 +84,7 @@ static struct {
     int        cal_y, cal_m, cal_d, cal_page, cal_grid;
     wchar_t    query[96];
     wchar_t    lat[24], lon[24];
-    bool       searched, show_coords;
+    bool       searched, show_coords, open_disk_usage;
 } S;
 
 static const Config *cfg(void) { return &app.cfg; }
@@ -2183,8 +2183,9 @@ static void draw_disk(Popup *p, Ui *u)
         top += 44.f + UI_GAP;
     }
     if (ui_row(u, 980, x, y + top * s, w, UI_ROW * s, GL_DISK, L"Analyze Disk Space\x2026", NULL, false, true, false)) {
-        disk_usage_open();
-        u->again = true;
+        S.open_disk_usage = true;
+        p->done = true;
+        return;
     }
     top += UI_ROW + UI_GAP;
     stats_metric_footer(u, p, STAT_DISK, top);
@@ -2649,7 +2650,7 @@ int panel_show(int which, const PanelHost *h)
     S.keyboard_action = 0;
     S.cal_y = S.cal_m = S.cal_d = S.cal_page = S.cpu_thread_page = 0;
     S.cal_grid = h->cal_grid;
-    S.searched = S.show_coords = false;
+    S.searched = S.show_coords = S.open_disk_usage = false;
     S.query[0] = 0;
     SecureZeroMemory(S.pass, sizeof S.pass);
     go(which);
@@ -2689,6 +2690,10 @@ int panel_show(int which, const PanelHost *h)
     p.menubar_surface = h->bar.hwnd != NULL;
     popup_set_bar(&p, &h->bar);
     int result = popup_run(&p);
+    if (S.open_disk_usage) {
+        S.open_disk_usage = false;
+        disk_usage_open();
+    }
     if (result > 0 && (unsigned)result <= ARRAYSIZE(windows_controls)) {
         const WindowsControl *q = &windows_controls[result-1];
         if (q->uri) {
