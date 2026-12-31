@@ -1122,27 +1122,28 @@ static void draw_window_tile(Canvas *c, Item *it, float x, float y, float size, 
     }
 }
 
+static const float INDICATOR_SECONDS = 0.42f;
+
 static void draw_indicators(Canvas *c, const Item *it, const Slot *sl, float v0)
 {
     float s = d.scale;
-    bool front = apps_owns_window(it, d.front);
+    float front = clampf(it->front, 0.f, 1.f);
     int ndots = it->nwin < 4 ? it->nwin : 4;
     int hollow = it->minimized >= it->nwin ? ndots : it->minimized < ndots ? it->minimized : ndots - 1;
-    float r = fmaxf(1.5f, 1.9f * s), gap = r * 2.f + fmaxf(2.f, 2.6f * s), stretch = front ? r * 3.f : 0.f;
+    float r = fmaxf(1.5f, 1.9f * s), gap = r * 2.f + fmaxf(2.f, 2.6f * s), stretch = r * 3.f * fmaxf(-0.2f, it->front);
     float u = sl->u + sl->w * 0.5f - (gap * (float)(ndots - 1) + stretch) * 0.5f - r;
     for (int k = 0; k < ndots; k++) {
-        bool active = front && k == 0;
-        Rgba fill = active ? d.theme.active_dot : d.theme.dot, edge;
-        fill.a *= sl->presence;
-        if (!front) fill.a *= 0.85f;
+        float active = k == 0 ? front : 0.f;
+        Rgba fill = lerp_rgba(d.theme.dot, d.theme.active_dot, active), edge;
+        fill.a *= sl->presence * (0.85f + 0.15f * front);
         edge = fill;
-        if (!active && k >= ndots - hollow) {
-            fill.a = 0.f;
-            edge.a *= 0.75f;
+        if (k >= ndots - hollow) {
+            fill.a *= active;
+            edge.a *= 0.75f + 0.25f * active;
         }
-        float length = 2.f * r + (active ? stretch : 0.f), x, y, w, h;
+        float length = 2.f * r + (k == 0 ? stretch : 0.f), x, y, w, h;
         to_canvas(u, v0 + d.pad * 0.42f - r, length, 2.f * r, &x, &y, &w, &h);
-        canvas_rrect(c, x, y, w, h, r, fill, edge, fill.a > 0.f ? 0.f : fmaxf(1.f, 0.8f * s));
+        canvas_rrect(c, x, y, w, h, r, fill, edge, k < ndots - hollow || active >= 1.f ? 0.f : fmaxf(1.f, 0.8f * s));
         u += length + gap - 2.f * r;
     }
 }
@@ -1810,6 +1811,8 @@ static void tick(float dt)
     for (int i = 0; i < d.count; i++) {
         Item *it = &d.items[i];
         moving |= animate(&it->presence, NULL, it->presence_target, dt, c->fade_speed / 1000.f, false);
+        moving |= animate(&it->front, &it->front_vel, it->nwin && apps_owns_window(it, d.front) ? 1.f : 0.f, dt,
+                          reduced ? 0.01f : INDICATOR_SECONDS, spring);
         if (it->bounce_t >= 0.f) {
             it->bounce_t += dt;
             if (it->bounce_t >= c->bounce_duration / 1000.f) it->bounce_t = -1.f;
@@ -1947,6 +1950,8 @@ static void rebuild_items(void)
                 it->icon = old[j].icon;
                 it->has_icon = old[j].has_icon;
                 it->presence = old[j].presence;
+                it->front = old[j].front;
+                it->front_vel = old[j].front_vel;
                 old[j].has_icon = false;
                 break;
             }
@@ -1983,6 +1988,8 @@ static void rebuild_items(void)
             it->nwin = old[j].nwin;
             it->attention = old[j].attention;
             it->presence = old[j].presence;
+            it->front = old[j].front;
+            it->front_vel = old[j].front_vel;
             it->bounce_t = old[j].bounce_t;
             break;
         }

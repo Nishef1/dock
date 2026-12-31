@@ -202,14 +202,6 @@ static void draw_level_percent(Ui *u, float right, float cy, float level)
 }
 
 
-static Rgba lerp_rgba(Rgba a, Rgba b, float t)
-{
-    return (Rgba){
-        a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t,
-        a.b + (b.b - a.b) * t, a.a + (b.a - a.a) * t
-    };
-}
-
 static bool pswitch(Ui *u, int id, float x, float cy, bool on, bool enabled)
 {
     float s = u->s, w = 34.f * s, h = 20.f * s, y = cy - h * 0.5f;

@@ -35,6 +35,7 @@ typedef struct Item {
     float    presence;
     float    presence_target;
     float    bounce_t;
+    float    front, front_vel;
     bool     seen;
 } Item;
 
