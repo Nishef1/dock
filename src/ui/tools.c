@@ -290,15 +290,7 @@ static bool copy_region_dib(RECT r)
         memcpy(out + (size_t)y * (size_t)w * 4u, src, (size_t)w * 4u);
     }
     GlobalUnlock(mem);
-    if (!OpenClipboard(T.hwnd)) { GlobalFree(mem); return false; }
-    EmptyClipboard();
-    if (!SetClipboardData(CF_DIB, mem)) {
-        CloseClipboard();
-        GlobalFree(mem);
-        return false;
-    }
-    CloseClipboard();
-    return true;
+    return clipboard_set_handle(T.hwnd, CF_DIB, mem);
 }
 
 static LRESULT CALLBACK tool_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)

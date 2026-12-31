@@ -11,13 +11,10 @@ enum {
 };
 
 typedef struct PanelHost {
-    RECT  anchor;
-    HWND  bar;
-    int (*bar_hit)(POINT pt, void *ctx);
-    void *bar_ctx;
-    int   bar_current;
-    HWND  target;
-    int   cal_grid;
+    RECT     anchor;
+    PopupBar bar;
+    HWND     target;
+    int      cal_grid;
 } PanelHost;
 
 int  panel_show(int which, const PanelHost *h);

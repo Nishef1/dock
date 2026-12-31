@@ -5,7 +5,6 @@
 
 typedef struct PopupBar PopupBar;
 
-int  clipboard_hist_count(void);
 void clipboard_hist_load(void);
 void clipboard_hist_capture(HWND owner);
 void clipboard_hist_clear(void);

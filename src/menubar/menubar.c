@@ -183,7 +183,7 @@ static struct {
     bool   pill_on, pill_moving, moving_only;
     Image  bands;
     bool   bands_dark[3];
-} b = { .system_click = 1.f };
+} b;
 
 HWND menubar_hwnd(void) { return b.shown ? b.hwnd : NULL; }
 
@@ -2673,22 +2673,18 @@ static int open_one(int i, HWND target)
     b.dirty = true;
     if (e->kind == EL_SYSTEM) b.system_click = 0.f;
     app_wake();
+    PopupBar bar = { b.hwnd, bar_hit, NULL, i };
     MenuOpts o;
     memset(&o, 0, sizeof o);
     o.anchor = item_rect(e);
     o.place = POP_BELOW;
-    o.bar = b.hwnd;
-    o.bar_hit = bar_hit;
-    o.bar_current = i;
+    o.bar = bar;
     o.bar_count = b.nel;
     PanelHost ph;
     memset(&ph, 0, sizeof ph);
     ph.anchor = o.anchor;
-    ph.bar = b.hwnd;
-    ph.bar_hit = bar_hit;
-    ph.bar_current = i;
+    ph.bar = bar;
     ph.target = target;
-    PopupBar bar = { b.hwnd, bar_hit, NULL, i };
 
     int next = -1, cmd = 0;
     HMENU m = NULL;
@@ -3768,6 +3764,7 @@ bool menubar_create(void)
     b.weather_code = -1;
     b.reveal = 1.f;
     b.reveal_want = true;
+    b.system_click = 1.f;
     RECT mon;
     display_area(&mon, NULL);
     b.backdrop = win_backdrop(L"DockMenuBarBackdrop", mon.left, mon.top);

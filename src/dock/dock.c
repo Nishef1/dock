@@ -2028,25 +2028,30 @@ static void drag_finish(void)
             config_unpin(app.cfg_path, it->path);
         }
     } else if (it->pinned || d.drag_moved) {
-        static wchar_t paths[APP_MAX_ITEMS][PATH_CAP];
         int entries[APP_MAX_ITEMS], n = 0;
         bool pin_new = it->kind == ITEM_APP && !it->pinned && it->path[0];
+        wchar_t (*paths)[PATH_CAP] = pin_new ? calloc(APP_MAX_ITEMS, sizeof *paths) : NULL;
         for (int i = 0; i < d.count; i++) {
             const Item *x = &d.items[i];
             if (is_launchpad(x) || !(x->pinned || x == it)) continue;
             entries[n] = x->pinned ? x->entry : -1;
-            wcsncpy(paths[n], x->path, PATH_CAP - 1);
-            paths[n][PATH_CAP - 1] = 0;
+            if (paths) {
+                wcsncpy(paths[n], x->path, PATH_CAP - 1);
+                paths[n][PATH_CAP - 1] = 0;
+            }
             n++;
         }
         if (pin_new && config_pin(app.cfg_path, it->path)) {
             app_reload();
-            for (int k = 0; k < n; k++) {
-                if (entries[k] >= 0) continue;
-                for (int j = 0; j < app.napps; j++)
-                    if (!app.apps[j].separator && !_wcsicmp(app.apps[j].path, paths[k])) entries[k] = app.apps[j].entry;
+            if (paths) {
+                for (int k = 0; k < n; k++) {
+                    if (entries[k] >= 0) continue;
+                    for (int j = 0; j < app.napps; j++)
+                        if (!app.apps[j].separator && !_wcsicmp(app.apps[j].path, paths[k])) entries[k] = app.apps[j].entry;
+                }
             }
         }
+        free(paths);
         int m = 0;
         for (int k = 0; k < n; k++)
             if (entries[k] >= 0) entries[m++] = entries[k];

@@ -84,7 +84,7 @@ static struct {
     wchar_t    query[96];
     wchar_t    lat[24], lon[24];
     bool       searched, show_coords;
-} S = { .warm = 0.6f };
+} S;
 
 static const Config *cfg(void) { return &app.cfg; }
 
@@ -2425,7 +2425,10 @@ int panel_show(int which, const PanelHost *h)
     if (which == PANEL_WIFI) wifi_scan();
     if (which == PANEL_CONTROL) display_levels_refresh();
     if (which == PANEL_CONTROL || which == PANEL_BLUETOOTH) radio_refresh();
-    if (!S.read_at) read_system();
+    if (!S.read_at) {
+        S.warm = 0.6f;
+        read_system();
+    }
     if (which == PANEL_WEATHER && config_has_place(cfg())) {
         Weather w;
         weather_get(&w);
@@ -2451,11 +2454,8 @@ int panel_show(int which, const PanelHost *h)
     p.tick_ms = which == PANEL_MEDIA ? 0 : which == PANEL_SOUND ? 250 : 1000;
     p.tick_draw = which == PANEL_MEDIA ? draw_media_tick : NULL;
     p.first_glass = true;
-    p.menubar_surface = h->bar != NULL;
-    p.bar = h->bar;
-    p.bar_hit = h->bar_hit;
-    p.bar_ctx = h->bar_ctx;
-    p.bar_current = h->bar_current;
+    p.menubar_surface = h->bar.hwnd != NULL;
+    popup_set_bar(&p, &h->bar);
     int result = popup_run(&p);
     if (result > 0 && (unsigned)result <= ARRAYSIZE(windows_controls)) {
         const WindowsControl *q = &windows_controls[result-1];

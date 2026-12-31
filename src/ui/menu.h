@@ -8,14 +8,12 @@ typedef struct MenuOpts {
     RECT  anchor;
     int   place;
     bool  first_glass, menubar_surface;
-    HWND  target;
-    HWND  bar;
-    int (*bar_hit)(POINT pt, void *ctx);
-    void *bar_ctx;
+    HWND     target;
+    PopupBar bar;
     const wchar_t *(*item_glyph)(UINT id, void *ctx);
     const Image *(*item_icon)(UINT id, void *ctx);
     void *item_ctx;
-    int   bar_current, bar_count;
+    int   bar_count;
     float max_width;
 } MenuOpts;
 

@@ -228,15 +228,15 @@ static void draw_menu(Popup *p, Ui *u)
         }
     } else if (u->key == VK_RIGHT) {
         if (m->sel >= 0 && m->it[m->sel].sub && !m->it[m->sel].disabled) m->want_sub = m->sel;
-        else if (!p->parent && o->bar && o->bar_count > 0) {
-            p->switch_to = (o->bar_current + 1) % o->bar_count;
+        else if (!p->parent && o->bar.hwnd && o->bar_count > 0) {
+            p->switch_to = (o->bar.current + 1) % o->bar_count;
             popup_cancel_all();
             return;
         }
     } else if (u->key == VK_LEFT) {
         if (p->parent) { p->done = p->back = true; return; }
-        if (o->bar && o->bar_count > 0) {
-            p->switch_to = (o->bar_current + o->bar_count - 1) % o->bar_count;
+        if (o->bar.hwnd && o->bar_count > 0) {
+            p->switch_to = (o->bar.current + o->bar_count - 1) % o->bar_count;
             popup_cancel_all();
             return;
         }
@@ -279,7 +279,7 @@ static void draw_menu(Popup *p, Ui *u)
         MItem *it = &m->it[i];
         if (!row_in_view(m, i, viewport)) continue;
         float y = p->oy + (m->row_y[i] - view) * s;
-        if (o->bar && !m->task_manager_logged && !wcscmp(it->text, L"Task Manager") &&
+        if (o->bar.hwnd && !m->task_manager_logged && !wcscmp(it->text, L"Task Manager") &&
             GetEnvironmentVariableW(L"DOCK_TRACE", NULL, 0)) {
             POINT center = {(LONG)(x + w*0.5f), (LONG)(y + m->row_h*s*0.5f)};
             ClientToScreen(p->hwnd, &center);
@@ -351,17 +351,12 @@ static int run(HMENU menu, const MenuOpts *o, Popup *parent, const RECT *keep, R
     p.place = place;
     p.radius = UI_RADIUS_MENU;
     p.menu_surface = true;
-    p.first_glass = o->first_glass || o->bar != NULL;
-    p.menubar_surface = o->menubar_surface || o->bar != NULL;
+    p.first_glass = o->first_glass || o->bar.hwnd != NULL;
+    p.menubar_surface = o->menubar_surface || o->bar.hwnd != NULL;
     p.parent = parent;
     if (keep) p.keep = *keep;
     p.no_activate = parent != NULL;
-    if (!parent) {
-        p.bar = o->bar;
-        p.bar_hit = o->bar_hit;
-        p.bar_ctx = o->bar_ctx;
-        p.bar_current = o->bar_current;
-    }
+    if (!parent) popup_set_bar(&p, &o->bar);
     measure(m, &p);
     depth++;
     if (!popup_open(&p)) { depth--; return 0; }

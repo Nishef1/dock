@@ -113,18 +113,7 @@ static HGLOBAL make_hdrop(int single)
 
 static bool copy_all_files(HWND owner)
 {
-    if (!S.count) return false;
-    HGLOBAL mem = make_hdrop(-1);
-    if (!mem) return false;
-    if (!OpenClipboard(owner)) {
-        GlobalFree(mem);
-        return false;
-    }
-    EmptyClipboard();
-    bool ok = SetClipboardData(CF_HDROP, mem) != NULL;
-    CloseClipboard();
-    if (!ok) GlobalFree(mem);
-    return ok;
+    return S.count > 0 && clipboard_set_handle(owner, CF_HDROP, make_hdrop(-1));
 }
 
 typedef struct FileObject {

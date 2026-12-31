@@ -84,7 +84,6 @@ static struct {
     float    mx_last, my_last;
 } C;
 
-int clipboard_hist_count(void) { return C.count; }
 
 static int hex_val(wchar_t c)
 {
@@ -578,25 +577,6 @@ static bool build_dib_thumb(const BYTE *dib, size_t dib_size, int *out_w, int *o
     return true;
 }
 
-static bool copy_dib_to_clipboard(HWND owner, const BYTE *dib, size_t size)
-{
-    if (!dib || !size || !OpenClipboard(owner)) return false;
-    HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, size);
-    if (!mem) { CloseClipboard(); return false; }
-    void *dst = GlobalLock(mem);
-    if (!dst) { GlobalFree(mem); CloseClipboard(); return false; }
-    memcpy(dst, dib, size);
-    GlobalUnlock(mem);
-    EmptyClipboard();
-    if (!SetClipboardData(CF_DIB, mem)) {
-        CloseClipboard();
-        GlobalFree(mem);
-        return false;
-    }
-    CloseClipboard();
-    return true;
-}
-
 static void insert_item(ClipItem *item)
 {
     if (item->kind == CLIP_IMAGE && image_count() >= CLIP_IMG_CAP) {
@@ -805,7 +785,7 @@ static void toggle_pin(int idx)
 
 static void apply_item(HWND hwnd, const ClipItem *it)
 {
-    if (it->kind == CLIP_IMAGE) copy_dib_to_clipboard(hwnd, it->dib, it->dib_size);
+    if (it->kind == CLIP_IMAGE) clipboard_set_bytes(hwnd, CF_DIB, it->dib, it->dib_size);
     else if (it->text) clipboard_set_text(hwnd, it->text);
 }
 

@@ -28,6 +28,8 @@ void  set_window_dark_title(HWND h, bool dark);
 bool  open_uri(const wchar_t *target);
 bool  reveal_in_explorer(const wchar_t *path);
 void  open_task_manager(void);
+bool  clipboard_set_handle(HWND owner, UINT fmt, HGLOBAL memory);
+bool  clipboard_set_bytes(HWND owner, UINT fmt, const void *data, size_t size);
 bool  clipboard_set_text(HWND owner, const wchar_t *text);
 int   clipboard_append(HWND owner, wchar_t *text, int count, int cap);
 UINT  send_shortcut_input(INPUT *events, UINT count);

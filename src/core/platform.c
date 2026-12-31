@@ -303,20 +303,31 @@ void set_window_dark_title(HWND h, bool dark)
     DwmSetWindowAttribute(h, 20  , &v, sizeof v);
 }
 
-bool clipboard_set_text(HWND owner, const wchar_t *text)
+bool clipboard_set_handle(HWND owner, UINT fmt, HGLOBAL memory)
 {
-    SIZE_T bytes = (wcslen(text) + 1) * sizeof(wchar_t);
-    HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, bytes);
     if (!memory) return false;
-    void *dst = GlobalLock(memory);
-    if (!dst) { GlobalFree(memory); return false; }
-    memcpy(dst, text, bytes);
-    GlobalUnlock(memory);
     if (!OpenClipboard(owner)) { GlobalFree(memory); return false; }
-    bool ok = EmptyClipboard() && SetClipboardData(CF_UNICODETEXT, memory) != NULL;
+    bool ok = EmptyClipboard() && SetClipboardData(fmt, memory) != NULL;
     CloseClipboard();
     if (!ok) GlobalFree(memory);
     return ok;
+}
+
+bool clipboard_set_bytes(HWND owner, UINT fmt, const void *data, size_t size)
+{
+    if (!data || !size) return false;
+    HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, size);
+    if (!memory) return false;
+    void *dst = GlobalLock(memory);
+    if (!dst) { GlobalFree(memory); return false; }
+    memcpy(dst, data, size);
+    GlobalUnlock(memory);
+    return clipboard_set_handle(owner, fmt, memory);
+}
+
+bool clipboard_set_text(HWND owner, const wchar_t *text)
+{
+    return text && clipboard_set_bytes(owner, CF_UNICODETEXT, text, (wcslen(text) + 1) * sizeof(wchar_t));
 }
 
 int clipboard_append(HWND owner, wchar_t *text, int count, int cap)
