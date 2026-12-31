@@ -2109,10 +2109,14 @@ static void set_and_sync(Config *c)
 
 static RECT item_anchor(int idx, int *place)
 {
-    float cu = d.along * 0.5f, cw = 0.f;
+    float cu = d.along * 0.5f, cw = 0.f, reach = d.margin + d.shelf_h;
     const Slot *s = idx >= 0 ? slot_of(idx) : NULL;
-    if (s) { cu = s->u + s->w * 0.5f; cw = s->w; }
-    float v0 = d.margin, v1 = d.margin + d.shelf_h + 4.f * d.scale;
+    if (s) {
+        cu = s->u + s->w * 0.5f;
+        cw = s->w;
+        reach = fmaxf(reach, d.icon_v + (d.on_icon && !s->sep && !cfg()->zoom_trigger ? d.M : s->size));
+    }
+    float v0 = d.margin, v1 = reach + 4.f * d.scale;
     float x0, y0, x1, y1, w, h;
     to_canvas(cu - cw * 0.5f, v0, 0.f, 0.f, &x0, &y0, &w, &h);
     to_canvas(cu + cw * 0.5f, v1, 0.f, 0.f, &x1, &y1, &w, &h);
