@@ -139,4 +139,72 @@ static inline float notice_badge_radius(float remaining)
     if (remaining < .6f) return 1.f + remaining * .65f;
     return 1.39f * (1.f - remaining) / .4f;
 }
+static inline bool notice_is_digit_w(wchar_t c, wchar_t *ascii)
+{
+    if (c >= L'0' && c <= L'9') { *ascii = c; return true; }
+    if (c >= 0x06F0 && c <= 0x06F9) { *ascii = (wchar_t)(L'0' + (c - 0x06F0)); return true; }
+    if (c >= 0x0660 && c <= 0x0669) { *ascii = (wchar_t)(L'0' + (c - 0x0660)); return true; }
+    return false;
+}
+
+static inline bool notice_has_otp_cue(const wchar_t *text)
+{
+    static const wchar_t *const cues[] = {
+        L"code", L"otp", L"verify", L"verification", L"passcode", L"pin", L"token",
+        L"auth", L"login", L"sign-in", L"signin", L"2fa",
+        L"\x06A9\x062F", L"\x0643\x062F", L"\x062A\x0627\x06CC\x06CC\x062F", L"\x062A\x0623\x06CC\x06CC\x062F",
+        L"\x0631\x0645\x0632", L"\x0648\x0631\x0648\x062F"
+    };
+    for (size_t k = 0; k < sizeof cues / sizeof cues[0]; k++) {
+        size_t len = wcslen(cues[k]);
+        for (const wchar_t *p = text; *p; p++) {
+            size_t i = 0;
+            while (i < len && p[i]) {
+                wchar_t a = p[i], b = cues[k][i];
+                if (a >= L'A' && a <= L'Z') a = (wchar_t)(a + 32);
+                if (a != b) break;
+                i++;
+            }
+            if (i == len) return true;
+        }
+    }
+    return false;
+}
+
+static inline bool notice_find_otp(const wchar_t *title, const wchar_t *body, wchar_t out[12])
+{
+    if (out) out[0] = 0;
+    const wchar_t *parts[2] = { title ? title : L"", body ? body : L"" };
+    if (!notice_has_otp_cue(parts[0]) && !notice_has_otp_cue(parts[1])) return false;
+    for (int s = 0; s < 2; s++) {
+        const wchar_t *p = parts[s];
+        while (*p) {
+            wchar_t d = 0;
+            if (!notice_is_digit_w(*p, &d)) { p++; continue; }
+            if (p > parts[s] && (p[-1] == L'$' || p[-1] == L'+' || p[-1] == L',' || p[-1] == L'.')) {
+                while (*p && notice_is_digit_w(*p, &d)) p++;
+                continue;
+            }
+            wchar_t buf[16];
+            int n = 0;
+            while (p[n] && notice_is_digit_w(p[n], &d)) {
+                if (n < 15) buf[n] = d;
+                n++;
+            }
+            buf[n < 15 ? n : 15] = 0;
+            bool after_bad = p[n] == L'$' || p[n] == L'%' || p[n] == L':' || p[n] == L'/' ||
+                             (p[n] == L'.' && notice_is_digit_w(p[n + 1], &d));
+            bool before_bad = p > parts[s] && (p[-1] == L':' || p[-1] == L'/' ||
+                              ((p[-1] >= L'A' && p[-1] <= L'Z') || (p[-1] >= L'a' && p[-1] <= L'z')));
+            bool after_alpha = p[n] && ((p[n] >= L'A' && p[n] <= L'Z') || (p[n] >= L'a' && p[n] <= L'z'));
+            if (n >= 4 && n <= 8 && !after_bad && !before_bad && !after_alpha) {
+                if (out) { memcpy(out, buf, (size_t)(n + 1) * sizeof(wchar_t)); }
+                return true;
+            }
+            p += n;
+        }
+    }
+    return false;
+}
+
 #endif

@@ -31,6 +31,7 @@
 #include "system/tray_input.h"
 #include "ui/menu.h"
 #include "ui/notice.h"
+#include "ui/timer_panel.h"
 #include "ui/menu_geometry.h"
 #include "search/spotlight.h"
 #include <windowsx.h>
@@ -974,7 +975,16 @@ static void rebuild(void)
     add(EL_NOTICE, GL_BELL, true, 0, true);
     if (cfg()->mb_shelf || shelf_count() > 0 || shelf_dragging()) add(EL_SHELF, GL_TRAY, true, 0, true);
     if (cfg()->mb_clipboard) add(EL_CLIPBOARD, L"\xF160", true, 0, true);
-    if (b.clock[0]) add(EL_CLOCK, b.clock, true, 0, false);
+    if (b.clock[0]) {
+        wchar_t tbuf[16];
+        if (timer_panel_badge(tbuf)) {
+            wchar_t combined[80];
+            swprintf(combined, ARRAYSIZE(combined), L"%ls  \x00B7  %ls", tbuf, b.clock);
+            add(EL_CLOCK, combined, true, 0, false);
+        } else {
+            add(EL_CLOCK, b.clock, true, 0, false);
+        }
+    }
     if (b.solar[0]) add(EL_DATE_SOLAR, b.solar, true, 0, false);
     if (b.date[0]) add(EL_DATE, b.date, true, 0, false);
     if (icons) {
@@ -3511,6 +3521,7 @@ static LRESULT CALLBACK bar_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             language_check();
         } else if (wp == TIMER_TICK) {
             notice_focus_tick();
+            timer_panel_tick();
             language_check();
             refresh_facts(false);
             schedule_tick();

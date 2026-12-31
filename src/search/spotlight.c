@@ -13,6 +13,10 @@
 #include "ui/popup.h"
 #include "ui/menu.h"
 #include "ui/clipboard_hist.h"
+#include "ui/tools.h"
+#include "ui/timer_panel.h"
+#include "ui/notice.h"
+#include "core/calendar.h"
 #include "dock/dock.h"
 #include "settings/settings.h"
 #include <shellapi.h>
@@ -80,7 +84,7 @@ static void run_command(const wchar_t *command)
     else if (!wcscmp(command, L"dock://dark")) dark_mode_set(!dark_mode());
     else if (!wcscmp(command, L"dock://night")) night_shift_set(night_shift() > 0.f ? 0.f : 0.6f);
     else if (!wcscmp(command, L"dock://trash")) SHEmptyRecycleBinW(NULL, NULL, 0);
-    else if (!wcscmp(command, L"dock://clipboard")) {
+    else if (!wcscmp(command, L"dock://clipboard") || !wcscmp(command, L"dock://snippets")) {
         RECT mon = {0};
         POINT pt = {0};
         GetCursorPos(&pt);
@@ -88,9 +92,154 @@ static void run_command(const wchar_t *command)
         if (GetMonitorInfoW(MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST), &mi)) mon = mi.rcWork;
         LONG cx = (mon.left + mon.right) / 2 + 170;
         RECT anchor = { cx, mon.top + 36, cx + 1, mon.top + 37 };
-        clipboard_hist_open(anchor);
+        if (!wcscmp(command, L"dock://snippets")) clipboard_hist_open_snippets(anchor);
+        else clipboard_hist_open(anchor);
+    }
+    else if (!wcscmp(command, L"dock://picker")) tools_color_picker();
+    else if (!wcscmp(command, L"dock://screenshot")) tools_screenshot(false);
+    else if (!wcscmp(command, L"dock://screenshot-save")) tools_screenshot(true);
+    else if (!wcsncmp(command, L"dock://focus:", 13)) {
+        if (!wcscmp(command + 13, L"off") || !wcscmp(command + 13, L"0")) notice_focus_set(0);
+        else { int mins = _wtoi(command + 13); if (mins > 0) notice_focus_set(mins); }
+    }
+    else if (!wcsncmp(command, L"dock://timer:", 13)) {
+        int mins = _wtoi(command + 13);
+        if (mins > 0) timer_panel_start_minutes(mins);
+    }
+    else if (!wcsncmp(command, L"dock://shutdown:", 16)) {
+        if (!wcscmp(command + 16, L"cancel")) {
+            ShellExecuteW(NULL, L"open", L"shutdown.exe", L"/a", NULL, SW_HIDE);
+        } else {
+            int mins = _wtoi(command + 16);
+            if (mins > 0 && mins <= 1440) {
+                wchar_t args[64];
+                swprintf(args, ARRAYSIZE(args), L"/s /t %d", mins * 60);
+                ShellExecuteW(NULL, L"open", L"shutdown.exe", args, NULL, SW_HIDE);
+            }
+        }
     }
     else if (!wcscmp(command, L"dock://restart")) app_restart();
+}
+
+static bool add_smart_query(int cap)
+{
+    if (!S.query[0] || (S.mode != SP_MODE_ALL && S.mode != SP_MODE_ACTIONS) || cap < 1) return false;
+    wchar_t q[128];
+    int n = 0;
+    const wchar_t *p = S.query;
+    while (*p && iswspace(*p)) p++;
+    while (*p && n < 127) q[n++] = (wchar_t)towlower(*p++);
+    while (n > 0 && iswspace(q[n - 1])) n--;
+    q[n] = 0;
+    if (!n) return false;
+
+    wchar_t label[128] = L"", raw[300] = L"";
+    bool is_cmd = false;
+
+    if (!_wcsnicmp(q, L"focus ", 6)) {
+        const wchar_t *arg = q + 6;
+        while (*arg == L' ') arg++;
+        if (!wcscmp(arg, L"off") || !wcscmp(arg, L"0")) {
+            wcscpy(label, L"Turn Off Focus Mode");
+            wcscpy(raw, L"dock://focus:off");
+            is_cmd = true;
+        } else {
+            int mins = _wtoi(arg);
+            if (mins >= 1 && mins <= 720) {
+                swprintf(label, ARRAYSIZE(label), L"Start Focus for %d minutes", mins);
+                swprintf(raw, ARRAYSIZE(raw), L"dock://focus:%d", mins);
+                is_cmd = true;
+            }
+        }
+    } else if (!_wcsnicmp(q, L"timer ", 6)) {
+        int mins = _wtoi(q + 6);
+        if (mins >= 1 && mins <= 600) {
+            swprintf(label, ARRAYSIZE(label), L"Start Timer for %d minutes", mins);
+            swprintf(raw, ARRAYSIZE(raw), L"dock://timer:%d", mins);
+            is_cmd = true;
+        }
+    } else if (!_wcsnicmp(q, L"shutdown ", 9)) {
+        const wchar_t *arg = q + 9;
+        while (*arg == L' ') arg++;
+        if (!wcscmp(arg, L"cancel") || !wcscmp(arg, L"abort") || !wcscmp(arg, L"off")) {
+            wcscpy(label, L"Cancel Scheduled Shutdown");
+            wcscpy(raw, L"dock://shutdown:cancel");
+            is_cmd = true;
+        } else {
+            int mins = _wtoi(arg);
+            if (mins >= 1 && mins <= 1440) {
+                swprintf(label, ARRAYSIZE(label), L"Shut down in %d minutes", mins);
+                swprintf(raw, ARRAYSIZE(raw), L"dock://shutdown:%d", mins);
+                is_cmd = true;
+            }
+        }
+    } else if (!wcscmp(q, L"today") || !wcscmp(q, L"now") || !wcscmp(q, L"jdate") || !wcscmp(q, L"shamsi") ||
+               !_wcsnicmp(q, L"today+", 6) || !_wcsnicmp(q, L"today ", 6) || !_wcsnicmp(q, L"today-", 6)) {
+        int offset_days = 0;
+        if (q[5] == L'+' || q[5] == L'-') offset_days = _wtoi(q + 5);
+        else if (q[5] == L' ') {
+            const wchar_t *a = q + 6;
+            while (*a == L' ') a++;
+            if (*a == L'+' || *a == L'-') offset_days = _wtoi(a);
+            else return false;
+        }
+        SYSTEMTIME st;
+        GetLocalTime(&st);
+        FILETIME ft;
+        SystemTimeToFileTime(&st, &ft);
+        ULARGE_INTEGER u = { .LowPart = ft.dwLowDateTime, .HighPart = ft.dwHighDateTime };
+        LONGLONG delta = (LONGLONG)offset_days * 86400ll * 10000000ll;
+        u.QuadPart = (ULONGLONG)((LONGLONG)u.QuadPart + delta);
+        ft.dwLowDateTime = u.LowPart;
+        ft.dwHighDateTime = u.HighPart;
+        FileTimeToSystemTime(&ft, &st);
+        CalDate g = { st.wYear, st.wMonth, st.wDay };
+        CalDate j = solar_from_gregorian(g);
+        swprintf(label, ARRAYSIZE(label), L"%04d/%02d/%02d  \x00B7  %04d-%02d-%02d",
+                 j.year, j.month, j.day, g.year, g.month, g.day);
+        swprintf(raw, ARRAYSIZE(raw), L"%04d/%02d/%02d", j.year, j.month, j.day);
+    } else if (!_wcsnicmp(q, L"time ", 5)) {
+        const wchar_t *city = q + 5;
+        while (*city == L' ') city++;
+        static const struct { const wchar_t *name, *shown; int offset_min; } zones[] = {
+            { L"tehran", L"Tehran", 210 }, { L"iran", L"Tehran", 210 },
+            { L"dubai", L"Dubai", 240 }, { L"istanbul", L"Istanbul", 180 },
+            { L"london", L"London", 0 }, { L"utc", L"UTC", 0 }, { L"gmt", L"GMT", 0 },
+            { L"paris", L"Paris", 60 }, { L"berlin", L"Berlin", 60 }, { L"amsterdam", L"Amsterdam", 60 },
+            { L"tokyo", L"Tokyo", 540 }, { L"seoul", L"Seoul", 540 }, { L"beijing", L"Beijing", 480 },
+            { L"sydney", L"Sydney", 600 }, { L"new york", L"New York", -300 }, { L"nyc", L"New York", -300 },
+            { L"toronto", L"Toronto", -300 }, { L"chicago", L"Chicago", -360 },
+            { L"la", L"Los Angeles", -480 }, { L"los angeles", L"Los Angeles", -480 },
+        };
+        int match = -1;
+        for (size_t i = 0; i < ARRAYSIZE(zones); i++)
+            if (!wcscmp(city, zones[i].name) || (wcslen(city) >= 3 && !_wcsnicmp(city, zones[i].name, wcslen(city)))) { match = (int)i; break; }
+        if (match < 0) return false;
+        SYSTEMTIME utc;
+        GetSystemTime(&utc);
+        FILETIME ft;
+        SystemTimeToFileTime(&utc, &ft);
+        ULARGE_INTEGER u = { .LowPart = ft.dwLowDateTime, .HighPart = ft.dwHighDateTime };
+        u.QuadPart = (ULONGLONG)((LONGLONG)u.QuadPart + (LONGLONG)zones[match].offset_min * 60ll * 10000000ll);
+        ft.dwLowDateTime = u.LowPart;
+        ft.dwHighDateTime = u.HighPart;
+        FileTimeToSystemTime(&ft, &utc);
+        swprintf(label, ARRAYSIZE(label), L"%ls  \x00B7  %02u:%02u", zones[match].shown, utc.wHour, utc.wMinute);
+        swprintf(raw, ARRAYSIZE(raw), L"%02u:%02u", utc.wHour, utc.wMinute);
+    } else {
+        return false;
+    }
+
+    if (S.nrows >= cap) S.nrows = cap - 1;
+    memmove(S.rows + 1, S.rows, (size_t)S.nrows * sizeof *S.rows);
+    S.nrows++;
+    Row *r = &S.rows[0];
+    memset(r, 0, sizeof *r);
+    r->action = true;
+    r->answer = !is_cmd;
+    wcsncpy(r->name, label, ARRAYSIZE(r->name) - 1);
+    wcsncpy(r->path, raw, ARRAYSIZE(r->path) - 1);
+    return true;
 }
 
 static void add_answer(int cap)
@@ -178,6 +327,10 @@ static void refresh_rows(void)
         static const struct { const wchar_t *name, *uri; } actions[] = {
             {L"Lock Screen", L"dock://lock"}, {L"Sleep", L"dock://sleep"},
             {L"Clipboard History", L"dock://clipboard"},
+            {L"Snippets", L"dock://snippets"},
+            {L"Color Picker", L"dock://picker"},
+            {L"Screenshot Region", L"dock://screenshot"},
+            {L"Save Screenshot to Desktop", L"dock://screenshot-save"},
             {L"Toggle Dark Mode", L"dock://dark"}, {L"Toggle Night Shift", L"dock://night"},
             {L"Empty Trash", L"dock://trash"}, {L"Restart Dock", L"dock://restart"},
             {L"Sound settings", L"ms-settings:sound"}, {L"Display settings", L"ms-settings:display"},
@@ -242,6 +395,17 @@ static void refresh_rows(void)
         }
     }
     add_answer(cap);
+    if (!add_smart_query(cap) && (S.mode == SP_MODE_ALL || S.mode == SP_MODE_ACTIONS) && S.query[0]) {
+        wchar_t strig[2][32], sexp[2][256];
+        int sn = clipboard_snippets_match(S.query, strig, sexp, 2);
+        for (int i = 0; i < sn && S.nrows < cap; i++) {
+            Row *r = &S.rows[S.nrows++];
+            memset(r, 0, sizeof *r);
+            r->action = r->answer = true;
+            swprintf(r->name, ARRAYSIZE(r->name), L"%ls  \x2192  %ls", strig[i], sexp[i]);
+            wcsncpy(r->path, sexp[i], ARRAYSIZE(r->path) - 1);
+        }
+    }
     if (S.mode == SP_MODE_ALL && wcslen(S.query) >= 2 && S.nrows < cap) {
         Row *r = &S.rows[S.nrows++];
         memset(r, 0, sizeof *r);

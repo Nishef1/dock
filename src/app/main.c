@@ -16,6 +16,8 @@
 #include "ui/volume_hud.h"
 #include "ui/switcher.h"
 #include "ui/clipboard_hist.h"
+#include "menubar/layouts.h"
+#include "menubar/window_layout.h"
 #include "keys.h"
 #include "dock/preview.h"
 #include "edges.h"
@@ -38,6 +40,15 @@ App app;
 enum { T_SAVE = 1, T_RELOAD, T_BACKGROUND, T_GLASS, T_FULLSCREEN, T_LAUNCHER_IDLE };
 #define HOTKEY_AUTOHIDE 1
 #define HOTKEY_SEARCH   2
+#define HOTKEY_TILE_LEFT    10
+#define HOTKEY_TILE_RIGHT   11
+#define HOTKEY_TILE_FILL    12
+#define HOTKEY_TILE_RESTORE 13
+#define HOTKEY_TILE_CENTER  14
+#define HOTKEY_TILE_TL      15
+#define HOTKEY_TILE_TR      16
+#define HOTKEY_TILE_BL      17
+#define HOTKEY_TILE_BR      18
 #define WM_OPEN_SEARCH  (WM_APP + 52)
 #define WM_KEY_ACTION   (WM_APP + 53)
 
@@ -882,6 +893,15 @@ static LRESULT CALLBACK app_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             request_launcher(true);
             return 0;
         }
+        if (wp == HOTKEY_TILE_LEFT)    { layouts_tile_active(LAYOUT_LEFT); return 0; }
+        if (wp == HOTKEY_TILE_RIGHT)   { layouts_tile_active(LAYOUT_RIGHT); return 0; }
+        if (wp == HOTKEY_TILE_FILL)    { layouts_tile_active(LAYOUT_FILL); return 0; }
+        if (wp == HOTKEY_TILE_RESTORE) { layouts_restore_active(); return 0; }
+        if (wp == HOTKEY_TILE_CENTER)  { layouts_tile_active(LAYOUT_CENTER); return 0; }
+        if (wp == HOTKEY_TILE_TL)      { layouts_tile_active(LAYOUT_TOP_LEFT); return 0; }
+        if (wp == HOTKEY_TILE_TR)      { layouts_tile_active(LAYOUT_TOP_RIGHT); return 0; }
+        if (wp == HOTKEY_TILE_BL)      { layouts_tile_active(LAYOUT_BOTTOM_LEFT); return 0; }
+        if (wp == HOTKEY_TILE_BR)      { layouts_tile_active(LAYOUT_BOTTOM_RIGHT); return 0; }
         if (wp == HOTKEY_AUTOHIDE) {
             Config c = app.cfg;
             c.autohide = !c.autohide;
@@ -1061,6 +1081,16 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
     watch_foreground_moves(GetForegroundWindow());
     check_fullscreen();
     RegisterHotKey(m.wnd, HOTKEY_AUTOHIDE, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'D');
+    RegisterHotKey(m.wnd, HOTKEY_TILE_LEFT, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_LEFT);
+    RegisterHotKey(m.wnd, HOTKEY_TILE_RIGHT, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_RIGHT);
+    RegisterHotKey(m.wnd, HOTKEY_TILE_FILL, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_UP);
+    RegisterHotKey(m.wnd, HOTKEY_TILE_RESTORE, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_DOWN);
+    RegisterHotKey(m.wnd, HOTKEY_TILE_CENTER, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'C');
+    RegisterHotKey(m.wnd, HOTKEY_TILE_TL, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, '1');
+    RegisterHotKey(m.wnd, HOTKEY_TILE_TR, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, '2');
+    RegisterHotKey(m.wnd, HOTKEY_TILE_BL, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, '3');
+    RegisterHotKey(m.wnd, HOTKEY_TILE_BR, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, '4');
+    clipboard_hist_load();
     AddClipboardFormatListener(m.wnd);
 
     m.dir_change = FindFirstChangeNotificationW(m.cfg_dir, FALSE,
@@ -1115,6 +1145,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
     system_shutdown();
     UnregisterHotKey(m.wnd, HOTKEY_AUTOHIDE);
     UnregisterHotKey(m.wnd, HOTKEY_SEARCH);
+    for (int hk = HOTKEY_TILE_LEFT; hk <= HOTKEY_TILE_BR; hk++) UnregisterHotKey(m.wnd, hk);
     if (m.hook_loc) UnhookWinEvent(m.hook_loc);
     if (m.hook_fg) UnhookWinEvent(m.hook_fg);
     if (m.dir_change) FindCloseChangeNotification(m.dir_change);

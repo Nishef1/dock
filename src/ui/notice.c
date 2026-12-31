@@ -32,7 +32,8 @@ typedef struct NoticeCard {
     int x, y, body_w, body_h, pad;
     NoticePoint movement;
     wchar_t drive;
-    RECT close, open;
+    wchar_t otp[12];
+    RECT close, open, otp_rect;
     NoticeEntry entry;
 } NoticeCard;
 
@@ -1030,6 +1031,14 @@ static void paint(NoticeCard *card)
         canvas_rrect(c, tx, ay, aw, ah, UI_RADIUS_CONTROL*s, t.tile_on, t.sep, fmaxf(1.f, 0.6f*s));
         ui_draw_text(c, L"Open", tx+aw*.5f, ay+ah*.5f, (int)roundf(11.f*s), FW_SEMIBOLD, t.text, UI_CENTER, 0);
         card->open = (RECT){(LONG)tx,(LONG)ay,(LONG)(tx+aw),(LONG)(ay+ah)};
+    } else if (card->otp[0]) {
+        wchar_t label[24];
+        swprintf(label, ARRAYSIZE(label), L"Copy %ls", card->otp);
+        int lpx = (int)roundf(11.f*s);
+        float ay = p+71.f*s, aw = ui_text_w(label, lpx, FW_SEMIBOLD) + 20.f*s, ah = 24.f*s;
+        canvas_rrect(c, tx, ay, aw, ah, UI_RADIUS_CONTROL*s, t.accent, t.accent, 0.f);
+        ui_draw_text(c, label, tx+aw*.5f, ay+ah*.5f, lpx, FW_SEMIBOLD, t.on_accent, UI_CENTER, 0);
+        card->otp_rect = (RECT){(LONG)tx,(LONG)ay,(LONG)(tx+aw),(LONG)(ay+ah)};
     }
 }
 
@@ -1150,7 +1159,10 @@ static LRESULT CALLBACK notice_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     case WM_LBUTTONUP: {
         POINT p = { GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
         if (PtInRect(&card->close, p)) dismiss(card);
-        else if (card->drive && PtInRect(&card->open, p)) {
+        else if (card->otp[0] && PtInRect(&card->otp_rect, p)) {
+            clipboard_set_text(h, card->otp);
+            dismiss(card);
+        } else if (card->drive && PtInRect(&card->open, p)) {
             wchar_t path[] = {card->drive, L':', L'\\', 0};
             if (local_drive(card->drive)) open_uri(path);
             dismiss(card);
@@ -1218,13 +1230,15 @@ static void show(const NoticeEntry *entry, wchar_t drive, bool from_app)
     card->drive = drive;
     card->from_app = from_app;
     card->entry = *entry;
+    if (!drive) notice_find_otp(entry->title, entry->body, card->otp);
+    else card->otp[0] = 0;
     if (!card->entry.source[0]) wcscpy(card->entry.source, L"Windows app");
     if (!card->entry.title[0]) wcscpy(card->entry.title, L"New notification");
     card->dpi = (float)win_dpi(card->hwnd) / 96.f;
     float s = card->dpi;
     card->pad = (int)roundf(25.f*s);
     card->body_w = (int)fminf(360.f*s, (float)(area.right-area.left)-26.f*s);
-    card->body_h = (int)roundf((drive ? 106.f : 77.f)*s);
+    card->body_h = (int)roundf((drive || card->otp[0] ? 106.f : 77.f)*s);
     card->movement = notice_offset(app.cfg.notice_position, app.cfg.notice_direction);
     if (!canvas_resize(&card->canvas, card->body_w+2*card->pad, card->body_h+2*card->pad)) {
         release_card(card);

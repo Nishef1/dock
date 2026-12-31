@@ -158,3 +158,48 @@ void layouts_restore(int slot, HWND settings)
 }
 
 void layouts_forget(void) { DeleteFileW(layouts_path()); }
+
+static struct {
+    HWND win;
+    RECT bounds;
+    bool zoomed;
+    bool valid;
+} tile_undo;
+
+void layouts_tile_active(int layout)
+{
+    HWND fg = GetForegroundWindow();
+    if (!fg || !IsWindow(fg) || window_is_desktop(fg) || window_is_taskbar(fg)) return;
+    HMONITOR mon = MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO info = { .cbSize = sizeof info };
+    if (!GetMonitorInfoW(mon, &info)) return;
+    RECT cur = apps_visible_bounds(fg);
+    if (!tile_undo.valid || tile_undo.win != fg) {
+        tile_undo.win = fg;
+        tile_undo.bounds = cur;
+        tile_undo.zoomed = IsZoomed(fg) != 0;
+        tile_undo.valid = true;
+    }
+    if (layout == LAYOUT_FILL) {
+        ShowWindowAsync(fg, SW_MAXIMIZE);
+        return;
+    }
+    if (IsZoomed(fg)) ShowWindow(fg, SW_RESTORE);
+    RECT target = window_layout_rect(layout, info.rcWork, cur);
+    apps_place(fg, target);
+}
+
+void layouts_restore_active(void)
+{
+    HWND fg = GetForegroundWindow();
+    if (!tile_undo.valid || !IsWindow(tile_undo.win) || (fg && fg != tile_undo.win)) return;
+    HWND win = tile_undo.win;
+    RECT prev = tile_undo.bounds;
+    bool zoomed = tile_undo.zoomed;
+    tile_undo.valid = false;
+    if (zoomed) ShowWindowAsync(win, SW_MAXIMIZE);
+    else {
+        if (IsZoomed(win)) ShowWindow(win, SW_RESTORE);
+        apps_place(win, prev);
+    }
+}

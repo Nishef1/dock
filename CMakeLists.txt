@@ -152,6 +152,8 @@ set(DOCK_SOURCES
   src/ui/switcher.c
   src/ui/shelf.c
   src/ui/clipboard_hist.c
+  src/ui/tools.c
+  src/ui/timer_panel.c
   src/ui/flags.c
   src/system/audio.c
   src/system/media.c

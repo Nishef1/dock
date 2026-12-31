@@ -1,6 +1,7 @@
 #include "core/calendar.h"
 #include "panels.h"
 #include "ui/notice.h"
+#include "ui/timer_panel.h"
 #include "app/app.h"
 #include "system/system.h"
 #include "system/media.h"
@@ -1415,6 +1416,11 @@ static void draw_calendar(Popup *p, Ui *u)
         p->done = true;
         settings_open_group(GROUP_WEATHER);
     }
+    if (ui_round_button(u, 990, ox + (persian ? 55.f : W - 55.f) * s, oy + y * s, 11.f * s, GL_CLOCK, false, true)) {
+        S.view = PANEL_TIMER;
+        u->again = true;
+        return;
+    }
     y += 23.f;
     ui_separator(u, ox + UI_INSET_TEXT * s, oy + y * s, (W - 2.f * UI_INSET_TEXT) * s);
     y += 6.f;
@@ -2369,6 +2375,7 @@ static void draw(Popup *p, Ui *u)
     switch (S.view) {
     case PANEL_CONTROL:   draw_control(p, u); break;
     case PANEL_FOCUS:     draw_focus_panel(p, u); break;
+    case PANEL_TIMER:     timer_panel_draw(p, u); break;
     case PANEL_WINDOWS:   draw_windows_controls(p, u); break;
     case PANEL_MEDIA:
         draw_media(p, u, UI_GAP, p->w - p->aside);

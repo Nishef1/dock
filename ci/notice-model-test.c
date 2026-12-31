@@ -77,5 +77,10 @@ int main(void)
     assert(notice_age(now, now - minute * 59).value == 59 && notice_age(now, now - minute * 59).unit == 'm');
     assert(notice_age(now, now - minute * 60).value == 1 && notice_age(now, now - minute * 60).unit == 'h');
     assert(notice_age(now, now - minute * 60 * 49).value == 2 && notice_age(now, now - minute * 60 * 49).unit == 'd');
+    wchar_t otp[12];
+    assert(notice_find_otp(L"Verification Code", L"Your code is 482910.", otp) && !wcscmp(otp, L"482910"));
+    assert(notice_find_otp(L"\x06A9\x062F \x062A\x0627\x06CC\x06CC\x062F", L"\x06A9\x062F \x0648\x0631\x0648\x062F: \x06F5\x06F2\x06F9\x06F1\x06F8\x06F3", otp) && !wcscmp(otp, L"529183"));
+    assert(!notice_find_otp(L"Invoice", L"Total paid: $1234", otp));
+    assert(!notice_find_otp(L"Order update", L"Package arrived at 14:30", otp));
     return 0;
 }
