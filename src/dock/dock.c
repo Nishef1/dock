@@ -1071,18 +1071,77 @@ static void hide_window_thumbs(void)
 
 static void draw_window_tile(Canvas *c, Item *it, float x, float y, float size, float alpha, float bright)
 {
-    float inset = size * 0.06f, side = size - 2.f * inset;
-    RECT box = { (LONG)lroundf(x + inset), (LONG)lroundf(y + inset),
-                 (LONG)lroundf(x + inset + side), (LONG)lroundf(y + inset + side) };
+    float s = d.scale;
+    float aspect = 1.45f;
+    WINDOWPLACEMENT wp = { .length = sizeof wp };
+    if (it->transient_window && IsWindow(it->transient_window) && GetWindowPlacement(it->transient_window, &wp)) {
+        float ww = (float)(wp.rcNormalPosition.right - wp.rcNormalPosition.left);
+        float wh = (float)(wp.rcNormalPosition.bottom - wp.rcNormalPosition.top);
+        if (ww > 20.f && wh > 20.f) aspect = clampf(ww / wh, 1.05f, 1.65f);
+    }
+    float card_w = size * 0.96f;
+    float card_h = clampf(card_w / aspect, size * 0.62f, size * 0.86f);
+    float cx = x + (size - card_w) * 0.5f;
+    float cy = y + (size - card_h) * 0.72f;
+    float rad = fmaxf(4.f * s, card_h * 0.14f);
+    float bar_h = fmaxf(6.f * s, card_h * 0.21f);
+    float pad = fmaxf(1.5f * s, size * 0.04f);
+
+    if (alpha > 0.05f)
+        canvas_rrect_shadow(c, cx, cy, card_w, card_h, rad, 8.f * s, 2.5f * s, (app.dark ? 0.42f : 0.26f) * alpha);
+
+    Rgba plate = app.dark ? (Rgba){ 0.14f, 0.15f, 0.18f, 0.92f * alpha }
+                          : (Rgba){ 0.96f, 0.97f, 0.99f, 0.95f * alpha };
+    Rgba rim = app.dark ? (Rgba){ 1.f, 1.f, 1.f, 0.22f * alpha }
+                        : (Rgba){ 0.f, 0.f, 0.f, 0.14f * alpha };
+    if (d.hot >= 0 && d.hot < d.count && &d.items[d.hot] == it) {
+        rim = d.theme.active_dot;
+        rim.a = 0.85f * alpha;
+    }
+    canvas_rrect(c, cx, cy, card_w, card_h, rad, plate, rim, fmaxf(1.f, 1.f * s));
+
+    Rgba bar_bg = app.dark ? (Rgba){ 1.f, 1.f, 1.f, 0.06f * alpha }
+                           : (Rgba){ 0.f, 0.f, 0.f, 0.045f * alpha };
+    canvas_rrect(c, cx + 1.f, cy + 1.f, card_w - 2.f, bar_h, fmaxf(2.f, rad - 1.f), bar_bg, bar_bg, 0.f);
+    float dot_r = fmaxf(1.1f, bar_h * 0.18f);
+    float dot_y = cy + bar_h * 0.52f;
+    float dot_x0 = cx + rad * 0.55f + dot_r;
+    float dot_gap = dot_r * 2.65f;
+    static const Rgba lights[3] = {
+        { 1.00f, 0.37f, 0.34f, 0.92f },
+        { 0.99f, 0.74f, 0.18f, 0.92f },
+        { 0.16f, 0.78f, 0.25f, 0.92f },
+    };
+    for (int k = 0; k < 3; k++) {
+        Rgba lc = lights[k];
+        lc.a *= alpha;
+        float lx = dot_x0 + (float)k * dot_gap;
+        if (lx + dot_r < cx + card_w - rad * 0.4f)
+            canvas_rrect(c, lx - dot_r, dot_y - dot_r, dot_r * 2.f, dot_r * 2.f, dot_r, lc, lc, 0.f);
+    }
+
+    RECT box = { (LONG)lroundf(cx + pad), (LONG)lroundf(cy + bar_h + 1.f),
+                 (LONG)lroundf(cx + card_w - pad), (LONG)lroundf(cy + card_h - pad) };
     place_window_thumb(it, box, alpha > 0.5f);
-    Rgba plate = d.theme.sep;
-    plate.a *= 0.6f * alpha;
-    canvas_rrect(c, x, y, size, size, size * 0.18f, plate, plate, 0.f);
     if (it->thumb_live) return;
+
+    Rgba line = app.dark ? (Rgba){ 1.f, 1.f, 1.f, 0.08f * alpha }
+                         : (Rgba){ 0.f, 0.f, 0.f, 0.06f * alpha };
+    float body_x = cx + pad * 2.2f, body_w = card_w - pad * 4.4f;
+    float body_y = cy + bar_h + (card_h - bar_h) * 0.26f;
+    if (body_w > 12.f) {
+        canvas_rrect(c, body_x, body_y, body_w * 0.55f, fmaxf(2.f, 2.2f * s), 1.f * s, line, line, 0.f);
+        canvas_rrect(c, body_x, body_y + 5.f * s, body_w * 0.85f, fmaxf(2.f, 2.2f * s), 1.f * s, line, line, 0.f);
+    }
     const wchar_t *owner;
     const IconMips *art = dock_window_art(it->transient_window, &owner);
-    const Image *image = icon_pick(art ? art : &it->icon, side);
-    if (image) canvas_image(c, image, x + inset, y + inset, side, alpha, bright);
+    float icon_sz = fminf(card_w, card_h - bar_h) * 0.72f;
+    const Image *image = icon_pick(art ? art : &it->icon, icon_sz);
+    if (image) {
+        float ix = cx + (card_w - icon_sz) * 0.5f;
+        float iy = cy + bar_h + (card_h - bar_h - icon_sz) * 0.5f;
+        canvas_image(c, image, ix, iy, icon_sz, alpha, bright);
+    }
 }
 
 static void draw_indicators(Canvas *c, const Item *it, const Slot *sl, float v0)
