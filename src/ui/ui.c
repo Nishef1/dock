@@ -404,40 +404,6 @@ bool ui_plain_button(Ui *u, int id, float cx, float cy, float r, const wchar_t *
     return round_button(u, id, cx, cy, r, glyph, false, enabled, true);
 }
 
-int ui_toggle_tile(Ui *u, int id, float x, float y, float w, float h, const wchar_t *glyph,
-                   const wchar_t *title, const wchar_t *status, bool on, bool enabled, bool detail)
-{
-    float s = u->s, r = UI_RADIUS_CARD * s;
-    bool inside = ui_inside(u, x, y, w, h);
-    Rgba bg = u->th.tile;
-    UiMotion motion = ui_control_motion(u, id * 4 + 2, inside && enabled,
-                                        inside && u->down && (u->active == id * 4 + 1 || u->active == id * 4 + 2));
-    bg.a = fminf(1.f, bg.a + (u->animate_controls ? 0.15f : 0.05f) * motion.hover);
-    canvas_rrect(u->c, x, y, w, h, r, bg, bg, 0.f);
-    if (u->animate_controls && (motion.hover > 0.f || motion.press > 0.f)) {
-        Rgba edge = u->th.accent, clear = {0};
-        edge.a = 0.38f * motion.hover + 0.26f * motion.press;
-        canvas_rrect(u->c, x, y, w, h, r, clear, edge, fmaxf(1.f, s));
-    }
-    float br = fminf(15.f * s, h * 0.36f), bx = x + 10.f * s + br, by = y + h * 0.5f;
-    bool hit_button = ui_round_button(u, id * 4 + 1, bx, by, br, glyph, on, enabled);
-    float tx = bx + br + 9.f * s;
-    int px = (int)lroundf(12.5f * s);
-    float maxw = x + w - tx - 6.f * s;
-    if (status && status[0]) {
-        ui_draw_text(u->c, title, tx, by - 7.5f * s, px, FW_SEMIBOLD, enabled ? u->th.text : u->th.text3, UI_LEFT,
-                     maxw - (detail ? 14.f * s : 0.f));
-        ui_draw_text(u->c, status, tx, by + 8.f * s, (int)lroundf(11.f * s), FW_NORMAL, u->th.text2, UI_LEFT, maxw);
-    } else {
-        ui_draw_text(u->c, title, tx, by, px, FW_SEMIBOLD, enabled ? u->th.text : u->th.text3, UI_LEFT, maxw);
-    }
-    if (detail)
-        ui_draw_glyph(u->c, GL_RIGHT, x + w - 12.f * s, by - 7.5f * s, (int)lroundf(9.f * s), u->th.text3);
-    if (hit_button) return 1;
-    if (enabled && clicked(u, id * 4 + 2, inside)) return 2;
-    return 0;
-}
-
 static bool slider_input(Ui *u, int id, float x, float y, float w, float h, bool vertical, float *value)
 {
     bool inside = ui_inside(u, x, y, w, h);

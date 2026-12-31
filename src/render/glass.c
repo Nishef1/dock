@@ -6,6 +6,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#define GLASS_TOLERANCE 3
+
 void glass_free(Glass *g)
 {
     image_free(&g->src);
@@ -16,7 +18,7 @@ void glass_free(Glass *g)
 
 UINT glass_period_for(const Glass *g, UINT base)
 {
-    if (!g || g->still < 10u) return base;
+    if (!g || g->still < 4u) return base;
     UINT rest = g->still < 40u ? 1u : g->still < 80u ? 2u : 3u;
     UINT slow = base * 4u * rest;
     if (slow > 2000u * rest) slow = 2000u * rest;
@@ -28,6 +30,17 @@ bool glass_due(const Glass *g, UINT base, ULONGLONG now)
     if (!g || !g->when) return true;
     UINT period = glass_period_for(g, base);
     return now - g->when + 16u >= period;
+}
+
+static bool looks_same(const Image *shown, const Image *next)
+{
+    if (!shown->px || shown->w != next->w || shown->h != next->h) return false;
+    size_t n = (size_t)shown->w * (size_t)shown->h;
+    for (size_t i = 0; i < n; i += 5)
+        for (unsigned shift = 0; shift < 24; shift += 8)
+            if (abs((int)((shown->px[i] >> shift) & 255u) - (int)((next->px[i] >> shift) & 255u)) > GLASS_TOLERANCE)
+                return false;
+    return true;
 }
 
 static bool ensure_dib(Glass *g, int w, int h)
@@ -120,20 +133,26 @@ bool glass_capture_reduced(Glass *g, RECT rc, int blur_px, const HWND *exclude, 
     for (size_t i = 0; i < n; i += 13) sum = (sum ^ (px[i] & 0xFFFFFFu)) * 16777619u;
     bool same = g->src.px && g->src.w == w && g->src.h == h && sum == g->sum &&
                 blur_px == g->blur && EqualRect(&rc, &g->rc);
-    g->still = same ? g->still + 1u : 0u;
     if (same) {
+        g->still++;
         if (captured) trace("glass timing: capture=%llu us unchanged buffer=%dx%d",
                             (unsigned long long)(captured - capture_started), w, h);
         return false;
     }
 
-    if (g->src.w != w || g->src.h != h) {
-        image_free(&g->src);
-        if (!image_alloc(&g->src, w, h)) { g->clean = false; return false; }
-    }
-    for (size_t i = 0; i < n; i++) g->src.px[i] = px[i] | 0xFF000000u;
-    image_blur(&g->src, blur_px);
+    Image next = {0};
+    if (!image_alloc(&next, w, h)) { g->clean = false; return false; }
+    for (size_t i = 0; i < n; i++) next.px[i] = px[i] | 0xFF000000u;
+    image_blur(&next, blur_px);
     g->sum = sum;
+    if (blur_px == g->blur && EqualRect(&rc, &g->rc) && looks_same(&g->src, &next)) {
+        image_free(&next);
+        g->still++;
+        return false;
+    }
+    image_free(&g->src);
+    g->src = next;
+    g->still = 0;
     g->blur = blur_px;
     g->rc = rc;
     if (captured) trace("glass timing: capture=%llu us process=%llu us buffer=%dx%d",

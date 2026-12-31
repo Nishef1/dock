@@ -84,7 +84,6 @@
 #define GL_CORNERS     L"\xF126"
 #define GL_ROCKET      L"\xF127"
 #define GL_GRID        L"\xF128"
-#define GL_USER        L"\xF129"
 #define GL_TRASH       L"\xF12B"
 #define GL_W_SUN       L"\xF130"
 #define GL_W_MOON      L"\xF131"
@@ -196,8 +195,6 @@ UiMotion ui_control_motion(Ui *u, int id, bool hover, bool press);
 float ui_state_motion(Ui *u, int id, bool on);
 bool ui_plain_button(Ui *u, int id, float cx, float cy, float r, const wchar_t *glyph, bool enabled);
 bool ui_round_button(Ui *u, int id, float cx, float cy, float r, const wchar_t *glyph, bool on, bool enabled);
-int  ui_toggle_tile(Ui *u, int id, float x, float y, float w, float h, const wchar_t *glyph,
-                    const wchar_t *title, const wchar_t *status, bool on, bool enabled, bool detail);
 bool ui_slider_input(Ui *u, int id, float x, float y, float w, float h, float *value);
 void ui_slider_draw(Ui *u, float x, float y, float w, float h, const wchar_t *glyph, float value);
 bool ui_vslider_input(Ui *u, int id, float x, float y, float w, float h, float *value);

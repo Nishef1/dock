@@ -38,7 +38,6 @@ typedef struct MotionPreset { float rate, damping; } MotionPreset;
 
 static const MotionPreset MOTION_UI = { 8.f, 1.f };
 static const MotionPreset MOTION_ELASTIC = { 5.65486678f, 0.62f };
-static const MotionPreset MOTION_MOMENTUM = { 6.5f, 0.8f };
 
 #define MOTION_RUBBER 0.55f
 
@@ -57,13 +56,6 @@ static inline float motion_rubber_band(float value, float low, float high, float
     if (dimension <= 0.f) return edge;
     float pulled = distance * dimension / (dimension + distance);
     return value < low ? edge - pulled : edge + pulled;
-}
-
-static inline float motion_project(float current, float velocity, float deceleration)
-{
-    if (deceleration <= 0.f) return current;
-    deceleration = fminf(deceleration, 0.999f);
-    return current + velocity / 1000.f * deceleration / (1.f - deceleration);
 }
 
 typedef struct MotionElastic { float raw, velocity; } MotionElastic;

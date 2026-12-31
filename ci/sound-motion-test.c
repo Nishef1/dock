@@ -55,9 +55,6 @@ int main(void)
     assert(motion_rubber_band(20.f, 0.f, 10.f, 100.f) - 10.f > (past - motion_rubber_band(50.f, 0.f, 10.f, 100.f)));
     assert(fabsf(motion_rubber_band(-50.f, 0.f, 10.f, 100.f) + (past - 10.f)) < 0.001f);
     assert(motion_rubber_band(50.f, 0.f, 10.f, 0.f) == 10.f);
-    assert(motion_project(10.f, 0.f, 0.998f) == 10.f);
-    assert(fabsf(motion_project(10.f, 1000.f, 0.99f) - 109.f) < 0.01f);
-    assert(motion_project(10.f, 1000.f, 0.f) == 10.f);
     MotionElastic elastic = {0};
     assert(motion_elastic_push(&elastic, 40.f, 100.f) == 40.f && elastic.raw == 0.f);
     assert(motion_elastic_push(&elastic, 130.f, 100.f) == 100.f && elastic.raw == 30.f);

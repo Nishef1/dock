@@ -54,6 +54,7 @@
 #define WEATHER_EVERY (15u * 60u * 1000u)
 #define TIMER_HIDE    3
 #define TIMER_TRAY    4
+#define TRAY_RESCAN_MS 20000
 #define TIMER_WORKSPACE_MOVE 5
 #define TIMER_TRAY_CHANGE 6
 #define TIMER_AI_USAGE 7
@@ -61,9 +62,6 @@
 #define TIMER_LANGUAGE 9
 #define MAX_EL        64
 #define WORKSPACE_BUTTONS 6
-#ifndef DWM_CLOAKED_SHELL
-#define DWM_CLOAKED_SHELL 2
-#endif
 
 typedef enum {
     EL_SYSTEM, EL_APPNAME, EL_MENU, EL_INPUT, EL_WEATHER, EL_BATTERY, EL_WIFI, EL_VOLUME,
@@ -3082,7 +3080,7 @@ static void tray_schedule(void)
     if (want) {
         tray_watch_sync();
         tray_mirror_request(b.hwnd);
-        SetTimer(b.hwnd, TIMER_TRAY, 4000, NULL);
+        SetTimer(b.hwnd, TIMER_TRAY, TRAY_RESCAN_MS, NULL);
     } else {
         KillTimer(b.hwnd, TIMER_TRAY);
         tray_watch_stop();

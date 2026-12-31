@@ -69,7 +69,6 @@ F125 regular/rows sfRows
 F126 regular/corners-out sfArrowUpLeftAndArrowDownRight
 F127 regular/rocket-launch sfRocket
 F128 regular/squares-four sfSquares3x3
-F129 regular/user sfPerson
 F12B regular/trash sfTrash
 F130 fill/sun-fill sfSunMaxFill
 F131 fill/moon-fill sfMoonFill
