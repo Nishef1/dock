@@ -345,7 +345,7 @@ static void render(void)
                 Rgba red = { 0.91f, 0.25f, 0.22f, 1.f };
                 canvas_rrect(c, cx - r, cy - r, 2.f * r, 2.f * r, r, red, red, 0.f);
             }
-            ui_draw_glyph(c, GL_CLOSE, cx, cy, (int)roundf(9.f * s),
+            ui_draw_glyph_centered(c, GL_CLOSE, cx, cy, (int)roundf(10.f * s),
                           P.hot_close ? (Rgba){ 1.f, 1.f, 1.f, 1.f } : th.text2);
         }
         if (!b->thumb) {

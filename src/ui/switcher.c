@@ -279,7 +279,10 @@ static void draw_close_button(Ui *u, float x, float y, float w)
     bool hot = hypotf(u->mx - at.x, u->my - at.y) <= radius;
     Rgba fill = hot ? (Rgba){0.91f, 0.07f, 0.14f, 1.f} : u->th.tile_on;
     canvas_rrect(u->c, at.x - radius, at.y - radius, 2.f * radius, 2.f * radius, radius, fill, fill, 0.f);
-    ui_draw_glyph(u->c, GL_CLOSE, at.x, at.y, (int)lroundf(10.f * s), hot ? (Rgba){1.f, 1.f, 1.f, 1.f} : u->th.text);
+    int gpx = (int)lroundf(10.f * s);
+    int dia = (int)lroundf(2.f * radius);
+    if ((gpx & 1) != (dia & 1)) gpx += (gpx > 8 ? -1 : 1);
+    ui_draw_glyph_centered(u->c, GL_CLOSE, at.x, at.y, gpx, hot ? (Rgba){1.f, 1.f, 1.f, 1.f} : u->th.text);
 }
 
 static SwitcherPlacement placement_of(const Entry *entry, const RECT *box)

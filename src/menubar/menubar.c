@@ -922,7 +922,7 @@ static void draw_workspace(Canvas *c, const El *e, float h, Rgba ink, bool hot)
         workspace_badge(e, h, &bx, &by, &r);
         Rgba plate = {0.f, 0.f, 0.f, 0.62f}, white = {1.f, 1.f, 1.f, 0.95f};
         canvas_rrect(c, bx - r, by - r, 2.f * r, 2.f * r, r, plate, plate, 0.f);
-        ui_draw_glyph(c, GL_CLOSE, bx, by, (int)lroundf(r * 1.1f), white);
+        ui_draw_glyph_centered(c, GL_CLOSE, bx, by, (int)lroundf(r * 1.1f), white);
     }
 }
 

@@ -1023,7 +1023,7 @@ static void paint(NoticeCard *card)
     ui_draw_text(c, e->body, tx, p+57.f*s, (int)roundf(12.f*s), FW_NORMAL, t.text2, UI_LEFT, right-tx);
     if (card->tracking) {
         canvas_rrect(c, cx-10.f*s, cy-10.f*s, 20.f*s, 20.f*s, 10.f*s, t.hover, t.sep, 0.f);
-        ui_draw_glyph(c, GL_CLOSE, cx, cy, (int)roundf(10.f*s), t.text);
+        ui_draw_glyph_centered(c, GL_CLOSE, cx, cy, (int)roundf(10.f*s), t.text);
     } else ui_draw_text(c, L"now", right, p+18.f*s, small_px, FW_NORMAL, t.text2, UI_RIGHT, 0.f);
     card->close = (RECT){(LONG)(cx-14.f*s),(LONG)(cy-14.f*s),(LONG)(cx+14.f*s),(LONG)(cy+14.f*s)};
     if (card->drive) {

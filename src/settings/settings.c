@@ -871,8 +871,12 @@ static void traffic_light(int id, float cx, float cy, Rgba col, const wchar_t *g
     if (enabled && clicked(id, inside)) w.act = id == ID_CLOSE ? ACT_CLOSE : ACT_MIN;
     Rgba fill = (w.active && enabled) ? col : (u->th.dark ? rgba(1.f, 1.f, 1.f, 0.18f) : rgba(0.f, 0.f, 0.f, 0.14f));
     canvas_rrect(u->c, cx - r, cy - r, 2.f * r, 2.f * r, r, fill, rgba(0.f, 0.f, 0.f, 0.12f), S(0.5f));
-    if (group_hover && enabled && glyph)
-        ui_draw_glyph(u->c, glyph, cx, cy, (int)lroundf(S(9)), rgba(0.f, 0.f, 0.f, 0.6f));
+    if (group_hover && enabled && glyph) {
+        int gpx = (int)lroundf(S(8));
+        int dia = (int)lroundf(2.f * r);
+        if ((gpx & 1) != (dia & 1)) gpx += (gpx > 6 ? -1 : 1);
+        ui_draw_glyph_centered(u->c, glyph, roundf(cx), roundf(cy), gpx, rgba(0.f, 0.f, 0.f, 0.6f));
+    }
 }
 
 static void search_field(float x, float y, float wide)

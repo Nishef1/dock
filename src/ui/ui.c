@@ -188,6 +188,13 @@ void ui_draw_glyph(Canvas *c, const wchar_t *g, float cx, float cy, int px, Rgba
 {
     const Mask *m = ui_text(g, px, FW_NORMAL, true);
     if (!m) return;
+    canvas_mask(c, m, (int)lroundf(cx - (float)m->w * 0.5f), (int)lroundf(cy - (float)m->h * 0.5f), col);
+}
+
+void ui_draw_glyph_centered(Canvas *c, const wchar_t *g, float cx, float cy, int px, Rgba col)
+{
+    const Mask *m = ui_text(g, px, FW_NORMAL, true);
+    if (!m) return;
     canvas_mask_centered(c, m, cx, cy, col);
 }
 
@@ -376,7 +383,14 @@ static bool round_button(Ui *u, int id, float cx, float cy, float r, const wchar
         gc.r += (u->th.on_accent.r - gc.r) * lit; gc.g += (u->th.on_accent.g - gc.g) * lit;
         gc.b += (u->th.on_accent.b - gc.b) * lit; gc.a += (u->th.on_accent.a - gc.a) * lit;
     }
-    ui_draw_glyph(u->c, glyph, cx, cy, (int)lroundf(extent * (plain ? 1.3f : 0.95f)), gc);
+    int gpx = (int)lroundf(extent * (plain ? 1.3f : 0.95f));
+    if (glyph && (glyph[0] == GL_CLOSE[0] || glyph[0] == GL_MINUS[0])) {
+        int dia = (int)lroundf(2.f * extent);
+        if ((gpx & 1) != (dia & 1)) gpx += (gpx > 8 ? -1 : 1);
+        ui_draw_glyph_centered(u->c, glyph, cx, cy, gpx, gc);
+    } else {
+        ui_draw_glyph(u->c, glyph, cx, cy, gpx, gc);
+    }
     return hit;
 }
 
