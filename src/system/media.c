@@ -385,6 +385,7 @@ static DWORD WINAPI worker(void *arg)
         if (redraw_bar) PostMessageW(redraw_bar, WM_MEDIA_CHANGED, 0, 0);
         WaitForSingleObject(m.wake, panel ? 500 : next.playing ? 1500 : next.token ? 3000 : 4000);
     }
+    return 0;
 }
 
 static void watch_locked(bool was_active)

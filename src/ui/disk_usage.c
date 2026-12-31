@@ -38,7 +38,7 @@ static struct {
     volatile LONG64 files_seen, total_bytes;
     wchar_t       dir[MAX_PATH];
     DuItem       *items;
-    int           count, cap;
+    int           count;
     DuDrive       drives[DU_MAX_DRIVES];
     int           ndrives;
     float         scroll;

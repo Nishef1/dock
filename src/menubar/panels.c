@@ -3,6 +3,7 @@
 #include "ui/notice.h"
 #include "ui/timer_panel.h"
 #include "ui/disk_usage.h"
+#include "ui/tools.h"
 #include "app/app.h"
 #include "system/system.h"
 #include "system/media.h"
@@ -866,7 +867,7 @@ static void draw_control(Popup *p, Ui *u)
         if (i == ACT_POWER) { S.power_parent = PANEL_CONTROL; go(PANEL_BATTERY); return; }
         if (i == ACT_WINDOWS) { go(PANEL_WINDOWS); return; }
         p->done = true;
-        if (i == ACT_SCREENSHOT) { popup_cancel_all(); Sleep(120); send_chord(VK_LWIN, VK_SHIFT, 'S'); }
+        if (i == ACT_SCREENSHOT) { popup_cancel_all(); tools_screenshot(false); }
         else if (i == ACT_LOCK) LockWorkStation();
         else app_open_settings();
         return;

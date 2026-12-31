@@ -17,7 +17,7 @@ void glass_free(Glass *g)
 UINT glass_period_for(const Glass *g, UINT base)
 {
     if (!g || g->still < 10u) return base;
-    UINT rest = g->still < 40u ? 1u : 2u;
+    UINT rest = g->still < 40u ? 1u : g->still < 80u ? 2u : 3u;
     UINT slow = base * 4u * rest;
     if (slow > 2000u * rest) slow = 2000u * rest;
     return slow > base ? slow : base;
