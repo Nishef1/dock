@@ -171,7 +171,12 @@ static void go(int view)
     stats_cpu_details(view == PANEL_CPU);
     stats_gpu_details(view == PANEL_GPU);
     stats_disk_details(view == PANEL_DISK);
-    if (S.p && S.view != view) popup_crossfade_from_current(S.p);
+    if (S.p && S.view != view) {
+        bool back = view == PANEL_CONTROL || view == PANEL_STATS ||
+                    (view >= PANEL_MEMORY && view <= PANEL_DISK && S.view >= PANEL_CPU_PREFS);
+        int drift = system_reduces_motion() ? 0 : (int)lroundf((back ? 16.f : -16.f) * S.p->s);
+        popup_crossfade_from_current(S.p, drift);
+    }
     S.view = view;
     S.seek_token = 0;
     media_watch(view == PANEL_CONTROL || view == PANEL_MEDIA);
@@ -195,14 +200,20 @@ static void draw_level_percent(Ui *u, float right, float cy, float level)
 }
 
 
+static Rgba lerp_rgba(Rgba a, Rgba b, float t)
+{
+    return (Rgba){
+        a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t,
+        a.b + (b.b - a.b) * t, a.a + (b.a - a.a) * t
+    };
+}
+
 static bool pswitch(Ui *u, int id, float x, float cy, bool on, bool enabled)
 {
     float s = u->s, w = 34.f * s, h = 20.f * s, y = cy - h * 0.5f;
     bool inside = enabled && ui_inside(u, x, y, w, h);
     float lit = ui_state_motion(u, id, on);
-    Rgba tr = {
-        u->th.track.r + (u->th.accent.r - u->th.track.r) * lit, u->th.track.g + (u->th.accent.g - u->th.track.g) * lit,
-        u->th.track.b + (u->th.accent.b - u->th.track.b) * lit, u->th.track.a + (u->th.accent.a - u->th.track.a) * lit };
+    Rgba tr = lerp_rgba(u->th.track, u->th.accent, lit);
     if (!enabled) tr.a *= 0.5f;
     canvas_rrect(u->c, x, y, w, h, h * 0.5f, tr, tr, 0.f);
     float k = h - 4.f * s, kx = x + 2.f * s + (w - 4.f * s - k) * lit;
@@ -239,10 +250,14 @@ static bool draw_format_button(Ui *u, Popup *p, int id)
     float tw = ui_text_w(label, px, FW_MEDIUM);
     float bw = tw + 26.f * s, bh = 24.f * s, bx = right - bw, by = cy - bh * 0.5f;
     bool over = ui_inside(u, bx, by, bw, bh);
+    UiMotion m = ui_control_motion(u, id, over, over && u->active == id && u->down);
     Rgba bg = over ? u->th.hover : u->th.tile;
+    if (over) bg.a = fminf(1.f, bg.a * (0.7f + 0.3f * m.hover));
+    float shade = 1.f - 0.14f * m.press;
+    bg.r *= shade; bg.g *= shade; bg.b *= shade;
     canvas_rrect(u->c, bx, by, bw, bh, bh * 0.5f, bg, u->th.sep, fmaxf(1.f, 0.7f * s));
     ui_draw_text(u->c, label, bx + 10.f * s, cy, px, FW_MEDIUM, over ? u->th.text : u->th.text2, UI_LEFT, 0.f);
-    ui_draw_glyph(u->c, GL_RIGHT, right - 9.f * s, cy, (int)lroundf(10.f * s), over ? u->th.text : u->th.text3);
+    ui_draw_glyph(u->c, GL_RIGHT, right - (9.f - 1.5f * m.hover) * s, cy, (int)lroundf(10.f * s), over ? u->th.text : u->th.text3);
     return ui_hit(u, id, bx, by, bw, bh);
 }
 
@@ -691,24 +706,29 @@ static int control_conn_row(Ui *u, int id, float x, float y, float w, float h,
     bool over = enabled && ui_inside(u, x, y, w, h);
     bool over_body = over && (!detail || ui_inside(u, x, y, w - 22.f * s, h));
     UiMotion m = ui_control_motion(u, id, over, over && u->active == id && u->down);
-    if (over) {
+    float lit = ui_state_motion(u, id + 6000, on);
+    if (m.hover > 0.01f || m.press > 0.01f) {
         Rgba hov = u->th.hover;
-        hov.a *= 0.85f + 0.15f * m.hover;
+        hov.a *= fminf(1.f, m.hover + 0.5f * m.press);
         canvas_rrect(u->c, x + 2.f * s, y + 2.f * s, w - 4.f * s, h - 4.f * s, 9.f * s, hov, hov, 0.f);
     }
-    Rgba badge = on ? u->th.accent : u->th.tile_on;
-    Rgba rim = on ? u->th.accent : u->th.sep;
+    float br = ir * (1.f + 0.05f * m.hover - 0.09f * m.press);
+    Rgba badge = lerp_rgba(u->th.tile_on, u->th.accent, lit);
+    Rgba rim = lerp_rgba(u->th.sep, u->th.accent, lit);
+    float shade = 1.f - 0.15f * m.press;
+    badge.r *= shade; badge.g *= shade; badge.b *= shade;
     if (!enabled) badge.a *= 0.45f;
-    canvas_rrect(u->c, icx - ir, icy - ir, 2.f * ir, 2.f * ir, ir, badge, rim, on ? 0.f : fmaxf(1.f, 0.6f * s));
-    Rgba ink = on ? u->th.on_accent : enabled ? u->th.text : u->th.text3;
-    ui_draw_glyph(u->c, glyph, icx, icy, (int)lroundf(14.f * s), ink);
+    canvas_rrect(u->c, icx - br, icy - br, 2.f * br, 2.f * br, br, badge, rim, lit < 0.99f ? fmaxf(1.f, 0.6f * s) : 0.f);
+    Rgba ink = enabled ? lerp_rgba(u->th.text, u->th.on_accent, lit) : u->th.text3;
+    ui_draw_glyph(u->c, glyph, icx, icy, (int)lroundf(14.f * (br / ir)), ink);
     float tx = icx + ir + 9.f * s, tw = x + w - tx - (detail ? 20.f * s : 8.f * s);
     ui_draw_text(u->c, title, tx, icy - 6.5f * s, (int)lroundf(12.5f * s), FW_SEMIBOLD,
                  enabled ? u->th.text : u->th.text3, UI_LEFT, tw);
     ui_draw_text(u->c, status, tx, icy + 7.5f * s, (int)lroundf(10.5f * s), FW_NORMAL,
                  enabled ? u->th.text2 : u->th.text3, UI_LEFT, tw);
     if (detail)
-        ui_draw_glyph(u->c, GL_RIGHT, x + w - 12.f * s, icy, (int)lroundf(11.f * s), u->th.text3);
+        ui_draw_glyph(u->c, GL_RIGHT, x + w - (12.f - 2.f * m.hover) * s, icy, (int)lroundf(11.f * s),
+                      over ? u->th.text : u->th.text3);
     if (!ui_hit(u, id, x, y, w, h)) return 0;
     return over_body ? 1 : 2;
 }
@@ -716,39 +736,49 @@ static int control_conn_row(Ui *u, int id, float x, float y, float w, float h,
 static bool control_mini_tile(Ui *u, int id, float x, float y, float w, float h,
                               const wchar_t *glyph, const wchar_t *label, bool on, bool enabled)
 {
-    float s = u->s, cx = x + w * 0.5f;
+    float s = u->s, cx = x + w * 0.5f, cy = y + h * 0.5f;
     bool over = enabled && ui_inside(u, x, y, w, h);
     UiMotion m = ui_control_motion(u, id, over, over && u->active == id && u->down);
-    Rgba bg = on ? u->th.accent : u->th.tile_on;
-    if (over && !on) bg.a = fminf(1.f, bg.a + 0.14f * m.hover);
+    float lit = ui_state_motion(u, id + 6000, on);
+    float sc = 1.f - 0.05f * m.press;
+    float dw = w * sc, dh = h * sc, dx = cx - dw * 0.5f, dy = cy - dh * 0.5f;
+    Rgba bg = lerp_rgba(u->th.tile_on, u->th.accent, lit);
+    bg.a = fminf(1.f, bg.a + (1.f - lit) * 0.14f * m.hover);
+    float shade = 1.f - 0.14f * m.press;
+    bg.r *= shade; bg.g *= shade; bg.b *= shade;
     if (!enabled) bg.a *= 0.45f;
-    Rgba rim = on ? u->th.accent : u->th.sep;
-    canvas_rrect(u->c, x, y, w, h, UI_RADIUS_CARD * s, bg, rim, on ? 0.f : fmaxf(1.f, 0.7f * s));
-    Rgba ink = on ? u->th.on_accent : enabled ? u->th.text : u->th.text3;
-    ui_draw_glyph(u->c, glyph, cx, y + h * 0.38f, (int)lroundf(17.f * s), ink);
-    ui_draw_text(u->c, label, cx, y + h * 0.76f, (int)lroundf(10.5f * s),
-                 on ? FW_SEMIBOLD : FW_MEDIUM, ink, UI_CENTER, w - 8.f * s);
+    Rgba rim = lerp_rgba(u->th.sep, u->th.accent, fmaxf(lit, m.hover * 0.55f));
+    canvas_rrect(u->c, dx, dy, dw, dh, UI_RADIUS_CARD * s * sc, bg, rim, lit < 0.99f ? fmaxf(1.f, 0.8f * s) : 0.f);
+    Rgba ink = enabled ? lerp_rgba(u->th.text, u->th.on_accent, lit) : u->th.text3;
+    ui_draw_glyph(u->c, glyph, cx, dy + dh * 0.38f, (int)lroundf(17.f * s * sc), ink);
+    ui_draw_text(u->c, label, cx, dy + dh * 0.76f, (int)lroundf(10.5f * s * sc),
+                 on ? FW_SEMIBOLD : FW_MEDIUM, ink, UI_CENTER, dw - 8.f * s);
     return enabled && ui_hit(u, id, x, y, w, h);
 }
 
 static bool control_pill_button(Ui *u, int id, float x, float y, float w, float h,
                                 const wchar_t *glyph, const wchar_t *label, bool on, bool enabled)
 {
-    float s = u->s, cy = y + h * 0.5f;
+    float s = u->s, cx = x + w * 0.5f, cy = y + h * 0.5f;
     bool over = enabled && ui_inside(u, x, y, w, h);
     UiMotion m = ui_control_motion(u, id, over, over && u->active == id && u->down);
-    Rgba bg = on ? u->th.accent : u->th.tile_on;
-    if (over && !on) bg.a = fminf(1.f, bg.a + 0.14f * m.hover);
+    float lit = ui_state_motion(u, id + 6000, on);
+    float sc = 1.f - 0.045f * m.press;
+    float dw = w * sc, dh = h * sc, dx = cx - dw * 0.5f, dy = cy - dh * 0.5f;
+    Rgba bg = lerp_rgba(u->th.tile_on, u->th.accent, lit);
+    bg.a = fminf(1.f, bg.a + (1.f - lit) * 0.14f * m.hover);
+    float shade = 1.f - 0.14f * m.press;
+    bg.r *= shade; bg.g *= shade; bg.b *= shade;
     if (!enabled) bg.a *= 0.45f;
-    Rgba rim = on ? u->th.accent : u->th.sep;
-    canvas_rrect(u->c, x, y, w, h, h * 0.5f, bg, rim, on ? 0.f : fmaxf(1.f, 0.7f * s));
-    Rgba ink = on ? u->th.on_accent : enabled ? u->th.text : u->th.text3;
-    int px = (int)lroundf(11.f * s);
+    Rgba rim = lerp_rgba(u->th.sep, u->th.accent, fmaxf(lit, m.hover * 0.55f));
+    canvas_rrect(u->c, dx, dy, dw, dh, dh * 0.5f, bg, rim, lit < 0.99f ? fmaxf(1.f, 0.8f * s) : 0.f);
+    Rgba ink = enabled ? lerp_rgba(u->th.text, u->th.on_accent, lit) : u->th.text3;
+    int px = (int)lroundf(11.f * s * sc);
     float tw = ui_text_w(label, px, on ? FW_SEMIBOLD : FW_MEDIUM);
-    float span = 14.f * s + 5.f * s + tw;
-    float sx = x + (w - span) * 0.5f;
-    ui_draw_glyph(u->c, glyph, sx + 7.f * s, cy, (int)lroundf(13.f * s), ink);
-    ui_draw_text(u->c, label, sx + 19.f * s, cy, px, on ? FW_SEMIBOLD : FW_MEDIUM, ink, UI_LEFT, w - 24.f * s);
+    float span = 14.f * s * sc + 5.f * s + tw;
+    float sx = cx - span * 0.5f;
+    ui_draw_glyph(u->c, glyph, sx + 7.f * s * sc, cy, (int)lroundf(13.f * s * sc), ink);
+    ui_draw_text(u->c, label, sx + 19.f * s * sc, cy, px, on ? FW_SEMIBOLD : FW_MEDIUM, ink, UI_LEFT, dw - 24.f * s);
     return enabled && ui_hit(u, id, x, y, w, h);
 }
 
@@ -2605,7 +2635,7 @@ static void draw_media_volume(Popup *p, Ui *u)
 static void draw(Popup *p, Ui *u)
 {
     S.p = p;
-    u->animate_controls = S.view == PANEL_CONTROL || S.view == PANEL_WINDOWS || S.view == PANEL_MEDIA;
+    u->animate_controls = true;
     p->vsync = false;
     if (!S.read_at) {
         if (S.first_read_pending || SetTimer(p->hwnd, 117, 35, panel_first_read)) {

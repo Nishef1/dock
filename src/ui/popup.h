@@ -94,7 +94,7 @@ void popup_work_area(const RECT *anchor, RECT *work);
 void popup_invalidate(void);
 void popup_recapture(Popup *p);
 void popup_appearance_changed(void);
-void popup_crossfade_from_current(Popup *p);
+void popup_crossfade_from_current(Popup *p, int drift_x);
 void popup_fade_out(HWND h, Canvas *canvas, int from_alpha, float seconds, int drift_x, int drift_y);
 bool popup_elastic(void);
 bool popup_fading(void);

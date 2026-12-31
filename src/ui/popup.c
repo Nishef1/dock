@@ -580,7 +580,7 @@ static void animate_frame(Popup *p)
     record_presentation(p, x, y, a);
 }
 
-void popup_crossfade_from_current(Popup *p)
+void popup_crossfade_from_current(Popup *p, int drift_x)
 {
     const Image *from = &p->before_click;
     if (!p->painted || !from->px || popup_anim_seconds() <= 0.f) return;
@@ -592,7 +592,7 @@ void popup_crossfade_from_current(Popup *p)
                                   from->w, from->h, NULL, NULL, app.inst, NULL);
     if (window && canvas_present_alpha(&ghost, window, p->shown_at.x, p->shown_at.y, p->shown_alpha)) {
         ShowWindow(window, SW_SHOWNOACTIVATE);
-        popup_fade_out(window, &ghost, p->shown_alpha, popup_anim_seconds(), 0, 0);
+        popup_fade_out(window, &ghost, p->shown_alpha, popup_anim_seconds(), drift_x, 0);
     } else if (window) DestroyWindow(window);
     canvas_free(&ghost);
 }
