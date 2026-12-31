@@ -33,7 +33,7 @@ typedef struct Entry {
     float        aspect;
     SwitcherPlacement placed;
     ULONGLONG    settle;
-    bool         live;
+    bool         live, icon_tried;
 } Entry;
 
 typedef struct Switcher {
@@ -187,7 +187,7 @@ static void load_own_icon(Entry *entry)
     if (!item.path[0] || !icon_load(item.path, size, &entry->icon)) icon_from_window(entry->window.hwnd, &entry->icon);
 }
 
-static const IconMips *entry_icon(Entry *entry)
+static const IconMips *entry_icon_maybe(Entry *entry, bool allow_load)
 {
     const wchar_t *label = NULL;
     const IconMips *shared = dock_window_art(entry->window.hwnd, &label);
@@ -195,8 +195,8 @@ static const IconMips *entry_icon(Entry *entry)
         if (!entry->app[0]) wcsncpy(entry->app, label, ARRAYSIZE(entry->app) - 1);
         return shared;
     }
-    if (!entry->icon.levels) load_own_icon(entry);
-    return &entry->icon;
+    if (!entry->icon.levels && allow_load) load_own_icon(entry);
+    return entry->icon.levels ? &entry->icon : NULL;
 }
 
 static float window_aspect(HWND window)
@@ -209,15 +209,26 @@ static float window_aspect(HWND window)
     return width > 0 && height > 0 ? (float)width / (float)height : 1.6f;
 }
 
-static void load_icons(void)
+static void load_icons_budgeted(int budget, bool *more)
 {
-    for (int i = 0; i < S->count; i++)
-        if (listed(i)) entry_icon(&S->entry[i]);
+    for (int i = 0; i < S->count; i++) {
+        if (!listed(i)) continue;
+        Entry *entry = &S->entry[i];
+        if (entry->icon_tried || entry_icon_maybe(entry, false)) continue;
+        if (budget > 0) {
+            entry->icon_tried = true;
+            entry_icon_maybe(entry, true);
+            budget--;
+        } else if (more) {
+            *more = true;
+        }
+    }
 }
 
 static void draw_icon(Canvas *c, Entry *entry, float cx, float cy, float size)
 {
-    const Image *image = icon_pick(entry_icon(entry), size);
+    const IconMips *mips = entry_icon_maybe(entry, false);
+    const Image *image = mips ? icon_pick(mips, size) : NULL;
     if (image) canvas_image(c, image, cx - size * 0.5f, cy - size * 0.5f, size, 1.f, 1.f);
 }
 
@@ -439,7 +450,7 @@ static void drop_closed(void)
 static void draw(Popup *p, Ui *u)
 {
     if (S->ending) return;
-    load_icons();
+    load_icons_budgeted(2, &u->again);
     arrange(p);
     u->steady = HOVER_NOWHERE;
     if (u->mx > -1e5f) {
@@ -537,7 +548,6 @@ static void show(void)
     p->s = (float)win_dpi(NULL) / 96.f;
     S->room_w = (float)(mi.rcWork.right - mi.rcWork.left) / p->s - 96.f;
     S->room_h = (float)(mi.rcWork.bottom - mi.rcWork.top) / p->s - 96.f;
-    load_icons();
     refilter();
     arrange(p);
     S->visible = true;
@@ -566,6 +576,11 @@ static void CALLBACK on_delay(HWND window, UINT message, UINT_PTR id, DWORD time
 static void arm(UINT delay)
 {
     if (g_timer) KillTimer(NULL, g_timer);
+    g_timer = 0;
+    if (delay == 0 && !popup_any_open()) {
+        show();
+        return;
+    }
     g_timer = SetTimer(NULL, 0, delay < USER_TIMER_MINIMUM ? USER_TIMER_MINIMUM : delay, on_delay);
 }
 

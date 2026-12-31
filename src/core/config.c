@@ -186,7 +186,7 @@ const Setting kSettings[] = {
     { "dock", "osd_indicators",     NULL,            SET_BOOL,  OFF(osd_indicators),     1,    0,    1,    1,  "",   NULL, NULL, L"Show brightness, Caps Lock and media indicators", GROUP_BEHAVIOUR },
     { "dock", "alt_tab",            NULL,            SET_BOOL,  OFF(alt_tab),            1,    0,    1,    1,  "",   NULL, NULL, L"Switch windows with Alt+Tab", GROUP_BEHAVIOUR },
     { "dock", "alt_tab_mode",       NULL,            SET_ENUM,  OFF(alt_tab_mode),       0,    0,    1,    1,  "",   "windows|apps", L"Windows|Apps", L"Alt+Tab switches between", GROUP_BEHAVIOUR },
-    { "dock", "alt_tab_delay",      NULL,            SET_FLOAT, OFF(alt_tab_delay),      150,  0,    500,  10, "ms", NULL, NULL, L"Show the switcher after", GROUP_BEHAVIOUR },
+    { "dock", "alt_tab_delay",      NULL,            SET_FLOAT, OFF(alt_tab_delay),      40,   0,    500,  10, "ms", NULL, NULL, L"Show the switcher after", GROUP_BEHAVIOUR },
     { "dock", "alt_tab_previews",   NULL,            SET_BOOL,  OFF(alt_tab_previews),   1,    0,    1,    1,  "",   NULL, NULL, L"Live window previews in the switcher", GROUP_BEHAVIOUR },
     { "dock", "alt_tab_scope",      NULL,            SET_ENUM,  OFF(alt_tab_scope),      0,    0,    1,    1,  "",   "all|pointer", L"All monitors|Monitor under the pointer", L"Switcher shows windows from", GROUP_BEHAVIOUR },
     { "dock", "launchpad_icon",     NULL,            SET_BOOL,  OFF(launchpad_icon),     1,    0,    1,    1,  "",   NULL, NULL, L"Launchpad icon in the dock", GROUP_LAUNCHPAD },
