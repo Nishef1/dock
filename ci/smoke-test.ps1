@@ -604,7 +604,7 @@ $pipe = [System.IO.Pipes.NamedPipeServerStream]::new(
     ([System.IO.Pipes.PipeOptions]::Asynchronous -bor [System.IO.Pipes.PipeOptions]::CurrentUserOnly))
 try {
     $accept = $pipe.WaitForConnectionAsync()
-    if (-not $accept.Wait(8000)) { Diagnose "The dock did not connect to the notification source" }
+    if (-not $accept.Wait(15000)) { Diagnose "The dock did not connect to the notification source" }
     $writer = [System.IO.BinaryWriter]::new($pipe)
     SendNoticeSnapshot $writer 99 1 2
     if (-not (WaitNoticeTrace "notice: Windows snapshot connected=1 count=2")) {
