@@ -198,9 +198,9 @@ void glass_rrect(Canvas *c, const Glass *g, int ox, int oy,
     float bevel = fminf(hh, clampf(r * 0.72f, 4.f * p->scale, 12.f * p->scale));
     float rim = fmaxf(1.f, 1.4f * p->scale);
     const float lx = -0.42f, ly = -0.91f;
-    float tr = p->dark ? 0.075f : 0.96f;
-    float tg = p->dark ? 0.085f : 0.98f;
-    float tb = p->dark ? 0.115f : 1.f;
+    float tr = p->dark ? 0.084f : 0.97f;
+    float tg = p->dark ? 0.084f : 0.97f;
+    float tb = p->dark ? 0.092f : 0.98f;
     float tint = clampf(p->tint, 0.f, 1.f);
     float fill_luma = appearance_luma(tr, tg, tb);
 

@@ -68,7 +68,7 @@
 typedef enum {
     EL_SYSTEM, EL_APPNAME, EL_MENU, EL_INPUT, EL_WEATHER, EL_BATTERY, EL_WIFI, EL_VOLUME,
     EL_SEARCH, EL_CONTROL, EL_CLOCK, EL_STATS, EL_DATE, EL_DATE_SOLAR, EL_TRAY_APP, EL_TRAY_OVERFLOW,
-    EL_WORKSPACE, EL_WORKSPACE_ADD, EL_MEDIA, EL_AI_USAGE, EL_NOTICE, EL_ACCESSORY, EL_SHELF, EL_CLIPBOARD
+    EL_WORKSPACE, EL_WORKSPACE_ADD, EL_MEDIA, EL_AI_USAGE, EL_NOTICE, EL_ACCESSORY, EL_SHELF, EL_CLIPBOARD, EL_TIMER
 } ElKind;
 
 typedef WorkspaceApps WorkspaceSnapshot;
@@ -298,6 +298,7 @@ static void read_lang(wchar_t *out, int cap, wchar_t country[4])
 }
 
 static void rebuild(void);
+static void schedule_tick(void);
 
 static void language_check(void)
 {
@@ -682,6 +683,7 @@ static int order_key(ElKind kind)
     case EL_AI_USAGE: return 11;
     case EL_SHELF: return 12;
     case EL_CLIPBOARD: return 13;
+    case EL_TIMER: return 14;
     default: return -1;
     }
 }
@@ -691,7 +693,7 @@ static ElKind bar_group(ElKind kind)
     switch (kind) {
     case EL_DATE: case EL_DATE_SOLAR: case EL_CLOCK: return EL_CLOCK;
     case EL_BATTERY: case EL_ACCESSORY: case EL_WIFI: case EL_VOLUME: return EL_VOLUME;
-    case EL_SEARCH: case EL_CONTROL: case EL_AI_USAGE: case EL_NOTICE: case EL_SHELF: case EL_CLIPBOARD: return EL_CONTROL;
+    case EL_SEARCH: case EL_CONTROL: case EL_AI_USAGE: case EL_NOTICE: case EL_SHELF: case EL_CLIPBOARD: case EL_TIMER: return EL_CONTROL;
     case EL_SYSTEM: case EL_APPNAME: return EL_APPNAME;
     case EL_TRAY_OVERFLOW: return EL_TRAY_APP;
     case EL_WORKSPACE: case EL_WORKSPACE_ADD: return EL_WORKSPACE;
@@ -706,7 +708,7 @@ static BarFamily bar_family(ElKind kind)
     case EL_STATS: return BAR_FAMILY_STATS;
     case EL_AI_USAGE: return BAR_FAMILY_AI;
     case EL_BATTERY: case EL_ACCESSORY: case EL_WIFI: case EL_VOLUME: return BAR_FAMILY_STATUS;
-    case EL_SHELF: case EL_CLIPBOARD: return BAR_FAMILY_TOOLS;
+    case EL_SHELF: case EL_CLIPBOARD: case EL_TIMER: return BAR_FAMILY_TOOLS;
     case EL_SEARCH: case EL_CONTROL: case EL_NOTICE: return BAR_FAMILY_ICONS;
     default: return BAR_FAMILY_NONE;
     }
@@ -715,7 +717,7 @@ static BarFamily bar_family(ElKind kind)
 static void layout_status_items(float *right, float floor, float gap, const El *after)
 {
     static const wchar_t *names[] = {
-        L"input", L"stats", L"weather", L"battery", L"wifi", L"volume", L"search", L"control", L"date", L"clock", L"tray", L"ai", L"shelf", L"clipboard"
+        L"input", L"stats", L"weather", L"battery", L"wifi", L"volume", L"search", L"control", L"date", L"clock", L"tray", L"ai", L"shelf", L"clipboard", L"timer"
     };
     int order[ARRAYSIZE(names)], count = 0;
     bool seen[ARRAYSIZE(names)] = {false};
@@ -978,16 +980,10 @@ static void rebuild(void)
     add(EL_NOTICE, GL_BELL, true, 0, true);
     if (cfg()->mb_shelf || shelf_count() > 0 || shelf_dragging()) add(EL_SHELF, GL_TRAY, true, 0, true);
     if (cfg()->mb_clipboard) add(EL_CLIPBOARD, L"\xF160", true, 0, true);
-    if (b.clock[0]) {
-        wchar_t tbuf[16];
-        if (timer_panel_badge(tbuf)) {
-            wchar_t combined[80];
-            swprintf(combined, ARRAYSIZE(combined), L"%ls  \x00B7  %ls", tbuf, b.clock);
-            add(EL_CLOCK, combined, true, 0, false);
-        } else {
-            add(EL_CLOCK, b.clock, true, 0, false);
-        }
-    }
+    wchar_t countdown[16];
+    if (timer_panel_badge(countdown)) add(EL_TIMER, countdown, true, 0, false);
+    else if (cfg()->mb_timer) add(EL_TIMER, GL_CLOCK, true, 0, true);
+    if (b.clock[0]) add(EL_CLOCK, b.clock, true, 0, false);
     if (b.solar[0]) add(EL_DATE_SOLAR, b.solar, true, 0, false);
     if (b.date[0]) add(EL_DATE, b.date, true, 0, false);
     if (icons) {
@@ -1050,7 +1046,7 @@ static void rebuild(void)
             continue;
         }
         if (e->kind == EL_SYSTEM) { e->w = roundf(px * 1.25f) + gap; continue; }
-        if (status_control(e->kind)) {
+        if (status_control(e->kind) || (e->kind == EL_TIMER && e->glyph)) {
             e->w = menu_bar_control_width(status_icon_size(), gap, s);
             e->pad = e->w - status_icon_size();
             continue;
@@ -1132,6 +1128,17 @@ void menubar_repaint(void)
 {
     b.dirty = true;
     app_wake();
+}
+
+void menubar_timer_changed(void)
+{
+    if (!b.shown) return;
+    if (app.fullscreen) {
+        schedule_tick();
+        return;
+    }
+    rebuild();
+    menubar_repaint();
 }
 
 void menubar_usage_changed(void)
@@ -1337,7 +1344,11 @@ static void refresh_facts(bool force)
 
 static void schedule_tick(void)
 {
-    if (app.fullscreen) return;
+    if (app.fullscreen) {
+        unsigned due = timer_panel_due_ms();
+        if (due) SetTimer(b.hwnd, TIMER_TICK, due, NULL);
+        return;
+    }
     SYSTEMTIME st;
     GetLocalTime(&st);
     SetTimer(b.hwnd, TIMER_TICK, 1000u - st.wMilliseconds + 5u, NULL);
@@ -2004,6 +2015,10 @@ static void render(void)
         }
         if (e->kind == EL_CLIPBOARD) {
             ui_draw_glyph(c, L"\xF160", e->x + e->w * .5f, cy, (int)status_icon_size(), text);
+            continue;
+        }
+        if (e->kind == EL_TIMER && e->glyph) {
+            ui_draw_glyph(c, GL_CLOCK, e->x + e->w * .5f, cy, (int)status_icon_size(), text);
             continue;
         }
         if (e->kind == EL_CONTROL) { draw_control_icon(c, e->x + e->w * 0.5f, cy, text); continue; }
@@ -2768,6 +2783,7 @@ static int open_one(int i, HWND target)
     case EL_MEDIA:   if (b.media_want) next = panel_show(PANEL_MEDIA, &ph); break;
     case EL_AI_USAGE: next = panel_show(PANEL_AI_USAGE, &ph); break;
     case EL_ACCESSORY: next = panel_show(PANEL_BLUETOOTH, &ph); break;
+    case EL_TIMER: next = panel_show(PANEL_TIMER, &ph); break;
     case EL_CLOCK:
     case EL_DATE:
     case EL_DATE_SOLAR:
@@ -3204,6 +3220,7 @@ static const wchar_t *order_name_of(ElKind kind)
     case EL_AI_USAGE: return L"ai";
     case EL_SHELF: return L"shelf";
     case EL_CLIPBOARD: return L"clipboard";
+    case EL_TIMER: return L"timer";
     case EL_TRAY_APP: case EL_TRAY_OVERFLOW: return L"tray";
     default: return NULL;
     }
@@ -3216,7 +3233,7 @@ static void order_commit(int drag_kind, int target_idx)
     if (!from || !to || !wcscmp(from, to)) return;
     static const wchar_t *const all[] = {
         L"tray", L"input", L"stats", L"weather", L"battery", L"wifi",
-        L"volume", L"search", L"ai", L"control", L"shelf", L"clipboard"
+        L"volume", L"search", L"ai", L"control", L"shelf", L"clipboard", L"timer"
     };
     const wchar_t *list[16];
     int n = 0;
@@ -3528,8 +3545,13 @@ static LRESULT CALLBACK bar_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             KillTimer(h, wp);
             language_check();
         } else if (wp == TIMER_TICK) {
+            KillTimer(h, wp);
             notice_focus_tick();
             timer_panel_tick();
+            if (app.fullscreen) {
+                schedule_tick();
+                return 0;
+            }
             language_check();
             refresh_facts(false);
             schedule_tick();
@@ -3650,6 +3672,7 @@ void menubar_fullscreen_changed(void)
     if (app.fullscreen) {
         workspace_request(NULL, false);
         KillTimer(b.hwnd, TIMER_TICK);
+        schedule_tick();
         KillTimer(b.hwnd, TIMER_AI_USAGE);
         ShowWindow(b.hwnd, SW_HIDE);
         ShowWindow(b.backdrop, SW_HIDE);

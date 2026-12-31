@@ -27,5 +27,6 @@ void notice_focus_set(int minutes);
 bool notice_focus_active(void);
 int  notice_focus_remaining_seconds(void);
 void notice_focus_tick(void);
+void notice_chime(void);
 
 #endif

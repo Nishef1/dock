@@ -1,5 +1,6 @@
 #include "timer_panel.h"
 #include "ui/ui.h"
+#include "ui/notice.h"
 #include "menubar/menubar.h"
 #include <math.h>
 #include <stdio.h>
@@ -24,7 +25,7 @@ static struct {
     ULONGLONG sw_accum;
     ULONGLONG laps[LAP_MAX];
     int       nlaps;
-} M = { .set_minutes = 5, .work_min = 25, .short_min = 2, .long_min = 15, .rounds = 4, .round = 1 };
+} M = { .mode = MODE_CYCLE, .set_minutes = 5, .work_min = 25, .short_min = 2, .long_min = 15, .rounds = 4, .round = 1 };
 
 static void fmt_ms(ULONGLONG ms, bool tenths, wchar_t out[16])
 {
@@ -96,7 +97,7 @@ void timer_panel_start_minutes(int minutes)
     M.timer_left_ms = (LONGLONG)minutes * 60000ll;
     M.timer_end = GetTickCount64() + (ULONGLONG)minutes * 60000ull;
     M.timer_running = true;
-    menubar_repaint();
+    menubar_timer_changed();
 }
 
 void timer_panel_tick(void)
@@ -106,16 +107,24 @@ void timer_panel_tick(void)
     if (M.timer_running && now >= M.timer_end) {
         M.timer_running = false;
         M.timer_left_ms = 0;
-        MessageBeep(MB_ICONASTERISK);
+        notice_chime();
         changed = true;
     }
     if (M.cycle_running && now >= M.cycle_end) {
         cycle_advance(true);
-        MessageBeep(MB_ICONASTERISK);
+        notice_chime();
         changed = true;
     }
     if (changed || M.timer_running || M.cycle_running || M.sw_running)
-        menubar_repaint();
+        menubar_timer_changed();
+}
+
+unsigned timer_panel_due_ms(void)
+{
+    ULONGLONG due = 0;
+    if (M.timer_running) due = timer_left() + 1ull;
+    if (M.cycle_running && (!due || cycle_left() < due)) due = cycle_left() + 1ull;
+    return (unsigned)due;
 }
 
 bool timer_panel_badge(wchar_t out[16])
@@ -123,8 +132,8 @@ bool timer_panel_badge(wchar_t out[16])
     if (M.cycle_running) {
         wchar_t t[16];
         fmt_ms(cycle_left() + 999ull, false, t);
-        const wchar_t tag = M.phase == PHASE_WORK ? L'W' : M.phase == PHASE_SHORT ? L'B' : L'L';
-        swprintf(out, 16, L"%lc %ls", tag, t);
+        const wchar_t *tag = M.phase == PHASE_WORK ? L"Work" : M.phase == PHASE_SHORT ? L"Break" : L"Rest";
+        swprintf(out, 16, L"%ls %ls", tag, t);
         return true;
     }
     if (M.timer_running) {
@@ -142,7 +151,12 @@ static bool draw_btn(Ui *u, int id, float x, float y, float w, float h, const wc
 {
     float s = u->s;
     bool over = ui_inside(u, x, y, w, h);
-    Rgba bg = primary ? u->th.accent : over ? u->th.hover : u->th.tile;
+    UiMotion m = ui_control_motion(u, id, over, over && u->active == id && u->down);
+    Rgba bg = primary ? u->th.accent : u->th.tile;
+    float shade = 1.f - 0.14f * m.press;
+    if (primary) shade *= 1.f - 0.08f * m.hover;
+    else bg.a = fminf(1.f, bg.a + 0.10f * m.hover);
+    bg.r *= shade; bg.g *= shade; bg.b *= shade;
     Rgba rim = primary ? u->th.accent : u->th.sep;
     Rgba fg = primary ? u->th.on_accent : u->th.text;
     canvas_rrect(u->c, x, y, w, h, UI_RADIUS_CONTROL * s, bg, rim, primary ? 0.f : 0.8f * s);
@@ -245,14 +259,14 @@ void timer_panel_draw(Popup *p, Ui *u)
                 M.timer_end = GetTickCount64() + dur;
                 M.timer_running = true;
             }
-            menubar_repaint();
+            menubar_timer_changed();
             u->again = true;
             return;
         }
         if (hit_rst) {
             M.timer_running = false;
             M.timer_left_ms = (LONGLONG)M.set_minutes * 60000ll;
-            menubar_repaint();
+            menubar_timer_changed();
             u->again = true;
             return;
         }
@@ -261,8 +275,8 @@ void timer_panel_draw(Popup *p, Ui *u)
         ULONGLONG left = cycle_left();
         const wchar_t *pname = M.phase == PHASE_WORK ? L"Work" : M.phase == PHASE_SHORT ? L"Short Break" : L"Long Break";
         Rgba pcol = M.phase == PHASE_WORK ? u->th.accent
-                  : M.phase == PHASE_SHORT ? (Rgba){0.20f, 0.78f, 0.50f, 1.f}
-                  : (Rgba){0.55f, 0.45f, 0.96f, 1.f};
+                  : M.phase == PHASE_SHORT ? (Rgba){0.19f, 0.82f, 0.35f, 1.f}
+                  : (Rgba){0.37f, 0.36f, 0.90f, 1.f};
         wchar_t status[48];
         swprintf(status, ARRAYSIZE(status), L"%ls  \x00B7  Round %d of %d", pname, M.round, M.rounds);
         ui_draw_text(u->c, status, p->ox + W * 0.5f * s, y + 8.f * s, (int)lroundf(11.5f * s), FW_SEMIBOLD, pcol, UI_CENTER, w);
@@ -305,19 +319,19 @@ void timer_panel_draw(Popup *p, Ui *u)
                 M.cycle_end = GetTickCount64() + dur;
                 M.cycle_running = true;
             }
-            menubar_repaint();
+            menubar_timer_changed();
             u->again = true;
             return;
         }
         if (hit_skip) {
             cycle_advance(M.cycle_running);
-            menubar_repaint();
+            menubar_timer_changed();
             u->again = true;
             return;
         }
         if (hit_rst) {
             cycle_enter(PHASE_WORK, 1, false);
-            menubar_repaint();
+            menubar_timer_changed();
             u->again = true;
             return;
         }
@@ -340,7 +354,7 @@ void timer_panel_draw(Popup *p, Ui *u)
                 M.sw_start = GetTickCount64();
                 M.sw_running = true;
             }
-            menubar_repaint();
+            menubar_timer_changed();
             u->again = true;
             return;
         }
@@ -354,7 +368,7 @@ void timer_panel_draw(Popup *p, Ui *u)
                 M.sw_accum = 0;
                 M.nlaps = 0;
             }
-            menubar_repaint();
+            menubar_timer_changed();
             u->again = true;
             return;
         }

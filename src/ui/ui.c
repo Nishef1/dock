@@ -15,11 +15,11 @@ static Rgba rgba(float r, float g, float b, float a) { Rgba c = { r, g, b, a }; 
 void ui_theme(UiTheme *t, bool dark)
 {
     t->dark = dark;
-    t->select = rgba(0.14f, 0.35f, 0.79f, 1.f);
+    t->select = rgba(0.04f, 0.41f, 0.85f, 1.f);
     t->on_select = rgba(1.f, 1.f, 1.f, 1.f);
     if (dark) {
-        t->accent = rgba(0.49f, 0.66f, 1.f, 1.f);
-        t->on_accent = rgba(0.06f, 0.10f, 0.19f, 1.f);
+        t->accent = rgba(0.04f, 0.52f, 1.f, 1.f);
+        t->on_accent = rgba(1.f, 1.f, 1.f, 1.f);
         t->text = rgba(1.f, 1.f, 1.f, 0.93f);
         t->text2 = rgba(1.f, 1.f, 1.f, 0.76f);
         t->text3 = rgba(1.f, 1.f, 1.f, 0.45f);
@@ -31,7 +31,7 @@ void ui_theme(UiTheme *t, bool dark)
         t->field = rgba(0.f, 0.f, 0.f, 0.28f);
         t->track = rgba(1.f, 1.f, 1.f, 0.16f);
     } else {
-        t->accent = rgba(0.16f, 0.35f, 0.82f, 1.f);
+        t->accent = rgba(0.f, 0.44f, 0.93f, 1.f);
         t->on_accent = rgba(1.f, 1.f, 1.f, 1.f);
         t->text = rgba(0.f, 0.f, 0.f, 0.86f);
         t->text2 = rgba(0.f, 0.f, 0.f, 0.67f);
@@ -219,7 +219,7 @@ void ui_panel_styled(Canvas *c, const Glass *g, int ox, int oy, float x, float y
         if (style == STYLE_GLASS) return;
     } else {
         float alpha = app.transparency ? 0.96f : 1.f;
-        Rgba fill = dark ? rgba(0.105f, 0.12f, 0.16f, alpha) : rgba(0.96f, 0.975f, 0.995f, alpha);
+        Rgba fill = dark ? rgba(0.125f, 0.125f, 0.133f, alpha) : rgba(0.965f, 0.965f, 0.973f, alpha);
         canvas_rrect(c, x, y, w, h, r, fill, fill, 0.f);
     }
     Rgba none = { 0, 0, 0, 0 };
@@ -230,7 +230,7 @@ void ui_panel_styled(Canvas *c, const Glass *g, int ox, int oy, float x, float y
 void ui_card(Ui *u, float x, float y, float w, float h)
 {
     float s = u->s;
-    Rgba fill = u->th.dark ? rgba(0.15f, 0.18f, 0.24f, 0.69f) : rgba(1.f, 1.f, 1.f, 0.68f);
+    Rgba fill = u->th.dark ? rgba(0.20f, 0.20f, 0.215f, 0.62f) : rgba(1.f, 1.f, 1.f, 0.68f);
     if (!u->th.dark) canvas_rrect_shadow(u->c, x, y, w, h, UI_RADIUS_CARD * s, 4.f * s, s, 0.10f);
     canvas_rrect(u->c, x, y, w, h, UI_RADIUS_CARD * s, fill, u->th.sep, fmaxf(1.f, 0.75f * s));
 }
@@ -318,7 +318,7 @@ static UiMotion *motion_slot(Ui *u, int id, LONGLONG now, bool *created)
     return slot;
 }
 
-static UiMotion motion_step(Ui *u, int id, bool hover, bool press, bool start_at_target)
+static UiMotion motion_step(Ui *u, int id, bool hover, bool press, float rate, bool start_at_target)
 {
     if (!u->animate_controls || app.cfg.popup_speed <= 0.f)
         return (UiMotion){.hover = hover ? 1.f : 0.f, .press = press ? 1.f : 0.f};
@@ -330,17 +330,17 @@ static UiMotion motion_step(Ui *u, int id, bool hover, bool press, bool start_at
     UiMotion *slot = motion_slot(u, id, now, &created);
     float h = hover ? 1.f : 0.f, p = press ? 1.f : 0.f;
     if (created && start_at_target) { slot->hover = h; slot->press = p; }
-    float dt = (float)((double)(now - slot->time) / (double)frequency.QuadPart);
+    float dt = fminf((float)((double)(now - slot->time) / (double)frequency.QuadPart), 1.f / 30.f);
     slot->time = now;
-    slot->hover = sound_motion(slot->hover, h, dt, false);
-    slot->press = sound_motion(slot->press, p, dt, false);
+    slot->hover = motion_approach(slot->hover, h, dt, rate);
+    slot->press = motion_approach(slot->press, p, dt, 24.f);
     if (slot->hover != h || slot->press != p) u->again = true;
     return *slot;
 }
 
 UiMotion ui_control_motion(Ui *u, int id, bool hover, bool press)
 {
-    return motion_step(u, id, hover, press, false);
+    return motion_step(u, id, hover, press, hover ? 18.f : 11.f, false);
 }
 
 float ui_elapsed(LARGE_INTEGER *last)
@@ -356,7 +356,7 @@ float ui_elapsed(LARGE_INTEGER *last)
 
 float ui_state_motion(Ui *u, int id, bool on)
 {
-    return motion_step(u, id + 0x10000, on, false, true).hover;
+    return motion_step(u, id + 0x10000, on, false, 14.f, true).hover;
 }
 
 static bool round_button(Ui *u, int id, float cx, float cy, float r, const wchar_t *glyph, bool on, bool enabled,

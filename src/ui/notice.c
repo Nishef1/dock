@@ -427,6 +427,12 @@ static const void *notice_wave(DWORD *bytes)
     return data ? LockResource(data) : NULL;
 }
 
+void notice_chime(void)
+{
+    const void *wave = notice_wave(NULL);
+    if (wave) PlaySoundW((LPCWSTR)wave, NULL, SND_MEMORY | SND_ASYNC | SND_NODEFAULT | SND_NOSTOP);
+}
+
 static bool share_with_windows_popup(wchar_t *path)
 {
     BYTE packages[SECURITY_MAX_SID_SIZE];
@@ -652,8 +658,7 @@ void notice_focus_tick(void)
     if (focus_on && focus_timed && GetTickCount64() >= focus_until) {
         focus_on = focus_timed = false;
         focus_until = 0;
-        const void *wave = app.cfg.notice_sound ? notice_wave(NULL) : NULL;
-        if (wave) PlaySoundW((LPCWSTR)wave, NULL, SND_MEMORY | SND_ASYNC | SND_NODEFAULT | SND_NOSTOP);
+        if (app.cfg.notice_sound) notice_chime();
         menubar_repaint();
     }
 }
@@ -1194,8 +1199,7 @@ static LRESULT CALLBACK notice_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 static void play_notice_sound(void)
 {
     if (notice_focus_active()) return;
-    const void *wave = app.cfg.notice_sound ? notice_wave(NULL) : NULL;
-    if (wave) PlaySoundW((LPCWSTR)wave, NULL, SND_MEMORY | SND_ASYNC | SND_NODEFAULT | SND_NOSTOP);
+    if (app.cfg.notice_sound) notice_chime();
 }
 
 static void expose_cards(void)

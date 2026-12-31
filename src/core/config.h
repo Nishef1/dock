@@ -40,7 +40,7 @@ typedef struct Config {
     bool  mb_workspaces;
     bool  mb_clock, mb_weekday, mb_system, mb_app_name, mb_input, mb_input_name, mb_wifi, mb_volume, mb_search, mb_control;
     bool  mb_volume_feedback, mb_solar_words, mb_reserve_space, mb_now_playing, mb_ai_usage, mb_ai_sound, mb_ai_providers[4];
-    bool  mb_tray_apps, mb_shelf, mb_clipboard;
+    bool  mb_tray_apps, mb_shelf, mb_clipboard, mb_timer;
     float mb_gap, mb_tray_limit, mb_tray_gap, mb_clipboard_rows;
     wchar_t mb_order[192];
     wchar_t mb_date_template[96], mb_solar_template[96], mb_date_color[8];
