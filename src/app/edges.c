@@ -52,7 +52,7 @@ static void follow_pointer(POINT pt, int monitor, bool held, ULONGLONG now)
 {
     HideEdge edge = app.cfg.position == POS_LEFT ? HIDE_EDGE_LEFT :
                     app.cfg.position == POS_RIGHT ? HIDE_EDGE_RIGHT : HIDE_EDGE_BOTTOM;
-    bool calls = follows_pointer() && !held && monitor >= 0 && edge_calls_dock(E.monitors[monitor], E.mon, edge, pt);
+    bool calls = follows_pointer() && !app.fullscreen && !held && monitor >= 0 && edge_calls_dock(E.monitors[monitor], E.mon, edge, pt);
     int calling = calls ? monitor + 1 : 0;
     if (calling != E.calling) {
         E.calling = calling;
@@ -115,9 +115,9 @@ void edges_apply(void)
     const Config *c = &app.cfg;
     E.count = 0;
     EnumDisplayMonitors(NULL, NULL, track_monitor, 0);
-    bool need = !app.fullscreen && (c->autohide || follows_pointer() || (c->intellihide && !c->reserve_space) ||
-                (c->mb_enabled && c->mb_autohide) || c->corner_tl || c->corner_tr ||
-                c->corner_bl || c->corner_br);
+    bool need = (!app.fullscreen && (follows_pointer() || (c->mb_enabled && c->mb_autohide) ||
+                 c->corner_tl || c->corner_tr || c->corner_bl || c->corner_br)) ||
+                c->autohide || (c->intellihide && !c->reserve_space);
     if (!need) {
         if (E.timer) {
             edges_stop();

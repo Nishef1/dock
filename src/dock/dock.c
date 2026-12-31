@@ -89,7 +89,7 @@ static struct {
 
     float B, M, gap, pad, shelf_h, radius, sep_w, margin, label_h, bounce_h, shadow;
 
-    bool  hovering, on_icon, tracking, menu_open, animating, dirty, edge_hover;
+    bool  hovering, on_icon, tracking, menu_open, animating, dirty, edge_hover, fs_revealed;
     bool  settings_listed;
     float mouse_u, mouse_v, icon_v, wave_u, wave_vel;
     float hover_amt, hover_vel, hide_amt, hide_vel, hide_target;
@@ -913,10 +913,12 @@ void dock_preview_refresh(bool layout, bool blur)
     app_wake();
 }
 
+static bool dock_suppressed(void);
+
 static void place_backdrop(float x, float y, float w, float h, bool show)
 {
     int st = style();
-    if ((st != STYLE_BLUR && st != STYLE_ACRYLIC) || app.fullscreen || w < 4.f || h < 4.f) show = false;
+    if ((st != STYLE_BLUR && st != STYLE_ACRYLIC) || dock_suppressed() || w < 4.f || h < 4.f) show = false;
     if (!show) {
         if (d.bd_visible) {
             ShowWindow(d.backdrop, SW_HIDE);
@@ -950,7 +952,7 @@ static void capture_background(bool first_frame)
     d.need_capture = false;
     int st = app_surface_style(cfg()->style);
     if (st != STYLE_GLASS && st != STYLE_FROSTED) return;
-    if (app.fullscreen || (!first_frame && !IsWindowVisible(d.hwnd)) ||
+    if (dock_suppressed() || (!first_frame && !IsWindowVisible(d.hwnd)) ||
         (d.hide_target > 0.5f && d.hide_amt > 0.995f) || popup_covers(d.hwnd)) return;
     RECT rc = dock_bounds();
     float blur = appearance_blur(SURFACE_DOCK, st, cfg()->blur);
@@ -1345,9 +1347,26 @@ static void render(void)
     d.dirty = false;
 }
 
+static bool fs_can_reveal(void)
+{
+    return cfg()->autohide || (cfg()->intellihide && !cfg()->reserve_space);
+}
+
+static bool dock_suppressed(void)
+{
+    return app.fullscreen && !d.fs_revealed;
+}
+
+static bool fs_allows_popup(void)
+{
+    QUERY_USER_NOTIFICATION_STATE state = QUNS_ACCEPTS_NOTIFICATIONS;
+    return FAILED(SHQueryUserNotificationState(&state)) || state != QUNS_RUNNING_D3D_FULL_SCREEN;
+}
+
 static bool wants_hide(void)
 {
-    return hide_requested(cfg()->autohide, cfg()->intellihide, cfg()->reserve_space, d.overlaps_active);
+    return (app.fullscreen && fs_can_reveal()) ||
+           hide_requested(cfg()->autohide, cfg()->intellihide, cfg()->reserve_space, d.overlaps_active);
 }
 
 static bool dock_interacting(void)
@@ -1370,7 +1389,7 @@ static void set_hide_target(float fraction)
 
 bool dock_edge_hit(POINT point)
 {
-    if (!d.hwnd || app.fullscreen || !wants_hide() || d.rest_w <= 0.f) return false;
+    if (!d.hwnd || (app.fullscreen ? !fs_can_reveal() : !wants_hide()) || d.rest_w <= 0.f) return false;
     RECT r = dock_bounds();
     HideRect bounds = {r.left, r.top, r.right, r.bottom};
     HideRect screen = {d.mon.left, d.mon.top, d.mon.right, d.mon.bottom};
@@ -1386,11 +1405,24 @@ static void dock_edge_update(void)
     if (active == d.edge_hover) return;
     d.edge_hover = active;
     if (active) {
+        if (app.fullscreen && !d.fs_revealed) {
+            if (!fs_allows_popup()) {
+                d.edge_hover = false;
+                return;
+            }
+            d.fs_revealed = true;
+            d.hide_amt = d.hide_target = 1.f;
+            d.hide_vel = 0.f;
+            ShowWindow(d.hwnd, SW_SHOWNOACTIVATE);
+            SetWindowPos(d.hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+                         SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+            d.need_capture = true;
+        }
         KillTimer(d.hwnd, TIMER_HIDE);
         KillTimer(d.hwnd, TIMER_AUTOHIDE0);
         set_hide_target(0.f);
         trace("dock: edge reveal");
-    } else if (wants_hide() && !dock_interacting()) {
+    } else if (wants_hide() && !dock_interacting() && WindowFromPoint(point) != d.hwnd) {
         SetTimer(d.hwnd, TIMER_HIDE, (UINT)cfg()->hide_delay, NULL);
     }
 }
@@ -1452,7 +1484,7 @@ void dock_foreground_changed(HWND active)
 
 void dock_preview_closed(void)
 {
-    if (d.hwnd && !app.fullscreen && wants_hide() && !dock_interacting())
+    if (d.hwnd && !dock_suppressed() && wants_hide() && !dock_interacting())
         SetTimer(d.hwnd, TIMER_HIDE, (UINT)cfg()->hide_delay, NULL);
 }
 
@@ -1759,6 +1791,12 @@ static void tick(float dt)
     float slide = c->hide_speed / 1000.f;
     moving |= animate(&d.hide_amt, &d.hide_vel, d.hide_target, dt, reduced ? fminf(slide, 0.12f) : slide, spring);
     if (before != d.hide_amt) d.dirty = true;
+    if (d.fs_revealed && d.hide_target >= 1.f && d.hide_amt >= 0.995f) {
+        d.fs_revealed = false;
+        d.hovering = d.on_icon = d.tracking = false;
+        ShowWindow(d.hwnd, SW_HIDE);
+        place_backdrop(0, 0, 0, 0, false);
+    }
     moving |= press_step(dt);
     moving |= min_anim_step(dt);
     if (d.poof_t >= 0.f) {
@@ -3174,7 +3212,7 @@ static LRESULT CALLBACK dock_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             d.items[recent_item].kind == ITEM_APP)
             project_recent_refresh(&d.items[recent_item], project_recent_source(&d.items[recent_item]));
         preview_hover(recent_item);
-        if (cfg()->autohide || d.overlaps_active) {
+        if (wants_hide()) {
             KillTimer(h, TIMER_HIDE);
             KillTimer(h, TIMER_AUTOHIDE0);
             set_hide_target(0.f);
@@ -3406,7 +3444,7 @@ void dock_background_changed(void)
 UINT dock_glass_poll(UINT base, ULONGLONG now)
 {
     int st = app_surface_style(cfg()->style);
-    if (!d.hwnd || app.fullscreen || (st != STYLE_GLASS && st != STYLE_FROSTED) ||
+    if (!d.hwnd || dock_suppressed() || (st != STYLE_GLASS && st != STYLE_FROSTED) ||
         !IsWindowVisible(d.hwnd) || (d.hide_target > 0.5f && d.hide_amt > 0.995f) || popup_covers(d.hwnd)) return 0;
     if (glass_due(&d.glass, base, now)) {
         d.need_capture = true;
@@ -3424,11 +3462,27 @@ void dock_theme_changed(void)
 void dock_fullscreen_changed(void)
 {
     if (app.fullscreen) {
-        d.edge_hover = false;
+        d.edge_hover = d.fs_revealed = d.hovering = d.on_icon = d.tracking = false;
+        d.pressed = -1;
+        d.hide_amt = d.hide_target = 1.f;
+        d.hide_vel = 0.f;
+        KillTimer(d.hwnd, TIMER_HIDE);
+        KillTimer(d.hwnd, TIMER_AUTOHIDE0);
         KillTimer(d.hwnd, TIMER_BIN_POLL);
+        preview_hide();
         ShowWindow(d.hwnd, SW_HIDE);
         place_backdrop(0, 0, 0, 0, false);
     } else {
+        d.fs_revealed = d.hovering = d.on_icon = d.tracking = false;
+        d.pressed = -1;
+        d.overlaps_active = cfg()->intellihide && !cfg()->autohide && !cfg()->reserve_space &&
+                            foreground_overlaps(GetForegroundWindow());
+        if (wants_hide()) {
+            d.hide_amt = d.hide_target = 1.f;
+            d.hide_vel = 0.f;
+        } else {
+            d.hide_target = 0.f;
+        }
         ShowWindow(d.hwnd, SW_SHOWNOACTIVATE);
         d.need_capture = true;
         d.dirty = true;
