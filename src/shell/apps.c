@@ -518,6 +518,23 @@ static BOOL CALLBACK enum_cb(HWND h, LPARAM lp)
     return TRUE;
 }
 
+static bool lists_window(HWND const *windows, int count, HWND window)
+{
+    for (int i = 0; i < count; i++)
+        if (windows[i] == window) return true;
+    return false;
+}
+
+static void keep_window_order(Item *it)
+{
+    int n = 0;
+    for (int i = 0; i < ITEM_MAX_WINDOWS && it->order[i]; i++)
+        if (lists_window(it->wins, it->nwin, it->order[i])) it->order[n++] = it->order[i];
+    for (int i = 0; i < it->nwin; i++)
+        if (!lists_window(it->order, n, it->wins[i])) it->order[n++] = it->wins[i];
+    memset(it->order + n, 0, (size_t)(ITEM_MAX_WINDOWS - n) * sizeof it->order[0]);
+}
+
 ScanResult apps_scan(Item *items, int *count, int cap, bool show_running,
                      const HWND *self, int nself, HWND settings)
 {
@@ -545,6 +562,7 @@ ScanResult apps_scan(Item *items, int *count, int cap, bool show_running,
     res.changed = ctx.added;
     for (int i = 0; i < *count; i++) {
         Item *it = &items[i];
+        keep_window_order(it);
         bool now_running = it->nwin > 0;
         if (i < n0 && i < 256 && now_running != before[i]) res.changed = true;
         int minimized = 0;

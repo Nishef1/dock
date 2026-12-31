@@ -521,7 +521,7 @@ void preview_show(const Item *it, RECT anchor, int place)
     unregister_thumbs();
     P.n = 0;
     for (int i = 0; i < it->nwin && P.n < MAX_PREV; i++) {
-        HWND w = it->wins[i];
+        HWND w = it->order[i];
         if (!IsWindow(w)) continue;
         Box *b = &P.box[P.n++];
         memset(b, 0, sizeof *b);

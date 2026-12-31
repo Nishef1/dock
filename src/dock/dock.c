@@ -478,21 +478,28 @@ static bool make_launchpad_icon(int px, IconMips *out)
     memset(&c, 0, sizeof c);
     if (!canvas_resize(&c, T, T)) return false;
     canvas_clear(&c);
-    float t = (float)T, m = t * 0.08f, w = t - 2.f * m;
-    Rgba top = { 0.27f, 0.29f, 0.36f, 1.f }, bottom = { 0.13f, 0.14f, 0.18f, 1.f };
-    canvas_rrect(&c, m, m, w, w, w * 0.225f, bottom, bottom, 0.f);
-    canvas_rrect(&c, m, m, w, w * 0.62f, w * 0.225f, top, top, 0.f);
-    canvas_rrect(&c, m, m + w * 0.30f, w, w * 0.40f, 0.f, top, top, 0.f);
-    canvas_rrect(&c, m, m + w * 0.55f, w, w * 0.45f, w * 0.225f, bottom, bottom, 0.f);
-    static const Rgba colors[9] = {
-        { 1.00f, 0.42f, 0.38f, 1 }, { 1.00f, 0.72f, 0.25f, 1 }, { 1.00f, 0.88f, 0.30f, 1 },
-        { 0.35f, 0.85f, 0.45f, 1 }, { 0.30f, 0.80f, 0.95f, 1 }, { 0.35f, 0.55f, 1.00f, 1 },
-        { 0.65f, 0.45f, 1.00f, 1 }, { 1.00f, 0.45f, 0.75f, 1 }, { 0.85f, 0.88f, 0.92f, 1 },
-    };
-    float cell = w * 0.205f, gap = w * 0.075f, x0 = m + (w - 3.f * cell - 2.f * gap) * 0.5f;
+    static const Rgba violet = { 0.53f, 0.33f, 0.98f, 1.f }, blue = { 0.20f, 0.45f, 1.00f, 1.f },
+                      cyan = { 0.16f, 0.80f, 0.96f, 1.f }, white = { 1.f, 1.f, 1.f, 1.f };
+    float t = (float)T, m = t * 0.055f, w = t - 2.f * m, r = w * 0.27f;
+    c.smooth = true;
+    canvas_rrect(&c, m, m, w, w, r, white, white, 0.f);
+    for (int y = 0; y < T; y++)
+        for (int x = 0; x < T; x++) {
+            uint32_t *px = &c.px[(size_t)y * (size_t)T + (size_t)x];
+            float a = (float)(*px >> 24);
+            if (a <= 0.f) continue;
+            float k = clampf(((float)x * 0.35f + (float)y * 0.65f - m) / w, 0.f, 1.f) * 2.f;
+            Rgba col = k < 1.f ? lerp_rgba(violet, blue, k) : lerp_rgba(blue, cyan, k - 1.f);
+            *px = (uint32_t)a << 24 | (uint32_t)(col.r * a + 0.5f) << 16 | (uint32_t)(col.g * a + 0.5f) << 8 |
+                  (uint32_t)(col.b * a + 0.5f);
+        }
+    canvas_rrect(&c, m, m, w, w, r, (Rgba){ 0 }, (Rgba){ 1.f, 1.f, 1.f, 0.28f }, fmaxf(1.f, t * 0.012f));
+    float cell = w * 0.18f, gap = w * 0.075f, start = m + (w - 3.f * cell - 2.f * gap) * 0.5f;
     for (int i = 0; i < 9; i++) {
-        float x = x0 + (float)(i % 3) * (cell + gap), y = x0 + (float)(i / 3) * (cell + gap);
-        canvas_rrect(&c, x, y, cell, cell, cell * 0.28f, colors[i], colors[i], 0.f);
+        float x = start + (float)(i % 3) * (cell + gap), y = start + (float)(i / 3) * (cell + gap);
+        canvas_rrect_shadow(&c, x, y, cell, cell, cell * 0.38f, t * 0.03f, t * 0.012f, 0.22f);
+        Rgba tile = { 1.f, 1.f, 1.f, 1.f - 0.07f * (float)(i % 3 + i / 3) };
+        canvas_rrect(&c, x, y, cell, cell, cell * 0.38f, tile, tile, 0.f);
     }
     GdiFlush();
     Image base = { 0, 0, NULL };
@@ -1985,6 +1992,7 @@ static void rebuild_items(void)
                 old[j].has_icon = false;
             }
             memcpy(it->wins, old[j].wins, sizeof it->wins);
+            memcpy(it->order, old[j].order, sizeof it->order);
             it->nwin = old[j].nwin;
             it->attention = old[j].attention;
             it->presence = old[j].presence;
