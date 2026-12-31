@@ -109,8 +109,9 @@ static inline float motion_panel_elastic(float time)
 #define MOTION_MENU_SECONDS   0.42f
 #define MOTION_MENU_FREQUENCY 18.f
 #define MOTION_MENU_DAMPING   0.8f
-#define MOTION_MENU_CLOSE_SECONDS   0.28f
-#define MOTION_MENU_CLOSE_FREQUENCY 24.f
+#define MOTION_MENU_STAGGER   0.02f
+#define MOTION_MENU_CLOSE_SECONDS   0.4f
+#define MOTION_MENU_CLOSE_FREQUENCY 17.f
 
 static inline float motion_spring_at(float seconds, float frequency, float damping)
 {

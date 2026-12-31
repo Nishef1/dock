@@ -216,7 +216,7 @@ static CanvasBox box_at(const Popup *p, float time)
     if (!zooms(p) || time >= 1.f) return panel_of(p);
     float seconds = time * MOTION_MENU_SECONDS;
     return between(source_of(p), panel_of(p), motion_spring_at(seconds, MOTION_MENU_FREQUENCY, MOTION_MENU_DAMPING),
-                   motion_spring_at(seconds - 0.02f, MOTION_MENU_FREQUENCY, MOTION_MENU_DAMPING));
+                   motion_spring_at(seconds - MOTION_MENU_STAGGER, MOTION_MENU_FREQUENCY, MOTION_MENU_DAMPING));
 }
 
 static float smooth_step(float t)
@@ -224,9 +224,14 @@ static float smooth_step(float t)
     return t * t * (3.f - 2.f * t);
 }
 
+static float reveal_of(float shown)
+{
+    return smooth_step(fminf(1.f, fmaxf(0.f, (shown - 0.3f) / 0.65f)));
+}
+
 static float reveal_at(float time)
 {
-    return smooth_step(fminf(1.f, fmaxf(0.f, (motion_spring_at(time * MOTION_MENU_SECONDS, MOTION_MENU_FREQUENCY, MOTION_MENU_DAMPING) - 0.3f) / 0.65f)));
+    return reveal_of(motion_spring_at(time * MOTION_MENU_SECONDS, MOTION_MENU_FREQUENCY, MOTION_MENU_DAMPING));
 }
 
 static float alpha_span(const Popup *p)
@@ -477,9 +482,7 @@ void popup_close(Popup *p)
                 g_fade[before].shrinks = zooms(p);
                 if (zooms(p)) {
                     g_fade[before].rest = panel_of(p);
-                    CanvasBox button = source_of(p);
-                    g_fade[before].back = (CanvasBox){ button.x + button.w * 0.1f, button.y + button.h * 0.1f,
-                                                       button.w * 0.8f, button.h * 0.8f };
+                    g_fade[before].back = source_of(p);
                     g_fade[before].seconds = popup_anim_seconds() * MOTION_MENU_CLOSE_SECONDS / 0.2f;
                     g_fade[before].radius = p->radius * p->s;
                     g_fade[before].margin = (POINTFLOAT){ p->ox, p->oy };
@@ -730,18 +733,19 @@ void popup_fade_tick(void)
         fade->last_tick = now;
         fade->progress = motion_panel_close_step(fade->progress, dt, fade->seconds);
         float travel = fade->shrinks ? motion_menu_close(fade->progress) : motion_panel_close_travel(fade->progress);
-        float left = fade->shrinks ? 1.f - smooth_step(fminf(1.f, fmaxf(0.f, (travel - 0.5f) / 0.45f)))
+        float trailing = motion_menu_close(fade->progress - MOTION_MENU_STAGGER / MOTION_MENU_CLOSE_SECONDS);
+        float left = fade->shrinks ? 1.f - smooth_step(fminf(1.f, fmaxf(0.f, (travel - 0.7f) / 0.27f)))
                                    : motion_panel_close_alpha(fade->progress);
         int alpha = (int)lroundf((float)fade->from * left);
         int x = fade->x + (int)lroundf((float)fade->drift_x * travel);
         int y = fade->y + (int)lroundf((float)fade->drift_y * travel);
-        bool final = fade->progress >= 1.f;
-        if (final || alpha != fade->last_alpha || x != fade->last_x || y != fade->last_y) {
+        bool final = fade->progress >= 1.f || (fade->shrinks && !alpha);
+        if (final || fade->shrinks || alpha != fade->last_alpha || x != fade->last_x || y != fade->last_y) {
             bool scaled = fade->shrinks &&
                           canvas_morph(&fade->zoomed, &fade->canvas, &fade->surface,
-                                       between(fade->rest, fade->back, travel, travel),
+                                       between(fade->rest, fade->back, trailing, travel),
                                        fade->margin.x, fade->margin.y, fade->trim, fade->radius,
-                                       fmaxf(0.f, 1.f - 1.6f * travel));
+                                       reveal_of(1.f - travel));
             bool submitted = scaled ? canvas_present_alpha(&fade->zoomed, fade->h, x, y, alpha)
                                     : layered_pose(&fade->canvas, fade->h, x, y, alpha);
             app_frame_submission(fade->h, submitted);

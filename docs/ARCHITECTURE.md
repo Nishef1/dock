@@ -164,8 +164,14 @@ docs/                       this file and DEPENDENCIES.md
   the inner radius plus the gap between them (row 8 in a menu 12, card 12 in a panel 24).
   Reuse these names instead of adding another number.
 - **Bar items sit in groups.** `menu_bar_item_gap` sets the distance: 1 to 1.25 spacing units
-  inside a group and 3.25 between groups. The groups are the tray, the usage meters, and
+  inside a group and `[menubar] group_spacing` between groups. The groups are the tray, the usage meters, and
   the status and tool icons; the bell stands alone.
+- **The tray host stays above the real taskbar.** Explorer raises its taskbar while apps
+  register their icons, which sends the rest of the messages past Dock. `host_raise` takes
+  the top place back after each message, and `recover_missing` asks an app to register again
+  when Explorer still has an icon that Dock only saw removed.
+- **Menus close the way they open.** With the Fluid easing, `popup_fade_tick` runs the opening
+  path backwards into the control, with the same length and the same stagger between axes.
 - **Panel pages share one glass sheet.** `popup_crossfade_from_current` keeps the old page, and
   `canvas_pages` resizes the glass while the old content leaves and the new content enters.
   Periodic glass captures wait until the move ends.

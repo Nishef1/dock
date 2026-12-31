@@ -742,7 +742,7 @@ static void layout_status_items(float *right, float floor, float gap, const El *
     }
     for (int j = 0; j < (int)ARRAYSIZE(names); j++)
         if (!seen[j]) order[count++] = j;
-    float tray_extra = roundf(cfg()->mb_tray_gap * b.s);
+    float tray_extra = roundf(cfg()->mb_tray_gap * b.s), group_gap = roundf(cfg()->mb_group_gap * b.s);
     if (after) *right = after->x;
     El *ordered[MAX_EL];
     float gaps[MAX_EL], content = 0.f, spacing = 0.f;
@@ -753,7 +753,7 @@ static void layout_status_items(float *right, float floor, float gap, const El *
             if (!e->right || bar_group(e->kind) == EL_CLOCK || order_key(e->kind) != order[j] ||
                 (e->kind == EL_WEATHER && cfg()->mb_weather_position != BAR_POSITION_RIGHT)) continue;
             const El *previous = n ? ordered[n-1] : after;
-            gaps[n] = previous ? menu_bar_item_gap(gap, bar_family(previous->kind), bar_family(e->kind),
+            gaps[n] = previous ? menu_bar_item_gap(gap, group_gap, bar_family(previous->kind), bar_family(e->kind),
                                                    previous->pad, e->pad, tray_extra, *right - floor) : 0.f;
             content += e->w;
             spacing += gaps[n];

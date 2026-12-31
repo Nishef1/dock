@@ -16,6 +16,7 @@
 #define HOST_SYNC_TIMER 1
 #define HOST_BADGE_TIMER 2
 #define HOST_BADGE_SETTLE_MS 800
+#define HOST_RECOVER_TRIES 5
 #define BADGE_FILE L"badges.bin"
 #define TASKBAR_SET_OVERLAY (WM_USER + 79)
 #define TASKBAND_PROP L"TaskbandHWND"
@@ -68,6 +69,12 @@ typedef struct IconIdentity {
     wchar_t tip[96];
 } IconIdentity;
 
+typedef struct MissingIcon {
+    HWND owner;
+    UINT uid;
+    int tries;
+} MissingIcon;
+
 typedef enum HostChange { HOST_SAME, HOST_PAINT, HOST_LIST } HostChange;
 
 static SRWLOCK lock = SRWLOCK_INIT;
@@ -83,6 +90,8 @@ static struct {
     HostOverlay overlays[HOST_OVERLAYS];
     BadgeMemory *badges;
     bool badge_pending;
+    int missing_count;
+    MissingIcon missing[HOST_ICONS];
 } H;
 
 static HANDLE wire_handle(DWORD value)
@@ -344,6 +353,39 @@ static BOOL CALLBACK announce(HWND window, LPARAM unused)
     return TRUE;
 }
 
+static void note_removed(HWND owner, UINT uid)
+{
+    int i = 0;
+    while (i < H.missing_count && (H.missing[i].owner != owner || H.missing[i].uid != uid)) i++;
+    if (i < H.missing_count || i == HOST_ICONS) return;
+    H.missing[H.missing_count++] = (MissingIcon){owner, uid, HOST_RECOVER_TRIES};
+}
+
+static void recover_missing(void)
+{
+    for (int i = H.missing_count - 1; i >= 0; i--) {
+        MissingIcon *missing = &H.missing[i];
+        NOTIFYICONIDENTIFIER id = {.cbSize = sizeof id, .hWnd = missing->owner, .uID = missing->uid};
+        RECT rect;
+        AcquireSRWLockShared(&lock);
+        bool known = find_icon(missing->owner, missing->uid, NULL) >= 0;
+        ReleaseSRWLockShared(&lock);
+        if (known || !missing->tries || Shell_NotifyIconGetRect(&id, &rect) != S_OK) {
+            H.missing[i] = H.missing[--H.missing_count];
+            continue;
+        }
+        missing->tries--;
+        trace("tray host: recover owner=%p uid=%u", (void *)missing->owner, missing->uid);
+        SendNotifyMessageW(missing->owner, H.taskbar_created, 0, 0);
+    }
+}
+
+static void host_raise(void)
+{
+    if (FindWindowW(L"Shell_TrayWnd", NULL) == H.host) return;
+    SetWindowPos(H.host, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+}
+
 static void host_sync(void)
 {
     HWND real = win_taskbar();
@@ -361,8 +403,8 @@ static void host_sync(void)
             SetWindowPos(H.zone, NULL, zone.left - area.left, zone.top - area.top, zone.right - zone.left,
                          zone.bottom - zone.top, SWP_NOACTIVATE | SWP_NOZORDER);
     }
-    if (FindWindowW(L"Shell_TrayWnd", NULL) != H.host)
-        SetWindowPos(H.host, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    host_raise();
+    recover_missing();
     if (replaced) EnumWindows(announce, 0);
 }
 
@@ -393,14 +435,22 @@ static LRESULT CALLBACK host_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         const COPYDATASTRUCT *data = (const COPYDATASTRUCT *)lp;
         HostChange change = HOST_SAME;
         bool adding = false;
+        HWND removed = NULL;
+        UINT removed_uid = 0;
         if (data && data->dwData == 1 && data->lpData && data->cbData >= offsetof(WireTray, icon.dwState)) {
             WireTray tray = {0};
             memcpy(&tray, data->lpData, data->cbData < sizeof tray ? data->cbData : sizeof tray);
             change = apply_icon(tray.message, &tray.icon);
             adding = tray.message == NIM_ADD;
+            if (tray.message == NIM_DELETE) {
+                removed = (HWND)wire_handle(tray.icon.hWnd);
+                removed_uid = tray.icon.uID;
+            }
         }
         LRESULT result = forward(target, msg, wp, lp);
         if (adding && !result) result = adopt_existing(target, wp, data);
+        host_raise();
+        if (removed && result) note_removed(removed, removed_uid);
         if (change == HOST_LIST) trace("tray host: icons=%d accepted=%d", H.count, (int)result);
         if (change != HOST_SAME) tray_mirror_changed(change == HOST_LIST);
         return result;

@@ -110,7 +110,7 @@ static unsigned visual_targets(const Setting *s)
             return PREVIEW_DOCK | PREVIEW_BAR | PREVIEW_BLUR;
         case offsetof(Config, tint): case offsetof(Config, refraction): case offsetof(Config, highlight):
             return PREVIEW_DOCK | PREVIEW_BAR;
-        case offsetof(Config, mb_gap): case offsetof(Config, mb_tray_gap): case offsetof(Config, mb_text):
+        case offsetof(Config, mb_gap): case offsetof(Config, mb_group_gap): case offsetof(Config, mb_tray_gap): case offsetof(Config, mb_text):
             return PREVIEW_BAR | PREVIEW_LAYOUT;
         default: return 0;
     }
