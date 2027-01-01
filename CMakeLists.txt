@@ -126,6 +126,7 @@ set(DOCK_SOURCES
   src/render/canvas.c
   src/render/glass.c
   src/render/icon_source.c
+  src/render/genie.c
   src/render/thumbnail.c
   src/shell/apps.c
   src/shell/app_task.c

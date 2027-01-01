@@ -18,6 +18,7 @@
 #include "ui/switcher.h"
 #include "preview.h"
 #include "drop_target.h"
+#include "render/genie.h"
 #include "render/thumbnail.h"
 #include "search/spotlight.h"
 #include <windowsx.h>
@@ -46,7 +47,6 @@
 #define BIN_DEBOUNCE_MS 180
 #define BIN_MIN_QUERY_MS 1200
 
-#define GENIE_STRIPS    128
 #define LAUNCHPAD_PATH  L"dock:launchpad"
 
 enum {
@@ -136,8 +136,7 @@ static struct {
     UINT  msg_shellhook, msg_taskbar;
 
     HWND       min_overlay, min_window, min_quiet;
-    HTHUMBNAIL min_strip[GENIE_STRIPS];
-    int        min_strips;
+    HTHUMBNAIL min_thumb;
     SIZE       min_source;
     RECT       min_from, min_screen;
     float      min_t, min_dur;
@@ -1497,7 +1496,7 @@ static void quiet_system_minimize(HWND window)
     if (window == d.min_quiet) return;
     BOOL off = FALSE, on = TRUE;
     if (d.min_quiet) DwmSetWindowAttribute(d.min_quiet, DWMWA_TRANSITIONS_FORCEDISABLED, &off, sizeof off);
-    if (window) DwmSetWindowAttribute(window, DWMWA_TRANSITIONS_FORCEDISABLED, &on, sizeof on);
+    if (window && FAILED(DwmSetWindowAttribute(window, DWMWA_TRANSITIONS_FORCEDISABLED, &on, sizeof on))) window = NULL;
     d.min_quiet = window;
 }
 
@@ -1564,8 +1563,9 @@ static void scan_apps(bool animate_in);
 
 static void min_anim_stop(void)
 {
-    for (int i = 0; i < d.min_strips; i++) DwmUnregisterThumbnail(d.min_strip[i]);
-    d.min_strips = 0;
+    genie_stop();
+    if (d.min_thumb) DwmUnregisterThumbnail(d.min_thumb);
+    d.min_thumb = NULL;
     if (d.min_overlay) DestroyWindow(d.min_overlay);
     d.min_overlay = NULL;
     d.min_active = false;
@@ -1606,45 +1606,6 @@ static float smooth_step(float x)
     return x * x * (3.f - 2.f * x);
 }
 
-typedef struct GeniePath { float start, end, target_start, target_end, bend, pull; } GeniePath;
-
-static float genie_flow(const GeniePath *path, float v)
-{
-    float at = path->start + v * (path->end - path->start);
-    at += path->bend * v * v * fmaxf(0.f, path->target_start - path->end);
-    at += path->pull * (path->target_start - path->start);
-    float limit = path->target_start + v * (path->target_end - path->target_start);
-    return at > limit ? at + (limit - at) * path->bend : at;
-}
-
-static void genie_place(float p, RECT to, BYTE opacity)
-{
-    RECT from = d.min_from;
-    bool left = d.pos == POS_LEFT, side = vertical();
-    GeniePath path = { .bend = smooth_step(p / 0.45f), .pull = smooth_step((p - 0.14f) / 0.86f) };
-    path.start = (float)(left ? -from.right : side ? from.left : from.top);
-    path.end = (float)(left ? -from.left : side ? from.right : from.bottom);
-    path.target_start = (float)(left ? -to.right : side ? to.left : to.top);
-    path.target_end = (float)(left ? -to.left : side ? to.right : to.bottom);
-    float a0 = (float)(side ? from.top : from.left), b0 = (float)(side ? from.bottom : from.right);
-    float a1 = (float)(side ? to.top : to.left), b1 = (float)(side ? to.bottom : to.right);
-    float run = fmaxf(1.f, path.target_start - path.start), far_edge = genie_flow(&path, 1.f);
-    int depth = side ? d.min_source.cx : d.min_source.cy, breadth = side ? d.min_source.cy : d.min_source.cx;
-    for (int i = d.min_strips - 1; i >= 0; i--) {
-        float near_edge = genie_flow(&path, (float)i / (float)d.min_strips);
-        float pinch = smooth_step(((near_edge + far_edge) * 0.5f - path.start) / run) * path.bend;
-        LONG a = lroundf(a0 + (a1 - a0) * pinch), b = lroundf(b0 + (b1 - b0) * pinch);
-        LONG m0 = lroundf(near_edge), m1 = lroundf(far_edge);
-        LONG s0 = depth * i / d.min_strips, s1 = depth * (i + 1) / d.min_strips;
-        RECT box = left ? (RECT){ -m1, a, -m0, b } : side ? (RECT){ m0, a, m1, b } : (RECT){ a, m0, b, m1 };
-        RECT source = left ? (RECT){ depth - s1, 0, depth - s0, breadth }
-                    : side ? (RECT){ s0, 0, s1, breadth } : (RECT){ 0, s0, breadth, s1 };
-        OffsetRect(&box, -d.min_screen.left, -d.min_screen.top);
-        thumbnail_crop(d.min_strip[i], source, box, opacity, m1 > m0);
-        far_edge = near_edge;
-    }
-}
-
 static void min_anim_apply(void)
 {
     bool tile;
@@ -1652,7 +1613,9 @@ static void min_anim_apply(void)
     float p = clampf(d.min_t / d.min_dur, 0.f, 1.f);
     BYTE opacity = (BYTE)lroundf(255.f * (tile ? 1.f : 1.f - smooth_step(p * 4.f - 3.f)));
     if (d.min_genie) {
-        genie_place(p, to, opacity);
+        OffsetRect(&to, -d.min_screen.left, -d.min_screen.top);
+        genie_aim(to);
+        if (!tile) SetLayeredWindowAttributes(d.min_overlay, 0, opacity, LWA_ALPHA);
         return;
     }
     float e = smooth_step(p);
@@ -1660,13 +1623,13 @@ static void min_anim_apply(void)
                  from.right + lroundf((float)(to.right - from.right) * e),
                  from.bottom + lroundf((float)(to.bottom - from.bottom) * e) };
     OffsetRect(&box, -d.min_screen.left, -d.min_screen.top);
-    thumbnail_crop(d.min_strip[0], (RECT){ 0, 0, d.min_source.cx, d.min_source.cy }, box, opacity, true);
+    thumbnail_crop(d.min_thumb, (RECT){ 0, 0, d.min_source.cx, d.min_source.cy }, box, opacity, true);
 }
 
 static bool min_anim_step(float dt)
 {
     if (!d.min_active) return false;
-    d.min_t += dt;
+    d.min_t = d.min_genie ? genie_progress() * d.min_dur : d.min_t + dt;
     d.dirty = true;
     if (d.min_t >= d.min_dur || !IsWindow(d.min_window) || !IsIconic(d.min_window)) {
         min_anim_stop();
@@ -1691,7 +1654,7 @@ static bool window_rest_bounds(HWND window, RECT *out)
 void dock_window_minimized(HWND window)
 {
     if (!d.hwnd || app.fullscreen || cfg()->minimize_effect == MINIMIZE_NONE || system_reduces_motion() ||
-        !IsWindow(window) || !IsIconic(window) || app_owns(window) || window_is_desktop(window) ||
+        window != d.min_quiet || !IsWindow(window) || !IsIconic(window) || app_owns(window) || window_is_desktop(window) ||
         window_is_taskbar(window)) return;
     uint64_t began = trace_time_us();
     min_anim_stop();
@@ -1700,9 +1663,8 @@ void dock_window_minimized(HWND window)
     d.min_overlay = win_overlay(L"DockMinAnim", WS_EX_NOREDIRECTIONBITMAP);
     if (!d.min_overlay) return;
     d.min_genie = cfg()->minimize_effect == MINIMIZE_GENIE;
-    if (SUCCEEDED(DwmRegisterThumbnail(d.min_overlay, window, &d.min_strip[0]))) d.min_strips = 1;
-    if (!d.min_strips || !thumbnail_live(d.min_strip[0], window) ||
-        FAILED(DwmQueryThumbnailSourceSize(d.min_strip[0], &d.min_source))) {
+    if (FAILED(DwmRegisterThumbnail(d.min_overlay, window, &d.min_thumb)) || !thumbnail_live(d.min_thumb, window) ||
+        FAILED(DwmQueryThumbnailSourceSize(d.min_thumb, &d.min_source))) {
         min_anim_stop();
         return;
     }
@@ -1715,20 +1677,25 @@ void dock_window_minimized(HWND window)
     d.min_window = window;
     d.min_from = from;
     d.min_t = 0.f;
-    d.min_dur = d.min_genie ? 0.46f : 0.24f;
     d.min_active = true;
     SetLayeredWindowAttributes(d.min_overlay, 0, 255, LWA_ALPHA);
     OffsetRect(&from, -d.min_screen.left, -d.min_screen.top);
-    thumbnail_crop(d.min_strip[0], (RECT){ 0, 0, d.min_source.cx, d.min_source.cy }, from, 255, true);
     SetWindowPos(d.min_overlay, HWND_TOPMOST, d.min_screen.left, d.min_screen.top,
                  d.min_screen.right - d.min_screen.left, d.min_screen.bottom - d.min_screen.top,
                  SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW);
-    while (d.min_genie && d.min_strips < GENIE_STRIPS &&
-           SUCCEEDED(DwmRegisterThumbnail(d.min_overlay, window, &d.min_strip[d.min_strips]))) d.min_strips++;
-    d.min_genie = d.min_strips == GENIE_STRIPS;
+    if (d.min_genie) {
+        bool tile;
+        RECT to = min_anim_target(&tile);
+        OffsetRect(&to, -d.min_screen.left, -d.min_screen.top);
+        d.min_genie = genie_start(&(GenieScene){
+            .overlay = d.min_overlay, .source = window, .size = d.min_source, .from = from, .to = to, .seconds = 0.5f,
+            .side = d.pos == POS_LEFT ? GENIE_LEFT : vertical() ? GENIE_RIGHT : GENIE_BOTTOM });
+    }
+    d.min_dur = d.min_genie ? 0.5f : 0.24f;
+    if (!d.min_genie) thumbnail_crop(d.min_thumb, (RECT){ 0, 0, d.min_source.cx, d.min_source.cy }, from, 255, true);
     scan_apps(true);
-    trace("dock: minimize genie=%d strips=%d setup=%u us", (int)d.min_genie, d.min_strips,
-          (unsigned)(trace_time_us() - began));
+    min_anim_apply();
+    trace("dock: minimize genie=%d setup=%u us", (int)d.min_genie, (unsigned)(trace_time_us() - began));
     d.animating = true;
     app_wake();
 }
