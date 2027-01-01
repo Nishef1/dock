@@ -3,7 +3,8 @@
 #include <initguid.h>
 #include <math.h>
 
-#define GENIE_BANDS 64
+#define MAX_BANDS 40
+#define MIN_BANDS 16
 #define DWM_TNP_ENABLE3D 0x4000000
 #define SHARED_THUMBNAIL_ORDINAL 147
 
@@ -38,6 +39,8 @@ typedef HRESULT (WINAPI *CreateDevice)(IUnknown *, REFIID, Com **);
 typedef HRESULT (WINAPI *CreateSharedThumbnail)(HWND, HWND, DWORD, DWM_THUMBNAIL_PROPERTIES *, Com *, Com **,
                                                 HTHUMBNAIL *);
 
+typedef DWORD (WINAPI *WaitForClock)(UINT, const HANDLE *, DWORD);
+
 typedef struct Band { Com *holder, *visual, *matrix; HTHUMBNAIL thumb; RECT part; } Band;
 
 static struct {
@@ -45,11 +48,13 @@ static struct {
     SRWLOCK lock;
     HANDLE thread, ready;
     volatile LONG stop, progress;
+    int bands;
     bool live;
     CreateSharedThumbnail share;
+    WaitForClock clock;
     Com *device, *target, *root;
-    Band whole, band[GENIE_BANDS];
-} g = { .lock = SRWLOCK_INIT };
+    Band whole, band[MAX_BANDS];
+} g = { .lock = SRWLOCK_INIT, .bands = MAX_BANDS };
 
 static float ease(float x)
 {
@@ -157,8 +162,8 @@ static void pose(float p)
     float depth = (float)(upright ? g.scene.size.cx : g.scene.size.cy);
     float breadth = (float)(upright ? g.scene.size.cy : g.scene.size.cx);
     Edge near_edge = path_edge(&path, 0.f);
-    for (int i = 0; i < GENIE_BANDS; i++) {
-        float s0 = floorf(depth * (float)i / GENIE_BANDS), s1 = floorf(depth * (float)(i + 1) / GENIE_BANDS);
+    for (int i = 0; i < g.bands; i++) {
+        float s0 = floorf(depth * (float)i / g.bands), s1 = floorf(depth * (float)(i + 1) / g.bands);
         Edge far_edge = path_edge(&path, s1 / depth);
         band_shape(&g.band[i], s0, s1, near_edge, far_edge, breadth, side);
         near_edge = far_edge;
@@ -168,7 +173,7 @@ static void pose(float p)
 static RECT band_part(int i)
 {
     LONG w = g.scene.size.cx, h = g.scene.size.cy, depth = g.scene.side == GENIE_BOTTOM ? h : w;
-    LONG s0 = depth * i / GENIE_BANDS, s1 = depth * (i + 1) / GENIE_BANDS + depth / GENIE_BANDS / 2 + 2;
+    LONG s0 = depth * i / g.bands, s1 = depth * (i + 1) / g.bands + 4;
     if (s1 > depth) s1 = depth;
     if (g.scene.side == GENIE_BOTTOM) return (RECT){ 0, s0, w, s1 };
     return g.scene.side == GENIE_LEFT ? (RECT){ w - s1, 0, w - s0, h } : (RECT){ s0, 0, s1, h };
@@ -181,6 +186,7 @@ static bool scene_open(void)
     if (!dcomp || !dwm) return false;
     CreateDevice create = (CreateDevice)(void *)GetProcAddress(dcomp, "DCompositionCreateDevice3");
     g.share = (CreateSharedThumbnail)(void *)GetProcAddress(dwm, MAKEINTRESOURCEA(SHARED_THUMBNAIL_ORDINAL));
+    g.clock = (WaitForClock)(void *)GetProcAddress(dcomp, "DCompositionWaitForCompositorClock");
     if (!create || !g.share || FAILED(create(NULL, &iid_desktop_device, &g.device))) return false;
     const ComMethod *device = g.device->methods;
     if (FAILED(device[DEVICE_TARGET].target(g.device, g.scene.overlay, TRUE, &g.target)) ||
@@ -195,12 +201,27 @@ static bool scene_open(void)
 
 static void scene_close(void)
 {
-    for (int i = 0; i < GENIE_BANDS; i++) band_close(&g.band[i]);
+    for (int i = 0; i < MAX_BANDS; i++) band_close(&g.band[i]);
     band_close(&g.whole);
     release(&g.root);
     release(&g.target);
     if (g.device) g.device->methods[DEVICE_COMMIT].plain(g.device);
     release(&g.device);
+}
+
+static void wait_frame(void)
+{
+    if (g.clock && g.clock(0, NULL, 100) != WAIT_FAILED) return;
+    if (FAILED(DwmFlush())) Sleep(8);
+}
+
+static float slow_frame(void)
+{
+    DWM_TIMING_INFO timing = { .cbSize = sizeof timing };
+    LARGE_INTEGER frequency;
+    QueryPerformanceFrequency(&frequency);
+    if (FAILED(DwmGetCompositionTimingInfo(NULL, &timing))) return 0.03f;
+    return fmaxf(0.03f, 1.8f * (float)timing.qpcRefreshPeriod / (float)frequency.QuadPart);
 }
 
 static DWORD WINAPI run(void *unused)
@@ -210,35 +231,43 @@ static DWORD WINAPI run(void *unused)
     g.live = scene_open();
     SetEvent(g.ready);
     Com *bands = NULL;
+    int bands_next = g.bands;
     bool built = g.live && SUCCEEDED(g.device->methods[DEVICE_VISUAL].create(g.device, &bands));
-    for (int i = 0; built && i < GENIE_BANDS; i++) built = band_open(&g.band[i], band_part(i), bands);
+    for (int i = 0; built && i < g.bands; i++) built = band_open(&g.band[i], band_part(i), bands);
     if (built) {
         pose(0.f);
         g.target->methods[TARGET_ROOT].set(g.target, bands);
         LARGE_INTEGER frequency, before, now;
         QueryPerformanceFrequency(&frequency);
         QueryPerformanceCounter(&before);
+        float slow = slow_frame();
+        int frames = 0, late = 0;
         for (float p = 0.f; p < 1.f && !g.stop;) {
             g.device->methods[DEVICE_COMMIT].plain(g.device);
-            if (FAILED(DwmFlush())) Sleep(8);
+            wait_frame();
             QueryPerformanceCounter(&now);
             float passed = (float)(now.QuadPart - before.QuadPart) / (float)frequency.QuadPart;
             before = now;
+            frames++;
+            late += passed > slow;
             p = fminf(1.f, p + fminf(passed, 0.034f) / g.scene.seconds);
             pose(p);
             InterlockedExchange(&g.progress, (LONG)(p * 65536.f));
         }
         g.device->methods[DEVICE_COMMIT].plain(g.device);
+        if (late * 4 > frames) bands_next = g.bands / 2 > MIN_BANDS ? g.bands / 2 : MIN_BANDS;
     } else InterlockedExchange(&g.progress, 65536);
     while (!g.stop) Sleep(4);
     release(&bands);
     scene_close();
+    g.bands = bands_next;
     return 0;
 }
 
 bool genie_start(const GenieScene *scene)
 {
     genie_stop();
+    if (GetSystemMetrics(SM_REMOTESESSION)) return false;
     g.scene = *scene;
     g.stop = g.progress = 0;
     g.ready = CreateEventW(NULL, TRUE, FALSE, NULL);

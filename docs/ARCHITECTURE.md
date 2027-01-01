@@ -181,7 +181,8 @@ docs/                       this file and DEPENDENCIES.md
 - **Minimizing pours the window into its tile.** `render/genie.c` cuts the live window into bands,
   each a shared DWM thumbnail in one DirectComposition tree, and bends them with perspective
   matrices. A thread paced by the compositor moves every band in one commit, so Dock repaints
-  cannot stall it. The shared thumbnail call is undocumented; without it the scale effect runs.
+  cannot stall it. When over a quarter of the frames are late, the next run uses half the bands,
+  down to 16; over Remote Desktop the scale effect runs. The shared thumbnail call is undocumented; without it the scale effect runs.
   `quiet_system_minimize` turns off the Windows transition for the active window only, and gives
   it back when another window becomes active or Dock exits. Other windows keep the Windows effect.
 - **Our own menus.** Every menu bar item opens a Dock popup (`ui/popup.c`), never
